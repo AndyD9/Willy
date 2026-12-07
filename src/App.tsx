@@ -417,6 +417,23 @@ export default function App() {
     setEditing(true);
   }
 
+  /** Mode d'autorisation de la session ouverte ; il devient aussi celui des prochaines sessions. */
+  async function setMode(mode: PermissionMode) {
+    if (!active || !settings) return;
+    const id = active.id;
+    try {
+      await api.setSessionMode(id, mode);
+    } catch (e) {
+      alert(String(e));
+      return;
+    }
+    const patch = (s: Session) => (s.id === id ? { ...s, permission_mode: mode } : s);
+    setActive((cur) => (cur ? patch(cur) : cur));
+    setSessions((cur) => ({ ...cur, [active.project_id]: (cur[active.project_id] ?? []).map(patch) }));
+    // Le backend a déjà enregistré le mode dans les réglages.
+    setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
+  }
+
   function cancelQueued(sessionId: string) {
     queued.current.delete(sessionId);
     rerender();
@@ -539,6 +556,8 @@ export default function App() {
     contextWindow: serverInfo?.context_window ?? mainServer.context_window,
     slots: serverInfo?.slots ?? mainServer.slots,
   };
+  /** Mode effectif de la session ouverte : le sien, sinon celui des réglages. */
+  const mode: PermissionMode = active?.permission_mode ?? settings?.permission_mode ?? "manual";
   const noModel =
     settings && !settings.roles.main.model ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
 
@@ -758,10 +777,11 @@ export default function App() {
                           ))}
                         </select>
                         <select
-                          title={MODES.find((m) => m.value === settings.permission_mode)?.hint}
-                          className={`btn btn-sm bg-transparent ${settings.permission_mode === "full" ? "text-warn hover:text-warn border-warn/40" : ""}`}
-                          value={settings.permission_mode}
-                          onChange={(e) => updateSettings({ permission_mode: e.target.value as PermissionMode })}
+                          title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
+                          aria-label="Mode d'autorisation de la session"
+                          className={`btn btn-sm bg-transparent ${mode === "full" ? "text-warn hover:text-warn border-warn/40" : ""}`}
+                          value={mode}
+                          onChange={(e) => setMode(e.target.value as PermissionMode)}
                         >
                           {MODES.map((m) => (
                             <option key={m.value} value={m.value}>

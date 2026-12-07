@@ -87,6 +87,8 @@ export interface Session {
   worktree: string | null;
   branch: string | null;
   base: string | null;
+  /** Mode d'autorisation propre à la session (sinon celui des réglages). */
+  permission_mode: PermissionMode | null;
 }
 
 export interface ToolCall {
@@ -232,6 +234,8 @@ export const api = {
   termClose: (id: string) => invoke<void>("term_close", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
+  /** Change le mode d'une session ; il devient aussi celui des prochaines. */
+  setSessionMode: (id: string, mode: PermissionMode) => invoke<void>("set_session_mode", { id, mode }),
   getSessionData: (id: string) => invoke<SessionData>("get_session_data", { id }),
   sendMessage: (sessionId: string, text: string, attachments: string[]) =>
     invoke<void>("send_message", { sessionId, text, attachments }),
