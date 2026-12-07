@@ -101,9 +101,7 @@ async fn create_session(state: S<'_>, project_id: String, isolated: bool) -> Res
 
 #[tauri::command]
 async fn delete_session(state: S<'_>, id: String) -> Result<(), String> {
-    if let Some(t) = state.running.lock().unwrap().get(&id) {
-        t.cancel();
-    }
+    state.cancel(&id);
     let session = state.store.session(&id).map_err(e)?;
     if let Some(wt) = session.worktree {
         let project = state.store.project(&session.project_id).map_err(e)?;
@@ -112,7 +110,9 @@ async fn delete_session(state: S<'_>, id: String) -> Result<(), String> {
             .map_err(e)?
             .map_err(e)?;
     }
-    state.store.delete_session(&id).map_err(e)
+    state.store.delete_session(&id).map_err(e)?;
+    state.forget(&id);
+    Ok(())
 }
 
 /// Modifications de la session : par rapport à son point de départ si elle est isolée,
@@ -172,7 +172,7 @@ fn get_session_data(state: S, id: String) -> Result<SessionData, String> {
     Ok(SessionData {
         messages: state.store.all_messages(&id).map_err(e)?,
         plan: state.store.plan(&id).map_err(e)?,
-        running: state.running.lock().unwrap().contains_key(&id),
+        running: state.is_running(&id),
         instructions: agent::instructions_file(&root).map(String::from),
         usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
     })
@@ -186,12 +186,16 @@ fn start_run(app: AppHandle, state: &S, session_id: String) -> Result<agent::Ctx
         return Err("Aucun modèle choisi : ouvre les réglages.".into());
     }
     let cancel = CancellationToken::new();
-    {
-        let mut running = state.running.lock().unwrap();
-        if running.contains_key(&session_id) {
-            return Err("Willy travaille déjà dans cette session.".into());
+    // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
+    let busy = state.session(&session_id, |s| {
+        if s.running.is_some() {
+            return true;
         }
-        running.insert(session_id.clone(), cancel.clone());
+        s.running = Some(cancel.clone());
+        false
+    });
+    if busy {
+        return Err("Willy travaille déjà dans cette session.".into());
     }
     Ok(agent::Ctx {
         emitter: Arc::new(move |env: EventEnvelope| {
@@ -228,7 +232,7 @@ struct Rewound {
 /// Les fichiers déjà modifiés par l'agent ne sont pas restaurés.
 #[tauri::command]
 fn rewind_session(state: S, session_id: String, expected: String) -> Result<Option<Rewound>, String> {
-    if state.running.lock().unwrap().contains_key(&session_id) {
+    if state.is_running(&session_id) {
         return Err("Willy travaille encore dans cette session.".into());
     }
     let m = state.store.rewind_last_user(&session_id, &expected).map_err(e)?;
@@ -304,14 +308,12 @@ fn plan_task(app: AppHandle, state: S, session_id: String, text: String) -> Resu
 /// Passer une étape du plan en cours (prise en compte avant son lancement).
 #[tauri::command]
 fn skip_step(state: S, session_id: String, index: usize) {
-    state.skipped.lock().unwrap().entry(session_id).or_default().insert(index);
+    state.session(&session_id, |s| s.skipped.insert(index));
 }
 
 #[tauri::command]
 fn cancel_turn(state: S, session_id: String) {
-    if let Some(t) = state.running.lock().unwrap().get(&session_id) {
-        t.cancel();
-    }
+    state.cancel(&session_id);
 }
 
 #[tauri::command]

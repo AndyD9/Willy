@@ -58,7 +58,7 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
         let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
         ctx.emit(None, AgentEvent::Error { message });
     }
-    ctx.state.running.lock().unwrap().remove(&ctx.session_id);
+    ctx.state.session(&ctx.session_id, |s| s.running = None);
     ctx.emit(None, AgentEvent::TurnEnd);
 }
 
@@ -135,15 +135,15 @@ fn project_root(ctx: &Ctx) -> PathBuf {
 async fn load_mcp(ctx: &Ctx) {
     let (tools, errors) = ctx.state.mcp.tools_for(&project_root(ctx)).await;
     for e in errors {
-        if ctx.state.mcp_warned.lock().unwrap().insert(format!("{}|{e}", ctx.session_id)) {
+        if ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(e.to_string())) {
             ctx.emit(None, AgentEvent::Notice { message: format!("Serveur MCP indisponible : {e}") });
         }
     }
-    ctx.state.mcp_tools.lock().unwrap().insert(ctx.session_id.clone(), tools);
+    ctx.state.session(&ctx.session_id, |s| s.mcp_tools = tools);
 }
 
 fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
-    ctx.state.mcp_tools.lock().unwrap().get(&ctx.session_id).cloned().unwrap_or_default()
+    ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
 }
 
 /// Ajoute les outils MCP (ou `tool_search` s'ils sont nombreux) ; en lecture seule, seulement
@@ -160,7 +160,7 @@ pub async fn run_plan(ctx: Ctx, text: String) {
 }
 
 async fn plan(ctx: &Ctx, text: String) -> Result<()> {
-    ctx.state.plan_requested.lock().unwrap().insert(ctx.session_id.clone());
+    ctx.state.session(&ctx.session_id, |s| s.plan_requested = true);
     let result = async {
         let user = Message::user(text.clone());
         ctx.state.store.add_message(&ctx.session_id, None, &user)?;
@@ -181,13 +181,13 @@ async fn plan(ctx: &Ctx, text: String) -> Result<()> {
         specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
         let specs = with_mcp(ctx, specs, true);
         agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), 15).await?;
-        if !ctx.state.handoff.lock().unwrap().contains_key(&ctx.session_id) {
+        if !ctx.state.session(&ctx.session_id, |s| s.handoff.is_some()) {
             bail!("le modèle n'a pas écrit de plan (todo_write)");
         }
         crate::orchestrator::after_turn(ctx, &mut history, &text).await
     }
     .await;
-    ctx.state.plan_requested.lock().unwrap().remove(&ctx.session_id);
+    ctx.state.session(&ctx.session_id, |s| s.plan_requested = false);
     result
 }
 

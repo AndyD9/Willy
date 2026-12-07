@@ -254,7 +254,7 @@ pub(crate) async fn agent_loop(
             i = j;
         }
         // Un plan assez long a été écrit : l'orchestrateur prend la suite.
-        if parent.is_none() && ctx.state.handoff.lock().unwrap().contains_key(&ctx.session_id) {
+        if parent.is_none() && ctx.state.session(&ctx.session_id, |s| s.handoff.is_some()) {
             return Ok(last_text);
         }
         stale = if anything_new { 0 } else { stale + 1 };

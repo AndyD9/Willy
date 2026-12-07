@@ -246,7 +246,7 @@ async fn execute(args: Args) -> Result<Outcome> {
     let session = store.create_session(&project.id)?;
     store.pin_session_mode(&session.id, &args.mode)?;
     store.rename_session(&session.id, &title_of(&text))?;
-    let state = Arc::new(AppState { interactive: false, ..AppState::new(store, data) });
+    let state = Arc::new(AppState::headless(store, data));
 
     let cancel = CancellationToken::new();
     let on_signal = cancel.clone();

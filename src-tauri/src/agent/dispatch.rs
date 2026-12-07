@@ -33,7 +33,7 @@ pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, s
             let n = items.len();
             let handoff = parent.is_none() && crate::orchestrator::should_take_over(ctx, &items);
             if handoff {
-                ctx.state.handoff.lock().unwrap().insert(ctx.session_id.clone(), items.clone());
+                ctx.state.session(&ctx.session_id, |s| s.handoff = Some(items.clone()));
             }
             ctx.emit(None, AgentEvent::Plan { items });
             Ok(if handoff {
@@ -107,11 +107,11 @@ pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, s
 }
 
 pub(super) fn remember_file(ctx: &Ctx, path: &std::path::Path) {
-    ctx.state.known_files.lock().unwrap().entry(ctx.session_id.clone()).or_default().insert(path.to_path_buf());
+    ctx.state.session(&ctx.session_id, |s| s.known_files.insert(path.to_path_buf()));
 }
 
 pub(super) fn is_known_file(ctx: &Ctx, path: &std::path::Path) -> bool {
-    ctx.state.known_files.lock().unwrap().get(&ctx.session_id).is_some_and(|s| s.contains(path))
+    ctx.state.session(&ctx.session_id, |s| s.known_files.contains(path))
 }
 
 /// Met l'index à jour avant une recherche, sauf si une indexation tourne déjà
@@ -147,13 +147,7 @@ pub(crate) fn permission_mode(ctx: &Ctx) -> String {
 pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
     let mode = permission_mode(ctx);
     let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full" | "yolo", _) | ("auto", Access::Edit));
-    ask && !ctx
-        .state
-        .always_allowed
-        .lock()
-        .unwrap()
-        .get(&ctx.session_id)
-        .is_some_and(|s| s.contains(name))
+    ask && !ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(name))
 }
 
 /// Erreur renvoyée au modèle quand une action n'est pas autorisée.
@@ -186,13 +180,7 @@ pub(super) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, 
     };
     ctx.state.pending.lock().unwrap().remove(&request_id);
     if decision == "always" {
-        ctx.state
-            .always_allowed
-            .lock()
-            .unwrap()
-            .entry(ctx.session_id.clone())
-            .or_default()
-            .insert(tool.to_string());
+        ctx.state.session(&ctx.session_id, |s| s.always_allowed.insert(tool.to_string()));
     }
     let allowed = decision != "deny";
     ctx.emit(parent, AgentEvent::PermissionResolved { request_id, allowed });
