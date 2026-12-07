@@ -79,21 +79,52 @@ réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et l
 `--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
 qui fixe combien de sous-agents tournent en même temps.
 
+## Lancer Willy depuis un script
+
+Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un
+orchestrateur, une tâche planifiée) écrit un fichier d'instructions, lance Willy, et récupère
+un résumé quand c'est fini. Le modèle et le serveur sont ceux des réglages de l'app.
+
+```bash
+willy run tache.md --dir ~/code/mon-projet --mode auto --json
+```
+
+- **Avancement** sur la sortie d'erreur, **résultat** sur la sortie standard : le résumé de
+  l'agent, ou avec `--json` un objet `{status, summary, files_changed, plan, session_id}`.
+  `--out resultat.json` l'écrit aussi dans un fichier.
+- **Personne ne peut répondre** : l'agent ne pose pas de question et fait des choix raisonnables.
+  Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
+  `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
+  `full` (tout, shell compris).
+- **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
+- La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
+- `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
+
+Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
+l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
+
 ## Architecture
 
 ```
 src/                     Interface React + Tailwind
-  App.tsx                Mise en page, état des sessions, écoute des événements de l'agent
+  App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
+  appHelpers.ts          Modes d'autorisation, notifications, petits formats
+  changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables
-  components/            Sidebar, Transcript (messages, outils, sous-agents, résumés), Composer (@, /compact),
-                         PlanPanel, ChangesDialog (diff), DocsDialog (index), TerminalPanel (xterm.js), Réglages
+  components/            Sidebar, Transcript, Composer (@, /compact), SessionHeader, SessionBanners,
+                         ComposerFooter, PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         TerminalPanel (xterm.js), Réglages, Welcome, UpdateCard, ChangelogDialog
 src-tauri/src/           Cœur en Rust
-  agent.rs               Boucle d'agent, sous-agents (outil `task`), permissions, prompt système, budget de contexte
+  agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
+                         · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
+                         contexte, résumés) · prompt.rs (prompt système)
+  headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
-  mcp.rs                 Client MCP (stdio et HTTP), configuration au format de Claude Code
+  mcp/                   Client MCP : config.rs, client.rs (stdio et HTTP), manager.rs (serveurs lancés)
   llm.rs                 Client en streaming : API native Ollama et API compatible OpenAI
-  tools.rs               read_file (texte, PDF, DOCX), list_dir, find_files, grep, write_file, edit_file, bash, search_docs
-  compact.rs             Résumé automatique du contexte (à 75 % de la fenêtre) et /compact
+  tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
+                         write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
+  compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
   index.rs               Index des documents : extraction, extraits, SQLite FTS5, embeddings optionnels, fusion RRF
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
   terminal.rs            Terminal intégré (PTY)

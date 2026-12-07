@@ -1,0 +1,104 @@
+# Dette technique de Willy
+
+Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.rs` et `App.tsx`.
+
+**Score** = (Impact + Risque) × (6 − Effort), chaque note de 1 à 5. Plus le score est haut, plus
+ça vaut le coup de le traiter tôt. Effort : 1 ≈ une heure, 2 ≈ une demi-journée, 3 ≈ une journée,
+4 ≈ plusieurs jours.
+
+## Liste classée
+
+| # | Élément | Type | I | R | E | Score |
+|---|---------|------|---|---|---|-------|
+| 1 | `latest.json` écrasé par la course entre les deux builds ; double déclenchement possible | Infra | 3 | 5 | 1 | **40** |
+| 2 | Aucune CI de tests : ni `cargo test`, ni clippy, ni `tsc` sur les push et PR | Infra / tests | 3 | 4 | 1 | **35** |
+| 3 | État par session éparpillé dans 10 tables de `AppState`, jamais nettoyé | Architecture | 2 | 3 | 2 | **20** |
+| 4 | Début et fin de tour recopiés 4 fois (`run_turn`, `run_plan`, `run_compact`, `run_script`) | Code | 2 | 2 | 1 | **20** |
+| 5 | Pas de tests côté interface (`blocks.ts` est pourtant pur et facile à tester) | Tests | 2 | 3 | 2 | **20** |
+| 6 | `willy run` : pas de test d'intégration, jamais essayé sur Windows | Tests | 2 | 3 | 2 | **20** |
+| 7 | `llm.rs` : deux clients en streaming (OpenAI, Ollama) aux garde-fous dupliqués | Code | 3 | 3 | 3 | **18** |
+| 8 | 105 `lock().unwrap()` avec `panic = "abort"` en release : une panique ferme l'app | Code | 1 | 3 | 2 | **16** |
+| 9 | `App.tsx` (825 l.) garde toute la logique des sessions et des événements | Architecture | 3 | 2 | 3 | **15** |
+| 10 | Fichiers encore lourds : `index.rs` 716, `llm.rs` 635, `Transcript.tsx` 619, `lib.rs` 527, `SettingsDialog.tsx` 522 | Code | 2 | 1 | 2 | **12** |
+| 11 | Dépendances : `chrono` signalé non maintenu (RUSTSEC-2026-0543), 4 dépendances indirectes aussi ; TypeScript 7 disponible | Dépendances | 1 | 2 | 2 | **12** |
+| 12 | 20 avertissements clippy (16 corrigeables automatiquement) | Code | 1 | 1 | 1 | **10** |
+| 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté, `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
+| 14 | Builds ni signés (Windows) ni notarisés (macOS) : alertes SmartScreen et Gatekeeper | Infra | 2 | 3 | 4 | **10** |
+
+## Détail
+
+**1. Release : `latest.json` et double déclenchement.** Les builds Windows et macOS écrivaient
+chacun `latest.json` ; en 0.2.2 ils ont fini à 0,4 s d'écart et macOS a effacé Windows : les
+Willy installés sur Windows ne voient pas la mise à jour. Le correctif (fichier écrit une seule
+fois par l'étape `publish`) est prêt dans `release.yml`, pas encore commité. Reste : réparer le
+`latest.json` de la 0.2.2, et faire échouer `create-release` si une release existe déjà pour le
+tag (le push du tag a déclenché un second run dix minutes après le lancement manuel).
+*Pourquoi :* sans ça, chaque release est une loterie pour les mises à jour automatiques.
+
+**2. CI de tests.** `windows.yml` ne fait que construire, et seulement à la main. Un workflow sur
+push et PR avec `cargo test --lib`, `cargo clippy -- -D warnings` (après le point 12) et
+`tsc --noEmit` prend une heure à écrire.
+*Pourquoi :* le découpage de cette semaine a déplacé 3 000 lignes ; seuls les tests locaux l'ont
+vérifié.
+
+**3. État par session.** `running`, `pending`, `always_allowed`, `known_files`, `handoff`,
+`plan_requested`, `skipped`, `mcp_tools`, `mcp_warned`… chacune est une table indexée par session.
+`known_files`, `always_allowed`, `mcp_tools` et `mcp_warned` ne sont jamais vidées, même à la
+suppression d'une session. Regrouper dans une `SessionState` par session, retirée d'un coup.
+*Pourquoi :* oublis de nettoyage, et chaque nouvelle fonction ajoute une table de plus.
+
+**4. Tours dupliqués.** Chaque point d'entrée refait : `TurnStart`, gestion de l'erreur
+(« Interrompu. » ou message), retrait de `running`, `TurnEnd`. Un `with_turn(ctx, async {…})`
+suffit.
+*Pourquoi :* une correction faite dans un seul des quatre laisse les trois autres en l'état.
+
+**5. Tests de l'interface.** Vitest sur `blocks.ts` (événements → blocs, permission en attente,
+résumés) et `appHelpers.ts`.
+*Pourquoi :* c'est là que se trouvent les bugs d'affichage du fil, aujourd'hui vérifiés à l'œil.
+
+**6. `willy run`.** Un test qui lance la commande contre le faux serveur (`mock_llm.rs`) dans un
+dossier temporaire, et vérifie le JSON et le code de sortie. Sur Windows, l'app est compilée sans
+console : vérifier que `AttachConsole` suffit, sinon garder `--out`.
+*Pourquoi :* c'est l'interface avec les orchestrateurs ; une régression y passe inaperçue.
+
+**7. Clients LLM.** `complete_openai` et `complete_ollama` refont chacun le découpage du flux,
+les garde-fous de boucle, la coupe et les mesures. Extraire la partie commune (accumulateur de
+flux) et ne garder que le format propre à chaque API.
+*Pourquoi :* le détecteur de boucle a dû être branché deux fois ; ce sera pareil pour la suite.
+
+**8. Paniques.** Avec `panic = "abort"`, un `unwrap` qui échoue ferme l'app entière, sessions en
+cours comprises. Les verrous ne peuvent pas être empoisonnés (abort), donc le risque vient des
+autres `unwrap`/`expect` hors tests : à passer en revue.
+
+**9. `App.tsx`.** Sortir `useSessions` (projets, sessions, sélection) et `useAgentEvents`
+(écoute, notifications, file d'attente). Les composants d'affichage sont déjà sortis.
+
+**10. Fichiers lourds restants.** Même méthode que pour `agent/` : découper par responsabilité,
+sans changer le comportement. `lib.rs` → un dossier `commands/` par domaine.
+
+**11. Dépendances.** Aucune faille connue (`cargo audit`, 594 crates). `chrono` sert surtout à
+la date du prompt : `std` ou `time` suffisent. Les 4 autres viennent de Tauri (Linux) et de
+l'extraction PDF : attendre leurs mises à jour.
+
+**12. Clippy.** `cargo clippy --fix`, puis relire les 4 restants.
+
+**13. Docs et versions.** Archiver `docs/PLAN.md` (phase 3 finie), ajouter la mise à jour de
+`changelog.ts` au mode d'emploi de release, aligner `Cargo.toml` sur `package.json`.
+
+**14. Signature.** Certificat Windows et compte Apple Developer (notarisation) : coût et
+démarches, à décider quand Willy sort de l'alpha.
+
+## Plan par étapes, à côté des fonctionnalités
+
+**Étape 0 — tout de suite (une demi-journée).** 1, 2, 12, 13. Fiabilise les releases et met un
+filet sous les prochains changements.
+
+**Étape 1 — avec la prochaine fonctionnalité (2 à 3 jours).** 4, 3, 5, 6. Petits refactors qui
+rendent l'ajout de fonctions plus sûr, et les tests qui manquent sur les parties les plus
+touchées.
+
+**Étape 2 — au fil de l'eau.** 7, 9, 8, 10 : à traiter quand on touche ces fichiers pour autre
+chose, un fichier à la fois.
+
+**Étape 3 — décisions.** 11 (remplacer `chrono`), 14 (signature) : à planifier avant une sortie
+publique.
