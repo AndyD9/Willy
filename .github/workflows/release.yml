@@ -1,0 +1,116 @@
+# Publication d'une version : installateur Windows et app macOS, signés pour les mises à jour
+# automatiques, dans une release GitHub avec le latest.json que lit Willy.
+#
+# Lancer : `npm version patch` (ou minor), puis `git push --follow-tags`.
+# Le tag doit correspondre à la version de package.json (v0.2.0 ↔ 0.2.0).
+#
+# Secrets requis : TAURI_SIGNING_PRIVATE_KEY (contenu de ~/.tauri/willy.key) ;
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD seulement si la clé a un mot de passe.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier la version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de package.json (v$version)."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Brouillon tant que les deux plateformes ne sont pas construites : les Willy installés
+      # ne voient la version qu'une fois la release publiée.
+      - id: create
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: `v${process.env.VERSION}`,
+              target_commitish: context.sha,
+              name: `Willy ${process.env.VERSION}`,
+              body: [
+                "Willy se met à jour tout seul à partir de cette version (au démarrage, ou ⌘K → « Rechercher des mises à jour »).",
+                "",
+                "- **Windows** : `Willy_*_x64-setup.exe`. Non signé : SmartScreen → « Informations complémentaires » → « Exécuter quand même ».",
+                "- **macOS** (Apple Silicon) : `Willy_*_aarch64.dmg`. Non notarisé : clic droit sur Willy.app → « Ouvrir ».",
+              ].join("\n"),
+              draft: true,
+              prerelease: false,
+            });
+            return data.id;
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: --bundles nsis
+          - platform: macos-latest
+            args: --bundles app,dmg
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      # Construit, signe les paquets de mise à jour, les joint à la release et complète latest.json.
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.id }}
+          tauriScript: pnpm tauri
+          args: ${{ matrix.args }}
+
+  publish:
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+              draft: false,
+            });

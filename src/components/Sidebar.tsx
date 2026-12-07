@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { Project, Session } from "../api";
 import { Branch, Chat, Chevron, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Trash } from "./icons";
 
@@ -34,6 +34,8 @@ interface Props {
   onOpenSettings: () => void;
   onRetryServer: () => void;
   server: ServerStatus | null;
+  /** Encart au-dessus de l'état du serveur (mise à jour disponible…). */
+  notice?: ReactNode;
 }
 
 function formatK(n: number) {
@@ -322,6 +324,7 @@ export function Sidebar(p: Props) {
       </div>
 
       <div className="p-3 space-y-2">
+        {p.notice}
         {p.server && (
           <div
             onClick={p.onOpenSettings}

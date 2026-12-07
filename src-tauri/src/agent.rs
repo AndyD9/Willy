@@ -500,6 +500,31 @@ fn hash_of(s: &str) -> u64 {
     h.finish()
 }
 
+/// Boucle repérée dans le flux : (message pour l'utilisateur, consigne pour le modèle).
+fn loop_messages(kind: &llm::Looped) -> (String, String) {
+    match kind {
+        llm::Looped::Text => (
+            "Boucle détectée : le modèle répétait le même passage. Réponse coupée avant la répétition, il reprend la suite.".into(),
+            "[Willy] Ta réponse s'est mise à répéter le même passage en boucle : elle a été coupée juste avant \
+             la répétition. Continue à partir de là sans répéter ce qui est déjà écrit, ou conclus."
+                .into(),
+        ),
+        llm::Looped::Reasoning => (
+            "Boucle détectée dans la réflexion du modèle : coupée, il répond sans réfléchir.".into(),
+            "[Willy] Ta réflexion tournait en boucle et a été coupée. Réponds maintenant directement, \
+             avec ce que tu sais déjà."
+                .into(),
+        ),
+        llm::Looped::ToolArgs(name) => (
+            format!("Boucle détectée dans l'appel à {name} : le modèle répétait le même contenu, appel annulé."),
+            format!(
+                "[Willy] Les arguments de ton appel à `{name}` répétaient le même passage en boucle : l'appel a \
+                 été annulé. Refais-le sans répétition ; pour un long contenu, découpe-le en plusieurs morceaux."
+            ),
+        ),
+    }
+}
+
 /// Clé d'un appel d'outil, pour repérer les répétitions à l'identique.
 fn call_key(call: &ToolCall) -> String {
     let args = tools::parse_args(&call.arguments).map(|v| v.to_string()).unwrap_or_default();
@@ -528,13 +553,22 @@ pub(crate) async fn agent_loop(
     let mut outputs_seen: HashSet<u64> = HashSet::new();
     let mut reads: HashMap<String, usize> = HashMap::new();
     let mut budget = Budget::new(ep.context_window, &system, specs);
+    // Boucles repérées dans le flux du modèle, consigne à lui donner à l'étape suivante, et
+    // réflexion coupée après une boucle dans la réflexion.
+    let mut loops = 0;
+    let mut nudge: Option<String> = None;
+    let quiet = Endpoint { thinking: Some(false), ..ep.clone() };
+    let mut ep: &Endpoint = ep;
 
     for step in 0..max_steps {
         manage_context(ctx, parent, history, ep.slot, &mut budget, step).await?;
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
-        let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4;
+        let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;
         let mut msgs = vec![Message::system(system.clone())];
         msgs.extend(prepare_history(history));
+        if let Some(n) = nudge.take() {
+            msgs.push(Message::user(n));
+        }
         if final_round {
             msgs.push(Message::user(
                 "[Willy] Stop using tools now. Give your final answer with what you have found so far, \
@@ -569,7 +603,31 @@ pub(crate) async fn agent_loop(
 
         let mut content = completion.content;
         let mut calls = if final_round { Vec::new() } else { completion.tool_calls };
-        if calls.is_empty() && !final_round {
+        let looped = completion.looped;
+        if completion.truncated && parent.is_none() {
+            let message = "Réponse coupée : le modèle a atteint sa limite de tokens par réponse (réglages du modèle).".into();
+            ctx.emit(None, AgentEvent::Notice { message });
+        }
+        if let Some(kind) = &looped {
+            loops += 1;
+            if *kind == llm::Looped::Text {
+                // Le texte affiché contenait la répétition : on remet la partie gardée.
+                ctx.emit(parent, AgentEvent::ClearText);
+                if !content.is_empty() {
+                    ctx.emit(parent, AgentEvent::TextDelta { text: content.clone() });
+                }
+            }
+            if *kind == llm::Looped::Reasoning {
+                ep = &quiet;
+            }
+            let (notice, hint) = loop_messages(kind);
+            if parent.is_none() {
+                let message = if loops >= 3 { "Le modèle reste en boucle : tour arrêté.".to_string() } else { notice };
+                ctx.emit(None, AgentEvent::Notice { message });
+            }
+            nudge = Some(hint);
+        }
+        if calls.is_empty() && !final_round && looped.is_none() {
             let inline = llm::extract_inline_tool_calls(&content, &names);
             if !inline.is_empty() {
                 calls = inline;
@@ -580,12 +638,20 @@ pub(crate) async fn agent_loop(
         if let (Some(p), false) = (completion.prompt_tokens, final_round) {
             budget.calibrate(&msgs[1..], p);
         }
-        if parent.is_none() {
+        // Un flux coupé n'a pas de mesures : on garde celles de l'appel précédent.
+        if parent.is_none() && looped.is_none() {
             if let Some(p) = completion.prompt_tokens {
                 let usage = context_usage(&system, specs, &msgs[1..], Some(p), ep.context_window);
                 ctx.emit(None, AgentEvent::Usage { usage });
             }
             ctx.emit(None, AgentEvent::Stats { stats: completion.stats.clone() });
+        }
+        if looped.is_some() && content.trim().is_empty() {
+            ctx.emit(parent, AgentEvent::AssistantEnd);
+            if loops >= 3 {
+                return Ok(last_text);
+            }
+            continue;
         }
 
         let mut assistant = Message {
@@ -599,6 +665,12 @@ pub(crate) async fn agent_loop(
         ctx.emit(parent, AgentEvent::AssistantEnd);
         if !content.trim().is_empty() {
             last_text = content;
+        }
+        if looped.is_some() {
+            if loops >= 3 {
+                return Ok(last_text);
+            }
+            continue;
         }
         if calls.is_empty() {
             return Ok(last_text);
@@ -1088,6 +1160,101 @@ mod tests {
         assert!(notices >= 1);
         assert!(biggest < window as usize, "un prompt de {biggest} tokens dépasse la fenêtre de {window}");
         assert!(final_text(&run).starts_with("Fini"));
+        std::fs::remove_dir_all(&run.dir).ok();
+    }
+
+    // --- Boucles dans le flux du modèle ---
+
+    const LOOPING: &str = "Le réseau d'échange permet aux opérateurs de s'interconnecter localement, \
+        ce qui réduit la latence et les coûts de transit pour tout le monde. ";
+
+    fn notices(run: &Run) -> Vec<String> {
+        let evs = run.events.lock().unwrap();
+        evs.iter().filter_map(|e| match &e.event { AgentEvent::Notice { message } => Some(message.clone()), _ => None }).collect()
+    }
+
+    fn last_user_text(req: &Value) -> String {
+        let msgs = req["messages"].as_array().unwrap();
+        msgs.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("").to_string()
+    }
+
+    #[tokio::test]
+    async fn looping_text_is_cut_and_the_model_resumes() {
+        let mock = MockLlm::start(|_req, n| {
+            if n == 0 {
+                Reply::text(&format!("Voici l'article.\n\n{}", LOOPING.repeat(30)))
+            } else {
+                Reply::text("Fini.")
+            }
+        })
+        .await;
+        let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0]["max_tokens"], serde_json::json!(AGENT_MAX_TOKENS));
+        assert!(last_user_text(&reqs[1]).starts_with("[Willy] Ta réponse s'est mise à répéter"));
+        // L'historique ne garde qu'une copie du passage.
+        let msgs = run.state.store.all_messages(&run.session).unwrap();
+        let cut = &msgs.iter().find(|m| m.message.role == "assistant").unwrap().message.content;
+        assert_eq!(cut.matches("réduit la latence").count(), 1, "{cut}");
+        assert!(notices(&run).iter().any(|n| n.starts_with("Boucle détectée")));
+        assert_eq!(final_text(&run), "Fini.");
+        std::fs::remove_dir_all(&run.dir).ok();
+    }
+
+    #[tokio::test]
+    async fn looping_reasoning_turns_thinking_off() {
+        let mock = MockLlm::start(|_req, n| {
+            if n == 0 {
+                Reply { reasoning: LOOPING.repeat(30), ..Default::default() }
+            } else {
+                Reply::text("Fini.")
+            }
+        })
+        .await;
+        let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[1]["chat_template_kwargs"]["enable_thinking"], serde_json::json!(false));
+        assert!(last_user_text(&reqs[1]).starts_with("[Willy] Ta réflexion tournait en boucle"));
+        assert_eq!(final_text(&run), "Fini.");
+        std::fs::remove_dir_all(&run.dir).ok();
+    }
+
+    #[tokio::test]
+    async fn looping_tool_arguments_cancel_the_call() {
+        let mock = MockLlm::start(|_req, n| {
+            if n == 0 {
+                Reply::call("write_file", serde_json::json!({"path": "article.md", "content": LOOPING.repeat(30)}))
+            } else {
+                Reply::text("Fini.")
+            }
+        })
+        .await;
+        let run = run_against(&mock, 32768, "Écris un article dans article.md.").await;
+
+        assert!(!run.dir.join("article.md").exists(), "l'appel en boucle a été exécuté");
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert!(last_user_text(&reqs[1]).contains("`write_file`"));
+        assert!(notices(&run).iter().any(|n| n.contains("write_file")));
+        assert_eq!(final_text(&run), "Fini.");
+        std::fs::remove_dir_all(&run.dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_model_that_keeps_looping_is_stopped() {
+        let mock = MockLlm::start(|_req, _| Reply::text(&format!("Début. {}", LOOPING.repeat(30)))).await;
+        let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+        assert_eq!(mock.requests.lock().unwrap().len(), 3);
+        // La deuxième relance se fait sans outils : le modèle doit conclure.
+        assert!(mock.requests.lock().unwrap()[2].get("tools").is_none());
+        assert!(notices(&run).iter().any(|n| n.contains("tour arrêté")));
+        let evs = run.events.lock().unwrap();
+        assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
+        drop(evs);
         std::fs::remove_dir_all(&run.dir).ok();
     }
 

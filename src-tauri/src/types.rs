@@ -84,6 +84,9 @@ impl Default for Settings {
     }
 }
 
+/// Tokens max. par réponse des agents, sauf réglage contraire (réflexion comprise).
+pub const AGENT_MAX_TOKENS: u32 = 32768;
+
 /// Tout ce qu'il faut pour appeler un modèle dans un rôle donné.
 #[derive(Clone, Debug, Default)]
 pub struct Endpoint {
@@ -204,7 +207,9 @@ impl Settings {
             max_tokens: r.max_tokens.or(match role {
                 "summary" => Some(2000),
                 "title" => Some(40),
-                _ => None,
+                "embed" => None,
+                // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
+                _ => Some(AGENT_MAX_TOKENS),
             }),
             thinking,
             slot: None,

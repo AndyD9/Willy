@@ -1,6 +1,7 @@
 //! Client LLM en streaming : API native Ollama, ou API compatible OpenAI
 //! (llama.cpp server, LM Studio, vLLM, Jan…).
 
+use crate::loopguard::LoopGuard;
 use crate::types::{Endpoint, Message, Server, Stats, ToolCall};
 use anyhow::{bail, Result};
 use futures_util::StreamExt;
@@ -30,6 +31,40 @@ pub struct Completion {
     pub tool_calls: Vec<ToolCall>,
     pub prompt_tokens: Option<u64>,
     pub stats: Stats,
+    /// Le modèle répétait le même passage : le flux a été coupé (le texte s'arrête avant la
+    /// répétition, les appels d'outil sont abandonnés).
+    pub looped: Option<Looped>,
+    /// La réponse a atteint la limite de tokens (`max_tokens`).
+    pub truncated: bool,
+}
+
+/// Où la boucle a été repérée.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Looped {
+    Text,
+    Reasoning,
+    /// Arguments de l'appel à cet outil.
+    ToolArgs(String),
+}
+
+/// Un détecteur par flux : texte, réflexion, arguments de chaque appel d'outil.
+struct Guards {
+    text: LoopGuard,
+    reasoning: LoopGuard,
+    args: Vec<LoopGuard>,
+}
+
+impl Guards {
+    fn new() -> Self {
+        Guards { text: LoopGuard::for_text(), reasoning: LoopGuard::for_text(), args: Vec::new() }
+    }
+
+    fn args(&mut self, idx: usize, chunk: &str) -> bool {
+        while self.args.len() <= idx {
+            self.args.push(LoopGuard::for_code());
+        }
+        self.args[idx].push(chunk)
+    }
 }
 
 fn new_call_id() -> String {
@@ -239,6 +274,9 @@ async fn complete_openai(
     let mut partial: Vec<(String, String, String)> = Vec::new(); // (id, nom, arguments)
     let mut prompt_tokens = None;
     let mut stats = Stats::default();
+    let mut guards = Guards::new();
+    let mut looped = None;
+    let mut truncated = false;
 
     for_each_line(resp, cancel, |line| {
         let Some(data) = line.strip_prefix("data:") else { return Ok(true) };
@@ -279,17 +317,26 @@ async fn complete_openai(
                 stats.prompt_tokens.get_or_insert(p + c);
             }
         }
+        if v["choices"][0]["finish_reason"].as_str() == Some("length") {
+            truncated = true;
+        }
         let delta = &v["choices"][0]["delta"];
         if let Some(t) = delta["content"].as_str() {
             if !t.is_empty() {
                 content.push_str(t);
                 on_delta(Delta::Text(t.to_string()));
+                if guards.text.push(t) {
+                    looped = Some(Looped::Text);
+                }
             }
         }
         for key in ["reasoning_content", "reasoning"] {
             if let Some(t) = delta[key].as_str() {
                 if !t.is_empty() {
                     on_delta(Delta::Reasoning(t.to_string()));
+                    if guards.reasoning.push(t) {
+                        looped = Some(Looped::Reasoning);
+                    }
                 }
             }
         }
@@ -307,16 +354,26 @@ async fn complete_openai(
                     p.1.push_str(n);
                 }
                 match &tc["function"]["arguments"] {
-                    Value::String(a) => p.2.push_str(a),
+                    Value::String(a) => {
+                        p.2.push_str(a);
+                        if guards.args(idx, a) {
+                            looped = Some(Looped::ToolArgs(p.1.clone()));
+                        }
+                    }
                     Value::Object(_) => p.2 = tc["function"]["arguments"].to_string(),
                     _ => {}
                 }
             }
         }
-        Ok(true)
+        // Boucle : on ferme la connexion, ce qui arrête aussi la génération côté serveur.
+        Ok(looped.is_none())
     })
     .await?;
 
+    if looped.is_some() {
+        content = guards.text.kept().to_string();
+        partial.clear();
+    }
     let tool_calls = partial
         .into_iter()
         .filter(|(_, name, _)| !name.is_empty())
@@ -326,7 +383,7 @@ async fn complete_openai(
             arguments: if args.trim().is_empty() { "{}".into() } else { args },
         })
         .collect();
-    Ok(Completion { content, tool_calls, prompt_tokens, stats })
+    Ok(Completion { content, tool_calls, prompt_tokens, stats, looped, truncated })
 }
 
 async fn complete_ollama(
@@ -391,6 +448,9 @@ async fn complete_ollama(
     let mut tool_calls = Vec::new();
     let mut prompt_tokens = None;
     let mut stats = Stats::default();
+    let mut guards = Guards::new();
+    let mut looped = None;
+    let mut truncated = false;
 
     for_each_line(resp, cancel, |line| {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return Ok(true) };
@@ -402,11 +462,19 @@ async fn complete_ollama(
             if !t.is_empty() {
                 content.push_str(t);
                 on_delta(Delta::Text(t.to_string()));
+                if guards.text.push(t) {
+                    looped = Some(Looped::Text);
+                    return Ok(false);
+                }
             }
         }
         if let Some(t) = msg["thinking"].as_str() {
             if !t.is_empty() {
                 on_delta(Delta::Reasoning(t.to_string()));
+                if guards.reasoning.push(t) {
+                    looped = Some(Looped::Reasoning);
+                    return Ok(false);
+                }
             }
         }
         if let Some(tcs) = msg["tool_calls"].as_array() {
@@ -428,13 +496,18 @@ async fn complete_ollama(
             stats.gen_tokens = v["eval_count"].as_u64();
             stats.prompt_ms = v["prompt_eval_duration"].as_f64().map(|ns| ns / 1e6);
             stats.gen_ms = v["eval_duration"].as_f64().map(|ns| ns / 1e6);
+            truncated = v["done_reason"].as_str() == Some("length");
             return Ok(false);
         }
         Ok(true)
     })
     .await?;
 
-    Ok(Completion { content, tool_calls, prompt_tokens, stats })
+    if looped.is_some() {
+        content = guards.text.kept().to_string();
+        tool_calls.clear();
+    }
+    Ok(Completion { content, tool_calls, prompt_tokens, stats, looped, truncated })
 }
 
 static TOOL_TAG: LazyLock<Regex> =

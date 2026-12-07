@@ -1,6 +1,7 @@
 # Installateur Windows (.exe), construit à la demande sur un runner Windows.
 # Lancer : onglet Actions → « Build Windows » → Run workflow, ou `gh workflow run windows.yml`.
 # L'installateur est dans les artefacts de l'exécution (« Willy-windows »).
+# Build d'essai seulement : les versions publiées passent par release.yml.
 name: Build Windows
 
 on:
@@ -36,8 +37,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Les paquets de mise à jour sont signés : sans la clé, le build échoue.
       - name: Build
         run: pnpm tauri build --bundles nsis
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - uses: actions/upload-artifact@v4
         with:

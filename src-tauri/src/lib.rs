@@ -2,6 +2,7 @@ mod agent;
 mod compact;
 mod index;
 mod llm;
+mod loopguard;
 mod mcp;
 mod orchestrator;
 #[cfg(test)]
@@ -471,7 +472,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // Mises à jour depuis les releases GitHub (voir plugins.updater dans tauri.conf.json).
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&database_path(&dir))?;

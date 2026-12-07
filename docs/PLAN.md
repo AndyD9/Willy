@@ -12,7 +12,7 @@ un modèle local, et parce que les autres en dépendent en partie.
 
 ## État (décembre 2026)
 
-Fait : 1.2, 1.3, 1.4, 1.5, pistes 2 et 3, piste 4 sans CI ni mises à jour automatiques. Décisions :
+Fait : 1.2, 1.3, 1.4, 1.5, pistes 2, 3 et 4 (sans CI de tests). Décisions :
 
 - **Pas de banc d'essai en CLI ni de CI** pour l'instant. La boucle d'agent est testée avec un faux
   serveur OpenAI (`mock_llm.rs`), et contre un vrai `llama-server` avec les tests `--ignored`.
@@ -20,8 +20,11 @@ Fait : 1.2, 1.3, 1.4, 1.5, pistes 2 et 3, piste 4 sans CI ni mises à jour autom
   de route.
 - **MCP** : format de Claude Code ; client écrit à la main (JSON-RPC sur stdio et HTTP) plutôt que la
   crate `rmcp`.
-- **Signature** : app signée ad hoc, non notarisée, pour usage personnel. Pas de mises à jour
-  automatiques (il faudrait des clés de signature et des releases publiées).
+- **Signature** : app signée ad hoc, non notarisée, pour usage personnel.
+- **Mises à jour automatiques** (décembre 2026) : `tauri-plugin-updater`, Windows et macOS. Un tag
+  `v*` lance `release.yml`, qui publie une release GitHub avec les paquets signés et `latest.json`.
+  Clé de signature sans mot de passe, dans `~/.tauri/willy.key` et le secret
+  `TAURI_SIGNING_PRIVATE_KEY`. La version vient de `package.json`.
 - **Dev et prod** : même identifiant, mais bases séparées (`willy-dev.db` en développement).
 
 Constaté contre llama.cpp : certains modèles envoient la liste `todos` encodée en chaîne, tronquée,

@@ -10,6 +10,8 @@ use tokio::net::TcpListener;
 #[derive(Default, Clone)]
 pub struct Reply {
     pub content: String,
+    /// Réflexion envoyée avant le texte (`reasoning_content`, comme llama.cpp).
+    pub reasoning: String,
     /// (nom, arguments JSON)
     pub calls: Vec<(String, String)>,
     /// Code HTTP d'erreur à renvoyer à la place d'une réponse.
@@ -126,6 +128,9 @@ fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
             json!({"choices":[{"delta":{"role":"assistant","content":null}}],
                    "prompt_progress": {"total": prompt_tokens, "cache": 3, "processed": prompt_tokens, "time_ms": 5}})
         );
+    }
+    if !reply.reasoning.is_empty() {
+        sse += &format!("data: {}\n\n", json!({"choices":[{"delta":{"reasoning_content": reply.reasoning}}]}));
     }
     if !reply.content.is_empty() {
         sse += &format!("data: {}\n\n", json!({"choices":[{"delta":{"content": reply.content}}]}));
