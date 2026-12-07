@@ -16,9 +16,29 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   état par session regroupé dans `SessionState`, oublié quand la session est supprimée (et un
   tour ne peut plus remplacer le jeton d'un tour en cours) ; tests de l'interface avec vitest
   (`pnpm test`, dans la CI) ; deux tests d'intégration de `willy run` contre `mock_llm.rs`, qui
-  ont trouvé un défaut corrigé : une écriture refusée apparaissait dans `files_changed`. Reste
-  pour 6 : l'essayer sur Windows.
-- **Prochaine : étape 2** (7, 9, 8, 10), au fil de l'eau.
+  ont trouvé un défaut corrigé : une écriture refusée apparaissait dans `files_changed`.
+- **Étapes 2 et 3 faites** (7 décembre 2026), sauf 14 :
+  - 6 : la CI tourne aussi sous Windows. Elle a trouvé deux défauts invisibles sur macOS, dont un
+    qui empêchait de compiler sous Windows (bloc `extern` non `unsafe` en Rust 2024).
+  - 7 : `llm/` (`stream.rs` commun : flux, garde-fous, coupe, mesures ; `openai.rs` et
+    `ollama.rs` ne gardent que leur format). Le client Ollama est désormais testé contre
+    `mock_llm.rs`.
+  - 8 : revue des `unwrap`/`expect` hors tests. Ceux qui restent reposent sur un invariant
+    (regex constantes, flux d'un processus en `piped`, entrée insérée sous le même verrou) ; les
+    chemins de worktree non UTF-8 deviennent une erreur. Les `lock().unwrap()` ne peuvent pas
+    échouer avec `panic = "abort"`. Les découpes de texte respectent les caractères.
+  - 9 : `App.tsx` 825 → 479 lignes, logique dans `src/hooks/` (`useSessions`,
+    `useAgentEvents`, `useServer`…), comparée avant/après sur une page de test qui simule Tauri.
+  - 10 : `lib.rs` → `commands/` (535 → 109 lignes), `index/`, `llm/`, `components/transcript/`,
+    `components/settings/`. Plus aucun fichier au-dessus de 500 lignes.
+  - 11 : `chrono` retiré (`clock.rs` : `std` pour les horodatages, `time` pour la date locale du
+    prompt ; formats vérifiés identiques). Il reste listé dans `Cargo.lock` comme dépendance
+    optionnelle non compilée de `serde_with` (via Tauri). TypeScript 7.
+- **Reste 14 (signature)** : c'est une décision et un coût, pas du code. Il faut un compte Apple
+  Developer (99 $/an) pour signer et notariser sous macOS, et un certificat de signature de code
+  pour Windows (par exemple Azure Trusted Signing, quelques euros par mois, ou un certificat OV).
+  Une fois les identifiants dans les secrets GitHub, `release.yml` n'a besoin que des variables
+  d'environnement de `tauri-action`.
 
 ## Liste classée
 

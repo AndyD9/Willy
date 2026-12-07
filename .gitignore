@@ -23,3 +23,6 @@ dist-windows
 *.njsproj
 *.sln
 *.sw?
+
+# Worktrees des sous-agents de Claude Code
+.claude/worktrees/
