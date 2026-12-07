@@ -1,0 +1,25 @@
+//! Réglages et serveurs de modèles.
+
+use super::{e, S};
+use crate::llm;
+use crate::types::*;
+
+#[tauri::command]
+pub(crate) fn get_settings(state: S) -> Result<Settings, String> {
+    state.store.settings().map_err(e)
+}
+
+#[tauri::command]
+pub(crate) fn save_settings(state: S, settings: Settings) -> Result<(), String> {
+    state.store.save_settings(&settings).map_err(e)
+}
+
+#[tauri::command]
+pub(crate) async fn list_models(state: S<'_>, server: Server) -> Result<Vec<String>, String> {
+    llm::list_models(&state.http, &server).await.map_err(e)
+}
+
+#[tauri::command]
+pub(crate) async fn server_info(state: S<'_>, server: Server) -> Result<llm::ServerInfo, String> {
+    llm::server_info(&state.http, &server).await.map_err(e)
+}
