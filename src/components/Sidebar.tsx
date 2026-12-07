@@ -36,6 +36,8 @@ interface Props {
   server: ServerStatus | null;
   /** Encart au-dessus de l'état du serveur (mise à jour disponible…). */
   notice?: ReactNode;
+  /** Version de Willy (vide tant qu'elle n'est pas lue). */
+  version?: string;
 }
 
 function formatK(n: number) {
@@ -360,6 +362,11 @@ export function Sidebar(p: Props) {
                   {p.server.checking ? <Spinner className="w-3 h-3" /> : <Refresh className="w-3 h-3" />}
                   Réessayer
                 </button>
+              </div>
+            )}
+            {p.version && (
+              <div className="flex items-center h-5 text-muted">
+                Version<span className="ml-auto text-faint">{p.version}</span>
               </div>
             )}
           </div>
