@@ -168,7 +168,10 @@ pub fn main(args: &[String]) -> i32 {
 
 async fn run(args: Args) -> i32 {
     let (json_out, out_file, quiet) = (args.json, args.out.clone(), args.quiet);
-    let result = execute(args).await;
+    let result = match data_dir() {
+        Ok(data) => execute(args, data).await,
+        Err(e) => Err(e),
+    };
     let (code, text) = match result {
         Ok(r) => {
             let code = if r.unfinished { 3 } else { 0 };
@@ -216,7 +219,7 @@ struct Outcome {
     unfinished: bool,
 }
 
-async fn execute(args: Args) -> Result<Outcome> {
+async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     let text = if args.file == "-" {
         if std::io::stdin().is_terminal() {
             bail!("« - » lit les instructions sur l'entrée standard, mais rien n'y est envoyé");
@@ -235,7 +238,6 @@ async fn execute(args: Args) -> Result<Outcome> {
         bail!("{} n'est pas un dossier", dir.display());
     }
 
-    let data = data_dir()?;
     std::fs::create_dir_all(&data)?;
     let store = Store::open(&crate::database_path(&data))?;
     let settings = store.settings()?;
@@ -315,6 +317,78 @@ mod tests {
         assert!(parse(&args(&["t.md", "--mode", "root"])).is_err());
         assert!(parse(&args(&["--json"])).is_err());
         assert!(parse(&args(&["--help"])).unwrap().is_none());
+    }
+
+    use crate::mock_llm::{MockLlm, Reply};
+
+    /// Le modèle écrit `hello.txt`, puis résume ce qu'il a fait (ou ce qui a été refusé).
+    async fn writer() -> MockLlm {
+        MockLlm::start(|req, _| {
+            let messages = req["messages"].as_array().cloned().unwrap_or_default();
+            match messages.iter().rev().find(|m| m["role"] == "tool") {
+                None => Reply::call("write_file", json!({"path": "hello.txt", "content": "bonjour\n"})),
+                Some(t) if t["content"].as_str().unwrap_or("").contains("refusée") => {
+                    Reply::text("Résumé : écriture refusée, hello.txt reste à créer.")
+                }
+                Some(_) => Reply::text("Résumé : j'ai créé hello.txt."),
+            }
+        })
+        .await
+    }
+
+    /// Un projet vide, un dossier de données réglé sur `mock`, et `willy run` dans ce mode.
+    async fn run_in(mock: &MockLlm, mode: &str) -> (Result<Outcome>, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("willy-run-{}", uuid::Uuid::new_v4()));
+        let (project, data) = (base.join("projet"), base.join("data"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+        settings.permission_mode = "manual".into();
+        Store::open(&crate::database_path(&data)).unwrap().save_settings(&settings).unwrap();
+        let file = base.join("instructions.md");
+        std::fs::write(&file, "# Dire bonjour\n\nCrée hello.txt.").unwrap();
+        let args = Args {
+            file: file.to_string_lossy().into(),
+            dir: project.clone(),
+            mode: mode.into(),
+            json: true,
+            out: None,
+            quiet: true,
+            verbose: false,
+        };
+        (execute(args, data.clone()).await, project, data)
+    }
+
+    #[tokio::test]
+    async fn a_script_runs_to_its_summary() {
+        let mock = writer().await;
+        let (outcome, project, data) = run_in(&mock, "auto").await;
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.summary, "Résumé : j'ai créé hello.txt.");
+        assert_eq!(std::fs::read_to_string(project.join("hello.txt")).unwrap(), "bonjour\n");
+        assert!(outcome.files.iter().any(|f| f.ends_with("hello.txt")), "fichiers : {:?}", outcome.files);
+        assert!(!outcome.unfinished);
+        // La session est enregistrée pour l'app, avec son mode, sans toucher au mode par défaut.
+        let store = Store::open(&crate::database_path(&data)).unwrap();
+        let session = store.session(&outcome.session_id).unwrap();
+        assert_eq!(session.permission_mode.as_deref(), Some("auto"));
+        assert_eq!(session.title, "Script : Dire bonjour");
+        assert_eq!(store.settings().unwrap().permission_mode, "manual");
+        // Le modèle a reçu la consigne du mode autonome.
+        let first = mock.requests.lock().unwrap()[0].to_string();
+        assert!(first.contains("Autonomous mode"), "consigne absente");
+        std::fs::remove_dir_all(project.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
+    async fn what_the_mode_forbids_is_refused_without_waiting() {
+        let mock = writer().await;
+        let (outcome, project, _) = run_in(&mock, "manual").await;
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.summary, "Résumé : écriture refusée, hello.txt reste à créer.");
+        assert!(!project.join("hello.txt").exists());
+        assert!(outcome.files.is_empty());
+        std::fs::remove_dir_all(project.parent().unwrap()).ok();
     }
 
     #[test]

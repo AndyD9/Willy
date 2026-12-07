@@ -12,7 +12,13 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   0.2.2 réparé ; CI sur chaque push et PR (`.github/workflows/ci.yml`) ; clippy sans avertissement
   (vérifié par la CI) ; `npm version` aligne `Cargo.toml` et exige une entrée dans `changelog.ts` ;
   ancien plan archivé dans `docs/archive/`.
-- **Prochaine : étape 1** (4, 3, 5, 6).
+- **Étape 1 faite** (7 décembre 2026) : 4, 3, 5, 6. Un seul `in_turn` pour début et fin de tour ;
+  état par session regroupé dans `SessionState`, oublié quand la session est supprimée (et un
+  tour ne peut plus remplacer le jeton d'un tour en cours) ; tests de l'interface avec vitest
+  (`pnpm test`, dans la CI) ; deux tests d'intégration de `willy run` contre `mock_llm.rs`, qui
+  ont trouvé un défaut corrigé : une écriture refusée apparaissait dans `files_changed`. Reste
+  pour 6 : l'essayer sur Windows.
+- **Prochaine : étape 2** (7, 9, 8, 10), au fil de l'eau.
 
 ## Liste classée
 

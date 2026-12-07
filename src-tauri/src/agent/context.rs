@@ -209,12 +209,20 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
     let plan = ctx.state.store.plan(&ctx.session_id).unwrap_or_default();
     let mut files: Vec<String> = Vec::new();
     let mut commands: Vec<String> = Vec::new();
-    for m in ctx.state.store.all_messages(&ctx.session_id).unwrap_or_default() {
+    let messages = ctx.state.store.all_messages(&ctx.session_id).unwrap_or_default();
+    // Une écriture refusée ou ratée n'a changé aucun fichier.
+    let failed: HashSet<&str> = messages
+        .iter()
+        .filter(|m| m.message.is_error == Some(true))
+        .filter_map(|m| m.message.tool_call_id.as_deref())
+        .collect();
+    for m in &messages {
         for t in &m.message.tool_calls {
             let Ok(args) = serde_json::from_str::<Value>(&t.arguments) else { continue };
             match t.name.as_str() {
                 "write_file" | "edit_file" => {
                     if let Some(p) = args["path"].as_str()
+                        && !failed.contains(t.id.as_str())
                         && !files.iter().any(|f| f == p) {
                             files.push(p.to_string());
                         }
