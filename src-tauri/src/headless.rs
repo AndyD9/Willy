@@ -289,7 +289,7 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
 #[cfg(windows)]
 fn attach_console() {
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn AttachConsole(process_id: u32) -> i32;
     }
     const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
