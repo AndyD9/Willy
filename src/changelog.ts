@@ -4,6 +4,15 @@
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.2.3",
+    changes: [
+      "willy run : Willy sans fenêtre, lancé avec un fichier d'instructions, rend un résumé à la fin.",
+      "Mode Yolo : la session se gère seule, sans poser de question, et se termine par un résumé.",
+      "Windows : le terminal intégré se ferme après exit, chemins de fichiers corrigés.",
+      "Code réorganisé, vérifié sous macOS et Windows à chaque modification.",
+    ],
+  },
+  {
     version: "0.2.2",
     changes: [
       "Contexte utile (64k par défaut, réglable) : Willy résume plus tôt, les longues sessions ne partent plus en boucle.",
