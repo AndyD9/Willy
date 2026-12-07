@@ -123,7 +123,7 @@ pub async fn summarize(
     cancel: &CancellationToken,
 ) -> Result<String> {
     // La requête de résumé doit elle-même tenir dans le contexte.
-    let max_chars = (ep.context_window as usize) * 35 / 10 * 55 / 100;
+    let max_chars = (ep.budget_window as usize) * 35 / 10 * 55 / 100;
     let (previous, rest) = match msgs.first() {
         Some(m) if m.is_summary == Some(true) => (Some(strip_summary_header(&m.content)), &msgs[1..]),
         _ => (None, msgs),
