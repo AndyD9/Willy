@@ -1,7 +1,8 @@
 # Publication d'une version : installateur Windows et app macOS, signés pour les mises à jour
 # automatiques, dans une release GitHub avec le latest.json que lit Willy.
 #
-# Lancer : `npm version patch` (ou minor), puis `git push --follow-tags`.
+# Lancer : nouveautés dans src/changelog.ts, puis `npm version patch` (ou minor) et
+# `git push --follow-tags` (voir « Mises à jour » dans le README).
 # Le tag doit correspondre à la version de package.json (v0.2.0 ↔ 0.2.0).
 #
 # Secrets requis : TAURI_SIGNING_PRIVATE_KEY (contenu de ~/.tauri/willy.key) ;

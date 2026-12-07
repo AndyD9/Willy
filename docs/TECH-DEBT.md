@@ -6,6 +6,14 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 ça vaut le coup de le traiter tôt. Effort : 1 ≈ une heure, 2 ≈ une demi-journée, 3 ≈ une journée,
 4 ≈ plusieurs jours.
 
+## Où on en est
+
+- **Étape 0 faite** (7 décembre 2026) : 1, 2, 12, 13. Release corrigée et `latest.json` de la
+  0.2.2 réparé ; CI sur chaque push et PR (`.github/workflows/ci.yml`) ; clippy sans avertissement
+  (vérifié par la CI) ; `npm version` aligne `Cargo.toml` et exige une entrée dans `changelog.ts` ;
+  ancien plan archivé dans `docs/archive/`.
+- **Prochaine : étape 1** (4, 3, 5, 6).
+
 ## Liste classée
 
 | # | Élément | Type | I | R | E | Score |
@@ -22,7 +30,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 | 10 | Fichiers encore lourds : `index.rs` 716, `llm.rs` 635, `Transcript.tsx` 619, `lib.rs` 527, `SettingsDialog.tsx` 522 | Code | 2 | 1 | 2 | **12** |
 | 11 | Dépendances : `chrono` signalé non maintenu (RUSTSEC-2026-0543), 4 dépendances indirectes aussi ; TypeScript 7 disponible | Dépendances | 1 | 2 | 2 | **12** |
 | 12 | 20 avertissements clippy (16 corrigeables automatiquement) | Code | 1 | 1 | 1 | **10** |
-| 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté, `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
+| 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté (archivé), `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
 | 14 | Builds ni signés (Windows) ni notarisés (macOS) : alertes SmartScreen et Gatekeeper | Infra | 2 | 3 | 4 | **10** |
 
 ## Détail
