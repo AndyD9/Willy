@@ -4,6 +4,26 @@ Agent de bureau pour LLM locaux, dans l'esprit d'Orca : on discute avec un agent
 tes dossiers (lecture, recherche, modification de fichiers, commandes), avec plan, sous-agents
 et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa propre boucle d'agent.
 
+![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
+
+## En images
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/permission.png" alt="Demande d'autorisation avant une modification, avec le diff proposé"></td>
+    <td width="50%"><img src="docs/images/changes.png" alt="Fenêtre des modifications d'une session isolée : fichiers changés et diff"></td>
+  </tr>
+  <tr>
+    <td><b>Autorisations</b> : en mode Manuel, chaque modification montre son diff avant d'être appliquée (Entrée autorise, Échap refuse).</td>
+    <td><b>Modifications</b> : une session isolée travaille sur sa branche <code>willy/…</code> ; le diff se relit avant de fusionner.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/settings.png" width="70%" alt="Réglages : un serveur et un modèle par rôle, sous-agents en parallèle"><br><b>Un modèle par rôle</b> : agent principal, sous-agents, résumés, titres et embeddings, chacun sur son serveur.</td>
+  </tr>
+</table>
+
+<sub>Captures faites avec des données de démo.</sub>
+
 ## Lancer
 
 ```bash
