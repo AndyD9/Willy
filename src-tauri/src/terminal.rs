@@ -123,10 +123,16 @@ mod tests {
             })
             .unwrap();
         terms.resize(&id, 120, 40).unwrap();
+        if cfg!(windows) {
+            // Au démarrage, ConPTY demande la position du curseur (ESC[6n) et attend la réponse
+            // avant de lancer le shell. Dans l'app, xterm.js répond tout seul.
+            terms.write(&id, b"\x1b[1;1R").unwrap();
+        }
         // \r comme xterm.js pour Entrée. La ligne marche aussi dans PowerShell (Windows).
         terms.write(&id, b"ls; echo fin-$((40+2)); exit\r").unwrap();
-        rx.recv_timeout(Duration::from_secs(20)).expect("le shell aurait dû se terminer");
+        let exited = rx.recv_timeout(Duration::from_secs(20));
         let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+        assert!(exited.is_ok(), "le shell aurait dû se terminer ; sortie : {text:?}");
         assert!(text.contains("marqueur.txt"), "sortie : {text}");
         assert!(text.contains("fin-42"));
         terms.close(&id);
