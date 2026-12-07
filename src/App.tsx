@@ -415,8 +415,8 @@ export default function App() {
     setActive((cur) => (cur && cur.id === id ? { ...cur, permission_mode: mode } : cur));
     // Les sessions qui suivaient l'ancien mode par défaut l'ont gardé : on relit tout.
     for (const p of projects) refreshSessions(p.id);
-    // Le backend a déjà enregistré le mode dans les réglages.
-    setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
+    // Le backend a déjà enregistré le mode dans les réglages (sauf Yolo, propre à la session).
+    if (mode !== "yolo") setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
   }
 
   async function renameSession(s: Session, title: string | null) {

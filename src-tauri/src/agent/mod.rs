@@ -50,14 +50,20 @@ impl Ctx {
     }
 }
 
-pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
+/// Un tour tel que l'interface le voit : début, travail, erreur éventuelle (« Interrompu. » si
+/// l'utilisateur a arrêté), puis fin. La session est libérée pour le tour suivant.
+pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
     ctx.emit(None, AgentEvent::TurnStart);
-    if let Err(e) = turn(&ctx, text, attachments).await {
+    if let Err(e) = work.await {
         let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
         ctx.emit(None, AgentEvent::Error { message });
     }
     ctx.state.running.lock().unwrap().remove(&ctx.session_id);
     ctx.emit(None, AgentEvent::TurnEnd);
+}
+
+pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
+    in_turn(&ctx, turn(&ctx, text, attachments)).await
 }
 
 async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>) -> Result<()> {
@@ -71,16 +77,22 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>) -> Result<()> {
         tokio::spawn(name_session(ctx.clone(), text.clone()));
     }
     let mut history = ctx.state.store.history(&ctx.session_id)?;
+    if permission_mode(ctx) == "yolo"
+        && let Some(last) = history.last_mut()
+    {
+        last.content.push_str(AUTONOMOUS_NOTE);
+    }
     load_mcp(ctx).await;
     let specs = with_mcp(ctx, tools::specs(true), false);
     agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS).await?;
     crate::orchestrator::after_turn(ctx, &mut history, &text).await
 }
 
-/// Consigne ajoutée (sans être enregistrée) au message d'un tour lancé par `willy run`.
-const SCRIPT_NOTE: &str = "\n\n[Willy] You were started by a script or another agent, not by a person: nobody can answer \
-    questions. Make reasonable choices and state them. When you are done, end with a summary for whoever started you: \
-    what you did, the files you created or changed, what you checked (tests, build) and the result, and what is left \
+/// Consigne ajoutée (sans être enregistrée) au message d'un tour autonome : mode Yolo ou `willy run`.
+const AUTONOMOUS_NOTE: &str = "\n\n[Willy] Autonomous mode: nobody is watching and nobody can answer questions. \
+    Make reasonable choices and state them. For a task with several steps, write a plan with todo_write: Willy runs \
+    each step with a sub-agent. Check your work (tests, build) and fix what fails. When you are done, end with a \
+    summary: what you did, the files you created or changed, what you checked and the result, and what is left \
     or failed. Be factual.";
 
 /// Tour lancé par `willy run` : le texte du fichier d'instructions, puis le plan éventuel.
@@ -90,7 +102,7 @@ pub async fn run_script(ctx: &Ctx, text: String) -> Result<String> {
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     if let Some(last) = history.last_mut() {
-        last.content.push_str(SCRIPT_NOTE);
+        last.content.push_str(AUTONOMOUS_NOTE);
     }
     load_mcp(ctx).await;
     let specs = with_mcp(ctx, tools::specs(true), false);
@@ -143,9 +155,11 @@ pub(crate) fn with_mcp(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec
 }
 
 /// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.
-/// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.
 pub async fn run_plan(ctx: Ctx, text: String) {
-    ctx.emit(None, AgentEvent::TurnStart);
+    in_turn(&ctx, plan(&ctx, text)).await
+}
+
+async fn plan(ctx: &Ctx, text: String) -> Result<()> {
     ctx.state.plan_requested.lock().unwrap().insert(ctx.session_id.clone());
     let result = async {
         let user = Message::user(text.clone());
@@ -162,24 +176,19 @@ pub async fn run_plan(ctx: Ctx, text: String) {
                  the steps that do not depend on the previous one. Do not do the steps yourself: Willy runs them.",
             );
         }
-        load_mcp(&ctx).await;
+        load_mcp(ctx).await;
         let mut specs = tools::read_only_specs();
         specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
-        let specs = with_mcp(&ctx, specs, true);
-        agent_loop(&ctx, None, &mut history, &specs, &main_endpoint(&ctx), 15).await?;
+        let specs = with_mcp(ctx, specs, true);
+        agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), 15).await?;
         if !ctx.state.handoff.lock().unwrap().contains_key(&ctx.session_id) {
             bail!("le modèle n'a pas écrit de plan (todo_write)");
         }
-        crate::orchestrator::after_turn(&ctx, &mut history, &text).await
+        crate::orchestrator::after_turn(ctx, &mut history, &text).await
     }
     .await;
     ctx.state.plan_requested.lock().unwrap().remove(&ctx.session_id);
-    if let Err(e) = result {
-        let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
-        ctx.emit(None, AgentEvent::Error { message });
-    }
-    ctx.state.running.lock().unwrap().remove(&ctx.session_id);
-    ctx.emit(None, AgentEvent::TurnEnd);
+    result
 }
 
 /// Le modèle principal, épinglé sur le slot 0 si l'utilisateur l'a demandé.

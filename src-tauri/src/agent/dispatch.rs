@@ -131,17 +131,22 @@ pub(super) fn needs_permission(ctx: &Ctx, name: &str) -> bool {
     needs_permission_for(ctx, name, tools::access(name))
 }
 
-pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
-    // Le mode est relu à chaque fois : l'utilisateur peut le changer pendant un tour.
-    let mode = ctx
+/// Mode d'autorisation de la session (ou celui des réglages). Relu à chaque fois :
+/// l'utilisateur peut le changer pendant un tour.
+pub(crate) fn permission_mode(ctx: &Ctx) -> String {
+    ctx
         .state
         .store
         .session(&ctx.session_id)
         .ok()
         .and_then(|s| s.permission_mode)
         .or_else(|| ctx.state.store.settings().map(|s| s.permission_mode).ok())
-        .unwrap_or_else(|| "manual".into());
-    let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full", _) | ("auto", Access::Edit));
+        .unwrap_or_else(|| "manual".into())
+}
+
+pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
+    let mode = permission_mode(ctx);
+    let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full" | "yolo", _) | ("auto", Access::Edit));
     ask && !ctx
         .state
         .always_allowed

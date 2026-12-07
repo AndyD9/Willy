@@ -257,18 +257,10 @@ pub(super) async fn summarize_into(
 
 /// `/compact` : résumé demandé par l'utilisateur.
 pub async fn run_compact(ctx: Ctx) {
-    ctx.emit(None, AgentEvent::TurnStart);
-    let result = async {
+    let work = async {
         let mut history = ctx.state.store.history(&ctx.session_id)?;
         let Some(cut) = compact::cut_point(&history, 2) else { bail!("pas encore assez de messages à résumer") };
-        summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await?;
-        Ok::<_, anyhow::Error>(())
-    }
-    .await;
-    if let Err(e) = result {
-        let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
-        ctx.emit(None, AgentEvent::Error { message });
-    }
-    ctx.state.running.lock().unwrap().remove(&ctx.session_id);
-    ctx.emit(None, AgentEvent::TurnEnd);
+        summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await
+    };
+    in_turn(&ctx, work).await
 }

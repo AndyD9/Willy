@@ -218,7 +218,12 @@ impl Store {
     /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
     /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
     /// session ne change pas les autres.
+    /// Mode d'une session, et nouveau mode par défaut — sauf Yolo, qui reste propre à la session :
+    /// une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        if mode == "yolo" {
+            return self.pin_session_mode(id, mode);
+        }
         let mut settings = self.settings()?;
         {
             let c = self.conn.lock().unwrap();
@@ -230,6 +235,13 @@ impl Store {
         }
         settings.permission_mode = mode.into();
         self.save_settings(&settings)
+    }
+
+    /// Mode de cette session seulement, sans toucher au mode par défaut (`willy run`, Yolo).
+    pub fn pin_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
+        Ok(())
     }
 
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
@@ -396,6 +408,13 @@ mod tests {
         // Une nouvelle session part du dernier mode choisi.
         let c = store.create_session(&project.id).unwrap();
         assert_eq!(mode(&c.id), None);
+        // Yolo reste propre à sa session : le défaut ne change pas.
+        store.set_session_mode(&c.id, "yolo").unwrap();
+        assert_eq!(mode(&c.id).as_deref(), Some("yolo"));
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
+        // Le mode d'une session lancée par willy run non plus.
+        store.pin_session_mode(&b.id, "auto").unwrap();
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

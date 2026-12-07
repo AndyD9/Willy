@@ -7,6 +7,11 @@ export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
   { value: "auto", label: "Auto", hint: "Modifie les fichiers seul, demande avant les commandes" },
   { value: "full", label: "Tout autoriser", hint: "Ne demande jamais" },
+  {
+    value: "yolo",
+    label: "Yolo",
+    hint: "Autonome : ne pose aucune question, enchaîne plan, sous-agents et vérifications, puis fait un résumé",
+  },
 ];
 
 export type Draft = { text: string; attachments: string[] };

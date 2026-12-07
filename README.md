@@ -106,6 +106,11 @@ willy run tache.md --dir ~/code/mon-projet --mode auto --json
 - La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
 - `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
 
+Dans l'app, le mode **Yolo** (sélecteur sous la zone de saisie, en violet) fait la même chose dans
+une session : aucune question, tout est autorisé, plan et sous-agents enchaînés, vérifications, puis
+un résumé. Joins ton fichier d'instructions avec `@`. Yolo reste propre à la session : les nouvelles
+sessions gardent le mode par défaut.
+
 Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
 l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
 

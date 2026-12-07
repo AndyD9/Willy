@@ -29,6 +29,7 @@ Usage : willy run <instructions.md | -> [options]
                         read  lecture seule
                         auto  modifier les fichiers, pas de commandes shell (par défaut)
                         full  tout, commandes shell comprises
+                        yolo  comme full ; la session s'affiche en Yolo dans l'app
   --json              résultat en JSON : status, summary, files_changed, session_id, plan
   --out <fichier>     écrit aussi le résultat dans ce fichier
   --quiet             n'affiche pas l'avancement
@@ -77,7 +78,8 @@ fn parse(args: &[String]) -> Result<Option<Args>> {
         "read" | "manual" => "manual",
         "auto" => "auto",
         "full" => "full",
-        m => bail!("mode inconnu : {m} (read, auto ou full)"),
+        "yolo" => "yolo",
+        m => bail!("mode inconnu : {m} (read, auto, full ou yolo)"),
     }
     .to_string();
     let file = file.ok_or_else(|| anyhow!("il manque le fichier d'instructions"))?;
@@ -242,7 +244,7 @@ async fn execute(args: Args) -> Result<Outcome> {
     }
     let project = store.add_project(&dir.to_string_lossy())?;
     let session = store.create_session(&project.id)?;
-    store.set_session_mode(&session.id, &args.mode)?;
+    store.pin_session_mode(&session.id, &args.mode)?;
     store.rename_session(&session.id, &title_of(&text))?;
     let state = Arc::new(AppState { interactive: false, ..AppState::new(store, data) });
 

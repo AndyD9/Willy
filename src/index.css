@@ -23,6 +23,9 @@
   --color-ok-ink: #0d2a17;
   --color-ok-line: #23663b;
   --color-warn: #fbbf24;
+  /* Mode Yolo (autonome) */
+  --color-yolo: #c084fc;
+  --color-yolo-2: #f472b6;
   --color-bad: #f87171;
   --color-ask: #161b26;
   --color-ask-line: #33415f;
@@ -270,4 +273,27 @@ select {
 }
 .spin {
   animation: spin 0.9s linear infinite;
+}
+
+/* Étincelles du mode Yolo : apparaissent et tournent à tour de rôle. */
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.4) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1) rotate(90deg);
+  }
+}
+.sparkle {
+  animation: twinkle 1.8s ease-in-out infinite;
+  filter: drop-shadow(0 0 3px currentColor);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sparkle {
+    animation: none;
+    opacity: 0.8;
+  }
 }
