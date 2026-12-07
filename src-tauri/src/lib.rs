@@ -1,4 +1,5 @@
 mod agent;
+mod clock;
 mod commands;
 mod compact;
 mod headless;

@@ -31,8 +31,11 @@ fn full_text_search_with_fts5() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let http = reqwest::Client::new();
     let settings = Settings::default();
+    let before = crate::clock::now_ms();
     let st = rt.block_on(sync(&store, &http, &settings, &p.id, &dir, &|_| {})).unwrap();
     assert_eq!(st.files, 2, "le PNG n'est pas indexé");
+    // Date d'indexation en millisecondes UTC, comme avant.
+    assert!(st.indexed_at.is_some_and(|t| (before..=crate::clock::now_ms()).contains(&t)));
     // Accents ignorés : « deploie » trouve « déploie ».
     let hits = rt.block_on(search(&store, &http, &settings, &p.id, "quand deploie-t-on helios", 5)).unwrap();
     assert_eq!(hits[0].path, "docs/deploiement.md");

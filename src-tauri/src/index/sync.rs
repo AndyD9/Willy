@@ -161,7 +161,7 @@ pub async fn sync(
         c.execute(
             "INSERT INTO doc_meta(project_id, indexed_at, embed_model) VALUES(?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET indexed_at=excluded.indexed_at, embed_model=excluded.embed_model",
-            params![project_id, chrono::Utc::now().timestamp_millis(), settings.endpoint("embed").model],
+            params![project_id, crate::clock::now_ms(), settings.endpoint("embed").model],
         )?;
         Ok(())
     })?;

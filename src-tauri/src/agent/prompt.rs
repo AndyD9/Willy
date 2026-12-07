@@ -12,7 +12,7 @@ pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {
 }
 
 pub(super) fn system_text(root_path: &std::path::Path, settings: &Settings, sub_agent: bool) -> String {
-    let date = chrono::Local::now().format("%Y-%m-%d");
+    let date = crate::clock::today();
     let root = root_path.display();
     let mut p = if sub_agent {
         format!(
