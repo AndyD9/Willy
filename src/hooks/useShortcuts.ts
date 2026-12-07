@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { api, type Session } from "../api";
 import { pendingPermission, type SessionView } from "../blocks";
-import { isMac } from "../components/Transcript";
+import { isMac } from "../components/Kbd";
 
 interface Options {
   /** Une fenêtre, une confirmation ou un renommage a la main : seul le terminal reste au clavier. */

@@ -1,6 +1,6 @@
 import type { Project } from "../api";
 import { Folder, Plus } from "./icons";
-import { Kbd, MOD } from "./Transcript";
+import { Kbd, MOD } from "./Kbd";
 
 /** Aucune session ouverte. */
 export function Welcome(p: { projects: Project[]; model: string | undefined; onAddProject: () => void; onNewSession: (projectId: string) => void }) {

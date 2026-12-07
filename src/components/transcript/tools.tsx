@@ -1,0 +1,87 @@
+// Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
+import { Bot, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
+
+export function parseArgs(raw: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
+
+export const TOOL_LABELS: Record<string, string> = {
+  read_file: "Lecture",
+  search_docs: "Documents",
+  list_dir: "Dossier",
+  find_files: "Recherche de fichiers",
+  grep: "Recherche",
+  write_file: "Écriture",
+  edit_file: "Modification",
+  bash: "Commande",
+  todo_write: "Plan",
+  task: "Sous-agent",
+};
+
+export function toolIcon(name: string) {
+  switch (name) {
+    case "read_file":
+      return <FileIcon />;
+    case "list_dir":
+      return <Folder />;
+    case "find_files":
+    case "grep":
+    case "search_docs":
+      return <Search />;
+    case "write_file":
+    case "edit_file":
+      return <Pencil />;
+    case "bash":
+      return <Terminal />;
+    case "todo_write":
+      return <ListCheck />;
+    case "task":
+      return <Bot />;
+    default:
+      return <Terminal />;
+  }
+}
+
+export function toolSummary(name: string, a: Record<string, unknown>): string {
+  switch (name) {
+    case "read_file":
+    case "write_file":
+    case "edit_file":
+      return str(a.path);
+    case "list_dir":
+      return str(a.path) || ".";
+    case "find_files":
+      return str(a.pattern);
+    case "search_docs":
+      return str(a.query);
+    case "grep":
+      return `${str(a.pattern)}${a.path ? `  dans ${str(a.path)}` : ""}`;
+    case "bash":
+      return str(a.command).split("\n")[0];
+    case "task":
+      return str(a.description);
+    case "todo_write":
+      return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
+    default:
+      return "";
+  }
+}
+
+export function editDiff(a: Record<string, unknown>) {
+  const old = str(a.old_string).split("\n").map((l) => `- ${l}`);
+  const neu = str(a.new_string).split("\n").map((l) => `+ ${l}`);
+  return [...old, ...neu].join("\n");
+}
+
+/** Outils dont l'argument `path` désigne un fichier ou un dossier qu'on peut ouvrir. */
+export const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "list_dir"]);
+
+/** Outils de lecture : quand ils s'enchaînent, une seule ligne les résume. */
+export const READ_TOOLS = new Set(["read_file", "list_dir", "find_files", "grep", "search_docs"]);

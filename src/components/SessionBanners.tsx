@@ -2,7 +2,8 @@ import type { Draft } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
-import { Kbd, PermissionButtons } from "./Transcript";
+import { Kbd } from "./Kbd";
+import { PermissionButtons } from "./transcript/Permission";
 
 /** Bandeaux au-dessus de la zone de saisie : serveur injoignable, accord attendu, message en file, modification. */
 export function SessionBanners(p: {

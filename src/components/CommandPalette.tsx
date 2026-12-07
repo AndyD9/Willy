@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Project, Session } from "../api";
 import { Branch, Chat, Search } from "./icons";
-import { Kbd } from "./Transcript";
+import { Kbd } from "./Kbd";
 
 export interface PaletteAction {
   id: string;
