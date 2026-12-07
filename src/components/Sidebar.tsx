@@ -42,10 +42,10 @@ export function Sidebar(p: Props) {
   const [menu, setMenu] = useState<string | null>(null);
 
   return (
-    <aside className="w-64 shrink-0 h-full flex flex-col bg-panel border-r border-line">
+    <aside className="w-56 shrink-0 h-full flex flex-col bg-panel border-r border-line">
       {/* Zone de déplacement de la fenêtre (barre de titre masquée sur macOS) */}
-      <div data-tauri-drag-region className="h-11 shrink-0 flex items-end px-4 pb-1">
-        <span data-tauri-drag-region className="ml-auto text-sm font-semibold tracking-wide text-muted">
+      <div data-tauri-drag-region className="h-11 shrink-0 flex items-end px-3 pb-1">
+        <span data-tauri-drag-region className="ml-auto text-xs font-semibold tracking-wide text-muted">
           Willy
         </span>
       </div>
@@ -53,16 +53,16 @@ export function Sidebar(p: Props) {
       <div className="px-3 pt-3">
         <button
           onClick={p.onAddProject}
-          className="w-full h-10 flex items-center gap-2 px-4 rounded border border-line bg-raised text-sm text-fg hover:bg-hover"
+          className="w-full h-7 flex items-center gap-2 px-3 rounded border border-line bg-raised text-xs text-fg hover:bg-hover"
         >
           <Plus />
           Ajouter un dossier
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
         {p.projects.length === 0 && (
-          <div className="px-3 py-6 text-sm text-faint leading-5">
+          <div className="px-3 py-2 text-xs text-faint leading-5">
             Ajoute un dossier de travail (un dépôt de code, un dossier de documents…) pour commencer.
           </div>
         )}
@@ -79,7 +79,7 @@ export function Sidebar(p: Props) {
                 >
                   <Chevron open={!isCollapsed} className="text-faint w-4 h-4" />
                   <Folder className="text-link/80" />
-                  <span className="text-sm font-medium truncate">{proj.name}</span>
+                  <span className="text-xs font-medium truncate">{proj.name}</span>
                 </button>
                 <button
                   title="Retirer le dossier de Willy (les fichiers ne sont pas supprimés)"
@@ -99,7 +99,7 @@ export function Sidebar(p: Props) {
                   {menu === proj.id && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-                      <div className="absolute right-0 top-7 z-40 w-64 rounded border border-line bg-raised shadow-2xl py-1">
+                      <div className="absolute right-0 top-7 z-40 w-56 rounded border border-line bg-raised shadow-2xl py-1">
                         <button
                           className="w-full text-left px-3 py-2 hover:bg-hover"
                           onClick={() => {
@@ -107,7 +107,7 @@ export function Sidebar(p: Props) {
                             p.onNewSession(proj.id, false);
                           }}
                         >
-                          <div className="flex items-center gap-2 text-sm">
+                          <div className="flex items-center gap-2 text-xs">
                             <Chat className="w-4 h-4" /> Dans le dossier
                           </div>
                           <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
@@ -119,7 +119,7 @@ export function Sidebar(p: Props) {
                             p.onNewSession(proj.id, true);
                           }}
                         >
-                          <div className="flex items-center gap-2 text-sm">
+                          <div className="flex items-center gap-2 text-xs">
                             <Branch className="w-4 h-4" /> Isolée (worktree git)
                           </div>
                           <div className="text-xs text-faint mt-1 pl-6">
@@ -142,7 +142,7 @@ export function Sidebar(p: Props) {
                       <div
                         key={s.id}
                         onClick={() => p.onSelectSession(s)}
-                        className={`group flex items-center gap-2 px-2 py-2 rounded cursor-default ${
+                        className={`group flex items-center gap-2 px-2 h-7 rounded cursor-default ${
                           active ? "bg-raised text-fg" : "text-muted hover:bg-hover hover:text-fg"
                         }`}
                       >
@@ -161,7 +161,7 @@ export function Sidebar(p: Props) {
                         ) : (
                           <Chat className="text-faint" />
                         )}
-                        <span className="flex-1 truncate text-sm">{s.title}</span>
+                        <span className="flex-1 truncate text-xs">{s.title}</span>
                         <span className="text-xs text-faint group-hover:hidden">{ago(s.updated_at)}</span>
                         <button
                           title="Supprimer la session"
@@ -205,7 +205,7 @@ export function Sidebar(p: Props) {
         )}
         <button
           onClick={p.onOpenSettings}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded text-sm text-muted hover:text-fg hover:bg-hover"
+          className="w-full flex items-center gap-2 px-3 py-2 rounded text-xs text-muted hover:text-fg hover:bg-hover"
         >
           <Gear />
           Réglages

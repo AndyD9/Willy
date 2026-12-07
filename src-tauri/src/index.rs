@@ -189,21 +189,21 @@ pub fn chunk(text: &str, size: usize, overlap: usize) -> Vec<String> {
 // ---------------- embeddings ----------------
 
 pub fn embeddings_enabled(s: &Settings) -> bool {
-    !s.embed_model.trim().is_empty()
+    !s.endpoint("embed").model.trim().is_empty()
 }
 
-fn embed_base(s: &Settings) -> String {
-    let u = if s.embed_url.trim().is_empty() { s.base_url.trim() } else { s.embed_url.trim() };
-    let u = u.trim_end_matches('/');
+fn embed_base(ep: &crate::types::Endpoint) -> String {
+    let u = ep.base_url.trim().trim_end_matches('/');
     // Ollama : l'API compatible OpenAI est sous /v1.
-    if s.embed_url.trim().is_empty() && s.provider == "ollama" { format!("{u}/v1") } else { u.to_string() }
+    if ep.provider == "ollama" { format!("{u}/v1") } else { u.to_string() }
 }
 
 pub async fn embed(http: &reqwest::Client, s: &Settings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
-    let key = if s.embed_url.trim().is_empty() { s.api_key.trim() } else { s.embed_api_key.trim() };
+    let ep = s.endpoint("embed");
+    let key = ep.api_key.trim();
     let mut req = http
-        .post(format!("{}/embeddings", embed_base(s)))
-        .json(&json!({ "model": s.embed_model, "input": inputs }));
+        .post(format!("{}/embeddings", embed_base(&ep)))
+        .json(&json!({ "model": ep.model, "input": inputs }));
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -427,7 +427,7 @@ pub async fn sync(
             Ok(c.query_row("SELECT embed_model FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0))
                 .optional()?)
         })?;
-        if previous.as_deref().is_some_and(|p| !p.is_empty() && p != settings.embed_model) {
+        if previous.as_deref().is_some_and(|p| !p.is_empty() && p != settings.endpoint("embed").model) {
             store.with_conn(|c| {
                 c.execute("UPDATE doc_chunks SET embedding=NULL WHERE project_id=?1", [project_id])?;
                 Ok(())
@@ -472,7 +472,7 @@ pub async fn sync(
         c.execute(
             "INSERT INTO doc_meta(project_id, indexed_at, embed_model) VALUES(?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET indexed_at=excluded.indexed_at, embed_model=excluded.embed_model",
-            params![project_id, chrono::Utc::now().timestamp_millis(), settings.embed_model],
+            params![project_id, chrono::Utc::now().timestamp_millis(), settings.endpoint("embed").model],
         )?;
         Ok(())
     })?;
@@ -690,7 +690,8 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let http = reqwest::Client::new();
         let mut settings = crate::types::test_settings();
-        settings.embed_model = std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.model.clone());
+        settings.roles.embed.model =
+            std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.roles.main.model.clone());
         let st = rt.block_on(sync(&store, &http, &settings, &p.id, &dir, &|_| {})).unwrap();
         println!("files={} chunks={} embedded={} embed_error={:?}", st.files, st.chunks, st.embedded, st.embed_error);
         if st.embed_error.is_some() {

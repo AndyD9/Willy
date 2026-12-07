@@ -68,8 +68,8 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
         className="w-full max-w-6xl h-full max-h-[85vh] flex flex-col rounded-lg bg-bg border border-line shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-5 py-3 border-b border-line">
-          <h2 className="text-lg font-medium tracking-tight">Modifications</h2>
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
+          <h2 className="text-sm font-medium tracking-tight">Modifications</h2>
           {changes && (
             <span className="flex items-center gap-2 text-xs text-muted font-mono">
               <Branch className="w-4 h-4" />
@@ -89,19 +89,19 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
         </div>
 
         {error ? (
-          <div className="p-5 text-bad text-sm">{error}</div>
+          <div className="p-4 text-bad text-xs">{error}</div>
         ) : changes && changes.files.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-muted">Aucune modification.</div>
+          <div className="flex-1 flex items-center justify-center text-xs text-muted">Aucune modification.</div>
         ) : (
           <div className="flex-1 min-h-0 flex">
-            <div className="w-72 shrink-0 border-r border-line overflow-y-auto py-1">
+            <div className="w-64 shrink-0 border-r border-line overflow-y-auto py-1">
               {changes?.files.map((f) => {
                 const st = STATUS[f.status] ?? { label: f.status, cls: "text-muted" };
                 return (
                   <button
                     key={f.path}
                     onClick={() => setSelected(f.path)}
-                    className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${
+                    className={`w-full flex items-center gap-2 px-3 py-2 text-left text-xs ${
                       selected === f.path ? "bg-raised text-fg" : "text-muted hover:bg-hover"
                     }`}
                     title={f.path}
@@ -121,7 +121,7 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
                   {current.lines.map((l, i) => (
                     <div
                       key={i}
-                      className={`px-4 ${
+                      className={`px-3 ${
                         l.startsWith("@@")
                           ? "text-link/80 bg-accent/5 mt-2"
                           : l.startsWith("+")
@@ -136,7 +136,7 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
                   ))}
                 </pre>
               ) : (
-                <div className="p-5 text-sm text-faint">Sélectionne un fichier.</div>
+                <div className="p-4 text-xs text-faint">Sélectionne un fichier.</div>
               )}
             </div>
           </div>

@@ -85,7 +85,8 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
     setSearching(false);
   }
 
-  const semantic = settings.embed_model.trim() !== "";
+  const embedModel = settings.roles.embed.model.trim();
+  const semantic = embedModel !== "";
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-8" onMouseDown={onClose}>
@@ -93,21 +94,21 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
         className="w-160 max-h-[88vh] flex flex-col rounded-lg bg-bg border border-line shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 px-5 py-4 border-b border-line">
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
           <Book className="text-muted" />
-          <h2 className="text-lg font-medium tracking-tight">Documents de {project.name}</h2>
+          <h2 className="text-sm font-medium tracking-tight">Documents de {project.name}</h2>
           <button className="ml-auto text-muted hover:text-fg" onClick={onClose}>
             <Cross />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 overflow-y-auto">
-          <p className="text-sm text-muted leading-5">
+        <div className="p-4 space-y-4 overflow-y-auto">
+          <p className="text-xs text-muted leading-5">
             Willy indexe les fichiers texte, PDF et DOCX de ce dossier et des sources ajoutées. L'agent y cherche avec
             l'outil <span className="font-mono text-fg">search_docs</span> au lieu de tout charger dans le contexte.{" "}
             {semantic ? (
               <>
-                Recherche par mots et par le sens (modèle <span className="font-mono text-fg">{settings.embed_model}</span>).
+                Recherche par mots et par le sens (modèle <span className="font-mono text-fg">{embedModel}</span>).
               </>
             ) : (
               <>Recherche par mots seulement : ajoute un modèle d'embeddings dans les réglages pour chercher aussi par le sens.</>
@@ -115,7 +116,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
           </p>
 
           <section className="rounded-lg border border-line bg-bg/50 p-4">
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex items-center gap-4 text-xs">
               {status && (
                 <>
                   <span>
@@ -135,7 +136,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
               <button
                 disabled={running}
                 onClick={reindex}
-                className="ml-auto h-9 px-4 rounded bg-fg text-bg text-sm font-medium disabled:opacity-50 hover:opacity-90"
+                className="ml-auto h-7 px-3 rounded bg-fg text-bg text-xs font-medium disabled:opacity-50 hover:opacity-90"
               >
                 {running ? "Indexation…" : status?.indexed_at ? "Mettre à jour" : "Indexer"}
               </button>
@@ -160,13 +161,13 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
           <section>
             <div className="text-xs text-muted mb-2">Sources</div>
             <div className="space-y-1">
-              <div className="flex items-center gap-2 px-3 py-2 rounded bg-raised text-sm">
+              <div className="flex items-center gap-2 px-3 py-2 rounded bg-raised text-xs">
                 <Folder className="text-link/80" />
                 <span className="font-mono truncate">{project.path}</span>
                 <span className="ml-auto text-faint text-xs">dossier du projet</span>
               </div>
               {status?.sources.map((s) => (
-                <div key={s} className="group flex items-center gap-2 px-3 py-2 rounded bg-raised text-sm">
+                <div key={s} className="group flex items-center gap-2 px-3 py-2 rounded bg-raised text-xs">
                   {s.match(/\.[a-z0-9]+$/i) ? <FileIcon /> : <Folder className="text-link/80" />}
                   <span className="font-mono truncate">{s}</span>
                   <button className="ml-auto text-faint hover:text-bad" onClick={() => removeSource(s)}>
@@ -178,13 +179,13 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             <div className="flex gap-2 mt-2">
               <button
                 onClick={() => addSource(true)}
-                className="flex items-center gap-2 h-8 px-3 rounded border border-line text-xs text-muted hover:text-fg"
+                className="flex items-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted hover:text-fg"
               >
                 <Plus className="w-4 h-4" /> Dossier
               </button>
               <button
                 onClick={() => addSource(false)}
-                className="flex items-center gap-2 h-8 px-3 rounded border border-line text-xs text-muted hover:text-fg"
+                className="flex items-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted hover:text-fg"
               >
                 <Plus className="w-4 h-4" /> Fichier
               </button>
@@ -199,15 +200,15 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && search()}
                 placeholder="Ce que l'agent chercherait…"
-                className="flex-1 h-10 bg-bg border border-line rounded px-4 text-sm outline-none focus:border-faint"
+                className="flex-1 h-7 bg-bg border border-line rounded px-3 text-xs outline-none focus:border-faint"
               />
-              <button onClick={search} className="size-10 flex items-center justify-center rounded bg-raised border border-line text-muted hover:text-fg">
+              <button onClick={search} className="size-8 flex items-center justify-center rounded bg-raised border border-line text-muted hover:text-fg">
                 {searching ? <Spinner /> : <Search />}
               </button>
             </div>
             {hits && (
               <div className="mt-3 space-y-2">
-                {hits.length === 0 && <div className="text-sm text-faint">Aucun résultat.</div>}
+                {hits.length === 0 && <div className="text-xs text-faint">Aucun résultat.</div>}
                 {hits.map((h, i) => (
                   <div key={i} className="rounded border border-line p-3">
                     <div className="flex items-center gap-2 text-xs mb-1">

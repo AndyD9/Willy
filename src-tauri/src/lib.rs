@@ -2,6 +2,10 @@ mod agent;
 mod compact;
 mod index;
 mod llm;
+mod mcp;
+mod orchestrator;
+#[cfg(test)]
+mod mock_llm;
 mod state;
 mod store;
 mod terminal;
@@ -35,13 +39,13 @@ fn save_settings(state: S, settings: Settings) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn list_models(state: S<'_>, settings: Settings) -> Result<Vec<String>, String> {
-    llm::list_models(&state.http, &settings).await.map_err(e)
+async fn list_models(state: S<'_>, server: Server) -> Result<Vec<String>, String> {
+    llm::list_models(&state.http, &server).await.map_err(e)
 }
 
 #[tauri::command]
-async fn server_info(state: S<'_>, settings: Settings) -> Result<llm::ServerInfo, String> {
-    llm::server_info(&state.http, &settings).await.map_err(e)
+async fn server_info(state: S<'_>, server: Server) -> Result<llm::ServerInfo, String> {
+    llm::server_info(&state.http, &server).await.map_err(e)
 }
 
 #[tauri::command]
@@ -145,14 +149,21 @@ struct SessionData {
     messages: Vec<StoredMessage>,
     plan: Vec<TodoItem>,
     running: bool,
+    /// Fichier d'instructions du projet (WILLY.md, AGENTS.md ou CLAUDE.md).
+    instructions: Option<String>,
+    usage: Option<ContextUsage>,
 }
 
 #[tauri::command]
 fn get_session_data(state: S, id: String) -> Result<SessionData, String> {
+    let root = state.store.session_root(&id).map_err(e)?;
+    let settings = state.store.settings().map_err(e)?;
     Ok(SessionData {
         messages: state.store.all_messages(&id).map_err(e)?,
         plan: state.store.plan(&id).map_err(e)?,
         running: state.running.lock().unwrap().contains_key(&id),
+        instructions: agent::instructions_file(&root).map(String::from),
+        usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
     })
 }
 
@@ -160,7 +171,7 @@ fn get_session_data(state: S, id: String) -> Result<SessionData, String> {
 fn start_run(app: AppHandle, state: &S, session_id: String) -> Result<agent::Ctx, String> {
     let root = state.store.session_root(&session_id).map_err(e)?;
     let settings = state.store.settings().map_err(e)?;
-    if settings.model.trim().is_empty() {
+    if settings.endpoint("main").model.trim().is_empty() {
         return Err("Aucun modèle choisi : ouvre les réglages.".into());
     }
     let cancel = CancellationToken::new();
@@ -201,6 +212,71 @@ fn compact_session(app: AppHandle, state: S, session_id: String) -> Result<(), S
     let ctx = start_run(app, &state, session_id)?;
     tauri::async_runtime::spawn(agent::run_compact(ctx));
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct McpOverview {
+    servers: Vec<mcp::ServerStatus>,
+    errors: Vec<String>,
+    global_config: String,
+    project_config: String,
+}
+
+async fn mcp_overview(state: &AppState, root: &std::path::Path) -> McpOverview {
+    let (servers, errors) = state.mcp.status(root).await;
+    McpOverview {
+        servers,
+        errors,
+        global_config: mcp::global_config_path().display().to_string(),
+        project_config: root.join(".mcp.json").display().to_string(),
+    }
+}
+
+/// État des serveurs MCP d'un projet ; `start` les lance s'ils ne tournent pas.
+#[tauri::command]
+async fn mcp_status(state: S<'_>, project_id: String, start: bool) -> Result<McpOverview, String> {
+    let root = std::path::PathBuf::from(state.store.project(&project_id).map_err(e)?.path);
+    if start {
+        state.mcp.tools_for(&root).await;
+    }
+    Ok(mcp_overview(&state, &root).await)
+}
+
+#[tauri::command]
+async fn mcp_restart(state: S<'_>, project_id: String) -> Result<McpOverview, String> {
+    let root = std::path::PathBuf::from(state.store.project(&project_id).map_err(e)?.path);
+    state.mcp.restart(&root).await;
+    state.mcp.tools_for(&root).await;
+    Ok(mcp_overview(&state, &root).await)
+}
+
+/// Crée le fichier de configuration s'il n'existe pas et renvoie son chemin.
+#[tauri::command]
+fn mcp_config_file(state: S, project_id: Option<String>) -> Result<String, String> {
+    let path = match project_id {
+        Some(id) => std::path::PathBuf::from(state.store.project(&id).map_err(e)?.path).join(".mcp.json"),
+        None => mcp::global_config_path(),
+    };
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(e)?;
+        }
+        std::fs::write(&path, "{\n  \"mcpServers\": {}\n}\n").map_err(e)?;
+    }
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn plan_task(app: AppHandle, state: S, session_id: String, text: String) -> Result<(), String> {
+    let ctx = start_run(app, &state, session_id)?;
+    tauri::async_runtime::spawn(agent::run_plan(ctx, text));
+    Ok(())
+}
+
+/// Passer une étape du plan en cours (prise en compte avant son lancement).
+#[tauri::command]
+fn skip_step(state: S, session_id: String, index: usize) {
+    state.skipped.lock().unwrap().entry(session_id).or_default().insert(index);
 }
 
 #[tauri::command]
@@ -342,6 +418,27 @@ fn term_close(terms: State<'_, terminal::Terminals>, id: String) {
     terms.close(&id);
 }
 
+/// Base de données : `willy.db` pour l'app installée, `willy-dev.db` pour `pnpm tauri dev`,
+/// pour que les essais de développement ne touchent pas aux vraies sessions. Au premier
+/// lancement en dev, la base de l'app est copiée (réglages, projets et sessions compris).
+fn database_path(dir: &std::path::Path) -> PathBuf {
+    let main = dir.join("willy.db");
+    if !cfg!(debug_assertions) {
+        return main;
+    }
+    let dev = dir.join("willy-dev.db");
+    if !dev.exists() && main.exists() {
+        // VACUUM INTO donne une copie cohérente même si la base est en mode WAL.
+        let copied = rusqlite::Connection::open(&main).and_then(|c| {
+            c.execute("VACUUM INTO ?1", [dev.to_string_lossy().as_ref()])
+        });
+        if let Err(e) = copied {
+            eprintln!("copie de willy.db vers willy-dev.db impossible : {e}");
+        }
+    }
+    dev
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -350,7 +447,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let store = store::Store::open(&dir.join("willy.db"))?;
+            let store = store::Store::open(&database_path(&dir))?;
             app.manage(Arc::new(AppState::new(store, dir)));
             app.manage(terminal::Terminals::default());
             Ok(())
@@ -372,6 +469,11 @@ pub fn run() {
             get_session_data,
             send_message,
             compact_session,
+            plan_task,
+            skip_step,
+            mcp_status,
+            mcp_restart,
+            mcp_config_file,
             cancel_turn,
             respond_permission,
             search_files,

@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { EventEnvelope, StoredMessage, TodoItem } from "./api";
+import type { ContextUsage, EventEnvelope, SessionData, Stats, TodoItem } from "./api";
 
 export interface PermissionAsk {
   requestId: string;
@@ -26,6 +26,7 @@ export type Block =
       children: Block[];
     }
   | { kind: "error"; message: string }
+  | { kind: "notice"; message: string }
   | { kind: "summary"; text: string; covered: number; pending: boolean };
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
@@ -34,7 +35,15 @@ export interface SessionView {
   blocks: Block[];
   plan: TodoItem[];
   running: boolean;
-  usage: { prompt: number; window: number } | null;
+  usage: ContextUsage | null;
+  stats: Stats | null;
+  instructions: string | null;
+  /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
+  lastCompaction: number | null;
+}
+
+export function emptyView(): SessionView {
+  return { blocks: [], plan: [], running: false, usage: null, stats: null, instructions: null, lastCompaction: null };
 }
 
 export function findTool(blocks: Block[], id: string): ToolBlock | null {
@@ -61,8 +70,8 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored(messages: StoredMessage[], plan: TodoItem[], running: boolean): SessionView {
-  const view: SessionView = { blocks: [], plan, running, usage: null };
+export function fromStored({ messages, plan, running, usage, instructions }: SessionData): SessionView {
+  const view: SessionView = { ...emptyView(), plan, running, usage, instructions };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
@@ -164,12 +173,16 @@ export function applyEvent(view: SessionView, env: EventEnvelope) {
       view.plan = ev.items;
       break;
     case "usage":
-      view.usage = { prompt: ev.prompt_tokens, window: ev.context_window };
+      view.usage = ev.usage;
+      break;
+    case "stats":
+      view.stats = ev.stats;
       break;
     case "compacting":
       list.push({ kind: "summary", text: "", covered: 0, pending: true });
       break;
     case "compacted": {
+      view.lastCompaction = Date.now();
       const pending = [...list].reverse().find((b) => b.kind === "summary" && b.pending);
       if (pending && pending.kind === "summary") {
         pending.text = ev.summary;
@@ -181,6 +194,9 @@ export function applyEvent(view: SessionView, env: EventEnvelope) {
     case "error":
       dropPendingSummaries(view.blocks);
       view.blocks.push({ kind: "error", message: ev.message });
+      break;
+    case "notice":
+      list.push({ kind: "notice", message: ev.message });
       break;
     case "turn_end":
       view.running = false;

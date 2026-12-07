@@ -1,7 +1,7 @@
 //! Client LLM en streaming : API native Ollama, ou API compatible OpenAI
 //! (llama.cpp server, LM Studio, vLLM, Jan…).
 
-use crate::types::{Message, Settings, ToolCall};
+use crate::types::{Endpoint, Message, Server, Stats, ToolCall};
 use anyhow::{bail, Result};
 use futures_util::StreamExt;
 use regex::Regex;
@@ -18,21 +18,22 @@ pub struct Completion {
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
     pub prompt_tokens: Option<u64>,
+    pub stats: Stats,
 }
 
 fn new_call_id() -> String {
     format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
 }
 
-fn base(s: &Settings) -> String {
-    s.base_url.trim().trim_end_matches('/').to_string()
+fn base(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_string()
 }
 
-fn with_auth(req: reqwest::RequestBuilder, s: &Settings) -> reqwest::RequestBuilder {
-    if s.api_key.trim().is_empty() {
+fn with_auth(req: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
+    if key.trim().is_empty() {
         req
     } else {
-        req.bearer_auth(s.api_key.trim())
+        req.bearer_auth(key.trim())
     }
 }
 
@@ -47,8 +48,8 @@ async fn get_json(req: reqwest::RequestBuilder) -> Result<Value> {
     Ok(check_status(resp).await?.json().await?)
 }
 
-pub async fn list_models(http: &reqwest::Client, s: &Settings) -> Result<Vec<String>> {
-    let base = base(s);
+pub async fn list_models(http: &reqwest::Client, s: &Server) -> Result<Vec<String>> {
+    let base = base(&s.base_url);
     let mut names: Vec<String> = if s.provider == "ollama" {
         let v = get_json(http.get(format!("{base}/api/tags"))).await?;
         v["models"]
@@ -56,7 +57,7 @@ pub async fn list_models(http: &reqwest::Client, s: &Settings) -> Result<Vec<Str
             .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
             .unwrap_or_default()
     } else {
-        let v = get_json(with_auth(http.get(format!("{base}/models")), s)).await?;
+        let v = get_json(with_auth(http.get(format!("{base}/models")), &s.api_key)).await?;
         v["data"]
             .as_array()
             .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())
@@ -76,13 +77,13 @@ pub struct ServerInfo {
     pub kind: Option<String>,
 }
 
-pub async fn server_info(http: &reqwest::Client, s: &Settings) -> Result<ServerInfo> {
+pub async fn server_info(http: &reqwest::Client, s: &Server) -> Result<ServerInfo> {
     if s.provider == "ollama" {
         return Ok(ServerInfo { kind: Some("ollama".into()), ..Default::default() });
     }
-    let b = base(s);
+    let b = base(&s.base_url);
     let root = b.strip_suffix("/v1").unwrap_or(&b);
-    match get_json(with_auth(http.get(format!("{root}/props")), s)).await {
+    match get_json(with_auth(http.get(format!("{root}/props")), &s.api_key)).await {
         Ok(v) => Ok(ServerInfo {
             context_window: v["default_generation_settings"]["n_ctx"].as_u64(),
             slots: v["total_slots"].as_u64(),
@@ -136,26 +137,34 @@ async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response> {
     bail!("le serveur du modèle a répondu {status} : {}", body.chars().take(600).collect::<String>())
 }
 
+/// llama.cpp n'a pas su lire la sortie du modèle (appel d'outil mal formé) : l'erreur est
+/// due au tirage, une nouvelle génération passe en général.
+pub fn is_parse_failure(e: &anyhow::Error) -> bool {
+    let s = format!("{e:#}");
+    s.contains("does not match the expected") || s.contains("Failed to parse")
+}
+
 pub async fn complete(
     http: &reqwest::Client,
-    s: &Settings,
-    model: &str,
+    ep: &Endpoint,
     messages: &[Message],
     tools: &[Value],
     cancel: &CancellationToken,
     on_delta: impl FnMut(Delta),
 ) -> Result<Completion> {
-    if s.provider == "ollama" {
-        complete_ollama(http, s, model, messages, tools, cancel, on_delta).await
+    if ep.model.trim().is_empty() {
+        bail!("aucun modèle choisi : ouvre les réglages");
+    }
+    if ep.provider == "ollama" {
+        complete_ollama(http, ep, messages, tools, cancel, on_delta).await
     } else {
-        complete_openai(http, s, model, messages, tools, cancel, on_delta).await
+        complete_openai(http, ep, messages, tools, cancel, on_delta).await
     }
 }
 
 async fn complete_openai(
     http: &reqwest::Client,
-    s: &Settings,
-    model: &str,
+    ep: &Endpoint,
     messages: &[Message],
     tools: &[Value],
     cancel: &CancellationToken,
@@ -179,7 +188,7 @@ async fn complete_openai(
         })
         .collect();
     let mut body = json!({
-        "model": model,
+        "model": ep.model,
         "messages": msgs,
         "stream": true,
         "stream_options": { "include_usage": true },
@@ -189,13 +198,30 @@ async fn complete_openai(
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
+    if let Some(t) = ep.temperature {
+        body["temperature"] = json!(t);
+    }
+    if let Some(m) = ep.max_tokens {
+        body["max_tokens"] = json!(m);
+    }
+    if let Some(on) = ep.thinking {
+        // llama.cpp (--jinja) et vLLM transmettent ces options au modèle de chat (Qwen, etc.).
+        body["chat_template_kwargs"] = json!({ "enable_thinking": on });
+    }
+    if let Some(slot) = ep.slot {
+        body["id_slot"] = json!(slot);
+    }
 
-    let resp = with_auth(http.post(format!("{}/chat/completions", base(s))), s).json(&body).send().await?;
+    let resp = with_auth(http.post(format!("{}/chat/completions", base(&ep.base_url))), &ep.api_key)
+        .json(&body)
+        .send()
+        .await?;
     let resp = check_status(resp).await?;
 
     let mut content = String::new();
     let mut partial: Vec<(String, String, String)> = Vec::new(); // (id, nom, arguments)
     let mut prompt_tokens = None;
+    let mut stats = Stats::default();
 
     for_each_line(resp, cancel, |line| {
         let Some(data) = line.strip_prefix("data:") else { return Ok(true) };
@@ -209,6 +235,28 @@ async fn complete_openai(
         }
         if let Some(u) = v["usage"]["prompt_tokens"].as_u64() {
             prompt_tokens = Some(u);
+            stats.prompt_tokens = Some(u);
+        }
+        if let Some(u) = v["usage"]["completion_tokens"].as_u64() {
+            stats.gen_tokens = Some(u);
+        }
+        if let Some(u) = v["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64() {
+            stats.cached_tokens = Some(u);
+        }
+        // llama.cpp : temps de traitement et part reprise du cache.
+        let t = &v["timings"];
+        if t.is_object() {
+            stats.prompt_ms = t["prompt_ms"].as_f64();
+            stats.gen_ms = t["predicted_ms"].as_f64();
+            if let Some(n) = t["predicted_n"].as_u64() {
+                stats.gen_tokens = Some(n);
+            }
+            if let Some(c) = t["cache_n"].as_u64() {
+                stats.cached_tokens = Some(c);
+            }
+            if let (Some(p), Some(c)) = (t["prompt_n"].as_u64(), t["cache_n"].as_u64()) {
+                stats.prompt_tokens.get_or_insert(p + c);
+            }
         }
         let delta = &v["choices"][0]["delta"];
         if let Some(t) = delta["content"].as_str() {
@@ -257,13 +305,12 @@ async fn complete_openai(
             arguments: if args.trim().is_empty() { "{}".into() } else { args },
         })
         .collect();
-    Ok(Completion { content, tool_calls, prompt_tokens })
+    Ok(Completion { content, tool_calls, prompt_tokens, stats })
 }
 
 async fn complete_ollama(
     http: &reqwest::Client,
-    s: &Settings,
-    model: &str,
+    ep: &Endpoint,
     messages: &[Message],
     tools: &[Value],
     cancel: &CancellationToken,
@@ -292,21 +339,37 @@ async fn complete_ollama(
         })
         .collect();
     let mut body = json!({
-        "model": model,
+        "model": ep.model,
         "messages": msgs,
         "stream": true,
-        "options": { "num_ctx": s.context_window },
+        "options": { "num_ctx": ep.context_window },
     });
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
+    if let Some(t) = ep.temperature {
+        body["options"]["temperature"] = json!(t);
+    }
+    if let Some(m) = ep.max_tokens {
+        body["options"]["num_predict"] = json!(m);
+    }
+    if let Some(on) = ep.thinking {
+        body["think"] = json!(on);
+    }
 
-    let resp = http.post(format!("{}/api/chat", base(s))).json(&body).send().await?;
+    let url = format!("{}/api/chat", base(&ep.base_url));
+    let mut resp = http.post(&url).json(&body).send().await?;
+    // Un modèle sans mode de réflexion refuse le paramètre `think` : on réessaie sans.
+    if resp.status() == reqwest::StatusCode::BAD_REQUEST && body.get("think").is_some() {
+        body.as_object_mut().unwrap().remove("think");
+        resp = http.post(&url).json(&body).send().await?;
+    }
     let resp = check_status(resp).await?;
 
     let mut content = String::new();
     let mut tool_calls = Vec::new();
     let mut prompt_tokens = None;
+    let mut stats = Stats::default();
 
     for_each_line(resp, cancel, |line| {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return Ok(true) };
@@ -340,13 +403,17 @@ async fn complete_ollama(
         }
         if v["done"].as_bool() == Some(true) {
             prompt_tokens = v["prompt_eval_count"].as_u64();
+            stats.prompt_tokens = prompt_tokens;
+            stats.gen_tokens = v["eval_count"].as_u64();
+            stats.prompt_ms = v["prompt_eval_duration"].as_f64().map(|ns| ns / 1e6);
+            stats.gen_ms = v["eval_duration"].as_f64().map(|ns| ns / 1e6);
             return Ok(false);
         }
         Ok(true)
     })
     .await?;
 
-    Ok(Completion { content, tool_calls, prompt_tokens })
+    Ok(Completion { content, tool_calls, prompt_tokens, stats })
 }
 
 static TOOL_TAG: LazyLock<Regex> =
@@ -397,15 +464,16 @@ mod tests {
         let specs = crate::tools::specs(true);
         let names: Vec<String> = specs.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
         let s = crate::types::test_settings();
-        let (provider, model) = (s.provider.clone(), s.model.clone());
+        let ep = s.endpoint("main");
+        let (provider, model) = (ep.provider.clone(), ep.model.clone());
         {
-            assert!(list_models(&http, &s).await.unwrap().iter().any(|m| m == &model), "{provider}: modèle absent");
+            assert!(list_models(&http, &s.servers[0]).await.unwrap().iter().any(|m| m == &model), "{provider}: modèle absent");
             let msgs = vec![
                 Message::system("You are a coding agent. Use the tools.".into()),
                 Message::user("List the files in the project folder.".into()),
             ];
             let mut streamed = String::new();
-            let c = complete(&http, &s, &model, &msgs, &specs, &CancellationToken::new(), |d| {
+            let c = complete(&http, &ep, &msgs, &specs, &CancellationToken::new(), |d| {
                 if let Delta::Text(t) = d { streamed.push_str(&t) }
             })
             .await
@@ -419,11 +487,28 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn detects_llama_cpp_server() {
-        let s = crate::types::test_settings();
+        let s = crate::types::test_settings().servers[0].clone();
         let info = server_info(&reqwest::Client::new(), &s).await.unwrap();
         println!("[{}] kind={:?} context_window={:?} slots={:?}", s.provider, info.kind, info.context_window, info.slots);
         if s.provider == "openai" {
             assert!(info.context_window.is_some() && info.slots.is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn sends_role_options_and_reads_timings() {
+        let mock = crate::mock_llm::MockLlm::start(|_, _| crate::mock_llm::Reply::text("ok")).await;
+        let mut ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("summary");
+        ep.slot = Some(1);
+        let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |_| {})
+            .await
+            .unwrap();
+        let req = mock.requests.lock().unwrap()[0].clone();
+        assert_eq!(req["chat_template_kwargs"]["enable_thinking"], json!(false));
+        assert_eq!(req["id_slot"], json!(1));
+        assert!(req["temperature"].as_f64().unwrap() < 0.3);
+        assert_eq!(req["max_tokens"], json!(2000));
+        assert_eq!(c.stats.cached_tokens, Some(3));
+        assert!(c.stats.gen_ms.is_some() && c.stats.prompt_ms.is_some());
     }
 }

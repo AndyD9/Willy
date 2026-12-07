@@ -151,7 +151,7 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
   return (
     <div className="shrink-0 flex flex-col border-t border-line bg-bg" style={{ height }}>
       <div className="h-1 cursor-row-resize hover:bg-accent/40" onMouseDown={dragStart} />
-      <div className="flex items-center gap-2 px-3 h-8 text-xs text-muted border-b border-line">
+      <div className="flex items-center gap-2 px-3 h-7 text-xs text-muted border-b border-line">
         <TermIcon className="w-4 h-4" />
         <span>Terminal</span>
         <span className="font-mono text-faint truncate">{cwd}</span>

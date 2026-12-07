@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  serverOf,
   type Changes,
   type EventEnvelope,
   type PermissionMode,
@@ -11,10 +12,11 @@ import {
   type Session,
   type Settings,
 } from "./api";
-import { applyEvent, fromStored, hasPendingPermission, type SessionView } from "./blocks";
+import { applyEvent, emptyView, fromStored, hasPendingPermission, type SessionView } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { Composer } from "./components/Composer";
 import { PlanPanel } from "./components/PlanPanel";
+import { SidePanel } from "./components/SidePanel";
 import { Sidebar, type ServerStatus } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ChangesDialog } from "./components/ChangesDialog";
@@ -76,16 +78,16 @@ export default function App() {
     (async () => {
       let s = await api.getSettings();
       try {
-        const m = await api.listModels(s);
+        const m = await api.listModels(serverOf(s, "main"));
         setModels(m);
-        if (!s.model && m.length) {
-          s = { ...s, model: m[0] };
+        if (!s.roles.main.model && m.length) {
+          s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
           await api.saveSettings(s);
         }
       } catch {
         /* serveur injoignable : on le signalera dans la zone de saisie */
       }
-      api.serverInfo(s).then(setServerInfo, () => setServerInfo(null));
+      api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
       setSettings(s);
       const ps = await api.listProjects();
       setProjects(ps);
@@ -102,6 +104,11 @@ export default function App() {
       if (!view) return;
       applyEvent(view, payload);
       rerender();
+      if (payload.event.type === "title") {
+        for (const [pid, list] of Object.entries(sessionsRef.current)) {
+          if (list.some((s) => s.id === payload.session_id)) refreshSessions(pid);
+        }
+      }
       if (payload.event.type === "turn_end") {
         if (payload.session_id === activeRef.current?.id) refreshChanges(payload.session_id);
         for (const [pid, list] of Object.entries(sessionsRef.current)) {
@@ -146,7 +153,7 @@ export default function App() {
   async function selectSession(s: Session) {
     if (!views.current.has(s.id)) {
       const data = await api.getSessionData(s.id);
-      views.current.set(s.id, fromStored(data.messages, data.plan, data.running));
+      views.current.set(s.id, fromStored(data));
     }
     setActive(s);
   }
@@ -175,7 +182,7 @@ export default function App() {
       alert(`Impossible de créer la session : ${String(e)}`);
       return;
     }
-    views.current.set(s.id, { blocks: [], plan: [], running: false, usage: null });
+    views.current.set(s.id, emptyView());
     await refreshSessions(projectId);
     setActive(s);
   }
@@ -199,8 +206,8 @@ export default function App() {
     await api.saveSettings(s);
     setSettings(s);
     setShowSettings(false);
-    api.listModels(s).then(setModels, () => setModels([]));
-    api.serverInfo(s).then(setServerInfo, () => setServerInfo(null));
+    api.listModels(serverOf(s, "main")).then(setModels, () => setModels([]));
+    api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
   }
 
   async function updateSettings(patch: Partial<Settings>) {
@@ -211,12 +218,16 @@ export default function App() {
   }
 
   async function runCommand(command: string) {
-    if (!active || command !== "/compact") return;
+    if (!active) return;
     const view = views.current.get(active.id)!;
+    const plan = command.startsWith("/plan ") ? command.slice(6).trim() : null;
+    if (command !== "/compact" && !plan) return;
+    if (plan) view.blocks.push({ kind: "user", text: plan, attachments: [] });
     view.running = true;
     rerender();
     try {
-      await api.compactSession(active.id);
+      if (plan) await api.planTask(active.id, plan);
+      else await api.compactSession(active.id);
     } catch (e) {
       view.running = false;
       view.blocks.push({ kind: "error", message: String(e) });
@@ -259,13 +270,15 @@ export default function App() {
   }
 
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
-  const server: ServerStatus | null = settings && {
+  const mainServer = settings && serverOf(settings, "main");
+  const server: ServerStatus | null = mainServer && {
     ok: models.length > 0,
-    name: serverInfo?.kind ?? (settings.provider === "ollama" ? "Ollama" : hostOf(settings.base_url)),
-    contextWindow: serverInfo?.context_window ?? settings.context_window,
-    slots: serverInfo?.slots ?? settings.parallel_agents,
+    name: serverInfo?.kind ?? (mainServer.provider === "ollama" ? "Ollama" : hostOf(mainServer.base_url)),
+    contextWindow: serverInfo?.context_window ?? mainServer.context_window,
+    slots: serverInfo?.slots ?? mainServer.slots,
   };
-  const noModel = settings && !settings.model ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
+  const noModel =
+    settings && !settings.roles.main.model ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
 
   return (
     <div className="h-full flex">
@@ -285,10 +298,10 @@ export default function App() {
       />
 
       <main className="flex-1 min-w-0 flex flex-col bg-bg">
-        <header data-tauri-drag-region className="h-12 shrink-0 flex items-center gap-3 px-5 border-b border-line">
+        <header data-tauri-drag-region className="h-10 shrink-0 flex items-center gap-2 px-3 border-b border-line">
           {active && project && (
             <>
-              <span data-tauri-drag-region className="text-sm font-medium truncate">
+              <span data-tauri-drag-region className="text-xs font-medium truncate">
                 {active.title}
               </span>
               {active.branch ? (
@@ -308,7 +321,7 @@ export default function App() {
                 {changes && (
                   <button
                     onClick={() => setDialog("changes")}
-                    className="flex items-center gap-2 h-8 px-3 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
+                    className="flex items-center gap-2 h-7 px-2 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
                     title="Voir les modifications"
                   >
                     <Diff className="w-4 h-4" />
@@ -325,7 +338,7 @@ export default function App() {
                 )}
                 <button
                   onClick={() => setDialog("docs")}
-                  className="flex items-center gap-2 h-8 px-3 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
+                  className="flex items-center gap-2 h-7 px-2 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
                   title="Index des documents"
                 >
                   <Book className="w-4 h-4" /> Documents
@@ -356,10 +369,10 @@ export default function App() {
                 stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
               }}
             >
-              <div className="max-w-3xl mx-auto px-6 py-6">
+              <div className="max-w-3xl mx-auto px-4 py-3">
                 {view.blocks.length === 0 ? (
                   <div className="pt-[18vh] text-center">
-                    <h1 className="text-xl font-medium tracking-tight mb-2">Que fait-on dans {project.name} ?</h1>
+                    <h1 className="text-lg font-medium tracking-tight mb-2">Que fait-on dans {project.name} ?</h1>
                     <div className="text-sm text-muted">
                       Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou
                       glisse-les depuis le Finder.
@@ -382,7 +395,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="shrink-0 px-6 pb-5">
+            <div className="shrink-0 px-4 pb-4">
               <div className="max-w-3xl mx-auto">
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
@@ -402,10 +415,16 @@ export default function App() {
                         <select
                           title="Modèle"
                           className="h-6 px-2 rounded border border-line bg-transparent font-mono text-xs text-muted hover:text-fg outline-none max-w-48 truncate"
-                          value={settings.model}
-                          onChange={(e) => updateSettings({ model: e.target.value })}
+                          value={settings.roles.main.model}
+                          onChange={(e) =>
+                            updateSettings({
+                              roles: { ...settings.roles, main: { ...settings.roles.main, model: e.target.value } },
+                            })
+                          }
                         >
-                          {!models.includes(settings.model) && <option value={settings.model}>{settings.model}</option>}
+                          {!models.includes(settings.roles.main.model) && (
+                            <option value={settings.roles.main.model}>{settings.roles.main.model}</option>
+                          )}
                           {models.map((m) => (
                             <option key={m}>{m}</option>
                           ))}
@@ -427,11 +446,11 @@ export default function App() {
                         {view.usage && (
                           <span
                             className={`ml-auto text-xs font-mono ${
-                              view.usage.prompt / view.usage.window > 0.85 ? "text-warn" : "text-faint"
+                              view.usage.prompt_tokens / view.usage.context_window > 0.85 ? "text-warn" : "text-faint"
                             }`}
                             title="Tokens envoyés au modèle lors du dernier appel / taille du contexte"
                           >
-                            {formatTokens(view.usage.prompt)} / {formatTokens(view.usage.window)}
+                            {formatTokens(view.usage.prompt_tokens)} / {formatTokens(view.usage.context_window)}
                           </span>
                         )}
                       </>
@@ -441,7 +460,19 @@ export default function App() {
               </div>
             </div>
             </div>
-            <PlanPanel items={view.plan} usage={view.usage} variant="side" />
+            {settings && project && (
+              <SidePanel
+                view={view}
+                session={active}
+                project={project}
+                model={settings.roles.main.model}
+                serverName={server?.name ?? ""}
+                onOpenSettings={() => setShowSettings(true)}
+                onOpenChanges={() => setDialog("changes")}
+                onCompact={() => runCommand("/compact")}
+                onSkipStep={(i) => api.skipStep(active.id, i)}
+              />
+            )}
             </div>
             {showTerminal && (
               <TerminalPanel
@@ -456,20 +487,20 @@ export default function App() {
         ) : (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center max-w-sm">
-              <h1 className="text-2xl font-medium tracking-tight mb-2">Willy</h1>
+              <h1 className="text-xl font-medium tracking-tight mb-2">Willy</h1>
               <p className="text-sm text-muted mb-6 leading-5">
                 Un agent qui travaille dans tes dossiers avec tes modèles locaux.
-                {settings?.model && (
+                {settings?.roles.main.model && (
                   <>
                     {" "}
-                    Modèle actuel : <span className="font-mono text-fg">{settings.model}</span>.
+                    Modèle actuel : <span className="font-mono text-fg">{settings.roles.main.model}</span>.
                   </>
                 )}
               </p>
               {projects.length === 0 ? (
                 <button
                   onClick={addProject}
-                  className="inline-flex items-center gap-2 h-10 px-5 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
+                  className="inline-flex items-center gap-2 h-8 px-4 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
                 >
                   <Folder />
                   Ajouter un dossier
@@ -477,7 +508,7 @@ export default function App() {
               ) : (
                 <button
                   onClick={() => newSession(projects[0].id)}
-                  className="inline-flex items-center gap-2 h-10 px-5 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
+                  className="inline-flex items-center gap-2 h-8 px-4 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
                 >
                   <Plus />
                   Nouvelle session dans {projects[0].name}
@@ -501,7 +532,12 @@ export default function App() {
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
       )}
       {showSettings && settings && (
-        <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setShowSettings(false)} />
+        <SettingsDialog
+          settings={settings}
+          projectId={active?.project_id ?? projects[0]?.id ?? null}
+          onSave={saveSettings}
+          onClose={() => setShowSettings(false)}
+        />
       )}
     </div>
   );

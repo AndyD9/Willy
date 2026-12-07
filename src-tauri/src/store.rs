@@ -60,7 +60,7 @@ impl Store {
         let v: Option<String> = c
             .query_row("SELECT value FROM kv WHERE key='settings'", [], |r| r.get(0))
             .optional()?;
-        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default())
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
@@ -217,16 +217,17 @@ impl Store {
     }
 
     /// Donne un titre à la session à partir du premier message.
-    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<()> {
+    /// Renvoie true si la session n'avait pas encore de titre.
+    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<bool> {
         let title: String = text.lines().next().unwrap_or("").chars().take(60).collect();
         if title.trim().is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        self.conn.lock().unwrap().execute(
+        let n = self.conn.lock().unwrap().execute(
             "UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'",
             params![id, title.trim()],
         )?;
-        Ok(())
+        Ok(n > 0)
     }
 
     pub fn plan(&self, id: &str) -> Result<Vec<TodoItem>> {

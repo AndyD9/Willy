@@ -28,6 +28,11 @@ fn spec(name: &str, description: &str, parameters: Value) -> Value {
     json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
 }
 
+/// Outils de lecture seule, pour les sous-agents de recherche.
+pub fn read_only_specs() -> Vec<Value> {
+    specs(false).into_iter().filter(|s| access(s["function"]["name"].as_str().unwrap_or("")) == Access::Read).collect()
+}
+
 /// Définition des outils. Les sous-agents n'ont ni `task` ni `todo_write`.
 pub fn specs(main_agent: bool) -> Vec<Value> {
     let mut v = vec![
@@ -73,7 +78,7 @@ pub fn specs(main_agent: bool) -> Vec<Value> {
         ),
         spec(
             "edit_file",
-            "Replace an exact piece of text in a file. old_string must match exactly once unless replace_all is true. Read the file first.",
+            "Replace a piece of text in a file. old_string must match once (indentation differences are tolerated) unless replace_all is true. Read the file first.",
             json!({"type": "object", "properties": {
                 "path": {"type": "string"},
                 "old_string": {"type": "string"},
@@ -101,20 +106,22 @@ pub fn specs(main_agent: bool) -> Vec<Value> {
     if main_agent {
         v.push(spec(
             "todo_write",
-            "Write the plan for the current task as a todo list. Send the whole list each time. Keep exactly one item in_progress.",
+            "Write the plan for the current task as a todo list. Send the whole list each time. Keep exactly one item in_progress. Each step should be a concrete, self-contained piece of work. A plan of 4 steps or more is executed by Willy: one sub-agent per step.",
             json!({"type": "object", "properties": {
                 "todos": {"type": "array", "items": {"type": "object", "properties": {
                     "content": {"type": "string"},
-                    "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                    "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]},
+                    "independent": {"type": "boolean", "description": "true if this step does not depend on the previous one and can run at the same time"}
                 }, "required": ["content", "status"]}}
             }, "required": ["todos"]}),
         ));
         v.push(spec(
             "task",
-            "Delegate a self-contained sub-task (research, exploring the code, a focused change) to a sub-agent. It has the same file and shell tools, starts with no memory of this conversation, and returns only its final report. Give it a complete, precise prompt.",
+            "Delegate a self-contained sub-task (research, exploring the code, a focused change) to a sub-agent. It starts with no memory of this conversation and returns only its final report. Give it a complete, precise prompt.",
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "Short title, 3-6 words"},
-                "prompt": {"type": "string", "description": "Full instructions for the sub-agent"}
+                "prompt": {"type": "string", "description": "Full instructions for the sub-agent"},
+                "mode": {"type": "string", "enum": ["research", "edit"], "description": "research: read and search tools only (faster, safe). edit: can also write files and run commands. Default edit."}
             }, "required": ["description", "prompt"]}),
         ));
     }
@@ -389,7 +396,21 @@ async fn edit_file(args: &Value, root: &Path) -> Result<String> {
     let count = text.matches(old).count();
     let replace_all = args["replace_all"].as_bool().unwrap_or(false);
     if count == 0 {
-        bail!("old_string introuvable dans {}. Relis le fichier et copie le texte exact.", rel(root, &path));
+        // Les petits modèles se trompent souvent d'indentation ou d'espaces en fin de ligne.
+        return match loose_replace(&text, old, new) {
+            Loose::Done(updated) => {
+                tokio::fs::write(&path, updated).await?;
+                Ok(format!("Modifié {} (texte trouvé en ignorant l'indentation)", rel(root, &path)))
+            }
+            Loose::Ambiguous(n) => bail!(
+                "old_string introuvable tel quel, et {n} passages correspondent en ignorant l'indentation : ajoute du contexte pour le rendre unique"
+            ),
+            Loose::NotFound => bail!(
+                "old_string introuvable dans {}. Lignes les plus proches :\n{}\nRelis ces lignes avec read_file et copie le texte exact.",
+                rel(root, &path),
+                closest_lines(&text, old)
+            ),
+        };
     }
     if count > 1 && !replace_all {
         bail!("old_string apparaît {count} fois : ajoute du contexte pour le rendre unique, ou mets replace_all à true");
@@ -508,4 +529,340 @@ pub fn search_paths(root: &Path, query: &str) -> Vec<String> {
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     scored.into_iter().take(40).map(|(_, r)| r).collect()
+}
+
+// ---------------- tolérance pour les petits modèles ----------------
+
+enum Loose {
+    Done(String),
+    Ambiguous(usize),
+    NotFound,
+}
+
+/// Remplacement qui compare les lignes sans leurs espaces de début et de fin.
+/// L'indentation du texte de remplacement est recalée sur celle du fichier.
+fn loose_replace(text: &str, old: &str, new: &str) -> Loose {
+    let want: Vec<&str> = old.lines().map(str::trim).collect();
+    let first = want.iter().position(|l| !l.is_empty());
+    let last = want.iter().rposition(|l| !l.is_empty());
+    let (Some(a), Some(b)) = (first, last) else { return Loose::NotFound };
+    let want = &want[a..=b];
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let matches: Vec<usize> = (0..lines.len().saturating_sub(want.len() - 1))
+        .filter(|&i| want.iter().enumerate().all(|(k, w)| lines[i + k].trim() == *w))
+        .collect();
+    match matches.len() {
+        0 => return Loose::NotFound,
+        1 => {}
+        n => return Loose::Ambiguous(n),
+    }
+    let i = matches[0];
+    let indent = |l: &str| l[..l.len() - l.trim_start().len()].to_string();
+    // Correspondance indentation du modèle -> indentation du fichier, niveau par niveau.
+    let old_lines: Vec<&str> = old.lines().skip(a).take(want.len()).collect();
+    let mut map: Vec<(String, String)> = Vec::new();
+    for (k, l) in old_lines.iter().enumerate() {
+        if l.trim().is_empty() {
+            continue;
+        }
+        let pair = (indent(l), indent(lines[i + k].trim_end_matches(['\n', '\r'])));
+        if !map.iter().any(|(m, _)| *m == pair.0) {
+            map.push(pair);
+        }
+    }
+    map.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
+    let ending = if lines[i + want.len() - 1].ends_with('\n') { "\n" } else { "" };
+    let mut replacement = String::new();
+    let new_lines: Vec<&str> = new.lines().collect();
+    for (k, l) in new_lines.iter().enumerate() {
+        let fixed = if l.trim().is_empty() {
+            l.to_string()
+        } else {
+            let own = indent(l);
+            match map.iter().find(|(m, _)| own.starts_with(m.as_str())) {
+                Some((m, f)) => format!("{f}{}", &l[m.len()..]),
+                None => l.to_string(),
+            }
+        };
+        replacement.push_str(&fixed);
+        if k + 1 < new_lines.len() {
+            replacement.push('\n');
+        }
+    }
+    if !new_lines.is_empty() {
+        replacement.push_str(ending);
+    }
+    let mut out = String::with_capacity(text.len() + new.len());
+    lines[..i].iter().for_each(|l| out.push_str(l));
+    out.push_str(&replacement);
+    lines[i + want.len()..].iter().for_each(|l| out.push_str(l));
+    Loose::Done(out)
+}
+
+/// Similarité de deux lignes (coefficient de Dice sur les bigrammes de caractères).
+fn similarity(a: &str, b: &str) -> f64 {
+    let grams = |s: &str| -> Vec<(char, char)> {
+        let c: Vec<char> = s.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+        c.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (ga, mut gb) = (grams(a), grams(b));
+    if ga.is_empty() || gb.is_empty() {
+        return if a.trim() == b.trim() { 1.0 } else { 0.0 };
+    }
+    let total = ga.len() + gb.len();
+    let mut common = 0;
+    for g in &ga {
+        if let Some(p) = gb.iter().position(|x| x == g) {
+            gb.swap_remove(p);
+            common += 1;
+        }
+    }
+    2.0 * common as f64 / total as f64
+}
+
+/// Les passages du fichier qui ressemblent le plus au début de `old`, avec leurs numéros de ligne.
+fn closest_lines(text: &str, old: &str) -> String {
+    let Some(probe) = old.lines().map(str::trim).find(|l| !l.is_empty()) else { return String::new() };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut scored: Vec<(f64, usize)> = lines.iter().enumerate().map(|(i, l)| (similarity(probe, l), i)).collect();
+    scored.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let mut out = String::new();
+    let span = old.lines().count().clamp(1, 6);
+    for (score, i) in scored.into_iter().take(2).filter(|(s, _)| *s > 0.3) {
+        let _ = writeln!(out, "(ressemblance {:.0} %)", score * 100.0);
+        for (k, l) in lines.iter().enumerate().skip(i).take(span) {
+            let _ = writeln!(out, "{:>5}\t{}", k + 1, clip(l, 200));
+        }
+    }
+    if out.is_empty() { "(aucune ligne ressemblante)".into() } else { out }
+}
+
+/// Lit des arguments JSON tels que les petits modèles les écrivent : bloc de code autour,
+/// guillemets simples, virgules en trop, retours à la ligne non échappés, True/False/None,
+/// accolades non fermées.
+pub fn parse_args(raw: &str) -> Result<Value> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(json!({}));
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        // Certains modèles encodent les arguments deux fois.
+        if let Value::String(inner) = &v {
+            if let Ok(v2) = serde_json::from_str::<Value>(inner) {
+                return Ok(v2);
+            }
+        }
+        return Ok(v);
+    }
+    let fixed = repair_json(raw);
+    serde_json::from_str(&fixed).map_err(|e| anyhow!("arguments JSON invalides ({e}) : {}", clip(raw, 400)))
+}
+
+fn repair_json(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("```") {
+        s = rest.trim_start_matches(|c: char| c.is_alphanumeric()).trim();
+        s = s.strip_suffix("```").unwrap_or(s).trim();
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut quote: Option<char> = None;
+    let mut stack: Vec<char> = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            match c {
+                '\\' if i + 1 < chars.len() => {
+                    // \' n'est pas un échappement JSON valide.
+                    if chars[i + 1] == '\'' {
+                        out.push('\'');
+                    } else {
+                        out.push(c);
+                        out.push(chars[i + 1]);
+                    }
+                    i += 2;
+                    continue;
+                }
+                c if c == q => {
+                    out.push('"');
+                    quote = None;
+                }
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c => out.push(c),
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                out.push('"');
+            }
+            '{' => {
+                stack.push('}');
+                out.push(c);
+            }
+            '[' => {
+                stack.push(']');
+                out.push(c);
+            }
+            '}' | ']' => {
+                // Virgule en trop avant la fermeture.
+                let trimmed = out.trim_end().len();
+                if out[..trimmed].ends_with(',') {
+                    out.truncate(trimmed - 1);
+                }
+                stack.pop();
+                out.push(c);
+            }
+            _ => {
+                let word: String = chars[i..].iter().take_while(|c| c.is_alphabetic()).collect();
+                let lit = match word.as_str() {
+                    "True" => Some("true"),
+                    "False" => Some("false"),
+                    "None" => Some("null"),
+                    _ => None,
+                };
+                if let Some(l) = lit {
+                    out.push_str(l);
+                    i += word.chars().count();
+                    continue;
+                }
+                out.push(c);
+            }
+        }
+        i += 1;
+    }
+    if quote.is_some() {
+        out.push('"');
+    }
+    while let Some(c) = stack.pop() {
+        let trimmed = out.trim_end().len();
+        if out[..trimmed].ends_with(',') {
+            out.truncate(trimmed - 1);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Vérifie les arguments contre le schéma de l'outil et corrige les types évidents
+/// ("5" pour un entier, "true" pour un booléen, un nombre pour une chaîne).
+pub fn validate_args(name: &str, args: &mut Value) -> Result<()> {
+    let Some(spec) = specs(true).into_iter().find(|s| s["function"]["name"] == name) else { return Ok(()) };
+    let schema = &spec["function"]["parameters"];
+    let Some(obj) = args.as_object_mut() else { bail!("les arguments doivent être un objet JSON") };
+    let props = schema["properties"].as_object().cloned().unwrap_or_default();
+    let expected = || {
+        let required: Vec<&str> = schema["required"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+        props
+            .iter()
+            .map(|(k, v)| {
+                let t = v["type"].as_str().unwrap_or("any");
+                if required.contains(&k.as_str()) { format!("{k} ({t}, obligatoire)") } else { format!("{k} ({t})") }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for req in schema["required"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+        if obj.get(req).is_none_or(Value::is_null) {
+            bail!("argument manquant : {req}. Arguments de {name} : {}", expected());
+        }
+    }
+    for (k, v) in obj.iter_mut() {
+        let Some(t) = props.get(k).and_then(|p| p["type"].as_str()) else { continue };
+        let ok = match (t, &*v) {
+            ("string", Value::String(_)) | ("integer", Value::Number(_)) | ("boolean", Value::Bool(_)) => true,
+            ("array", Value::Array(_)) | ("object", Value::Object(_)) | (_, Value::Null) => true,
+            ("string", Value::Number(n)) => {
+                *v = Value::String(n.to_string());
+                true
+            }
+            ("integer", Value::String(x)) => match x.trim().parse::<i64>() {
+                Ok(n) => {
+                    *v = json!(n);
+                    true
+                }
+                Err(_) => false,
+            },
+            ("boolean", Value::String(x)) => match x.trim().to_lowercase().as_str() {
+                "true" | "yes" | "1" => {
+                    *v = json!(true);
+                    true
+                }
+                "false" | "no" | "0" => {
+                    *v = json!(false);
+                    true
+                }
+                _ => false,
+            },
+            // Tableau ou objet encodé en chaîne, parfois sans le crochet final.
+            ("array" | "object", Value::String(x)) => {
+                let parsed = serde_json::from_str::<Value>(x).or_else(|_| serde_json::from_str::<Value>(&repair_json(x)));
+                match parsed {
+                    Ok(inner) if (t == "array") == inner.is_array() && (t == "object") == inner.is_object() => {
+                        *v = inner;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if !ok {
+            bail!("argument {k} : {t} attendu, reçu {v}. Arguments de {name} : {}", expected());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tolerance_tests {
+    use super::*;
+
+    #[test]
+    fn todos_sent_as_a_truncated_string_without_status_are_accepted() {
+        let mut args = json!({"todos": "[{\"content\": \"Un\", \"independent\": true}, {\"content\": \"Deux\"}"});
+        validate_args("todo_write", &mut args).unwrap();
+        let items: Vec<crate::types::TodoItem> = serde_json::from_value(args["todos"].clone()).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| i.status == "pending") && items[0].independent);
+        let mut bad = json!({"todos": "{\"content\": \"Un\"}"});
+        assert!(validate_args("todo_write", &mut bad).is_err());
+    }
+
+    #[test]
+    fn loose_edit_fixes_indentation() {
+        let text = "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n";
+        let Loose::Done(out) = loose_replace(text, "let x = 1;\nprintln!(\"{x}\");", "let x = 2;\nprintln!(\"{x}\");") else {
+            panic!("pas de correspondance")
+        };
+        assert_eq!(out, "fn main() {\n    let x = 2;\n    println!(\"{x}\");\n}\n");
+        assert!(matches!(loose_replace("a\n b\na\n b\n", "a\nb", "c"), Loose::Ambiguous(2)));
+        assert!(closest_lines(text, "let y = 1;").contains("2\t    let x = 1;"));
+    }
+
+    #[test]
+    fn repairs_common_json_mistakes() {
+        assert_eq!(parse_args("{'path': 'a.txt',}").unwrap(), json!({"path": "a.txt"}));
+        assert_eq!(parse_args("```json\n{\"a\": True, \"b\": None}\n```").unwrap(), json!({"a": true, "b": null}));
+        assert_eq!(parse_args("{\"content\": \"l1\nl2\"}").unwrap(), json!({"content": "l1\nl2"}));
+        assert_eq!(parse_args("{\"path\": \"a\"").unwrap(), json!({"path": "a"}));
+        assert_eq!(parse_args("\"{\\\"path\\\": \\\"a\\\"}\"").unwrap(), json!({"path": "a"}));
+        assert_eq!(parse_args("{'s': 'it\\'s'}").unwrap(), json!({"s": "it's"}));
+    }
+
+    #[test]
+    fn validation_coerces_and_explains() {
+        let mut a = json!({"path": "x", "offset": "10", "limit": 5});
+        validate_args("read_file", &mut a).unwrap();
+        assert_eq!(a["offset"], json!(10));
+        let err = validate_args("edit_file", &mut json!({"path": "x"})).unwrap_err().to_string();
+        assert!(err.contains("old_string") && err.contains("obligatoire"), "{err}");
+        assert!(validate_args("read_file", &mut json!({"path": "x", "offset": "abc"})).is_err());
+    }
 }

@@ -3,23 +3,69 @@
 
 use crate::llm;
 use crate::tools;
-use crate::types::{Message, Settings};
+use crate::types::{Endpoint, Message};
 use anyhow::{bail, Result};
 use std::fmt::Write as _;
 use tokio_util::sync::CancellationToken;
 
-/// Part de la fenêtre de contexte au-delà de laquelle on résume.
+/// Au-delà de cette part de la fenêtre, on gère le contexte.
 pub const THRESHOLD: f64 = 0.75;
-/// Nombre de messages récents gardés tels quels.
-pub const KEEP_RECENT: usize = 6;
+/// Objectif après réduction mécanique (sans appel au modèle).
+pub const TARGET: f64 = 0.55;
+/// Part de la fenêtre que peuvent occuper les messages gardés après un résumé.
+pub const KEEP_BUDGET: f64 = 0.25;
+/// Limite dure : au-delà, on coupe sans résumer pour que la requête passe.
+pub const HARD_LIMIT: f64 = 0.92;
+/// Au plus ce nombre de résumés par tour, espacés d'au moins MIN_GAP étapes.
+pub const MAX_PER_TURN: usize = 2;
+pub const MIN_GAP: usize = 3;
 
-pub fn estimate_tokens(msgs: &[Message]) -> usize {
+/// Taille d'un message en caractères, telle qu'envoyée au modèle.
+pub fn chars(msgs: &[Message]) -> usize {
     msgs.iter()
         .map(|m| {
-            let calls: usize = m.tool_calls.iter().map(|t| t.arguments.len() + t.name.len()).sum();
-            (m.wire_content().len() + calls) * 10 / 35 + 8
+            let calls: usize = m.tool_calls.iter().map(|t| t.arguments.len() + t.name.len() + 16).sum();
+            m.wire_content().len() + calls + 16
         })
         .sum()
+}
+
+/// Raccourcit les résultats d'outils anciens (tous sauf les `keep_last` derniers messages)
+/// à `max_chars`. Déterministe : refait à l'identique, le prompt reste stable pour le cache.
+/// Renvoie le nombre de caractères économisés.
+pub fn shrink_old_tool_results(history: &mut [Message], keep_last: usize, max_chars: usize) -> usize {
+    let n = history.len();
+    let mut saved = 0;
+    for m in history.iter_mut().take(n.saturating_sub(keep_last)) {
+        if m.role == "tool" && m.content.len() > max_chars {
+            let before = m.content.len();
+            m.content = tools::clip(&m.content, max_chars);
+            saved += before.saturating_sub(m.content.len());
+        }
+    }
+    saved
+}
+
+/// Point de coupe selon un budget : on garde la fin de l'historique tant qu'elle tient dans
+/// `keep_chars`, au moins 2 messages, sans jamais séparer un résultat d'outil de son appel.
+pub fn budget_cut(history: &[Message], keep_chars: usize) -> Option<usize> {
+    let n = history.len();
+    let mut cut = n;
+    let mut used = 0;
+    while cut > 0 {
+        let c = chars(&history[cut - 1..cut]);
+        if n - cut >= 2 && used + c > keep_chars {
+            break;
+        }
+        used += c;
+        cut -= 1;
+    }
+    while cut > 0 && cut < n && history[cut].role == "tool" {
+        cut -= 1;
+    }
+    // Rien à résumer (ou seulement un résumé existant).
+    let start = if history.first().is_some_and(|m| m.is_summary == Some(true)) { 1 } else { 0 };
+    (cut > start).then_some(cut)
 }
 
 /// Où couper : on garde `history[cut..]`. Jamais juste avant un résultat d'outil,
@@ -68,16 +114,38 @@ fn transcript(msgs: &[Message]) -> String {
     out
 }
 
+/// Résume `msgs`. Si le premier message est un résumé précédent, il est mis à jour avec la
+/// suite au lieu d'être résumé à son tour (l'information ne se dégrade pas d'un résumé à l'autre).
 pub async fn summarize(
     http: &reqwest::Client,
-    settings: &Settings,
-    model: &str,
+    ep: &Endpoint,
     msgs: &[Message],
     cancel: &CancellationToken,
 ) -> Result<String> {
-    // La transcription doit elle-même tenir dans le contexte.
-    let max_chars = (settings.context_window as usize) * 35 / 10 * 6 / 10;
-    let text = tools::clip(&transcript(msgs), max_chars.max(4000));
+    // La requête de résumé doit elle-même tenir dans le contexte.
+    let max_chars = (ep.context_window as usize) * 35 / 10 * 55 / 100;
+    let (previous, rest) = match msgs.first() {
+        Some(m) if m.is_summary == Some(true) => (Some(strip_summary_header(&m.content)), &msgs[1..]),
+        _ => (None, msgs),
+    };
+    let text = tools::clip(&transcript(rest), max_chars.max(4000));
+    if let Some(prev) = previous {
+        let request = vec![
+            Message::system(
+                "You maintain the running summary of a working session between a user and Willy, a local coding agent. \
+                 The summary replaces the history, so the agent must be able to continue the work from it alone."
+                    .into(),
+            ),
+            Message::user(format!(
+                "Current summary:\n{prev}\n\n---\nWhat happened since:\n{text}\n\n---\n\
+                 Rewrite the summary so it includes what happened since, keeping the same sections \
+                 (Requests, Facts and decisions, Changes made, Current state, Open questions). \
+                 Keep every fact from the current summary that is still true. In the user's language. \
+                 At most 700 words. Do not invent anything."
+            )),
+        ];
+        return finish(http, ep, &request, cancel).await;
+    }
     let request = vec![
         Message::system(
             "You compress the history of a working session between a user and Willy, a local coding agent. \
@@ -94,7 +162,11 @@ pub async fn summarize(
              Be factual and dense. At most 600 words. Do not invent anything."
         )),
     ];
-    let c = llm::complete(http, settings, model, &request, &[], cancel, |_| {}).await?;
+    finish(http, ep, &request, cancel).await
+}
+
+async fn finish(http: &reqwest::Client, ep: &Endpoint, request: &[Message], cancel: &CancellationToken) -> Result<String> {
+    let c = llm::complete(http, ep, request, &[], cancel, |_| {}).await?;
     let summary = c.content.trim().to_string();
     if summary.is_empty() {
         bail!("le modèle n'a pas produit de résumé");
@@ -102,11 +174,55 @@ pub async fn summarize(
     Ok(summary)
 }
 
-pub fn summary_message(summary: &str, covered: usize, until: Option<i64>) -> Message {
+const HEADER_END: &str = "]\n\n";
+const FACTS_MARK: &str = "\n\n---\nFaits suivis par Willy";
+
+/// Retire l'en-tête et les faits ajoutés par Willy d'un message de résumé.
+fn strip_summary_header(content: &str) -> String {
+    let body = content.split_once(HEADER_END).map(|x| x.1).unwrap_or(content);
+    body.split(FACTS_MARK).next().unwrap_or(body).trim().to_string()
+}
+
+/// Faits que Willy suit lui-même (pas de dépendance à la mémoire du modèle).
+pub struct Facts {
+    pub plan: Vec<crate::types::TodoItem>,
+    pub files_changed: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+pub fn facts_text(f: &Facts) -> String {
+    let mut out = String::new();
+    if !f.plan.is_empty() {
+        out.push_str("\nPlan :\n");
+        for it in &f.plan {
+            let mark = match it.status.as_str() {
+                "completed" => "[x]",
+                "in_progress" => "[>]",
+                _ => "[ ]",
+            };
+            let _ = writeln!(out, "{mark} {}", it.content);
+        }
+    }
+    if !f.files_changed.is_empty() {
+        let _ = writeln!(out, "\nFichiers modifiés pendant la session : {}", f.files_changed.join(", "));
+    }
+    if !f.commands.is_empty() {
+        out.push_str("\nDernières commandes lancées :\n");
+        for c in &f.commands {
+            let _ = writeln!(out, "$ {c}");
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!("{FACTS_MARK} (exacts) :\n{out}")
+}
+
+pub fn summary_message(summary: &str, facts: &str, covered: usize, until: Option<i64>) -> Message {
     Message {
         role: "user".into(),
         content: format!(
-            "[Résumé des {covered} messages précédents de cette session, fait automatiquement pour libérer du contexte]\n\n{summary}"
+            "[Résumé des {covered} messages précédents de cette session, fait automatiquement pour libérer du contexte]\n\n{summary}{facts}"
         ),
         is_summary: Some(true),
         summary_until: until,
@@ -131,5 +247,37 @@ mod tests {
         // keep=4 tomberait sur un résultat d'outil (index 4) : on recule jusqu'à l'appel.
         assert_eq!(cut_point(&h, 4), Some(3));
         assert_eq!(cut_point(&h, 7), None);
+    }
+
+    #[test]
+    fn budget_cut_keeps_what_fits_and_respects_tool_pairs() {
+        let mut call = m("assistant");
+        call.tool_calls.push(ToolCall { id: "a".into(), name: "read_file".into(), arguments: "{}".into() });
+        let big = Message { role: "tool".into(), content: "y".repeat(5000), ..Default::default() };
+        let h = vec![m("user"), m("assistant"), call, big, m("assistant"), m("user")];
+        // Budget pour ~2 petits messages : on coupe juste avant l'assistant final.
+        assert_eq!(budget_cut(&h, 300), Some(4));
+        // Budget qui inclut le gros résultat : on recule jusqu'à son appel.
+        assert_eq!(budget_cut(&h, 5450), Some(2));
+        // Tout tient : rien à résumer.
+        assert_eq!(budget_cut(&h, 100_000), None);
+    }
+
+    #[test]
+    fn shrink_touches_only_old_tool_results() {
+        let tool = |n| Message { role: "tool".into(), content: "z".repeat(n), ..Default::default() };
+        let mut h = vec![tool(3000), m("assistant"), tool(3000)];
+        let saved = shrink_old_tool_results(&mut h, 1, 1000);
+        assert!(saved > 1500);
+        assert!(h[0].content.len() < 1200);
+        assert_eq!(h[2].content.len(), 3000);
+    }
+
+    #[test]
+    fn summary_header_and_facts_are_stripped_for_incremental_updates() {
+        let f = Facts { plan: vec![], files_changed: vec!["a.rs".into()], commands: vec![] };
+        let msg = summary_message("Le résumé.", &facts_text(&f), 4, None);
+        assert_eq!(strip_summary_header(&msg.content), "Le résumé.");
+        assert!(msg.content.contains("a.rs"));
     }
 }

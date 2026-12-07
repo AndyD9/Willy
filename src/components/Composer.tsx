@@ -15,7 +15,10 @@ interface Props {
   footer: ReactNode;
 }
 
-const COMMANDS = [{ name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place" }];
+const COMMANDS = [
+  { name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place", arg: false },
+  { name: "/plan", hint: "Planifier la tâche, puis l'exécuter étape par étape avec des sous-agents", arg: true },
+];
 
 /** Taille d'un rem en pixels (la hauteur du champ se règle en px). */
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -100,9 +103,9 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
   function send() {
     const t = text.trim();
     if (!t || running || disabled) return;
-    const cmd = COMMANDS.find((c) => t === c.name);
+    const cmd = COMMANDS.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
     if (cmd) {
-      onCommand(cmd.name);
+      onCommand(t);
       setText("");
       return;
     }
@@ -156,10 +159,10 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           {commandHints.map((c) => (
             <button
               key={c.name}
-              className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-hover"
+              className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs hover:bg-hover"
               onMouseDown={(e) => {
                 e.preventDefault();
-                setText(c.name);
+                setText(c.arg ? c.name + " " : c.name);
               }}
             >
               <span className="font-mono text-link">{c.name}</span>
@@ -173,7 +176,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           {results.map((r, i) => (
             <button
               key={r}
-              className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm font-mono ${
+              className={`w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-mono ${
                 i === selected ? "bg-hover text-fg" : "text-muted"
               }`}
               onMouseEnter={() => setSelected(i)}
@@ -195,7 +198,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
         }`}
       >
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-4 pt-4">
+          <div className="flex flex-wrap gap-2 px-3 pt-4">
             {attachments.map((p) => (
               <span
                 key={p}
@@ -221,7 +224,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}
-          className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-base placeholder:text-faint"
+          className="w-full resize-none bg-transparent outline-none px-3 pt-3 pb-1 text-xs placeholder:text-faint"
         />
         <div className="flex items-center gap-2 px-3 pb-3">
           <button
@@ -235,7 +238,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           {running ? (
             <button
               title="Interrompre"
-              className="size-9 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
+              className="size-8 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
               onClick={onStop}
             >
               <Stop />
@@ -244,7 +247,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
             <button
               title="Envoyer (Entrée)"
               disabled={!text.trim() || !!disabled}
-              className="size-9 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
+              className="size-8 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
               onClick={send}
             >
               <ArrowUp />

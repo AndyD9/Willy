@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type Provider, type ServerInfo, type Settings } from "../api";
-import { Cross, Spinner } from "./icons";
+import { api, type Provider, type Role, type RoleName, type Server, type ServerInfo, type Settings } from "../api";
+import { Chevron, Cross, Plus, Spinner, Trash } from "./icons";
+import { McpSection } from "./McpSection";
 
 const PRESETS: { label: string; provider: Provider; url: string }[] = [
   { label: "Ollama", provider: "ollama", url: "http://localhost:11434" },
@@ -9,10 +10,42 @@ const PRESETS: { label: string; provider: Provider; url: string }[] = [
   { label: "vLLM", provider: "openai", url: "http://localhost:8000/v1" },
 ];
 
+const ROLES: { name: RoleName; label: string; hint: string; empty: string | null }[] = [
+  { name: "main", label: "Agent principal", hint: "Converse avec toi et pilote le travail.", empty: null },
+  { name: "subagent", label: "Sous-agents", hint: "Recherches et sous-tâches déléguées.", empty: "Même modèle que l'agent principal" },
+  {
+    name: "summary",
+    label: "Résumés du contexte",
+    hint: "Un petit modèle rapide suffit. Réflexion coupée par défaut.",
+    empty: "Même modèle que l'agent principal",
+  },
+  {
+    name: "title",
+    label: "Titres des sessions",
+    hint: "Facultatif. Sans modèle, le titre reprend ton premier message.",
+    empty: "Désactivé",
+  },
+  {
+    name: "embed",
+    label: "Embeddings",
+    hint: "Facultatif. Pour chercher dans les documents par le sens et pas seulement par mots.",
+    empty: "Désactivé",
+  },
+];
+
 interface Props {
   settings: Settings;
+  /** Projet de la session ouverte, pour ses serveurs MCP. */
+  projectId: string | null;
   onSave: (s: Settings) => void;
   onClose: () => void;
+}
+
+interface Probe {
+  loading: boolean;
+  error: string | null;
+  models: string[];
+  info: ServerInfo | null;
 }
 
 /** Pastille verte cochée, comme dans la maquette. */
@@ -25,168 +58,145 @@ function CheckDot() {
   );
 }
 
-export function SettingsDialog({ settings, onSave, onClose }: Props) {
-  const [s, setS] = useState<Settings>(settings);
-  const [models, setModels] = useState<string[]>([]);
-  const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
-  const [info, setInfo] = useState<ServerInfo | null>(null);
+const field = "w-full h-7 bg-bg border border-line rounded px-3 text-xs outline-none focus:border-faint disabled:opacity-60";
+const label = "block text-xs text-muted mb-2";
+const pill = "inline-flex items-center gap-2 h-7 pl-1 pr-3 rounded border border-ok-line bg-ok/5 text-fg";
 
-  async function load(cfg: Settings) {
-    setStatus({ loading: true, error: null });
+export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) {
+  const [s, setS] = useState<Settings>(settings);
+  const [probes, setProbes] = useState<Record<string, Probe>>({});
+
+  const setServer = (id: string, patch: Partial<Server>) =>
+    setS((cur) => ({ ...cur, servers: cur.servers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+  const setRole = (name: RoleName, patch: Partial<Role>) =>
+    setS((cur) => ({ ...cur, roles: { ...cur.roles, [name]: { ...cur.roles[name], ...patch } } }));
+
+  async function probe(server: Server) {
+    setProbes((p) => ({ ...p, [server.id]: { loading: true, error: null, models: p[server.id]?.models ?? [], info: null } }));
     try {
-      const m = await api.listModels(cfg);
-      setModels(m);
-      setStatus({ loading: false, error: m.length ? null : "Le serveur répond mais n'a aucun modèle." });
-      if (m.length && !m.includes(cfg.model)) setS((cur) => ({ ...cur, model: m[0] }));
+      const models = await api.listModels(server);
       // llama.cpp : on reprend la taille du contexte et le nombre de slots du serveur.
-      const i = await api.serverInfo(cfg);
-      setInfo(i);
-      setS((cur) => ({
-        ...cur,
-        context_window: i.context_window ?? cur.context_window,
-        parallel_agents: i.slots ?? cur.parallel_agents,
+      const info = await api.serverInfo(server);
+      setProbes((p) => ({
+        ...p,
+        [server.id]: { loading: false, error: models.length ? null : "Le serveur répond mais n'a aucun modèle.", models, info },
       }));
+      setServer(server.id, {
+        context_window: info.context_window ?? server.context_window,
+        slots: info.slots ?? server.slots,
+      });
     } catch (e) {
-      setModels([]);
-      setInfo(null);
-      setStatus({ loading: false, error: `Connexion impossible : ${String(e)}` });
+      setProbes((p) => ({ ...p, [server.id]: { loading: false, error: `Connexion impossible : ${String(e)}`, models: [], info: null } }));
     }
   }
 
   useEffect(() => {
-    load(settings);
+    settings.servers.forEach(probe);
   }, []);
 
-  const field = "w-full h-10 bg-bg border border-line rounded px-3 text-sm outline-none focus:border-faint";
-  const label = "block text-xs text-muted mb-2";
-  const pill = "inline-flex items-center gap-2 h-8 pl-1 pr-3 rounded border border-ok-line bg-ok/5 text-fg";
+  function addServer() {
+    const server: Server = {
+      id: `srv-${Date.now().toString(36)}`,
+      name: `Serveur ${s.servers.length + 1}`,
+      provider: "openai",
+      base_url: "http://localhost:8081/v1",
+      api_key: "",
+      context_window: 8192,
+      slots: 1,
+    };
+    setS((cur) => ({ ...cur, servers: [...cur.servers, server] }));
+    probe(server);
+  }
+
+  function removeServer(id: string) {
+    setS((cur) => {
+      const servers = cur.servers.filter((x) => x.id !== id);
+      const roles = { ...cur.roles };
+      for (const r of Object.keys(roles) as RoleName[]) {
+        if (roles[r].server === id) roles[r] = { ...roles[r], server: r === "main" ? servers[0].id : "" };
+      }
+      return { ...cur, servers, roles };
+    });
+  }
+
+  const mainId = s.roles.main.server || s.servers[0]?.id;
+  const serverFor = (r: RoleName) => s.servers.find((x) => x.id === (s.roles[r].server || mainId)) ?? s.servers[0];
+  const subServer = serverFor("subagent");
+
+  // Deux modèles différents sur le même serveur : llama.cpp n'en charge qu'un, Ollama recharge.
+  const warnings: string[] = [];
+  for (const server of s.servers) {
+    const used = new Set(
+      ROLES.filter((r) => r.name !== "embed" && serverFor(r.name).id === server.id)
+        .map((r) => s.roles[r.name].model || (r.name === "title" ? "" : s.roles.main.model))
+        .filter(Boolean),
+    );
+    if (used.size < 2) continue;
+    const kind = probes[server.id]?.info?.kind;
+    if (kind === "llama.cpp" && (probes[server.id]?.models.length ?? 0) < 2)
+      warnings.push(`${server.name} (llama.cpp) ne sert qu'un modèle : les rôles qui en demandent un autre recevront quand même celui-là.`);
+    else if (server.provider === "ollama")
+      warnings.push(`${server.name} (Ollama) devra garder ${used.size} modèles en mémoire, ou les recharger à chaque changement de rôle.`);
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center" onMouseDown={onClose}>
       <div
-        className="w-130 max-h-[90vh] overflow-auto rounded-lg bg-bg border border-line shadow-2xl"
+        className="w-160 max-h-[90vh] flex flex-col rounded-lg bg-bg border border-line shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center px-5 py-4 border-b border-line">
-          <h2 className="text-lg font-medium tracking-tight">Réglages</h2>
+        <div className="flex items-center px-3 py-2 border-b border-line">
+          <h2 className="text-sm font-medium tracking-tight">Réglages</h2>
           <button className="ml-auto text-muted hover:text-fg" onClick={onClose}>
             <Cross />
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
-          <section>
-            <div className={label}>Serveur de modèles</div>
-            <div className="flex flex-wrap gap-2 mb-3">
-              {PRESETS.map((p) => {
-                const active = s.provider === p.provider && s.base_url === p.url;
-                return (
-                  <button
-                    key={p.label}
-                    className={`h-8 px-4 rounded text-sm border ${
-                      active ? "border-accent text-link bg-accent/10" : "border-line text-muted hover:text-fg"
-                    }`}
-                    onClick={() => {
-                      const next = { ...s, provider: p.provider, base_url: p.url };
-                      setS(next);
-                      load(next);
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="grid grid-cols-[11rem_1fr] gap-2">
-              <select
-                className={field}
-                value={s.provider}
-                onChange={(e) => setS({ ...s, provider: e.target.value as Provider })}
-              >
-                <option value="ollama">API Ollama</option>
-                <option value="openai">Compatible OpenAI</option>
-              </select>
-              <input className={field} value={s.base_url} onChange={(e) => setS({ ...s, base_url: e.target.value })} />
-            </div>
-            {s.provider === "openai" && (
-              <input
-                className={`${field} mt-2`}
-                type="password"
-                placeholder="Clé d'API (facultative)"
-                value={s.api_key}
-                onChange={(e) => setS({ ...s, api_key: e.target.value })}
+        <div className="p-4 space-y-4 overflow-y-auto">
+          <section className="space-y-3">
+            <div className={label}>Serveurs de modèles</div>
+            {s.servers.map((server) => (
+              <ServerCard
+                key={server.id}
+                server={server}
+                probe={probes[server.id]}
+                removable={s.servers.length > 1}
+                onChange={(patch) => setServer(server.id, patch)}
+                onProbe={(next) => probe(next)}
+                onRemove={() => removeServer(server.id)}
               />
-            )}
-            <div className="flex flex-wrap items-center gap-2 mt-3 text-xs">
-              <button className="h-8 px-4 rounded bg-raised border border-line hover:bg-hover" onClick={() => load(s)}>
-                Tester la connexion
-              </button>
-              {status.loading && <Spinner className="text-muted" />}
-              {!status.loading && !status.error && models.length > 0 && (
-                <>
-                  <span className={pill}>
-                    <CheckDot />
-                    {info?.kind ? `${info.kind} · ` : ""}
-                    {models.length} modèle{models.length > 1 ? "s" : ""}
-                  </span>
-                  {info?.context_window != null && (
-                    <span className={pill}>
-                      <CheckDot />
-                      Contexte lu
-                    </span>
-                  )}
-                  {info?.slots != null && (
-                    <span className={pill}>
-                      <CheckDot />
-                      Slots détectés
-                    </span>
-                  )}
-                </>
-              )}
-              {status.error && <span className="text-bad">{status.error}</span>}
-            </div>
+            ))}
+            <button
+              onClick={addServer}
+              className="flex items-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted hover:text-fg"
+            >
+              <Plus className="w-4 h-4" /> Ajouter un serveur
+            </button>
           </section>
 
-          <section className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={label}>Modèle principal</label>
-              <select className={field} value={s.model} onChange={(e) => setS({ ...s, model: e.target.value })}>
-                {!models.includes(s.model) && <option value={s.model}>{s.model || "—"}</option>}
-                {models.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={label}>Modèle des sous-agents</label>
-              <select
-                className={field}
-                value={s.subagent_model}
-                onChange={(e) => setS({ ...s, subagent_model: e.target.value })}
-              >
-                <option value="">Même modèle</option>
-                {models.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </div>
+          <section className="space-y-4">
+            <div className={label}>Modèle par rôle</div>
+            {ROLES.map((r) => (
+              <RoleRow
+                key={r.name}
+                role={r}
+                value={s.roles[r.name]}
+                servers={s.servers}
+                mainId={mainId}
+                models={probes[serverFor(r.name).id]?.models ?? []}
+                onChange={(patch) => setRole(r.name, patch)}
+              />
+            ))}
+            {warnings.map((w) => (
+              <p key={w} className="text-xs text-warn leading-5">
+                {w}
+              </p>
+            ))}
           </section>
 
-          <section className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={label}>Taille du contexte (tokens)</label>
-              <input
-                className={field}
-                type="number"
-                min={2048}
-                step={1024}
-                value={s.context_window}
-                disabled={info?.context_window != null}
-                onChange={(e) => setS({ ...s, context_window: Number(e.target.value) || 8192 })}
-              />
-            </div>
-            <div>
-              <label className={label}>Sous-agents en parallèle</label>
+          <section className="space-y-3">
+            <div className={label}>Sous-agents en parallèle</div>
+            <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
               <input
                 className={field}
                 type="number"
@@ -195,71 +205,301 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
                 value={s.parallel_agents}
                 onChange={(e) => setS({ ...s, parallel_agents: Math.max(1, Number(e.target.value) || 1) })}
               />
+              <p className="text-xs text-faint leading-5">
+                Au plus le nombre de slots du serveur des sous-agents ({subServer?.slots ?? 1}). Au-delà, ils
+                attendraient leur tour.
+              </p>
             </div>
-            <p className="col-span-2 text-xs text-faint leading-5">
-              {info?.context_window != null ? (
-                <>
-                  Valeurs lues sur le serveur llama.cpp : contexte de {info.context_window.toLocaleString("fr-FR")}{" "}
-                  tokens par requête (<span className="font-mono">-c</span>) et {info.slots} slot
-                  {info.slots && info.slots > 1 ? "s" : ""} (<span className="font-mono">--parallel</span>). Au-delà
-                  du nombre de slots, les sous-agents attendraient leur tour.
-                </>
-              ) : s.provider === "ollama" ? (
-                <>
-                  Avec Ollama, Willy demande cette taille de contexte au chargement du modèle : plus elle est grande,
-                  plus il faut de mémoire. Pour les sous-agents en parallèle, règle aussi{" "}
-                  <span className="font-mono">OLLAMA_NUM_PARALLEL</span>.
-                </>
-              ) : (
-                <>Indique la taille de contexte et le parallélisme configurés au lancement du serveur.</>
-              )}
-            </p>
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={s.pin_slots}
+                onChange={(e) => setS({ ...s, pin_slots: e.target.checked })}
+              />
+              <span>
+                Réserver un slot à l'agent principal
+                <span className="block text-xs text-faint leading-5 mt-1">
+                  llama.cpp : l'agent principal reste sur le slot 0 et les sous-agents prennent les autres, pour qu'ils
+                  n'effacent pas son cache. Il faut au moins 2 slots (<span className="font-mono">--parallel 2</span>),
+                  et un sous-agent de moins tourne en parallèle.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={s.auto_split}
+                onChange={(e) => setS({ ...s, auto_split: e.target.checked })}
+              />
+              <span>
+                Découper les grosses tâches
+                <span className="block text-xs text-faint leading-5 mt-1">
+                  Quand le modèle écrit un plan d'au moins 4 étapes, Willy exécute chaque étape avec un sous-agent au
+                  contexte neuf, au lieu de tout faire dans une seule conversation qui s'encombre. Tape{" "}
+                  <span className="font-mono">/plan</span> devant un message pour le demander quelle que soit la taille.
+                </span>
+              </span>
+            </label>
           </section>
-          <section>
-            <div className={label}>Recherche dans les documents par le sens (facultatif)</div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                className={field}
-                placeholder="Modèle d'embeddings, ex. qwen3-embedding"
-                value={s.embed_model}
-                onChange={(e) => setS({ ...s, embed_model: e.target.value })}
-              />
-              <input
-                className={field}
-                placeholder="Serveur (vide = même serveur)"
-                value={s.embed_url}
-                onChange={(e) => setS({ ...s, embed_url: e.target.value })}
-              />
-            </div>
-            {s.embed_url.trim() !== "" && (
-              <input
-                className={`${field} mt-2`}
-                type="password"
-                placeholder="Clé d'API du serveur d'embeddings (facultative)"
-                value={s.embed_api_key}
-                onChange={(e) => setS({ ...s, embed_api_key: e.target.value })}
-              />
-            )}
-            <p className="text-xs text-faint mt-2 leading-5">
-              Sans modèle d'embeddings, l'index des documents cherche par mots-clés. Avec llama.cpp, lance un second
-              serveur avec un modèle d'embeddings et <span className="font-mono">--embeddings</span>, par exemple sur
-              le port 8081 (<span className="font-mono">http://localhost:8081/v1</span>).
-            </p>
-          </section>
+          <McpSection projectId={projectId} />
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-4 border-t border-line">
-          <button className="h-10 px-4 rounded text-sm text-muted hover:text-fg" onClick={onClose}>
+        <div className="flex justify-end gap-2 px-3 py-2 border-t border-line">
+          <button className="h-7 px-3 rounded text-xs text-muted hover:text-fg" onClick={onClose}>
             Annuler
           </button>
-          <button
-            className="h-10 px-5 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
-            onClick={() => onSave(s)}
-          >
+          <button className="h-7 px-3 rounded bg-fg text-bg text-xs font-medium hover:opacity-90" onClick={() => onSave(s)}>
             Enregistrer
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ServerCard({
+  server,
+  probe,
+  removable,
+  onChange,
+  onProbe,
+  onRemove,
+}: {
+  server: Server;
+  probe: Probe | undefined;
+  removable: boolean;
+  onChange: (patch: Partial<Server>) => void;
+  onProbe: (next: Server) => void;
+  onRemove: () => void;
+}) {
+  const info = probe?.info;
+  const detected = info?.context_window != null;
+  return (
+    <div className="rounded-lg border border-line p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <input
+          className="h-7 bg-transparent text-xs font-medium outline-none border-b border-transparent focus:border-line"
+          value={server.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+        />
+        {removable && (
+          <button className="ml-auto text-faint hover:text-bad" title="Retirer ce serveur" onClick={onRemove}>
+            <Trash className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {PRESETS.map((p) => {
+          const active = server.provider === p.provider && server.base_url === p.url;
+          return (
+            <button
+              key={p.label}
+              className={`h-7 px-3 rounded text-xs border ${
+                active ? "border-accent text-link bg-accent/10" : "border-line text-muted hover:text-fg"
+              }`}
+              onClick={() => {
+                const next = { ...server, provider: p.provider, base_url: p.url };
+                onChange({ provider: p.provider, base_url: p.url });
+                onProbe(next);
+              }}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-[11rem_1fr] gap-2">
+        <select className={field} value={server.provider} onChange={(e) => onChange({ provider: e.target.value as Provider })}>
+          <option value="ollama">API Ollama</option>
+          <option value="openai">Compatible OpenAI</option>
+        </select>
+        <input className={field} value={server.base_url} onChange={(e) => onChange({ base_url: e.target.value })} />
+      </div>
+      {server.provider === "openai" && (
+        <input
+          className={field}
+          type="password"
+          placeholder="Clé d'API (facultative)"
+          value={server.api_key}
+          onChange={(e) => onChange({ api_key: e.target.value })}
+        />
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className={label}>Contexte (tokens)</label>
+          <input
+            className={field}
+            type="number"
+            min={2048}
+            step={1024}
+            value={server.context_window}
+            disabled={detected}
+            onChange={(e) => onChange({ context_window: Number(e.target.value) || 8192 })}
+          />
+        </div>
+        <div>
+          <label className={label}>Slots (requêtes en parallèle)</label>
+          <input
+            className={field}
+            type="number"
+            min={1}
+            max={16}
+            value={server.slots}
+            disabled={info?.slots != null}
+            onChange={(e) => onChange({ slots: Math.max(1, Number(e.target.value) || 1) })}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button className="h-7 px-3 rounded bg-raised border border-line hover:bg-hover" onClick={() => onProbe(server)}>
+          Tester la connexion
+        </button>
+        {probe?.loading && <Spinner className="text-muted" />}
+        {probe && !probe.loading && !probe.error && probe.models.length > 0 && (
+          <>
+            <span className={pill}>
+              <CheckDot />
+              {info?.kind ? `${info.kind} · ` : ""}
+              {probe.models.length} modèle{probe.models.length > 1 ? "s" : ""}
+            </span>
+            {detected && (
+              <span className={pill}>
+                <CheckDot />
+                Contexte et slots lus
+              </span>
+            )}
+          </>
+        )}
+        {probe?.error && <span className="text-bad">{probe.error}</span>}
+      </div>
+      {server.provider === "ollama" && (
+        <p className="text-xs text-faint leading-5">
+          Avec Ollama, Willy demande cette taille de contexte au chargement du modèle : plus elle est grande, plus il faut
+          de mémoire. Pour les requêtes en parallèle, règle aussi <span className="font-mono">OLLAMA_NUM_PARALLEL</span>.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RoleRow({
+  role,
+  value,
+  servers,
+  mainId,
+  models,
+  onChange,
+}: {
+  role: (typeof ROLES)[number];
+  value: Role;
+  servers: Server[];
+  mainId: string;
+  models: string[];
+  onChange: (patch: Partial<Role>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const isMain = role.name === "main";
+  const serverValue = isMain ? value.server || mainId : value.server;
+  const advanced = value.thinking !== "" || value.temperature != null || value.max_tokens != null;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-baseline gap-2">
+        <span className="text-xs text-fg">{role.label}</span>
+        <span className="text-xs text-faint truncate">{role.hint}</span>
+      </div>
+      <div className="grid grid-cols-[11rem_1fr_auto] gap-2">
+        <select className={field} value={serverValue} onChange={(e) => onChange({ server: e.target.value })}>
+          {!isMain && <option value="">Serveur principal</option>}
+          {servers.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+        {role.name === "embed" ? (
+          <>
+            <input
+              className={field}
+              list="embed-models"
+              placeholder="Désactivé, ex. qwen3-embedding"
+              value={value.model}
+              onChange={(e) => onChange({ model: e.target.value })}
+            />
+            <datalist id="embed-models">
+              {models.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          </>
+        ) : (
+          <select className={field} value={value.model} onChange={(e) => onChange({ model: e.target.value })}>
+            {role.empty !== null && <option value="">{role.empty}</option>}
+            {value.model && !models.includes(value.model) && <option value={value.model}>{value.model}</option>}
+            {models.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        )}
+        {role.name !== "embed" ? (
+          <button
+            className={`h-7 px-3 rounded border border-line text-xs flex items-center gap-1 ${advanced ? "text-link" : "text-muted"} hover:text-fg`}
+            title="Réflexion, température, longueur maximale"
+            onClick={() => setOpen(!open)}
+          >
+            Options <Chevron open={open} />
+          </button>
+        ) : (
+          <span />
+        )}
+      </div>
+      {open && role.name !== "embed" && (
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label className={label}>Réflexion</label>
+            <select
+              className={field}
+              value={value.thinking}
+              onChange={(e) => onChange({ thinking: e.target.value as Role["thinking"] })}
+            >
+              <option value="">{role.name === "summary" || role.name === "title" ? "Par défaut (non)" : "Par défaut"}</option>
+              <option value="on">Oui</option>
+              <option value="off">Non</option>
+            </select>
+          </div>
+          <div>
+            <label className={label}>Température</label>
+            <input
+              className={field}
+              type="number"
+              step={0.1}
+              min={0}
+              max={2}
+              placeholder={role.name === "summary" || role.name === "title" ? "0.2" : "du serveur"}
+              value={value.temperature ?? ""}
+              onChange={(e) => onChange({ temperature: e.target.value === "" ? null : Number(e.target.value) })}
+            />
+          </div>
+          <div>
+            <label className={label}>Tokens max. par réponse</label>
+            <input
+              className={field}
+              type="number"
+              min={16}
+              step={256}
+              placeholder={role.name === "summary" ? "2000" : role.name === "title" ? "40" : "illimité"}
+              value={value.max_tokens ?? ""}
+              onChange={(e) => onChange({ max_tokens: e.target.value === "" ? null : Number(e.target.value) })}
+            />
+          </div>
+          <p className="col-span-3 text-xs text-faint leading-5">
+            La réflexion se coupe avec <span className="font-mono">enable_thinking</span> (llama.cpp avec{" "}
+            <span className="font-mono">--jinja</span>, vLLM) ou <span className="font-mono">think</span> (Ollama), pour
+            les modèles qui la gèrent (Qwen, DeepSeek…).
+          </p>
+        </div>
+      )}
     </div>
   );
 }

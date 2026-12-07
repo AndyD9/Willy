@@ -121,7 +121,7 @@ function PermissionPrompt({ tool }: { tool: ToolBlock }) {
   const isDiff = tool.name === "edit_file";
   return (
     <div className="mt-2 rounded-lg border border-ask-line bg-ask p-4">
-      <div className="text-sm font-medium mb-3">
+      <div className="text-xs font-medium mb-3">
         Willy demande l'autorisation : <span className="text-link">{p.title}</span>
       </div>
       {p.detail && (
@@ -135,19 +135,19 @@ function PermissionPrompt({ tool }: { tool: ToolBlock }) {
       )}
       <div className="flex gap-2">
         <button
-          className="h-9 px-4 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
+          className="h-7 px-3 rounded bg-fg text-bg text-xs font-medium hover:opacity-90"
           onClick={() => api.respondPermission(p.requestId, "allow")}
         >
           Autoriser
         </button>
         <button
-          className="h-9 px-4 rounded border border-faint/50 text-sm hover:bg-hover"
+          className="h-7 px-3 rounded border border-faint/50 text-xs hover:bg-hover"
           onClick={() => api.respondPermission(p.requestId, "always")}
         >
           Toujours pour « {TOOL_LABELS[tool.name] ?? tool.name} » dans cette session
         </button>
         <button
-          className="h-9 px-4 rounded text-sm text-muted hover:text-bad"
+          className="h-7 px-3 rounded text-xs text-muted hover:text-bad"
           onClick={() => api.respondPermission(p.requestId, "deny")}
         >
           Refuser
@@ -167,12 +167,12 @@ function ToolCard({ tool }: { tool: ToolBlock }) {
   return (
     <div className="rounded-lg border border-line bg-panel">
       <button
-        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-hover/50 rounded-lg"
+        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 rounded-lg"
         onClick={() => setOpen(!expanded)}
       >
         <span className="text-muted">{toolIcon(tool.name)}</span>
-        <span className="text-sm font-medium shrink-0">{TOOL_LABELS[tool.name] ?? tool.name}</span>
-        <span className="text-sm text-muted font-mono truncate min-w-0">{toolSummary(tool.name, a)}</span>
+        <span className="text-xs font-medium shrink-0">{TOOL_LABELS[tool.name] ?? tool.name}</span>
+        <span className="text-xs text-muted font-mono truncate min-w-0">{toolSummary(tool.name, a)}</span>
         <span className="ml-auto flex items-center gap-2 shrink-0">
           {isTask && tool.children.length > 0 && (
             <span className="text-xs text-faint">
@@ -210,7 +210,7 @@ function ToolCard({ tool }: { tool: ToolBlock }) {
             </pre>
           )}
           {isTask && (
-            <div className="text-sm text-muted whitespace-pre-wrap selectable border-l-2 border-line pl-3">
+            <div className="text-xs text-muted whitespace-pre-wrap selectable border-l-2 border-line pl-3">
               {str(a.prompt)}
             </div>
           )}
@@ -247,7 +247,7 @@ function ToolCard({ tool }: { tool: ToolBlock }) {
 function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="text-sm text-faint">
+    <div className="text-xs text-faint">
       <button className="flex items-center gap-1 hover:text-muted" onClick={() => setOpen(!open)}>
         <Chevron open={open} />
         {streaming ? "Réflexion…" : "Réflexion"}
@@ -276,7 +276,7 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
         <div className="flex-1 border-t border-dashed border-line" />
       </div>
       {open && (
-        <div className="md selectable mt-3 text-sm text-muted rounded-lg border border-line bg-panel px-4 py-3">
+        <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         </div>
       )}
@@ -325,10 +325,12 @@ function BlockView({ block }: { block: Block }) {
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
     case "error":
       return (
-        <div className="rounded-lg border border-bad/40 bg-bad/5 px-4 py-3 text-sm text-bad selectable">
+        <div className="rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad selectable">
           {block.message}
         </div>
       );
+    case "notice":
+      return <div className="px-4 py-2 rounded border border-line text-xs text-muted selectable">{block.message}</div>;
   }
 }
 
@@ -337,7 +339,7 @@ function AgentHeader() {
   return (
     <div className="flex items-center gap-2">
       <span className="size-6 rounded bg-fg text-bg flex items-center justify-center font-mono text-xs font-medium">W</span>
-      <span className="text-sm font-medium">Willy</span>
+      <span className="text-xs font-medium">Willy</span>
     </div>
   );
 }
@@ -368,12 +370,12 @@ export function BlockList({ blocks, nested }: { blocks: Block[]; nested?: boolea
     );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {groupBlocks(blocks).map((g) =>
         g.kind === "agent" ? (
-          <div key={g.items[0].key} className="space-y-3">
+          <div key={g.items[0].key} className="space-y-2">
             <AgentHeader />
-            <div className="pl-8 space-y-4">
+            <div className="pl-8 space-y-2">
               {g.items.map(({ block, key }) => (
                 <BlockView key={key} block={block} />
               ))}

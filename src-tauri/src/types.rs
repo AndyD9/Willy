@@ -1,42 +1,213 @@
 use serde::{Deserialize, Serialize};
 
-/// Réglages globaux de Willy, enregistrés dans SQLite.
+/// Un serveur de modèles.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings {
+pub struct Server {
+    pub id: String,
+    pub name: String,
     /// "ollama" (API native, permet de fixer num_ctx) ou "openai" (llama.cpp, LM Studio, vLLM…)
     pub provider: String,
     pub base_url: String,
     pub api_key: String,
-    pub model: String,
-    /// Modèle des sous-agents ; vide = même modèle que l'agent principal.
-    pub subagent_model: String,
+    /// Contexte disponible par requête (llama.cpp : par slot).
     pub context_window: u32,
+    /// Requêtes traitées en parallèle (llama.cpp : --parallel).
+    pub slots: u32,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Server {
+            id: "main".into(),
+            name: "Principal".into(),
+            provider: "ollama".into(),
+            base_url: "http://localhost:11434".into(),
+            api_key: String::new(),
+            context_window: 16384,
+            slots: 1,
+        }
+    }
+}
+
+/// Le modèle et les options d'un rôle (agent principal, sous-agent, résumé…).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Role {
+    /// Identifiant du serveur ; vide = celui de l'agent principal.
+    pub server: String,
+    /// Vide = le modèle de l'agent principal (pour les embeddings et les titres : rôle désactivé).
+    pub model: String,
+    /// "" = réglage par défaut du rôle, "on", "off".
+    pub thinking: String,
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Roles {
+    pub main: Role,
+    pub subagent: Role,
+    pub summary: Role,
+    pub title: Role,
+    pub embed: Role,
+}
+
+/// Réglages globaux de Willy, enregistrés dans SQLite.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub servers: Vec<Server>,
+    pub roles: Roles,
     /// "manual" | "auto" | "full"
     pub permission_mode: String,
-    /// Sous-agents lancés en même temps (llama.cpp : la valeur de --parallel).
+    /// Sous-agents lancés en même temps (au plus le nombre de slots du serveur).
     pub parallel_agents: u32,
-    /// Modèle d'embeddings pour la recherche par le sens ; vide = recherche par mots seulement.
-    pub embed_model: String,
-    /// Serveur d'embeddings compatible OpenAI ; vide = même serveur que le chat.
-    pub embed_url: String,
-    pub embed_api_key: String,
+    /// llama.cpp : réserver le slot 0 à l'agent principal pour que les sous-agents
+    /// n'effacent pas son cache.
+    pub pin_slots: bool,
+    /// Un plan d'au moins 4 étapes est exécuté par l'orchestrateur, un sous-agent par étape.
+    pub auto_split: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            provider: "ollama".into(),
-            base_url: "http://localhost:11434".into(),
-            api_key: String::new(),
-            model: String::new(),
-            subagent_model: String::new(),
-            context_window: 16384,
+        Settings {
+            servers: vec![Server::default()],
+            roles: Roles::default(),
             permission_mode: "manual".into(),
             parallel_agents: 1,
-            embed_model: String::new(),
-            embed_url: String::new(),
-            embed_api_key: String::new(),
+            pin_slots: false,
+            auto_split: true,
+        }
+    }
+}
+
+/// Tout ce qu'il faut pour appeler un modèle dans un rôle donné.
+#[derive(Clone, Debug, Default)]
+pub struct Endpoint {
+    pub provider: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub context_window: u32,
+    pub slots: u32,
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
+    /// None = ne rien demander au serveur (réglage du modèle).
+    pub thinking: Option<bool>,
+    /// llama.cpp : slot imposé (`id_slot`).
+    pub slot: Option<u32>,
+}
+
+impl Settings {
+    /// Lit les réglages enregistrés, y compris l'ancien format à un seul serveur.
+    pub fn from_json(v: serde_json::Value) -> Settings {
+        if v.get("servers").is_some() {
+            return serde_json::from_value(v).unwrap_or_default();
+        }
+        let str_of = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let mut s = Settings::default();
+        let server = &mut s.servers[0];
+        if let Some(p) = v["provider"].as_str() {
+            server.provider = p.into();
+        }
+        if let Some(u) = v["base_url"].as_str() {
+            server.base_url = u.into();
+        }
+        server.api_key = str_of("api_key");
+        if let Some(c) = v["context_window"].as_u64() {
+            server.context_window = c as u32;
+        }
+        let parallel = v["parallel_agents"].as_u64().unwrap_or(1) as u32;
+        server.slots = parallel.max(1);
+        s.parallel_agents = parallel.max(1);
+        if let Some(m) = v["permission_mode"].as_str() {
+            s.permission_mode = m.into();
+        }
+        s.roles.main.model = str_of("model");
+        s.roles.subagent.model = str_of("subagent_model");
+        s.roles.embed.model = str_of("embed_model");
+        let embed_url = str_of("embed_url");
+        if !embed_url.trim().is_empty() {
+            s.servers.push(Server {
+                id: "embed".into(),
+                name: "Embeddings".into(),
+                provider: "openai".into(),
+                base_url: embed_url,
+                api_key: str_of("embed_api_key"),
+                ..Server::default()
+            });
+            s.roles.embed.server = "embed".into();
+        }
+        s
+    }
+
+    /// Réglages d'un seul serveur et d'un seul modèle (tests).
+    #[cfg(test)]
+    pub fn single(provider: &str, base_url: &str, model: &str, context_window: u32) -> Settings {
+        let mut s = Settings::default();
+        s.servers[0] = Server {
+            provider: provider.into(),
+            base_url: base_url.into(),
+            context_window,
+            ..Server::default()
+        };
+        s.roles.main.model = model.into();
+        s.permission_mode = "full".into();
+        s
+    }
+
+    pub fn server(&self, id: &str) -> Option<&Server> {
+        self.servers.iter().find(|s| s.id == id)
+    }
+
+    fn main_server(&self) -> Server {
+        self.server(&self.roles.main.server).or(self.servers.first()).cloned().unwrap_or_default()
+    }
+
+    /// Le serveur, le modèle et les options d'un rôle : "main", "subagent", "summary",
+    /// "title" ou "embed". Un rôle sans modèle reprend l'agent principal, sauf les titres et
+    /// les embeddings (rôle désactivé : modèle vide).
+    pub fn endpoint(&self, role: &str) -> Endpoint {
+        let r = match role {
+            "subagent" => &self.roles.subagent,
+            "summary" => &self.roles.summary,
+            "title" => &self.roles.title,
+            "embed" => &self.roles.embed,
+            _ => &self.roles.main,
+        };
+        let optional = matches!(role, "title" | "embed");
+        let (server, model) = if r.model.trim().is_empty() && !optional {
+            (self.main_server(), self.roles.main.model.clone())
+        } else {
+            let server = if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
+            (server, r.model.clone())
+        };
+        // Résumés et titres : pas de réflexion, peu de hasard, longueur bornée.
+        let utility = matches!(role, "summary" | "title");
+        let thinking = match r.thinking.as_str() {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ if utility => Some(false),
+            _ => None,
+        };
+        Endpoint {
+            provider: server.provider,
+            base_url: server.base_url,
+            api_key: server.api_key,
+            model,
+            context_window: server.context_window.max(2048),
+            slots: server.slots.max(1),
+            temperature: r.temperature.or(if utility { Some(0.2) } else { None }),
+            max_tokens: r.max_tokens.or(match role {
+                "summary" => Some(2000),
+                "title" => Some(40),
+                _ => None,
+            }),
+            thinking,
+            slot: None,
         }
     }
 }
@@ -106,11 +277,19 @@ impl Message {
     }
 }
 
+fn pending() -> String {
+    "pending".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TodoItem {
     pub content: String,
-    /// "pending" | "in_progress" | "completed"
+    /// "pending" | "in_progress" | "completed" | "skipped" (« pending » si le modèle l'omet)
+    #[serde(default = "pending")]
     pub status: String,
+    /// L'étape ne dépend pas de la précédente : l'orchestrateur peut les lancer ensemble.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub independent: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -159,11 +338,42 @@ pub enum AgentEvent {
     PermissionRequest { request_id: String, tool: String, title: String, detail: String },
     PermissionResolved { request_id: String, allowed: bool },
     Plan { items: Vec<TodoItem> },
-    Usage { prompt_tokens: u64, context_window: u32 },
+    Usage { usage: ContextUsage },
+    Stats { stats: Stats },
+    /// Titre de session proposé par le modèle des titres.
+    Title { title: String },
     Compacting,
     Compacted { summary: String, covered: usize },
     Error { message: String },
+    /// Information non bloquante (gestion du contexte, etc.).
+    Notice { message: String },
     TurnEnd,
+}
+
+/// Occupation du contexte de l'agent principal, par catégorie (en tokens).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ContextUsage {
+    pub prompt_tokens: u64,
+    pub context_window: u32,
+    pub system: u64,
+    pub tools: u64,
+    pub messages: u64,
+    pub summary: u64,
+    /// Part de la fenêtre à partir de laquelle Willy résume.
+    pub threshold: f64,
+    /// true = estimation (aucun appel au modèle encore), false = chiffre du serveur.
+    pub estimated: bool,
+}
+
+/// Mesures d'un appel au modèle (llama.cpp : `timings`, Ollama : durées).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Stats {
+    pub prompt_tokens: Option<u64>,
+    /// Tokens du prompt repris du cache du serveur.
+    pub cached_tokens: Option<u64>,
+    pub prompt_ms: Option<f64>,
+    pub gen_tokens: Option<u64>,
+    pub gen_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -178,11 +388,38 @@ pub struct EventEnvelope {
 #[cfg(test)]
 pub fn test_settings() -> Settings {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
-    Settings {
-        provider: env("WILLY_TEST_PROVIDER", "ollama"),
-        base_url: env("WILLY_TEST_URL", "http://localhost:11434"),
-        model: env("WILLY_TEST_MODEL", "llama3.2:latest"),
-        permission_mode: "full".into(),
-        ..Default::default()
+    Settings::single(
+        &env("WILLY_TEST_PROVIDER", "ollama"),
+        &env("WILLY_TEST_URL", "http://localhost:11434"),
+        &env("WILLY_TEST_MODEL", "llama3.2:latest"),
+        16384,
+    )
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_are_migrated_without_loss() {
+        let old = serde_json::json!({
+            "provider": "openai", "base_url": "http://localhost:8080/v1", "api_key": "k",
+            "model": "qwen", "subagent_model": "", "context_window": 344064, "permission_mode": "auto",
+            "parallel_agents": 2, "embed_model": "emb", "embed_url": "http://localhost:8081/v1", "embed_api_key": ""
+        });
+        let s = Settings::from_json(old);
+        let main = s.endpoint("main");
+        assert_eq!((main.provider.as_str(), main.base_url.as_str(), main.api_key.as_str(), main.model.as_str()), ("openai", "http://localhost:8080/v1", "k", "qwen"));
+        assert_eq!((main.context_window, main.slots, s.parallel_agents), (344064, 2, 2));
+        assert_eq!(s.permission_mode, "auto");
+        assert_eq!(s.endpoint("subagent").model, "qwen");
+        let embed = s.endpoint("embed");
+        assert_eq!((embed.base_url.as_str(), embed.model.as_str()), ("http://localhost:8081/v1", "emb"));
+        let summary = s.endpoint("summary");
+        assert_eq!((summary.model.as_str(), summary.thinking, summary.temperature), ("qwen", Some(false), Some(0.2)));
+        assert_eq!(s.endpoint("title").model, "", "titres par le modèle : désactivés par défaut");
+        // Et ça se relit tel quel une fois enregistré dans le nouveau format.
+        let again = Settings::from_json(serde_json::to_value(&s).unwrap());
+        assert_eq!(again.servers.len(), 2);
     }
 }

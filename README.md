@@ -11,6 +11,19 @@ pnpm install
 pnpm tauri dev
 ```
 
+Le mode développement a sa propre base (`willy-dev.db`, copiée de celle de l'app au premier
+lancement) : les essais ne touchent pas aux vraies sessions.
+
+Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
+
+```bash
+pnpm tauri build
+open src-tauri/target/release/bundle/dmg
+```
+
+L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
+**Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+
 Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
 
 Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
@@ -27,7 +40,9 @@ src/                     Interface React + Tailwind
   components/            Sidebar, Transcript (messages, outils, sous-agents, résumés), Composer (@, /compact),
                          PlanPanel, ChangesDialog (diff), DocsDialog (index), TerminalPanel (xterm.js), Réglages
 src-tauri/src/           Cœur en Rust
-  agent.rs               Boucle d'agent, sous-agents (outil `task`), permissions, prompt système
+  agent.rs               Boucle d'agent, sous-agents (outil `task`), permissions, prompt système, budget de contexte
+  orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  mcp.rs                 Client MCP (stdio et HTTP), configuration au format de Claude Code
   llm.rs                 Client en streaming : API native Ollama et API compatible OpenAI
   tools.rs               read_file (texte, PDF, DOCX), list_dir, find_files, grep, write_file, edit_file, bash, search_docs
   compact.rs             Résumé automatique du contexte (à 75 % de la fenêtre) et /compact
@@ -36,6 +51,7 @@ src-tauri/src/           Cœur en Rust
   terminal.rs            Terminal intégré (PTY)
   store.rs               SQLite : projets, sessions, messages, plan, réglages
   lib.rs                 Commandes Tauri
+  mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
 
 Points propres aux modèles locaux :
@@ -62,11 +78,23 @@ Points propres aux modèles locaux :
   interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % de la fenêtre, ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
+- **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et embeddings, chacun avec son
+  serveur, son modèle et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
+  l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.
+- **Plan** : `/plan <tâche>` fait écrire un plan au modèle (outils en lecture seule), puis Willy exécute
+  chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
+  étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
+  sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
+- **MCP** : serveurs déclarés au format de Claude Code (`mcpServers`) dans `~/.willy/mcp.json` ou dans
+  le `.mcp.json` du projet, en stdio ou en HTTP. `${VAR}` et `${VAR:-défaut}` sont remplacés. Leurs
+  outils demandent une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le
+  modèle les trouve avec `tool_search`. État, journaux et relance dans les réglages.
 
 ## Tests
 
 ```bash
 cd src-tauri
+cargo test                                # sans modèle (faux serveur OpenAI et faux serveur MCP)
 cargo test -- --ignored --nocapture   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
   cargo test -- --ignored --nocapture --test-threads 1   # contre un llama-server
