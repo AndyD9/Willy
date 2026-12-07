@@ -38,6 +38,7 @@ interface Props {
   notice?: ReactNode;
   /** Version de Willy (vide tant qu'elle n'est pas lue). */
   version?: string;
+  onOpenChangelog: () => void;
 }
 
 function formatK(n: number) {
@@ -327,6 +328,15 @@ export function Sidebar(p: Props) {
 
       <div className="p-3 space-y-2">
         {p.notice}
+        {p.version && (
+          <button
+            onClick={p.onOpenChangelog}
+            title="Nouveautés de cette version"
+            className="w-full h-6 px-2 flex items-center rounded font-mono text-xs text-faint hover:text-fg hover:bg-hover"
+          >
+            WillyAlpha-{p.version}
+          </button>
+        )}
         {p.server && (
           <div
             onClick={p.onOpenSettings}
@@ -362,11 +372,6 @@ export function Sidebar(p: Props) {
                   {p.server.checking ? <Spinner className="w-3 h-3" /> : <Refresh className="w-3 h-3" />}
                   Réessayer
                 </button>
-              </div>
-            )}
-            {p.version && (
-              <div className="flex items-center h-5 text-muted">
-                Version<span className="ml-auto text-faint">{p.version}</span>
               </div>
             )}
           </div>

@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   api,
   serverOf,
@@ -22,10 +21,9 @@ import {
   hasPendingPermission,
   lastUserBlock,
   pendingPermission,
-  type Block,
   type SessionView,
 } from "./blocks";
-import { BlockList, Kbd, MOD, PermissionButtons, TranscriptActionsProvider, isMac } from "./components/Transcript";
+import { BlockList, MOD, TranscriptActionsProvider, isMac } from "./components/Transcript";
 import { ActivityLine } from "./components/Activity";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
@@ -37,12 +35,18 @@ import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
+import { hostOf, notify, turnSummary, type Draft } from "./appHelpers";
+import { SessionHeader } from "./components/SessionHeader";
+import { SessionBanners } from "./components/SessionBanners";
+import { ComposerFooter } from "./components/ComposerFooter";
+import { UpdateCard } from "./components/UpdateCard";
+import { EmptySession, Welcome } from "./components/Welcome";
+import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel, disposeTerminal } from "./components/TerminalPanel";
 import {
   ArrowDown,
   Book,
   Branch,
-  Cross,
   Diff,
   Folder,
   Gear,
@@ -50,64 +54,9 @@ import {
   Pencil,
   Plus,
   Refresh,
-  Spinner,
   Terminal as TermIcon,
 } from "./components/icons";
 
-const MODES: { value: PermissionMode; label: string; hint: string }[] = [
-  { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
-  { value: "auto", label: "Auto", hint: "Modifie les fichiers seul, demande avant les commandes" },
-  { value: "full", label: "Tout autoriser", hint: "Ne demande jamais" },
-];
-
-function hostOf(url: string) {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-type Draft = { text: string; attachments: string[] };
-
-/** Notification système, si l'utilisateur l'a permise (demandée à la première). */
-async function notify(title: string, body: string) {
-  try {
-    let ok = await isPermissionGranted();
-    if (!ok) ok = (await requestPermission()) === "granted";
-    if (ok) sendNotification({ title, body });
-  } catch {
-    /* notifications indisponibles */
-  }
-}
-
-/** Une ligne pour résumer la fin d'un tour : l'erreur, ou le début de la dernière réponse. */
-function turnSummary(blocks: Block[]) {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.kind === "error") return `Erreur : ${b.message}`;
-    if (b.kind === "assistant" && b.text.trim()) {
-      const line = b.text.trim().split("\n")[0].replace(/[#*`_>]/g, "").trim();
-      return line.length > 140 ? line.slice(0, 140) + "…" : line;
-    }
-    if (b.kind === "user") break;
-  }
-  return "Tour terminé.";
-}
-
-function Banner({ tone, children }: { tone: "ask" | "bad" | "plain"; children: React.ReactNode }) {
-  const cls =
-    tone === "ask" ? "border-ask-line bg-ask" : tone === "bad" ? "border-bad/40 bg-bad/5" : "border-line bg-panel";
-  return (
-    <div role={tone === "bad" ? "alert" : "status"} className={`mb-2 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${cls}`}>
-      {children}
-    </div>
-  );
-}
-
-function formatTokens(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
-}
 
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -117,7 +66,7 @@ export default function App() {
   const [sessions, setSessions] = useState<Record<string, Session[]>>({});
   const [active, setActive] = useState<Session | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [dialog, setDialog] = useState<"changes" | "docs" | null>(null);
+  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
   const [changes, setChanges] = useState<Changes | null>(null);
@@ -654,48 +603,7 @@ export default function App() {
     run: checkForUpdates,
   });
 
-  const up = updater.state;
-  const updateCard = (up.kind === "available" || up.kind === "installing" || (up.kind === "error" && up.update)) && (
-    <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 space-y-2 text-xs">
-      {up.kind === "installing" ? (
-        <>
-          <div className="flex items-center gap-2">
-            <Spinner className="text-link" />
-            <span className="truncate">
-              {up.total && up.done >= up.total ? "Installation…" : `Téléchargement de Willy ${up.update.version}…`}
-            </span>
-          </div>
-          {up.total ? (
-            <div className="h-1 rounded bg-hover overflow-hidden">
-              <div className="h-full bg-accent" style={{ width: `${Math.min(100, Math.round((up.done / up.total) * 100))}%` }} />
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <div className="flex items-center gap-2">
-            <span className="flex-1 min-w-0">
-              {up.kind === "error" ? (
-                <span className="text-bad">La mise à jour a échoué.</span>
-              ) : (
-                <>
-                  <span className="font-medium">Willy {up.update!.version}</span>{" "}
-                  <span className="text-muted">est disponible</span>
-                </>
-              )}
-            </span>
-            <button className="btn-icon btn-icon-sm" title="Plus tard" aria-label="Plus tard" onClick={updater.dismiss}>
-              <Cross />
-            </button>
-          </div>
-          {up.kind === "error" && <div className="text-faint truncate" title={up.message}>{up.message}</div>}
-          <button className="btn btn-sm btn-primary w-full" onClick={installUpdate}>
-            {up.kind === "error" ? "Réessayer" : "Installer et redémarrer"}
-          </button>
-        </>
-      )}
-    </div>
-  );
+  const updateCard = <UpdateCard state={updater.state} onDismiss={updater.dismiss} onInstall={installUpdate} />;
   const mainServer = settings && serverOf(settings, "main");
   const server: ServerStatus | null = mainServer && {
     ok: serverOk,
@@ -732,56 +640,21 @@ export default function App() {
         notice={updateCard}
         server={server}
         version={updater.version}
+        onOpenChangelog={() => setDialog("changelog")}
       />
 
       <main className="flex-1 min-w-0 flex flex-col bg-bg">
         <header data-tauri-drag-region className="h-11 shrink-0 flex items-center gap-3 pl-4 pr-2 border-b border-line">
           {active && project && (
-            <>
-              <span data-tauri-drag-region className="text-sm font-medium truncate">
-                {active.title}
-              </span>
-              {active.branch ? (
-                <span
-                  className="flex items-center gap-1 text-xs font-mono text-link shrink-0"
-                  title={`Session isolée : ${active.worktree}`}
-                >
-                  <Branch />
-                  {active.branch}
-                </span>
-              ) : (
-                <span data-tauri-drag-region className="text-xs text-faint font-mono truncate">
-                  {project.path}
-                </span>
-              )}
-              <div className="ml-auto flex items-center gap-2 shrink-0">
-                {changes && (
-                  <button onClick={() => setDialog("changes")} className="btn" title="Voir les modifications">
-                    <Diff />
-                    {changes.files.length > 0 ? (
-                      <>
-                        {changes.files.length} fichier{changes.files.length > 1 ? "s" : ""}
-                        <span className="font-mono text-ok">+{changes.files.reduce((n, f) => n + f.added, 0)}</span>
-                        <span className="font-mono text-bad">−{changes.files.reduce((n, f) => n + f.removed, 0)}</span>
-                      </>
-                    ) : (
-                      "Aucune modification"
-                    )}
-                  </button>
-                )}
-                <button onClick={() => setDialog("docs")} className="btn" title="Index des documents">
-                  <Book /> Documents
-                </button>
-                <button
-                  onClick={() => setShowTerminal(!showTerminal)}
-                  className={`btn ${showTerminal ? "btn-on" : ""}`}
-                  aria-pressed={showTerminal}
-                  title="Terminal (Ctrl+`)"
-                >
-                  <TermIcon /> Terminal
-                </button>
-              </div>
-            </>
+            <SessionHeader
+              session={active}
+              project={project}
+              changes={changes}
+              showTerminal={showTerminal}
+              onOpenChanges={() => setDialog("changes")}
+              onOpenDocs={() => setDialog("docs")}
+              onToggleTerminal={() => setShowTerminal(!showTerminal)}
+            />
           )}
         </header>
 
@@ -812,24 +685,7 @@ export default function App() {
             >
               <div className="max-w-3xl mx-auto px-6 pt-6 pb-4">
                 {view.blocks.length === 0 ? (
-                  <div className="pt-[18vh] text-center">
-                    <h1 className="text-lg font-medium tracking-tight mb-2">Que fait-on dans {project.name} ?</h1>
-                    <div className="text-sm text-muted">
-                      Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou
-                      glisse-les depuis le Finder.
-                    </div>
-                    <div className="mt-6 flex items-center justify-center gap-4 text-xs text-faint">
-                      <span className="flex items-center gap-2">
-                        <Kbd>{MOD}K</Kbd> chercher
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <Kbd>{MOD}N</Kbd> nouvelle session
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <Kbd>Échap</Kbd> interrompre
-                      </span>
-                    </div>
-                  </div>
+                  <EmptySession projectName={project.name} />
                 ) : (
                   <TranscriptActionsProvider
                     value={{
@@ -853,62 +709,16 @@ export default function App() {
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
                 </div>
-                {settings && !serverOk && (
-                  <Banner tone="bad">
-                    <span className="flex-1 min-w-0 text-muted">
-                      <span className="text-bad">Serveur de modèles injoignable.</span> Willy réessaie toutes les 15 s.
-                    </span>
-                    <button disabled={checking} className="btn btn-sm" onClick={() => checkServer()}>
-                      <Refresh className="w-3 h-3" /> Réessayer
-                    </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => setShowSettings(true)}>
-                      <Gear className="w-3 h-3" /> Réglages
-                    </button>
-                  </Banner>
-                )}
-                {pending?.permission && (
-                  <Banner tone="ask">
-                    <span className="flex-1 min-w-0 truncate">
-                      Willy attend ton accord : <span className="text-link">{pending.permission.title}</span>
-                    </span>
-                    <button
-                      className="btn btn-sm btn-ghost"
-                      onClick={() =>
-                        document
-                          .getElementById(`perm-${pending.permission!.requestId}`)
-                          ?.scrollIntoView({ behavior: "smooth", block: "center" })
-                      }
-                    >
-                      Voir le détail
-                    </button>
-                    <div className="w-full">
-                      <PermissionButtons requestId={pending.permission.requestId} toolName={pending.name} />
-                    </div>
-                  </Banner>
-                )}
-                {queuedMsg && (
-                  <Banner tone="plain">
-                    <ListCheck className="text-muted shrink-0" />
-                    <span className="flex-1 min-w-0 truncate">
-                      <span className="text-muted">En file, partira à la fin du tour : </span>
-                      {queuedMsg.text}
-                    </span>
-                    <button className="btn btn-sm btn-ghost hover:text-bad" onClick={() => cancelQueued(active.id)}>
-                      Annuler
-                    </button>
-                  </Banner>
-                )}
-                {editing && (
-                  <Banner tone="plain">
-                    <span className="flex-1 min-w-0 text-muted">
-                      <span className="text-fg">Modification de ton dernier message.</span> À l'envoi, la suite de la
-                      conversation est remplacée ; les fichiers déjà modifiés restent tels quels.
-                    </span>
-                    <span className="flex items-center gap-2 text-faint">
-                      <Kbd>Échap</Kbd> pour annuler
-                    </span>
-                  </Banner>
-                )}
+                <SessionBanners
+                  serverDown={!!settings && !serverOk}
+                  checking={checking}
+                  onRetryServer={() => checkServer()}
+                  onOpenSettings={() => setShowSettings(true)}
+                  pending={pending}
+                  queued={queuedMsg}
+                  onCancelQueued={() => cancelQueued(active.id)}
+                  editing={editing}
+                />
                 <Composer
                   key={active.id}
                   sessionId={active.id}
@@ -927,48 +737,14 @@ export default function App() {
                   }}
                   footer={
                     settings && (
-                      <>
-                        <select
-                          title="Modèle"
-                          className="btn btn-sm bg-transparent font-mono max-w-48 truncate"
-                          value={settings.roles.main.model}
-                          onChange={(e) =>
-                            updateSettings({
-                              roles: { ...settings.roles, main: { ...settings.roles.main, model: e.target.value } },
-                            })
-                          }
-                        >
-                          {!models.includes(settings.roles.main.model) && (
-                            <option value={settings.roles.main.model}>{settings.roles.main.model}</option>
-                          )}
-                          {models.map((m) => (
-                            <option key={m}>{m}</option>
-                          ))}
-                        </select>
-                        <select
-                          title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
-                          aria-label="Mode d'autorisation de la session"
-                          className={`btn btn-sm bg-transparent ${mode === "full" ? "text-warn hover:text-warn border-warn/40" : ""}`}
-                          value={mode}
-                          onChange={(e) => setMode(e.target.value as PermissionMode)}
-                        >
-                          {MODES.map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-                        {view.usage && (
-                          <span
-                            className={`ml-auto text-xs font-mono ${
-                              view.usage.prompt_tokens / view.usage.context_window > 0.85 ? "text-warn" : "text-faint"
-                            }`}
-                            title="Tokens envoyés au modèle lors du dernier appel / taille du contexte"
-                          >
-                            {formatTokens(view.usage.prompt_tokens)} / {formatTokens(view.usage.context_window)}
-                          </span>
-                        )}
-                      </>
+                      <ComposerFooter
+                        settings={settings}
+                        models={models}
+                        mode={mode}
+                        usage={view.usage}
+                        onModel={(model) => updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } })}
+                        onMode={setMode}
+                      />
                     )
                   }
                 />
@@ -1001,34 +777,12 @@ export default function App() {
             )}
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center">
-            <div className="text-center max-w-sm">
-              <div className="mx-auto mb-4 size-12 rounded-lg bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
-                W
-              </div>
-              <h1 className="text-xl font-medium tracking-tight mb-2">Willy</h1>
-              <p className="text-sm text-muted mb-6">
-                Un agent qui travaille dans tes dossiers avec tes modèles locaux.
-                {settings?.roles.main.model && (
-                  <>
-                    {" "}
-                    Modèle actuel : <span className="font-mono text-fg">{settings.roles.main.model}</span>.
-                  </>
-                )}
-              </p>
-              {projects.length === 0 ? (
-                <button onClick={addProject} className="btn btn-primary h-8 px-4 text-sm">
-                  <Folder />
-                  Ajouter un dossier
-                </button>
-              ) : (
-                <button onClick={() => newSession(projects[0].id)} className="btn btn-primary h-8 px-4 text-sm">
-                  <Plus />
-                  Nouvelle session dans {projects[0].name}
-                </button>
-              )}
-            </div>
-          </div>
+          <Welcome
+            projects={projects}
+            model={settings?.roles.main.model}
+            onAddProject={addProject}
+            onNewSession={(id) => newSession(id)}
+          />
         )}
       </main>
 
@@ -1046,6 +800,7 @@ export default function App() {
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
       )}
+      {dialog === "changelog" && <ChangelogDialog version={updater.version} onClose={() => setDialog(null)} />}
       {confirmNode}
       {palette && (
         <CommandPalette
