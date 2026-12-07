@@ -30,6 +30,8 @@ export interface Settings {
   parallel_agents: number;
   pin_slots: boolean;
   auto_split: boolean;
+  /** Tokens ; 0 = toute la fenêtre du serveur. */
+  useful_context: number;
 }
 
 /** Le serveur d'un rôle (vide = celui de l'agent principal). */

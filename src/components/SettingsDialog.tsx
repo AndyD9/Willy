@@ -205,6 +205,25 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           </section>
 
           <section className="space-y-3">
+            <SectionTitle>Contexte utile</SectionTitle>
+            <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
+              <input
+                className={field}
+                type="number"
+                min={0}
+                step={8192}
+                value={s.useful_context}
+                onChange={(e) => setS({ ...s, useful_context: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              <p className="text-xs text-faint leading-5">
+                Tokens. Willy résume l'historique comme si le contexte faisait au plus cette taille : les modèles
+                locaux se mettent à répéter et à tourner en boucle bien avant la fin d'une grande fenêtre. 0 = toute
+                la fenêtre du serveur.
+              </p>
+            </div>
+          </section>
+
+          <section className="space-y-3">
             <SectionTitle>Sous-agents en parallèle</SectionTitle>
             <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
               <input

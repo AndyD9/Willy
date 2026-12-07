@@ -124,7 +124,7 @@ Points propres aux modèles locaux :
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
   interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
-- **Résumé du contexte** : automatique à 75 % de la fenêtre, ou avec `/compact`. Le journal complet reste affiché.
+- **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
   avancement sur llama.cpp, réflexion, rédaction, outil) et depuis combien de temps. Quand la fenêtre

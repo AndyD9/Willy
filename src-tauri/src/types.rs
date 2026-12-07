@@ -69,6 +69,10 @@ pub struct Settings {
     pub pin_slots: bool,
     /// Un plan d'au moins 4 étapes est exécuté par l'orchestrateur, un sous-agent par étape.
     pub auto_split: bool,
+    /// Contexte utile (tokens) : Willy gère l'historique comme si la fenêtre faisait au plus
+    /// cette taille. Les petits modèles se dégradent (répétitions, boucles) bien avant la fin
+    /// d'une grande fenêtre. 0 = toute la fenêtre du serveur.
+    pub useful_context: u32,
 }
 
 impl Default for Settings {
@@ -80,9 +84,13 @@ impl Default for Settings {
             parallel_agents: 1,
             pin_slots: false,
             auto_split: true,
+            useful_context: DEFAULT_USEFUL_CONTEXT,
         }
     }
 }
+
+/// Contexte utile par défaut : au-delà, les modèles locaux courants perdent le fil.
+pub const DEFAULT_USEFUL_CONTEXT: u32 = 65536;
 
 /// Tokens max. par réponse des agents, sauf réglage contraire (réflexion comprise).
 pub const AGENT_MAX_TOKENS: u32 = 32768;
@@ -95,6 +103,9 @@ pub struct Endpoint {
     pub api_key: String,
     pub model: String,
     pub context_window: u32,
+    /// Fenêtre sur laquelle Willy cale la gestion du contexte : au plus `context_window`,
+    /// et au plus le contexte utile des réglages.
+    pub budget_window: u32,
     pub slots: u32,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
@@ -173,6 +184,11 @@ impl Settings {
     /// Le serveur, le modèle et les options d'un rôle : "main", "subagent", "summary",
     /// "title" ou "embed". Un rôle sans modèle reprend l'agent principal, sauf les titres et
     /// les embeddings (rôle désactivé : modèle vide).
+    /// La fenêtre limitée au contexte utile (jamais sous 8k, pour garder de la place au travail).
+    pub fn budget_window(&self, window: u32) -> u32 {
+        if self.useful_context == 0 { window } else { window.min(self.useful_context.max(8192)) }
+    }
+
     pub fn endpoint(&self, role: &str) -> Endpoint {
         let r = match role {
             "subagent" => &self.roles.subagent,
@@ -202,6 +218,7 @@ impl Settings {
             api_key: server.api_key,
             model,
             context_window: server.context_window.max(2048),
+            budget_window: self.budget_window(server.context_window.max(2048)),
             slots: server.slots.max(1),
             temperature: r.temperature.or(if utility { Some(0.2) } else { None }),
             max_tokens: r.max_tokens.or(match role {
@@ -430,5 +447,20 @@ mod settings_tests {
         // Et ça se relit tel quel une fois enregistré dans le nouveau format.
         let again = Settings::from_json(serde_json::to_value(&s).unwrap());
         assert_eq!(again.servers.len(), 2);
+    }
+
+    #[test]
+    fn large_windows_are_managed_as_the_useful_context() {
+        // Réglages enregistrés avant le contexte utile : la valeur par défaut s'applique.
+        let mut s = Settings::from_json(serde_json::json!({ "servers": [{ "context_window": 344064, "slots": 2 }] }));
+        let main = s.endpoint("main");
+        assert_eq!((main.context_window, main.budget_window), (344064, DEFAULT_USEFUL_CONTEXT));
+        // Une petite fenêtre n'est pas agrandie.
+        assert_eq!(s.budget_window(16384), 16384);
+        // 0 = toute la fenêtre ; jamais sous 8k.
+        s.useful_context = 0;
+        assert_eq!(s.endpoint("main").budget_window, 344064);
+        s.useful_context = 1000;
+        assert_eq!(s.budget_window(344064), 8192);
     }
 }

@@ -250,7 +250,7 @@ fn context_usage(system: &str, specs: &[Value], history: &[Message], total: Opti
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
     let history = state.store.history(session_id)?;
     let ep = settings.endpoint("main");
-    Ok(context_usage(&system_text(root, settings, false), &tools::specs(true), &history, None, ep.context_window))
+    Ok(context_usage(&system_text(root, settings, false), &tools::specs(true), &history, None, ep.budget_window))
 }
 
 /// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.
@@ -552,7 +552,7 @@ pub(crate) async fn agent_loop(
     let mut stale = 0;
     let mut outputs_seen: HashSet<u64> = HashSet::new();
     let mut reads: HashMap<String, usize> = HashMap::new();
-    let mut budget = Budget::new(ep.context_window, &system, specs);
+    let mut budget = Budget::new(ep.budget_window, &system, specs);
     // Boucles repérées dans le flux du modèle, consigne à lui donner à l'étape suivante, et
     // réflexion coupée après une boucle dans la réflexion.
     let mut loops = 0;
@@ -641,7 +641,7 @@ pub(crate) async fn agent_loop(
         // Un flux coupé n'a pas de mesures : on garde celles de l'appel précédent.
         if parent.is_none() && looped.is_none() {
             if let Some(p) = completion.prompt_tokens {
-                let usage = context_usage(&system, specs, &msgs[1..], Some(p), ep.context_window);
+                let usage = context_usage(&system, specs, &msgs[1..], Some(p), ep.budget_window);
                 ctx.emit(None, AgentEvent::Usage { usage });
             }
             ctx.emit(None, AgentEvent::Stats { stats: completion.stats.clone() });
