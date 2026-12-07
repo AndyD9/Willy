@@ -28,6 +28,14 @@ use embed::*;
 use extract::*;
 use sources::*;
 
+/// Chemin affiché (au modèle, dans l'interface) : relatif au projet s'il y est, toujours avec des
+/// `/`, comme git et l'interface les écrivent, même sous Windows.
+pub(super) fn shown_path(path: &Path, root: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let s = rel.to_string_lossy();
+    if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() }
+}
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS doc_sources(
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

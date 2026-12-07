@@ -94,7 +94,7 @@ pub async fn search(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             let shown = match &root {
-                Some(r) => Path::new(&path).strip_prefix(r).map(|p| p.to_string_lossy().to_string()).unwrap_or(path),
+                Some(r) => shown_path(Path::new(&path), r),
                 None => path,
             };
             let via = match flags {

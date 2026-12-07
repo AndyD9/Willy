@@ -86,12 +86,19 @@ export function locateFile(
   base: string,
   changed: FileChange[] | undefined,
 ): { diff: string } | { reveal: string } {
-  const root = base.replace(/[\\/]+$/, "");
-  const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(path);
-  const abs = isAbs ? path : `${root}/${path.replace(/^\.\//, "")}`;
-  const rel = abs.startsWith(root + "/") ? abs.slice(root.length + 1) : null;
+  // Sous Windows, on compare avec des « / » (comme git) et sans tenir compte de la casse ; le
+  // chemin à montrer reste en « \ ». Ailleurs, « \ » est un caractère comme un autre.
+  const win = /^[a-zA-Z]:[\\/]/.test(base);
+  const norm = (p: string) => (win ? p.replace(/\\/g, "/") : p);
+  const same = (a: string, b: string) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const root = norm(base).replace(/\/+$/, "");
+  const p = norm(path);
+  const isAbs = /^([a-zA-Z]:\/|\/)/.test(p);
+  const abs = isAbs ? p : `${root}/${p.replace(/^\.\//, "")}`;
+  const rel = same(abs.slice(0, root.length + 1), root + "/") ? abs.slice(root.length + 1) : null;
   if (rel && changed?.some((f) => f.path === rel)) return { diff: rel };
-  return { reveal: abs === `${root}/.` ? root : abs };
+  const shown = abs === `${root}/.` ? root : abs;
+  return { reveal: win ? shown.replace(/\//g, "\\") : shown };
 }
 
 /** Sessions qui travaillent, et celles qui attendent ton accord. */

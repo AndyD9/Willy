@@ -80,7 +80,7 @@ pub async fn sync(
         .collect();
     let total = changed.len();
     for (i, (path, m, size)) in changed.into_iter().enumerate() {
-        let shown = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+        let shown = shown_path(path, root);
         report("read", i, total, Some(shown));
         let p = path.clone();
         let extracted = tokio::task::spawn_blocking(move || extract_text(&p)).await?;

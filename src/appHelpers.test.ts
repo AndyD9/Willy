@@ -115,6 +115,19 @@ describe("locateFile", () => {
   it("reconnaît les chemins absolus Windows", () => {
     expect(locateFile("C:\\autre\\x.ts", "C:\\p", changed)).toEqual({ reveal: "C:\\autre\\x.ts" });
   });
+
+  it("sous Windows, montre le diff quels que soient les séparateurs et la casse du lecteur", () => {
+    expect(locateFile("C:\\p\\src\\a.ts", "C:\\p", changed)).toEqual({ diff: "src/a.ts" });
+    expect(locateFile("src\\a.ts", "C:\\p\\", changed)).toEqual({ diff: "src/a.ts" });
+    expect(locateFile(".\\src\\a.ts", "C:\\p", changed)).toEqual({ diff: "src/a.ts" });
+    expect(locateFile("c:/p/src/a.ts", "C:\\p", changed)).toEqual({ diff: "src/a.ts" });
+    expect(locateFile("src/b.ts", "C:\\p", changed)).toEqual({ reveal: "C:\\p\\src\\b.ts" });
+    expect(locateFile(".", "C:\\p", changed)).toEqual({ reveal: "C:\\p" });
+  });
+
+  it("ailleurs, un « \\ » fait partie du nom", () => {
+    expect(locateFile("src\\a.ts", "/p", changed)).toEqual({ reveal: "/p/src\\a.ts" });
+  });
 });
 
 describe("sessionStatus et badgeCount", () => {

@@ -18,8 +18,11 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   (`pnpm test`, dans la CI) ; deux tests d'intégration de `willy run` contre `mock_llm.rs`, qui
   ont trouvé un défaut corrigé : une écriture refusée apparaissait dans `files_changed`.
 - **Étapes 2 et 3 faites** (7 décembre 2026), sauf 14 :
-  - 6 : la CI tourne aussi sous Windows. Elle a trouvé deux défauts invisibles sur macOS, dont un
-    qui empêchait de compiler sous Windows (bloc `extern` non `unsafe` en Rust 2024).
+  - 6 : la CI tourne aussi sous Windows. Elle a trouvé des défauts invisibles sur macOS : la
+    branche ne compilait plus sous Windows (bloc `extern` non `unsafe` en Rust 2024) ; les
+    chemins de la recherche documentaire s'affichaient avec des `\` ; l'onglet de terminal ne
+    se fermait jamais après `exit` (la sortie d'un ConPTY ne se ferme qu'avec lui) ; un fichier
+    cité avec des `\` s'ouvrait dans l'Explorateur au lieu de montrer son diff.
   - 7 : `llm/` (`stream.rs` commun : flux, garde-fous, coupe, mesures ; `openai.rs` et
     `ollama.rs` ne gardent que leur format). Le client Ollama est désormais testé contre
     `mock_llm.rs`.
@@ -27,7 +30,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
     (regex constantes, flux d'un processus en `piped`, entrée insérée sous le même verrou) ; les
     chemins de worktree non UTF-8 deviennent une erreur. Les `lock().unwrap()` ne peuvent pas
     échouer avec `panic = "abort"`. Les découpes de texte respectent les caractères.
-  - 9 : `App.tsx` 825 → 479 lignes, logique dans `src/hooks/` (`useSessions`,
+  - 9 : `App.tsx` 825 → 481 lignes, logique dans `src/hooks/` (`useSessions`,
     `useAgentEvents`, `useServer`…), comparée avant/après sur une page de test qui simule Tauri.
   - 10 : `lib.rs` → `commands/` (535 → 109 lignes), `index/`, `llm/`, `components/transcript/`,
     `components/settings/`. Plus aucun fichier au-dessus de 500 lignes.
