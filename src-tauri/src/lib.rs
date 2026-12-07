@@ -1,5 +1,6 @@
 mod agent;
 mod compact;
+mod headless;
 mod index;
 mod llm;
 mod loopguard;
@@ -448,7 +449,7 @@ fn term_close(terms: State<'_, terminal::Terminals>, id: String) {
 /// Base de données : `willy.db` pour l'app installée, `willy-dev.db` pour `pnpm tauri dev`,
 /// pour que les essais de développement ne touchent pas aux vraies sessions. Au premier
 /// lancement en dev, la base de l'app est copiée (réglages, projets et sessions compris).
-fn database_path(dir: &std::path::Path) -> PathBuf {
+pub(crate) fn database_path(dir: &std::path::Path) -> PathBuf {
     let main = dir.join("willy.db");
     if !cfg!(debug_assertions) {
         return main;
@@ -464,6 +465,11 @@ fn database_path(dir: &std::path::Path) -> PathBuf {
         }
     }
     dev
+}
+
+/// `willy run …` : Willy sans fenêtre (voir headless.rs). Renvoie le code de sortie.
+pub fn run_cli(args: &[String]) -> i32 {
+    headless::main(args)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

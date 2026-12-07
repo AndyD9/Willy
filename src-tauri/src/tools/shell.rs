@@ -1,0 +1,92 @@
+//! Shell : choix du shell selon le système, et l'outil `bash`.
+
+use super::*;
+
+/// Dossier personnel : HOME, ou USERPROFILE sous Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// Bash de Git for Windows, s'il est installé.
+#[cfg(windows)]
+pub(super) fn git_bash() -> Option<PathBuf> {
+    ["ProgramFiles", "ProgramW6432", "LocalAppData"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k))
+        .flat_map(|d| [PathBuf::from(&d).join("Git/bin/bash.exe"), PathBuf::from(&d).join("Programs/Git/bin/bash.exe")])
+        .find(|p| p.is_file())
+}
+
+/// Le shell qui exécute l'outil `bash`, nommé pour le prompt système.
+pub fn shell_name() -> String {
+    #[cfg(windows)]
+    {
+        if git_bash().is_some() { "bash (Git for Windows)".into() } else { "PowerShell".into() }
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        shell.rsplit('/').next().unwrap_or("sh").to_string()
+    }
+}
+
+/// Commande qui exécute `command` dans un shell : $SHELL -c sur macOS et Linux ; sous Windows,
+/// le bash de Git s'il est là (les modèles écrivent surtout du bash), sinon PowerShell, sans
+/// ouvrir de fenêtre de console.
+pub fn shell_command(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut c = match git_bash() {
+            Some(bash) => {
+                let mut c = tokio::process::Command::new(bash);
+                c.arg("-c").arg(command);
+                c
+            }
+            None => {
+                let mut c = tokio::process::Command::new("powershell.exe");
+                c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+                    .arg(format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; {command}"));
+                c
+            }
+        };
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let mut c = tokio::process::Command::new(shell);
+        c.arg("-c").arg(command);
+        c
+    }
+}
+
+pub(super) async fn bash(args: &Value, root: &Path, cancel: &CancellationToken) -> Result<String> {
+    let command = str_arg(args, "command")?;
+    let secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
+    let child = shell_command(command)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let output = tokio::select! {
+        _ = cancel.cancelled() => bail!("interrompu"),
+        _ = tokio::time::sleep(Duration::from_secs(secs)) => bail!("délai de {secs} s dépassé, commande arrêtée"),
+        o = child.wait_with_output() => o?,
+    };
+    let mut out = String::from_utf8_lossy(&output.stdout).to_string();
+    let err = String::from_utf8_lossy(&output.stderr);
+    if !err.trim().is_empty() {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&err);
+    }
+    let code = output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
+    if out.trim().is_empty() {
+        out = "(aucune sortie)".into();
+    }
+    Ok(format!("{}\n[code de sortie : {code}]", clip(out.trim_end(), 10_000)))
+}

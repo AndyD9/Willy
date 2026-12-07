@@ -7,6 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 pub struct AppState {
     pub store: Store,
+    /// false pour `willy run` : personne ne peut répondre aux demandes d'autorisation.
+    pub interactive: bool,
     /// Dossier de données de l'application (base, worktrees).
     pub data_dir: PathBuf,
     pub http: reqwest::Client,
@@ -39,6 +41,7 @@ impl AppState {
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
         Self {
             store,
+            interactive: true,
             data_dir,
             http: reqwest::Client::new(),
             running: Mutex::new(HashMap::new()),

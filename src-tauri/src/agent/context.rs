@@ -1,0 +1,274 @@
+//! Budget de contexte : estimation, réduction des vieux résultats, résumés et `/compact`.
+
+use super::*;
+
+/// Répartit `total` tokens entre les catégories du prompt, au prorata des caractères.
+pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], total: Option<u64>, window: u32) -> ContextUsage {
+    let tools_chars = specs.iter().map(|s| s.to_string().len()).sum::<usize>();
+    let summary_chars = history.iter().filter(|m| m.is_summary == Some(true)).map(|m| compact::chars(std::slice::from_ref(m))).sum::<usize>();
+    let msg_chars = compact::chars(history).saturating_sub(summary_chars);
+    let parts = [system.len(), tools_chars, msg_chars, summary_chars];
+    let all: usize = parts.iter().sum::<usize>().max(1);
+    let (total, estimated) = match total {
+        Some(t) => (t, false),
+        None => ((all as f64 / 3.5) as u64, true),
+    };
+    let share = |c: usize| (total as f64 * c as f64 / all as f64).round() as u64;
+    ContextUsage {
+        prompt_tokens: total,
+        context_window: window,
+        system: share(parts[0]),
+        tools: share(parts[1]),
+        messages: share(parts[2]),
+        summary: share(parts[3]),
+        threshold: compact::THRESHOLD,
+        estimated,
+    }
+}
+
+/// Estimation de l'occupation du contexte d'une session, avant tout appel au modèle.
+pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
+    let history = state.store.history(session_id)?;
+    let ep = settings.endpoint("main");
+    Ok(context_usage(&system_text(root, settings, false), &tools::specs(true), &history, None, ep.budget_window))
+}
+
+/// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.
+pub(super) fn prepare_history(history: &[Message]) -> Vec<Message> {
+    let answered: HashSet<&str> = history.iter().filter_map(|m| m.tool_call_id.as_deref()).collect();
+    let mut out = Vec::with_capacity(history.len());
+    for m in history {
+        out.push(m.clone());
+        for tc in &m.tool_calls {
+            if !answered.contains(tc.id.as_str()) {
+                out.push(Message::tool_result(&tc.id, &tc.name, "Interrompu par l'utilisateur.".into(), true));
+            }
+        }
+    }
+    out
+}
+
+/// Budget de contexte d'une boucle d'agent. Les estimations partent du nombre de caractères,
+/// avec un ratio caractères/token recalé sur les vrais chiffres renvoyés par le serveur.
+pub(super) struct Budget {
+    window: f64,
+    /// Caractères par token, calibré.
+    ratio: f64,
+    /// Prompt système et définitions d'outils, envoyés à chaque appel.
+    fixed_chars: usize,
+    summaries: usize,
+    last_summary_step: Option<usize>,
+    summary_failed: bool,
+    gave_up: bool,
+}
+
+impl Budget {
+    pub(super) fn new(window: u32, system: &str, specs: &[Value]) -> Self {
+        let fixed_chars = system.len() + specs.iter().map(|s| s.to_string().len()).sum::<usize>();
+        Budget {
+            window: window as f64,
+            ratio: 3.5,
+            fixed_chars,
+            summaries: 0,
+            last_summary_step: None,
+            summary_failed: false,
+            gave_up: false,
+        }
+    }
+
+    pub(super) fn tokens(&self, history: &[Message]) -> f64 {
+        (self.fixed_chars + compact::chars(history)) as f64 / self.ratio
+    }
+
+    pub(super) fn over(&self, history: &[Message], share: f64) -> bool {
+        self.tokens(history) > self.window * share
+    }
+
+    /// Nombre de caractères correspondant à une part de la fenêtre.
+    pub(super) fn chars_for(&self, share: f64) -> usize {
+        (self.window * share * self.ratio) as usize
+    }
+
+    /// Recale le ratio sur le nombre de tokens réellement envoyés. Les valeurs aberrantes
+    /// (Ollama ne compte parfois que la partie hors cache) sont ignorées.
+    pub(super) fn calibrate(&mut self, sent: &[Message], prompt_tokens: u64) {
+        if prompt_tokens < 200 {
+            return;
+        }
+        let r = (self.fixed_chars + compact::chars(sent)) as f64 / prompt_tokens as f64;
+        if (1.5..=8.0).contains(&r) {
+            self.ratio = r.clamp(2.5, 5.0);
+        }
+    }
+
+    /// Taille maximale d'un résultat d'outil : ~8 % du contexte, ~5 % pour un rapport de sous-agent.
+    pub(super) fn tool_cap(&self, tool: &str) -> usize {
+        if tool == "task" { self.chars_for(0.05).clamp(1500, 24_000) } else { self.chars_for(0.08).clamp(2000, 48_000) }
+    }
+
+    pub(super) fn may_summarize(&self, step: usize) -> bool {
+        !self.summary_failed
+            && !self.gave_up
+            && self.summaries < compact::MAX_PER_TURN
+            && self.last_summary_step.is_none_or(|s| step >= s + compact::MIN_GAP)
+    }
+}
+
+/// Garde l'historique dans la fenêtre, du moins coûteux au plus coûteux :
+/// 1. raccourcir les vieux résultats d'outils (gratuit) ;
+/// 2. résumer le début de l'historique (un appel au modèle, au plus 2 par tour, espacés) ;
+/// 3. en dernier recours, retirer les plus vieux messages pour que la requête passe.
+/// Rien ne se passe sous le seuil de 75 % : le début du prompt reste stable pour le cache.
+pub(super) async fn manage_context(
+    ctx: &Ctx,
+    parent: Option<&str>,
+    history: &mut Vec<Message>,
+    slot: Option<u32>,
+    b: &mut Budget,
+    step: usize,
+) -> Result<()> {
+    if !b.over(history, compact::THRESHOLD) {
+        return Ok(());
+    }
+    for share in [0.03, 0.01] {
+        compact::shrink_old_tool_results(history, 6, b.chars_for(share).max(600));
+        if !b.over(history, compact::TARGET) {
+            return Ok(());
+        }
+    }
+    if b.may_summarize(step) {
+        let before = b.tokens(history);
+        let cut = compact::budget_cut(history, b.chars_for(compact::KEEP_BUDGET));
+        if let Some(cut) = cut {
+            match summarize_into(ctx, parent, history, slot, cut).await {
+                Ok(()) => {
+                    b.summaries += 1;
+                    b.last_summary_step = Some(step);
+                    let after = b.tokens(history);
+                    if after > before * 0.7 {
+                        b.gave_up = true;
+                        ctx.emit(
+                            parent,
+                            AgentEvent::Notice {
+                                message: format!(
+                                    "Le résumé n'a libéré que {:.0} % du contexte : Willy n'en refera pas d'autre dans ce tour.",
+                                    (1.0 - after / before) * 100.0
+                                ),
+                            },
+                        );
+                    }
+                }
+                Err(e) if ctx.cancel.is_cancelled() => return Err(e),
+                Err(e) => {
+                    b.summary_failed = true;
+                    ctx.emit(
+                        parent,
+                        AgentEvent::Notice {
+                            message: format!(
+                                "Résumé du contexte impossible ({e:#}). Willy raccourcit l'historique à la place."
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    if b.over(history, compact::HARD_LIMIT) {
+        let dropped = drop_oldest(history, b.chars_for(compact::KEEP_BUDGET));
+        if dropped > 0 {
+            ctx.emit(
+                parent,
+                AgentEvent::Notice {
+                    message: format!("Contexte plein : {dropped} anciens messages ont été retirés de ce que voit le modèle."),
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Retire les plus vieux messages (hors résumé) de l'historique envoyé au modèle.
+/// Le journal de la session n'est pas touché.
+pub(super) fn drop_oldest(history: &mut Vec<Message>, keep_chars: usize) -> usize {
+    let Some(cut) = compact::budget_cut(history, keep_chars) else { return 0 };
+    let start = usize::from(history.first().is_some_and(|m| m.is_summary == Some(true)));
+    let n = cut - start;
+    history.drain(start..cut);
+    let note = format!("[Willy] {n} anciens messages ont été retirés du contexte faute de place.");
+    if start == 1 {
+        history[0].content.push_str(&format!("\n\n{note}"));
+    } else {
+        history.insert(0, Message::user(note));
+    }
+    n
+}
+
+/// Faits suivis par Willy dans le journal de la session : plan, fichiers modifiés, commandes.
+pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
+    let plan = ctx.state.store.plan(&ctx.session_id).unwrap_or_default();
+    let mut files: Vec<String> = Vec::new();
+    let mut commands: Vec<String> = Vec::new();
+    for m in ctx.state.store.all_messages(&ctx.session_id).unwrap_or_default() {
+        for t in &m.message.tool_calls {
+            let Ok(args) = serde_json::from_str::<Value>(&t.arguments) else { continue };
+            match t.name.as_str() {
+                "write_file" | "edit_file" => {
+                    if let Some(p) = args["path"].as_str() {
+                        if !files.iter().any(|f| f == p) {
+                            files.push(p.to_string());
+                        }
+                    }
+                }
+                "bash" => {
+                    if let Some(c) = args["command"].as_str() {
+                        commands.push(tools::clip(c, 200));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let skip = commands.len().saturating_sub(8);
+    let skip_files = files.len().saturating_sub(40);
+    compact::Facts { plan, files_changed: files.split_off(skip_files), commands: commands.split_off(skip) }
+}
+
+/// Remplace `history[..cut]` par un résumé (mis à jour si `history[0]` en est déjà un).
+/// Le résumé passe par le slot de l'agent résumé : son cache est de toute façon perdu.
+pub(super) async fn summarize_into(
+    ctx: &Ctx,
+    parent: Option<&str>,
+    history: &mut Vec<Message>,
+    slot: Option<u32>,
+    cut: usize,
+) -> Result<()> {
+    ctx.emit(parent, AgentEvent::Compacting);
+    let mut ep = ctx.settings.endpoint("summary");
+    ep.slot = slot;
+    let summary = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
+    let facts = if parent.is_none() { compact::facts_text(&tracked_facts(ctx)) } else { String::new() };
+    let until = if parent.is_none() { history[..cut].iter().rev().find_map(|m| m.db_id) } else { None };
+    let mut msg = compact::summary_message(&summary, &facts, cut, until);
+    msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &msg)?);
+    history.splice(..cut, [msg]);
+    ctx.emit(parent, AgentEvent::Compacted { summary: format!("{summary}{facts}"), covered: cut });
+    Ok(())
+}
+
+/// `/compact` : résumé demandé par l'utilisateur.
+pub async fn run_compact(ctx: Ctx) {
+    ctx.emit(None, AgentEvent::TurnStart);
+    let result = async {
+        let mut history = ctx.state.store.history(&ctx.session_id)?;
+        let Some(cut) = compact::cut_point(&history, 2) else { bail!("pas encore assez de messages à résumer") };
+        summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await?;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    if let Err(e) = result {
+        let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
+        ctx.emit(None, AgentEvent::Error { message });
+    }
+    ctx.state.running.lock().unwrap().remove(&ctx.session_id);
+    ctx.emit(None, AgentEvent::TurnEnd);
+}
