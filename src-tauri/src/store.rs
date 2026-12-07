@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base"] {
+        for col in ["worktree", "branch", "base", "permission_mode"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -60,7 +60,7 @@ impl Store {
         let v: Option<String> = c
             .query_row("SELECT value FROM kv WHERE key='settings'", [], |r| r.get(0))
             .optional()?;
-        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default())
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
@@ -146,13 +146,14 @@ impl Store {
             worktree: r.get(5)?,
             branch: r.get(6)?,
             base: r.get(7)?,
+            permission_mode: r.get(8)?,
         })
     }
 
     pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions
              WHERE project_id=?1 ORDER BY updated_at DESC",
         )?;
         let rows = st.query_map([project_id], Self::row_session)?;
@@ -162,7 +163,7 @@ impl Store {
     pub fn session(&self, id: &str) -> Result<Session> {
         let c = self.conn.lock().unwrap();
         c.query_row(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions WHERE id=?1",
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions WHERE id=?1",
             [id],
             Self::row_session,
         )
@@ -181,10 +182,13 @@ impl Store {
             worktree: None,
             branch: None,
             base: None,
+            // Sans mode propre, la session suit celui des réglages (le dernier choisi).
+            permission_mode: None,
         };
         self.conn.lock().unwrap().execute(
-            "INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![s.id, s.project_id, s.title, s.created_at, s.updated_at],
+            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode],
         )?;
         Ok(s)
     }
@@ -211,22 +215,40 @@ impl Store {
         Ok(())
     }
 
+    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
+    /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
+    /// session ne change pas les autres.
+    pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        let mut settings = self.settings()?;
+        {
+            let c = self.conn.lock().unwrap();
+            c.execute(
+                "UPDATE sessions SET permission_mode=?1 WHERE permission_mode IS NULL AND id<>?2",
+                params![settings.permission_mode, id],
+            )?;
+            c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
+        }
+        settings.permission_mode = mode.into();
+        self.save_settings(&settings)
+    }
+
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE sessions SET title=?2 WHERE id=?1", params![id, title])?;
         Ok(())
     }
 
     /// Donne un titre à la session à partir du premier message.
-    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<()> {
+    /// Renvoie true si la session n'avait pas encore de titre.
+    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<bool> {
         let title: String = text.lines().next().unwrap_or("").chars().take(60).collect();
         if title.trim().is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        self.conn.lock().unwrap().execute(
+        let n = self.conn.lock().unwrap().execute(
             "UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'",
             params![id, title.trim()],
         )?;
-        Ok(())
+        Ok(n > 0)
     }
 
     pub fn plan(&self, id: &str) -> Result<Vec<TodoItem>> {
@@ -282,6 +304,34 @@ impl Store {
         Ok(out)
     }
 
+    /// Retire le dernier message de l'utilisateur et tout ce qui le suit (réponses, sous-agents,
+    /// résumés), puis le renvoie, pour le réessayer ou le modifier. Ne fait rien si ce message
+    /// n'a pas le texte attendu (l'interface affiche un message qui n'a jamais été enregistré).
+    pub fn rewind_last_user(&self, session_id: &str, expected: &str) -> Result<Option<Message>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC",
+        )?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut found = None;
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(m) = serde_json::from_str::<Message>(&body) {
+                if m.role == "user" && m.is_summary != Some(true) {
+                    found = Some((id, m));
+                    break;
+                }
+            }
+        }
+        drop(st);
+        let Some((id, m)) = found else { return Ok(None) };
+        if m.content != expected {
+            return Ok(None);
+        }
+        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, id])?;
+        Ok(Some(m))
+    }
+
     /// Tous les messages, sous-agents compris, pour l'affichage.
     pub fn all_messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
         let c = self.conn.lock().unwrap();
@@ -295,5 +345,58 @@ impl Store {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_removes_last_exchange_only_when_text_matches() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        let reply = |t: &str| Message { role: "assistant".into(), content: t.into(), ..Default::default() };
+        store.add_message(&s.id, None, &Message::user("premier".into())).unwrap();
+        store.add_message(&s.id, None, &reply("réponse 1")).unwrap();
+        store.add_message(&s.id, None, &Message::user("second".into())).unwrap();
+        store.add_message(&s.id, None, &reply("appel d'un sous-agent")).unwrap();
+        store.add_message(&s.id, Some("call_1"), &Message::user("tâche du sous-agent".into())).unwrap();
+        store.add_message(&s.id, None, &reply("réponse 2")).unwrap();
+
+        // Texte différent : rien n'est retiré.
+        assert!(store.rewind_last_user(&s.id, "autre").unwrap().is_none());
+        assert_eq!(store.all_messages(&s.id).unwrap().len(), 6);
+
+        let m = store.rewind_last_user(&s.id, "second").unwrap().unwrap();
+        assert_eq!(m.content, "second");
+        let left: Vec<String> = store.all_messages(&s.id).unwrap().into_iter().map(|m| m.message.content).collect();
+        assert_eq!(left, ["premier", "réponse 1"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn changing_one_session_mode_leaves_the_others_alone() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let a = store.create_session(&project.id).unwrap();
+        let b = store.create_session(&project.id).unwrap();
+        let mode = |id: &str| store.session(id).unwrap().permission_mode;
+        // Sans choix, les sessions suivent les réglages.
+        assert_eq!(mode(&a.id), None);
+
+        store.set_session_mode(&a.id, "full").unwrap();
+        assert_eq!(mode(&a.id).as_deref(), Some("full"));
+        assert_eq!(mode(&b.id).as_deref(), Some("manual"), "b garde l'ancien défaut");
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
+        // Une nouvelle session part du dernier mode choisi.
+        let c = store.create_session(&project.id).unwrap();
+        assert_eq!(mode(&c.id), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

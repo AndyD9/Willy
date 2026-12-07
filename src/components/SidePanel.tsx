@@ -1,0 +1,249 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { ContextUsage, Project, Session, Stats } from "../api";
+import type { Block, SessionView } from "../blocks";
+import { Steps } from "./PlanPanel";
+import { Branch, FileIcon, Folder, Gear, Laptop, Note } from "./icons";
+
+interface Props {
+  view: SessionView;
+  session: Session;
+  project: Project;
+  model: string;
+  serverName: string;
+  onOpenSettings: () => void;
+  onOpenChanges: () => void;
+  onOpenFile: (path: string) => void;
+  onCompact: () => void;
+  onSkipStep: (index: number) => void;
+}
+
+const fmt = (n: number) =>
+  n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k` : n.toLocaleString("fr-FR");
+const pct = (n: number, total: number) =>
+  `${((n / Math.max(total, 1)) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %`;
+
+function shortPath(p: string) {
+  const home = p.match(/^\/Users\/[^/]+/)?.[0];
+  const rel = home ? `~${p.slice(home.length)}` : p;
+  const parent = rel.split("/").slice(0, -1).join("/");
+  return parent || rel;
+}
+
+function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+  return (
+    <section className="px-4 py-3 border-b border-line last:border-b-0">
+      <div className="flex items-center h-6 section-title">
+        {title}
+        {aside && <span className="ml-auto">{aside}</span>}
+      </div>
+      <div className="mt-1">{children}</div>
+    </section>
+  );
+}
+
+function Row({ icon, children, value, title }: { icon: ReactNode; children: ReactNode; value?: ReactNode; title?: string }) {
+  return (
+    <div className="flex items-center gap-2 h-7 text-xs min-w-0" title={title}>
+      <span className="text-muted">{icon}</span>
+      <span className="truncate min-w-0">{children}</span>
+      {value !== undefined && <span className="ml-auto shrink-0 text-xs text-faint">{value}</span>}
+    </div>
+  );
+}
+
+const PARTS: { key: keyof Pick<ContextUsage, "messages" | "summary" | "tools" | "system">; label: string; color: string }[] = [
+  { key: "messages", label: "Messages", color: "var(--color-part-messages)" },
+  { key: "summary", label: "Résumé", color: "var(--color-part-summary)" },
+  { key: "tools", label: "Outils", color: "var(--color-part-tools)" },
+  { key: "system", label: "Invite système", color: "var(--color-part-system)" },
+];
+
+function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsage; lastCompaction: number | null; busy: boolean; onCompact: () => void }) {
+  const win = usage.context_window;
+  const used = usage.prompt_tokens;
+  const free = Math.max(win - used, 0);
+  const before = Math.max(Math.round(win * usage.threshold) - used, 0);
+  const ratio = used / Math.max(win, 1);
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center text-xs">
+        <span className={ratio > usage.threshold ? "text-warn" : "text-fg"}>
+          {Math.round(ratio * 100)} % utilisé{usage.estimated ? " (estimé)" : ""}
+        </span>
+        <span className="ml-auto text-xs text-faint font-mono">
+          {fmt(used)} / {fmt(win)}
+        </span>
+      </div>
+      <div
+        className="relative h-2 rounded bg-hover overflow-hidden flex"
+        role="meter"
+        aria-label="Contexte utilisé"
+        aria-valuemin={0}
+        aria-valuemax={win}
+        aria-valuenow={used}
+      >
+        {PARTS.map((p) =>
+          usage[p.key] > 0 ? (
+            <div key={p.key} style={{ width: `${(usage[p.key] / win) * 100}%`, background: p.color }} className="h-full" />
+          ) : null,
+        )}
+        <div
+          className="absolute top-0 bottom-0 w-px bg-fg/60"
+          style={{ left: `${usage.threshold * 100}%` }}
+          title={`Résumé automatique à ${Math.round(usage.threshold * 100)} %`}
+        />
+      </div>
+      <div className="space-y-1">
+        {PARTS.map((p) => (
+          <div key={p.key} className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
+            <span className="size-2 rounded-xs" style={{ background: p.color }} />
+            <span className="text-muted truncate">{p.label}</span>
+            <span className="text-faint font-mono">{fmt(usage[p.key])}</span>
+            <span className="text-faint font-mono text-right">{pct(usage[p.key], win)}</span>
+          </div>
+        ))}
+        <div className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
+          <span className="size-2 rounded-xs bg-hover" />
+          <span className="text-muted">Espace libre</span>
+          <span className="text-faint font-mono">{fmt(free)}</span>
+          <span className="text-faint font-mono text-right">{pct(free, win)}</span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-faint truncate" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
+          {before > 0 ? `${fmt(before)} avant résumé` : "Résumé au prochain appel"}
+        </span>
+        <button disabled={busy} onClick={onCompact} className="btn btn-sm ml-auto shrink-0">
+          Compacter
+        </button>
+      </div>
+      {lastCompaction && <div className="text-xs text-faint">Dernier résumé : {ago(lastCompaction)}</div>}
+    </div>
+  );
+}
+
+function ago(t: number) {
+  const min = Math.round((Date.now() - t) / 60000);
+  return min < 1 ? "à l'instant" : min === 1 ? "il y a 1 minute" : `il y a ${min} minutes`;
+}
+
+function Speed({ stats }: { stats: Stats }) {
+  const rows: [string, string][] = [];
+  if (stats.gen_tokens && stats.gen_ms) rows.push(["Génération", `${((stats.gen_tokens / stats.gen_ms) * 1000).toFixed(1)} tok/s`]);
+  if (stats.prompt_ms != null) rows.push(["Lecture du prompt", `${(stats.prompt_ms / 1000).toFixed(1)} s`]);
+  if (stats.cached_tokens != null && stats.prompt_tokens)
+    rows.push(["Repris du cache", `${Math.round((stats.cached_tokens / stats.prompt_tokens) * 100)} %`]);
+  if (rows.length === 0) return null;
+  return (
+    <div className="space-y-1">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex items-center h-6 text-xs">
+          <span className="text-muted">{k}</span>
+          <span className="ml-auto font-mono text-faint">{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Fichiers créés ou modifiés par l'agent dans cette session, d'après les cartes d'outils. */
+function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
+  for (const b of blocks) {
+    if (b.kind !== "tool") continue;
+    if ((b.name === "write_file" || b.name === "edit_file") && !b.isError && b.status === "done") {
+      try {
+        const path = JSON.parse(b.args).path;
+        if (typeof path === "string") out.add(path);
+      } catch {
+        /* arguments illisibles */
+      }
+    }
+    changedFiles(b.children, out);
+  }
+  return out;
+}
+
+export function SidePanel({ view, session, project, model, serverName, onOpenSettings, onOpenChanges, onOpenFile, onCompact, onSkipStep }: Props) {
+  // Rafraîchit « il y a N minutes ».
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 60000);
+    return () => clearInterval(id);
+  }, []);
+
+  const files = [...changedFiles(view.blocks)];
+  const done = view.plan.filter((i) => i.status === "completed").length;
+
+  return (
+    <aside className="hidden lg:flex w-64 shrink-0 flex-col border-l border-line overflow-y-auto">
+      <Section title="Environnement">
+        <Row
+          icon={<Laptop />}
+          value={
+            <button className="btn-icon btn-icon-sm" title="Réglages" aria-label="Réglages" onClick={onOpenSettings}>
+              <Gear />
+            </button>
+          }
+          title={serverName}
+        >
+          <span className="font-mono text-xs">{model || "aucun modèle"}</span>
+        </Row>
+        <Row icon={<Folder />} title={project.path}>
+          {project.name} <span className="text-faint">· {shortPath(project.path)}</span>
+        </Row>
+        <Row icon={<Branch />} title={session.worktree ?? undefined}>
+          {session.branch ?? <span className="text-muted">Dossier du projet</span>}
+        </Row>
+        <Row icon={<Note />} value={view.instructions ? undefined : "Aucune"} title="WILLY.md, AGENTS.md ou CLAUDE.md à la racine">
+          {view.instructions ? <span className="font-mono text-xs">{view.instructions}</span> : "Instructions"}
+        </Row>
+      </Section>
+
+      {view.plan.length > 0 && (
+        <Section title="Plan" aside={<span className="font-mono text-xs text-faint">{done}/{view.plan.length}</span>}>
+          <div className="py-1">
+            <Steps items={view.plan} onSkip={view.running ? onSkipStep : undefined} />
+          </div>
+        </Section>
+      )}
+
+      <Section title="Contexte">
+        {view.usage ? (
+          <Context usage={view.usage} lastCompaction={view.lastCompaction} busy={view.running} onCompact={onCompact} />
+        ) : (
+          <div className="text-xs text-faint">Pas encore mesuré.</div>
+        )}
+      </Section>
+
+      {view.stats && (
+        <Section title="Dernier appel">
+          <Speed stats={view.stats} />
+        </Section>
+      )}
+
+      {files.length > 0 && (
+        <Section
+          title="Résultats"
+          aside={
+            <button className="btn btn-sm btn-ghost font-normal -mr-2" onClick={onOpenChanges}>
+              Voir les changements
+            </button>
+          }
+        >
+          {files.map((f) => (
+            <button
+              key={f}
+              className="w-full text-left rounded hover:bg-raised -mx-1 px-1"
+              title={`${f} : voir le diff`}
+              onClick={() => onOpenFile(f)}
+            >
+              <Row icon={<FileIcon />}>
+                <span className="font-mono text-xs">{f.split("/").pop()}</span>
+              </Row>
+            </button>
+          ))}
+        </Section>
+      )}
+    </aside>
+  );
+}

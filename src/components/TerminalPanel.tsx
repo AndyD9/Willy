@@ -37,6 +37,10 @@ listen<string>("term-exit", ({ payload }) => {
   e.id = null;
 });
 
+/** Couleur du thème (index.css), pour que le terminal suive les mêmes tokens. */
+const token = (name: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
+
 function entryFor(sessionId: string): Entry {
   let e = entries.get(sessionId);
   if (e) return e;
@@ -48,12 +52,12 @@ function entryFor(sessionId: string): Entry {
     allowProposedApi: true,
     scrollback: 5000,
     theme: {
-      background: "#141414",
-      foreground: "#ededed",
-      cursor: "#2f6bff",
-      selectionBackground: "#2f6bff55",
-      black: "#1f1f1f",
-      brightBlack: "#858585",
+      background: token("bg"),
+      foreground: token("fg"),
+      cursor: token("accent"),
+      selectionBackground: token("accent") + "55",
+      black: token("raised"),
+      brightBlack: token("faint"),
     },
   });
   const fit = new FitAddon();
@@ -150,14 +154,15 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
 
   return (
     <div className="shrink-0 flex flex-col border-t border-line bg-bg" style={{ height }}>
-      <div className="h-1 cursor-row-resize hover:bg-accent/40" onMouseDown={dragStart} />
-      <div className="flex items-center gap-2 px-3 h-8 text-xs text-muted border-b border-line">
-        <TermIcon className="w-4 h-4" />
+      <div className="h-1 -mt-px cursor-row-resize hover:bg-accent/40" title="Glisser pour redimensionner" onMouseDown={dragStart} />
+      <div className="flex items-center gap-2 pl-4 pr-2 h-8 text-xs text-muted border-b border-line">
+        <TermIcon />
         <span>Terminal</span>
         <span className="font-mono text-faint truncate">{cwd}</span>
         <button
-          className="ml-auto p-1 hover:text-fg"
+          className="btn-icon btn-icon-sm ml-auto"
           title="Relancer le terminal"
+          aria-label="Relancer le terminal"
           onClick={() => {
             const e = entryFor(sessionId);
             if (e.id) {
@@ -169,10 +174,15 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
             start(sessionId, e);
           }}
         >
-          <Refresh className="w-4 h-4" />
+          <Refresh />
         </button>
-        <button className="p-1 hover:text-fg" title="Masquer (le terminal continue de tourner)" onClick={onClose}>
-          <Cross className="w-4 h-4" />
+        <button
+          className="btn-icon btn-icon-sm"
+          title="Masquer (le terminal continue de tourner)"
+          aria-label="Masquer le terminal"
+          onClick={onClose}
+        >
+          <Cross />
         </button>
       </div>
       <div ref={box} className="flex-1 min-h-0 px-2 py-1" />

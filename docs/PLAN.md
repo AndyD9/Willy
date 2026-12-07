@@ -10,6 +10,24 @@ un modèle local, et parce que les autres en dépendent en partie.
 | 3 | Outils externes via MCP | M | 1.4 (budget d'outils) |
 | 4 | Version installable | S | — (indépendante) |
 
+## État (décembre 2026)
+
+Fait : 1.2, 1.3, 1.4, 1.5, pistes 2 et 3, piste 4 sans CI ni mises à jour automatiques. Décisions :
+
+- **Pas de banc d'essai en CLI ni de CI** pour l'instant. La boucle d'agent est testée avec un faux
+  serveur OpenAI (`mock_llm.rs`), et contre un vrai `llama-server` avec les tests `--ignored`.
+- **Orchestrateur** : le plan s'exécute sans validation préalable ; on peut passer une étape en cours
+  de route.
+- **MCP** : format de Claude Code ; client écrit à la main (JSON-RPC sur stdio et HTTP) plutôt que la
+  crate `rmcp`.
+- **Signature** : app signée ad hoc, non notarisée, pour usage personnel. Pas de mises à jour
+  automatiques (il faudrait des clés de signature et des releases publiées).
+- **Dev et prod** : même identifiant, mais bases séparées (`willy-dev.db` en développement).
+
+Constaté contre llama.cpp : certains modèles envoient la liste `todos` encodée en chaîne, tronquée,
+sans `status` (accepté désormais) ; `llama-server` renvoie parfois une erreur 500 quand il ne sait pas
+lire la sortie du modèle (Willy relance l'appel une fois).
+
 ---
 
 ## Piste 1 : tirer le meilleur du modèle local

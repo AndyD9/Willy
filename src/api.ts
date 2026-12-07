@@ -3,18 +3,65 @@ import { invoke } from "@tauri-apps/api/core";
 export type Provider = "ollama" | "openai";
 export type PermissionMode = "manual" | "auto" | "full";
 
-export interface Settings {
+export interface Server {
+  id: string;
+  name: string;
   provider: Provider;
   base_url: string;
   api_key: string;
-  model: string;
-  subagent_model: string;
   context_window: number;
+  slots: number;
+}
+
+export interface Role {
+  server: string;
+  model: string;
+  thinking: "" | "on" | "off";
+  temperature: number | null;
+  max_tokens: number | null;
+}
+
+export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
+
+export interface Settings {
+  servers: Server[];
+  roles: Record<RoleName, Role>;
   permission_mode: PermissionMode;
   parallel_agents: number;
-  embed_model: string;
-  embed_url: string;
-  embed_api_key: string;
+  pin_slots: boolean;
+  auto_split: boolean;
+}
+
+/** Le serveur d'un rôle (vide = celui de l'agent principal). */
+export function serverOf(s: Settings, role: RoleName): Server {
+  const id = s.roles[role].server || s.roles.main.server;
+  return s.servers.find((x) => x.id === id) ?? s.servers[0];
+}
+
+export interface McpServerStatus {
+  name: string;
+  scope: string;
+  source: string;
+  transport: string;
+  state: "arrêté" | "démarrage" | "prêt" | "erreur";
+  error: string | null;
+  tools: string[];
+  log: string[];
+}
+
+export interface McpOverview {
+  servers: McpServerStatus[];
+  errors: string[];
+  global_config: string;
+  project_config: string;
+}
+
+export interface Stats {
+  prompt_tokens: number | null;
+  cached_tokens: number | null;
+  prompt_ms: number | null;
+  gen_tokens: number | null;
+  gen_ms: number | null;
 }
 
 export interface ServerInfo {
@@ -40,6 +87,8 @@ export interface Session {
   worktree: string | null;
   branch: string | null;
   base: string | null;
+  /** Mode d'autorisation propre à la session (sinon celui des réglages). */
+  permission_mode: PermissionMode | null;
 }
 
 export interface ToolCall {
@@ -66,13 +115,27 @@ export interface StoredMessage {
 
 export interface TodoItem {
   content: string;
-  status: "pending" | "in_progress" | "completed";
+  status: "pending" | "in_progress" | "completed" | "skipped";
+  independent?: boolean;
 }
 
 export interface SessionData {
   messages: StoredMessage[];
   plan: TodoItem[];
   running: boolean;
+  instructions: string | null;
+  usage: ContextUsage | null;
+}
+
+export interface ContextUsage {
+  prompt_tokens: number;
+  context_window: number;
+  system: number;
+  tools: number;
+  messages: number;
+  summary: number;
+  threshold: number;
+  estimated: boolean;
 }
 
 export type AgentEvent =
@@ -86,10 +149,14 @@ export type AgentEvent =
   | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
   | { type: "plan"; items: TodoItem[] }
-  | { type: "usage"; prompt_tokens: number; context_window: number }
+  | { type: "usage"; usage: ContextUsage }
+  | { type: "stats"; stats: Stats }
+  | { type: "prompt_progress"; processed: number; total: number; cache: number }
+  | { type: "title"; title: string }
   | { type: "compacting" }
   | { type: "compacted"; summary: string; covered: number }
   | { type: "error"; message: string }
+  | { type: "notice"; message: string }
   | { type: "turn_end" };
 
 export interface EventEnvelope {
@@ -140,14 +207,19 @@ export interface Changes {
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
-  listModels: (settings: Settings) => invoke<string[]>("list_models", { settings }),
-  serverInfo: (settings: Settings) => invoke<ServerInfo>("server_info", { settings }),
+  listModels: (server: Server) => invoke<string[]>("list_models", { server }),
+  serverInfo: (server: Server) => invoke<ServerInfo>("server_info", { server }),
   listProjects: () => invoke<Project[]>("list_projects"),
   addProject: (path: string) => invoke<Project>("add_project", { path }),
   removeProject: (id: string) => invoke<void>("remove_project", { id }),
   listSessions: (projectId: string) => invoke<Session[]>("list_sessions", { projectId }),
   createSession: (projectId: string, isolated: boolean) => invoke<Session>("create_session", { projectId, isolated }),
   compactSession: (sessionId: string) => invoke<void>("compact_session", { sessionId }),
+  planTask: (sessionId: string, text: string) => invoke<void>("plan_task", { sessionId, text }),
+  skipStep: (sessionId: string, index: number) => invoke<void>("skip_step", { sessionId, index }),
+  mcpStatus: (projectId: string, start: boolean) => invoke<McpOverview>("mcp_status", { projectId, start }),
+  mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
+  mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
   sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
   sessionDiff: (id: string) => invoke<string>("session_diff", { id }),
   indexStatus: (projectId: string) => invoke<IndexStatus>("index_status", { projectId }),
@@ -162,9 +234,14 @@ export const api = {
   termClose: (id: string) => invoke<void>("term_close", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
+  /** Change le mode d'une session ; il devient aussi celui des prochaines. */
+  setSessionMode: (id: string, mode: PermissionMode) => invoke<void>("set_session_mode", { id, mode }),
   getSessionData: (id: string) => invoke<SessionData>("get_session_data", { id }),
   sendMessage: (sessionId: string, text: string, attachments: string[]) =>
     invoke<void>("send_message", { sessionId, text, attachments }),
+  /** Retire le dernier message de l'utilisateur et la suite, s'il a bien le texte `expected`. */
+  rewindSession: (sessionId: string, expected: string) =>
+    invoke<{ text: string; attachments: string[] } | null>("rewind_session", { sessionId, expected }),
   cancelTurn: (sessionId: string) => invoke<void>("cancel_turn", { sessionId }),
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),

@@ -3,8 +3,10 @@
 @import "@fontsource-variable/geist-mono";
 
 /* Grille de 4px : 0.25rem = 4px. Espacements, tailles, rayons et hauteurs de ligne
-   restent des multiples de 0.25rem ; seules les bordures de 1px y échappent. */
-@theme {
+   restent des multiples de 0.25rem ; seules les bordures de 1px y échappent.
+   `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
+   (couleurs du terminal, parts du contexte). */
+@theme static {
   --color-bg: #141414;
   --color-panel: #191919;
   --color-raised: #1f1f1f;
@@ -17,6 +19,8 @@
   --color-accent-fg: #ffffff;
   --color-link: #8fb4ff;
   --color-ok: #4ade80;
+  --color-ok-strong: #22c55e;
+  --color-ok-ink: #0d2a17;
   --color-ok-line: #23663b;
   --color-warn: #fbbf24;
   --color-bad: #f87171;
@@ -24,7 +28,13 @@
   --color-ask-line: #33415f;
   --color-ask-code: #10141c;
   --color-ask-code-line: #26314a;
-  --color-backdrop: #4b4fc4;
+  --color-ring: #4a4a4a;
+  --color-scroll: #2e2e2e;
+  /* Parts du contexte (barre de la colonne de droite) */
+  --color-part-messages: #2f6bff;
+  --color-part-summary: #22c55e;
+  --color-part-tools: #f97316;
+  --color-part-system: #eab308;
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", "SF Mono", Menlo, monospace;
 
@@ -51,6 +61,12 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+html {
+  /* Menus déroulants, cases à cocher et barres natives en sombre */
+  color-scheme: dark;
+  accent-color: var(--color-accent);
 }
 
 body {
@@ -80,10 +96,69 @@ select {
   height: 0.75rem;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2e2e2e;
+  background: var(--color-scroll);
   border-radius: 0.75rem;
   border: 0.25rem solid transparent;
   background-clip: padding-box;
+}
+
+/* Focus clavier : visible partout, jamais au clic. Dans la couche base, pour que les
+   utilitaires (focus-visible:outline-none…) puissent l'adapter. */
+@layer base {
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 1px solid var(--color-accent);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 0.25rem rgb(47 107 255 / 0.25);
+  }
+  textarea:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline-offset: 0;
+  }
+  /* Le champ du compositeur porte son focus sur son cadre */
+  textarea[data-composer]:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+}
+
+/* Contrôles partagés. Trois hauteurs seulement : 6 (compact), 7 (normal), 8 (action principale). */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted whitespace-nowrap
+      hover:text-fg hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-sm {
+    @apply h-6 px-2 gap-1;
+  }
+  .btn-primary {
+    @apply border-fg bg-fg text-bg font-medium hover:bg-fg hover:text-bg hover:opacity-90;
+  }
+  .btn-ghost {
+    @apply border-transparent;
+  }
+  .btn-on {
+    @apply text-fg bg-raised border-faint/50;
+  }
+  .btn-icon {
+    @apply inline-flex items-center justify-center size-7 shrink-0 rounded text-muted hover:text-fg hover:bg-hover
+      disabled:opacity-50;
+  }
+  .btn-icon-sm {
+    @apply size-6;
+  }
+  .field {
+    @apply w-full h-7 bg-bg border border-line rounded px-3 text-xs outline-none focus:border-faint disabled:opacity-60;
+  }
+  .kbd {
+    @apply inline-flex items-center h-4 px-1 rounded-xs border border-line font-mono text-xs leading-4 text-faint;
+  }
+  .section-title {
+    @apply text-xs font-medium text-fg;
+  }
 }
 
 /* Trame de points, comme sous les cartes de la maquette */
@@ -98,22 +173,22 @@ select {
   overflow-wrap: anywhere;
 }
 .md > * + * {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
 }
 .md h1,
 .md h2,
 .md h3 {
   font-weight: 500;
   letter-spacing: -0.01em;
-  margin-top: 1.25rem;
+  margin-top: 1rem;
 }
 .md h1 {
-  font-size: 1.25rem;
-  line-height: 1.75rem;
-}
-.md h2 {
   font-size: 1rem;
   line-height: 1.5rem;
+}
+.md h2 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 .md h3 {
   font-size: 0.875rem;

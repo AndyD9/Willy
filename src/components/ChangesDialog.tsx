@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Changes, type Session } from "../api";
-import { Branch, Cross, FileIcon, Refresh, Spinner } from "./icons";
+import { Branch, FileIcon, Refresh, Spinner } from "./icons";
+import { Dialog } from "./Dialog";
 
 interface FileDiff {
   path: string;
@@ -34,10 +35,19 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   R: { label: "R", cls: "text-link" },
 };
 
-export function ChangesDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+export function ChangesDialog({
+  session,
+  initialFile,
+  onClose,
+}: {
+  session: Session;
+  /** Fichier à sélectionner à l'ouverture. */
+  initialFile?: string | null;
+  onClose: () => void;
+}) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [diff, setDiff] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialFile ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,16 +73,13 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
   const current = files.find((f) => f.path === selected);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-8" onMouseDown={onClose}>
-      <div
-        className="w-full max-w-6xl h-full max-h-[85vh] flex flex-col rounded-lg bg-bg border border-line shadow-2xl overflow-hidden"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-3 px-5 py-3 border-b border-line">
-          <h2 className="text-lg font-medium tracking-tight">Modifications</h2>
+    <Dialog
+      title={
+        <span className="flex items-center gap-3">
+          Modifications
           {changes && (
-            <span className="flex items-center gap-2 text-xs text-muted font-mono">
-              <Branch className="w-4 h-4" />
+            <span className="flex items-center gap-2 text-xs font-normal text-muted font-mono">
+              <Branch />
               {changes.branch}
               <span className="text-faint">
                 depuis {session.base ? changes.base : "le dernier commit"}
@@ -80,34 +87,36 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
               </span>
             </span>
           )}
-          <button className="ml-auto p-1 text-muted hover:text-fg" title="Rafraîchir" onClick={load}>
-            {loading ? <Spinner /> : <Refresh />}
-          </button>
-          <button className="p-1 text-muted hover:text-fg" onClick={onClose}>
-            <Cross />
-          </button>
-        </div>
-
+        </span>
+      }
+      size="w-full max-w-6xl h-full max-h-[85vh]"
+      onClose={onClose}
+      actions={
+        <button className="btn-icon" title="Rafraîchir" aria-label="Rafraîchir" onClick={load}>
+          {loading ? <Spinner /> : <Refresh />}
+        </button>
+      }
+    >
         {error ? (
-          <div className="p-5 text-bad text-sm">{error}</div>
+          <div className="p-4 text-bad text-xs selectable">{error}</div>
         ) : changes && changes.files.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-muted">Aucune modification.</div>
+          <div className="flex-1 flex items-center justify-center text-xs text-muted">Aucune modification.</div>
         ) : (
           <div className="flex-1 min-h-0 flex">
-            <div className="w-72 shrink-0 border-r border-line overflow-y-auto py-1">
+            <div className="w-64 shrink-0 border-r border-line overflow-y-auto py-1">
               {changes?.files.map((f) => {
                 const st = STATUS[f.status] ?? { label: f.status, cls: "text-muted" };
                 return (
                   <button
                     key={f.path}
                     onClick={() => setSelected(f.path)}
-                    className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${
-                      selected === f.path ? "bg-raised text-fg" : "text-muted hover:bg-hover"
+                    className={`w-full flex items-center gap-2 px-3 h-8 text-left text-xs ${
+                      selected === f.path ? "bg-hover text-fg" : "text-muted hover:bg-raised hover:text-fg"
                     }`}
                     title={f.path}
                   >
                     <span className={`w-3 font-mono font-bold ${st.cls}`}>{st.label}</span>
-                    <FileIcon className="w-4 h-4" />
+                    <FileIcon />
                     <span className="flex-1 truncate font-mono">{f.path}</span>
                     <span className="text-xs font-mono text-ok">+{f.added}</span>
                     {f.removed > 0 && <span className="text-xs font-mono text-bad">−{f.removed}</span>}
@@ -121,7 +130,7 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
                   {current.lines.map((l, i) => (
                     <div
                       key={i}
-                      className={`px-4 ${
+                      className={`px-3 ${
                         l.startsWith("@@")
                           ? "text-link/80 bg-accent/5 mt-2"
                           : l.startsWith("+")
@@ -136,12 +145,11 @@ export function ChangesDialog({ session, onClose }: { session: Session; onClose:
                   ))}
                 </pre>
               ) : (
-                <div className="p-5 text-sm text-faint">Sélectionne un fichier.</div>
+                <div className="p-4 text-xs text-faint">Sélectionne un fichier.</div>
               )}
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

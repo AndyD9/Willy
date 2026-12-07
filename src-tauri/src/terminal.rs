@@ -30,9 +30,17 @@ impl Terminals {
         on_exit: impl FnOnce() + Send + 'static,
     ) -> Result<String> {
         let pty = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let mut cmd = CommandBuilder::new(shell);
-        cmd.arg("-l");
+        #[cfg(windows)]
+        let cmd = CommandBuilder::new("powershell.exe");
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+            let mut c = CommandBuilder::new(shell);
+            c.arg("-l");
+            c
+        };
+        #[cfg(windows)]
+        let mut cmd = cmd;
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");

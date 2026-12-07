@@ -12,10 +12,20 @@ interface Props {
   onSend: (text: string, attachments: string[]) => void;
   onStop: () => void;
   onCommand: (command: string) => void;
+  /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
+  onEditLast?: () => void;
+  /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
+  draft?: { text: string; attachments: string[]; nonce: number } | null;
+  /** Un message est en cours de modification : Échap l'abandonne. */
+  editing?: boolean;
+  onCancelEdit?: () => void;
   footer: ReactNode;
 }
 
-const COMMANDS = [{ name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place" }];
+const COMMANDS = [
+  { name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place", arg: false },
+  { name: "/plan", hint: "Planifier la tâche, puis l'exécuter étape par étape avec des sous-agents", arg: true },
+];
 
 /** Taille d'un rem en pixels (la hauteur du champ se règle en px). */
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -26,7 +36,20 @@ function relative(projectPath: string, p: string) {
   return p.startsWith(root) ? p.slice(root.length) : p;
 }
 
-export function Composer({ sessionId, projectPath, running, disabled, onSend, onStop, onCommand, footer }: Props) {
+export function Composer({
+  sessionId,
+  projectPath,
+  running,
+  disabled,
+  onSend,
+  onStop,
+  onCommand,
+  onEditLast,
+  draft,
+  editing,
+  onCancelEdit,
+  footer,
+}: Props) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
@@ -34,6 +57,18 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+
+  // Brouillon imposé par l'application (modification du dernier message).
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    setAttachments(draft.attachments);
+    const el = ref.current;
+    if (el) {
+      el.focus();
+      requestAnimationFrame(() => el.setSelectionRange(draft.text.length, draft.text.length));
+    }
+  }, [draft?.nonce]);
 
   // Hauteur automatique du champ.
   useEffect(() => {
@@ -99,10 +134,12 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
 
   function send() {
     const t = text.trim();
-    if (!t || running || disabled) return;
-    const cmd = COMMANDS.find((c) => t === c.name);
+    if (!t || disabled) return;
+    const cmd = COMMANDS.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
     if (cmd) {
-      onCommand(cmd.name);
+      // Les commandes ne se mettent pas en file : elles attendent la fin du tour.
+      if (running) return;
+      onCommand(t);
       setText("");
       return;
     }
@@ -131,7 +168,20 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
       }
     }
     if (e.key === "Escape" && mention) {
+      e.preventDefault();
       setMention(null);
+      return;
+    }
+    if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      setText("");
+      setAttachments([]);
+      onCancelEdit?.();
+      return;
+    }
+    if (e.key === "ArrowUp" && !text && !running && onEditLast) {
+      e.preventDefault();
+      onEditLast();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -152,14 +202,14 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
   return (
     <div className="relative">
       {commandHints.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-0 right-0 rounded-lg border border-line bg-raised shadow-2xl py-1 z-20">
+        <div className="absolute bottom-full mb-2 left-0 right-0 rounded-lg border border-line bg-raised shadow-2xl p-1 z-20">
           {commandHints.map((c) => (
             <button
               key={c.name}
-              className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-hover"
+              className="w-full flex items-center gap-3 px-3 h-8 rounded text-left text-xs hover:bg-hover"
               onMouseDown={(e) => {
                 e.preventDefault();
-                setText(c.name);
+                setText(c.arg ? c.name + " " : c.name);
               }}
             >
               <span className="font-mono text-link">{c.name}</span>
@@ -169,11 +219,16 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
         </div>
       )}
       {mention && results.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto rounded-lg border border-line bg-raised shadow-2xl py-1 z-20">
+        <div
+          role="listbox"
+          className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto rounded-lg border border-line bg-raised shadow-2xl p-1 z-20"
+        >
           {results.map((r, i) => (
             <button
               key={r}
-              className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm font-mono ${
+              role="option"
+              aria-selected={i === selected}
+              className={`w-full flex items-center gap-2 px-3 h-8 rounded text-left text-xs font-mono ${
                 i === selected ? "bg-hover text-fg" : "text-muted"
               }`}
               onMouseEnter={() => setSelected(i)}
@@ -182,7 +237,7 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
                 pick(r);
               }}
             >
-              {r.endsWith("/") ? <Folder className="text-link/80" /> : <FileIcon />}
+              {r.endsWith("/") ? <Folder className="text-link" /> : <FileIcon />}
               <span className="truncate">{r}</span>
             </button>
           ))}
@@ -191,20 +246,22 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
 
       <div
         className={`rounded-lg border bg-panel transition-colors ${
-          dragging ? "border-accent" : "border-line focus-within:border-faint"
+          dragging ? "border-accent bg-accent/5" : "border-line focus-within:border-faint"
         }`}
       >
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-4 pt-4">
+          <div className="flex flex-wrap gap-2 px-4 pt-3">
             {attachments.map((p) => (
               <span
                 key={p}
-                className="inline-flex items-center gap-2 h-6 text-xs font-mono text-link border border-ask-line rounded pl-3 pr-2"
+                className="inline-flex items-center gap-1 h-6 text-xs font-mono text-link border border-ask-line bg-ask rounded pl-2 pr-1"
               >
                 {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
                 <span className="max-w-64 truncate">{p}</span>
                 <button
-                  className="text-faint hover:text-fg"
+                  className="size-4 inline-flex items-center justify-center rounded text-faint hover:text-fg hover:bg-hover"
+                  title="Retirer"
+                  aria-label={`Retirer ${p}`}
                   onClick={() => setAttachments(attachments.filter((x) => x !== p))}
                 >
                   <Cross className="w-3 h-3" />
@@ -217,25 +274,29 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           ref={ref}
           rows={1}
           value={text}
-          placeholder={disabled ?? "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes)"}
+          data-composer
+          placeholder={
+            disabled ??
+            (running
+              ? "Willy travaille… Entrée met ton message en file, il partira à la fin du tour"
+              : "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes, ↑ pour modifier)")
+          }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}
-          className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-base placeholder:text-faint"
+          aria-label="Message à Willy"
+          className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-sm placeholder:text-faint"
         />
-        <div className="flex items-center gap-2 px-3 pb-3">
-          <button
-            title="Joindre des fichiers"
-            className="p-2 rounded text-muted hover:text-fg hover:bg-hover"
-            onClick={attachFiles}
-          >
+        <div className="flex items-center gap-2 pl-2 pr-2 pb-2">
+          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon" onClick={attachFiles}>
             <Paperclip />
           </button>
           <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
           {running ? (
             <button
-              title="Interrompre"
-              className="size-9 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
+              title="Interrompre (Échap)"
+              aria-label="Interrompre"
+              className="size-8 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
               onClick={onStop}
             >
               <Stop />
@@ -243,8 +304,9 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           ) : (
             <button
               title="Envoyer (Entrée)"
+              aria-label="Envoyer"
               disabled={!text.trim() || !!disabled}
-              className="size-9 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
+              className="size-8 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
               onClick={send}
             >
               <ArrowUp />
