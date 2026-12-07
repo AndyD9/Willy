@@ -12,7 +12,7 @@ pub fn home_dir() -> Option<PathBuf> {
 pub(super) fn git_bash() -> Option<PathBuf> {
     ["ProgramFiles", "ProgramW6432", "LocalAppData"]
         .iter()
-        .filter_map(|k| std::env::var_os(k))
+        .filter_map(std::env::var_os)
         .flat_map(|d| [PathBuf::from(&d).join("Git/bin/bash.exe"), PathBuf::from(&d).join("Programs/Git/bin/bash.exe")])
         .find(|p| p.is_file())
 }
