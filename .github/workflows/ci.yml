@@ -15,8 +15,15 @@ concurrency:
 
 jobs:
   check:
-    # macOS : la plateforme que les releases construisent déjà, sans paquets système à installer.
-    runs-on: macos-latest
+    # macOS et Windows : les deux plateformes des releases, sans paquets système à installer.
+    # Windows vérifie entre autres `willy run` (chemins, console) sur la plateforme où il n'a
+    # jamais été essayé à la main.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
