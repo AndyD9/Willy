@@ -136,11 +136,14 @@ src-tauri/src/           Cœur en Rust
   tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
                          write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
-  index.rs               Index des documents : extraction, extraits, SQLite FTS5, embeddings optionnels, fusion RRF
+  index/                 Index des documents : extract.rs (texte, PDF, DOCX, extraits) · embed.rs · sources.rs
+                         · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
   terminal.rs            Terminal intégré (PTY)
   store.rs               SQLite : projets, sessions, messages, plan, réglages
-  lib.rs                 Commandes Tauri
+  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, mcp, index, terminal
+  clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
+  lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
 
