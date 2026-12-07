@@ -2,6 +2,7 @@ mod agent;
 mod compact;
 mod index;
 mod llm;
+mod loopguard;
 mod mcp;
 mod orchestrator;
 #[cfg(test)]

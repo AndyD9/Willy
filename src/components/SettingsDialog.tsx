@@ -486,7 +486,7 @@ function RoleRow({
               type="number"
               min={16}
               step={256}
-              placeholder={role.name === "summary" ? "2000" : role.name === "title" ? "40" : "illimité"}
+              placeholder={role.name === "summary" ? "2000" : role.name === "title" ? "40" : "32768"}
               value={value.max_tokens ?? ""}
               onChange={(e) => onChange({ max_tokens: e.target.value === "" ? null : Number(e.target.value) })}
             />
