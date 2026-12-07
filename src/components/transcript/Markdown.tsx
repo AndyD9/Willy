@@ -1,0 +1,63 @@
+import { useRef, useState, type ComponentProps } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Check, Copy } from "../icons";
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+}
+
+/** Bouton « copier » qui confirme d'une coche. */
+export function CopyButton({ get, className, label }: { get: () => string; className?: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      title="Copier"
+      aria-label={label ? undefined : "Copier"}
+      className={`flex items-center gap-1 h-6 px-1 rounded text-xs text-faint hover:text-fg hover:bg-hover ${className ?? ""}`}
+      onClick={() => {
+        copyText(get());
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      }}
+    >
+      {done ? <Check className="text-ok" /> : <Copy />}
+      {label && (done ? "Copié" : label)}
+    </button>
+  );
+}
+
+/** Bloc de code Markdown, avec un bouton pour le copier. */
+function CodeBlock({ children, node: _node, ...rest }: ComponentProps<"pre"> & { node?: unknown }) {
+  const ref = useRef<HTMLPreElement>(null);
+  return (
+    <div className="relative group/code">
+      <pre ref={ref} {...rest}>
+        {children}
+      </pre>
+      <CopyButton
+        get={() => ref.current?.innerText ?? ""}
+        className="absolute top-2 right-2 bg-raised opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
+      />
+    </div>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock };
+
+export function Markdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
+      {text}
+    </ReactMarkdown>
+  );
+}

@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { Role, RoleName, Server, Settings } from "../../api";
+import { mainServerId, modelWarnings, roleServer, withoutServer, type Probe } from "./logic";
+
+const server = (id: string, provider: Server["provider"] = "openai"): Server => ({
+  id,
+  name: id.toUpperCase(),
+  provider,
+  base_url: "http://localhost",
+  api_key: "",
+  context_window: 8192,
+  slots: 1,
+});
+
+const role = (server: string, model: string): Role => ({ server, model, thinking: "", temperature: null, max_tokens: null });
+
+function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Settings {
+  return {
+    servers,
+    roles: {
+      main: role("", "m"),
+      subagent: role("", ""),
+      summary: role("", ""),
+      title: role("", ""),
+      embed: role("", ""),
+      ...roles,
+    },
+    permission_mode: "manual",
+    parallel_agents: 1,
+    pin_slots: false,
+    auto_split: false,
+    useful_context: 0,
+  };
+}
+
+const probe = (models: string[], kind: string | null): Probe => ({
+  loading: false,
+  error: null,
+  models,
+  info: { context_window: null, slots: null, kind },
+});
+
+describe("serveur de chaque rôle", () => {
+  it("prend le premier serveur quand l'agent principal n'en a pas", () => {
+    const s = settings([server("a"), server("b")], {});
+    expect(mainServerId(s)).toBe("a");
+    expect(roleServer(s, "summary").id).toBe("a");
+  });
+
+  it("un rôle sans serveur suit l'agent principal", () => {
+    const s = settings([server("a"), server("b")], { main: role("b", "m"), title: role("a", "") });
+    expect(roleServer(s, "subagent").id).toBe("b");
+    expect(roleServer(s, "title").id).toBe("a");
+  });
+
+  it("un serveur disparu revient au premier", () => {
+    const s = settings([server("a")], { summary: role("x", "") });
+    expect(roleServer(s, "summary").id).toBe("a");
+  });
+});
+
+describe("modelWarnings", () => {
+  it("rien si chaque serveur ne sert qu'un modèle", () => {
+    const s = settings([server("a")], { subagent: role("", "m") });
+    expect(modelWarnings(s, {})).toEqual([]);
+  });
+
+  it("llama.cpp ne sert qu'un modèle", () => {
+    const s = settings([server("a")], { summary: role("", "petit") });
+    expect(modelWarnings(s, { a: probe(["m"], "llama.cpp") })).toEqual([
+      "A (llama.cpp) ne sert qu'un modèle : les rôles qui en demandent un autre recevront quand même celui-là.",
+    ]);
+    // Le serveur en sert plusieurs : pas d'alerte.
+    expect(modelWarnings(s, { a: probe(["m", "petit"], "llama.cpp") })).toEqual([]);
+  });
+
+  it("Ollama garde plusieurs modèles en mémoire", () => {
+    const s = settings([server("a", "ollama")], { summary: role("", "petit"), subagent: role("", "moyen") });
+    expect(modelWarnings(s, {})).toEqual([
+      "A (Ollama) devra garder 3 modèles en mémoire, ou les recharger à chaque changement de rôle.",
+    ]);
+  });
+
+  it("ignore les embeddings et les titres sans modèle", () => {
+    const s = settings([server("a", "ollama")], { embed: role("", "emb"), title: role("", "") });
+    expect(modelWarnings(s, {})).toEqual([]);
+  });
+});
+
+describe("withoutServer", () => {
+  it("retire le serveur et renvoie ses rôles au serveur principal", () => {
+    const s = settings([server("a"), server("b")], { main: role("b", "m"), summary: role("b", "") });
+    const next = withoutServer(s, "b");
+    expect(next.servers.map((x) => x.id)).toEqual(["a"]);
+    expect(next.roles.main.server).toBe("a");
+    expect(next.roles.summary.server).toBe("");
+  });
+});
