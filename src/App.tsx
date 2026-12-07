@@ -1,48 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import {
-  api,
-  serverOf,
-  type Changes,
-  type EventEnvelope,
-  type PermissionMode,
-  type Project,
-  type ServerInfo,
-  type Session,
-  type Settings,
-} from "./api";
-import {
-  applyEvent,
-  emptyView,
-  fromStored,
-  hasPendingPermission,
-  lastUserBlock,
-  pendingPermission,
-  type SessionView,
-} from "./blocks";
-import { BlockList, MOD, TranscriptActionsProvider, isMac } from "./components/Transcript";
+import { api, type PermissionMode, type Settings } from "./api";
+import { hasPendingPermission, lastUserBlock, pendingPermission } from "./blocks";
+import { BlockList, MOD, TranscriptActionsProvider } from "./components/Transcript";
 import { ActivityLine } from "./components/Activity";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { PlanPanel } from "./components/PlanPanel";
 import { SidePanel } from "./components/SidePanel";
-import { Sidebar, type ServerStatus } from "./components/Sidebar";
+import { Sidebar } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { hostOf, notify, turnSummary, type Draft } from "./appHelpers";
+import { badgeCount, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
 import { EmptySession, Welcome } from "./components/Welcome";
 import { ChangelogDialog } from "./components/ChangelogDialog";
-import { TerminalPanel, disposeTerminal } from "./components/TerminalPanel";
+import { TerminalPanel } from "./components/TerminalPanel";
+import { useSessionViews } from "./hooks/useSessionViews";
+import { useServer } from "./hooks/useServer";
+import { useSessions } from "./hooks/useSessions";
+import { useChanges } from "./hooks/useChanges";
+import { useAgentEvents } from "./hooks/useAgentEvents";
+import { useShortcuts } from "./hooks/useShortcuts";
+import { useStickToBottom } from "./hooks/useStickToBottom";
 import {
   ArrowDown,
   Book,
@@ -59,240 +46,79 @@ import {
 
 
 export default function App() {
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [models, setModels] = useState<string[]>([]);
-  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [sessions, setSessions] = useState<Record<string, Session[]>>({});
-  const [active, setActive] = useState<Session | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
-  const [changes, setChanges] = useState<Changes | null>(null);
   const [palette, setPalette] = useState(false);
   const [ask, confirmNode] = useConfirm();
   const updater = useUpdater();
-  /** Session dont le titre est en cours de modification dans la barre latérale. */
-  const [renaming, setRenaming] = useState<string | null>(null);
   /** Fichier à montrer en ouvrant les modifications. */
   const [diffFile, setDiffFile] = useState<string | null>(null);
-  /** Le fil n'est pas en bas : bouton pour y revenir. */
-  const [awayFromBottom, setAwayFromBottom] = useState(false);
-  const [checking, setChecking] = useState(false);
-  /** Sessions qui ont fini un tour pas encore vu. */
-  const [unread, setUnread] = useState<Set<string>>(new Set());
   /** Modification du dernier message de la session ouverte. */
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
-  const [, setTick] = useState(0);
-  /** Message mis en file pendant un tour, envoyé à la fin de celui-ci. */
-  const queued = useRef(new Map<string, Draft>());
-
-  // Vues des sessions, modifiées sur place par les événements ; `tick` force le rendu.
-  const views = useRef(new Map<string, SessionView>());
-  const frame = useRef<number | null>(null);
-  const rerender = useCallback(() => {
-    if (frame.current != null) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null;
-      setTick((t) => t + 1);
-    });
-  }, []);
-
-  const refreshSessions = useCallback(async (projectId: string) => {
-    const list = await api.listSessions(projectId);
-    setSessions((cur) => ({ ...cur, [projectId]: list }));
-    setActive((cur) => (cur ? (list.find((s) => s.id === cur.id) ?? cur) : cur));
-  }, []);
-
-  /** Interroge le serveur de l'agent principal ; choisit un modèle s'il n'y en a pas encore. */
-  const checkServer = useCallback(async (base?: Settings) => {
-    let s = base ?? settingsRef.current;
-    if (!s) return;
-    setChecking(true);
-    try {
-      const m = await api.listModels(serverOf(s, "main"));
-      setModels(m);
-      if (!s.roles.main.model && m.length) {
-        s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
-        await api.saveSettings(s);
-        setSettings(s);
-      }
-      api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
-    } catch {
-      setModels([]);
-    } finally {
-      setChecking(false);
-    }
-  }, []);
-
-  // Chargement initial.
-  useEffect(() => {
-    (async () => {
-      const s = await api.getSettings();
-      setSettings(s);
-      await checkServer(s);
-      const ps = await api.listProjects();
-      setProjects(ps);
-      const all: Record<string, Session[]> = {};
-      for (const p of ps) all[p.id] = await api.listSessions(p.id);
-      setSessions(all);
-    })();
-  }, []);
-
-  // Serveur injoignable : nouvel essai toutes les 15 s, et au retour sur la fenêtre.
-  // Joignable : vérification chaque minute, pour voir s'il tombe.
-  const serverOk = models.length > 0;
-  useEffect(() => {
-    const id = setInterval(() => checkServer(), serverOk ? 60000 : 15000);
-    return () => clearInterval(id);
-  }, [serverOk, checkServer]);
-
-  // Retour sur la fenêtre : la session ouverte est vue, et on revérifie le serveur s'il était tombé.
-  useEffect(() => {
-    const onFocus = () => {
-      const id = activeRef.current?.id;
-      if (id) setUnread((u) => (u.has(id) ? new Set([...u].filter((x) => x !== id)) : u));
-      if (!serverOkRef.current) checkServer();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [checkServer]);
-
-  // Événements de l'agent.
-  useEffect(() => {
-    const un = listen<EventEnvelope>("agent", ({ payload }) => {
-      const view = views.current.get(payload.session_id);
-      if (!view) return;
-      applyEvent(view, payload);
-      rerender();
-      const ev = payload.event;
-      const title = () =>
-        Object.values(sessionsRef.current)
-          .flat()
-          .find((s) => s.id === payload.session_id)?.title ?? "Willy";
-      if (ev.type === "permission_request" && !document.hasFocus()) {
-        notify("Willy attend ton accord", `${title()} : ${ev.title}`);
-      }
-      if (ev.type === "turn_end") {
-        const next = queued.current.get(payload.session_id);
-        if (next) {
-          queued.current.delete(payload.session_id);
-          sendToRef.current(payload.session_id, next.text, next.attachments);
-        } else {
-          if (!document.hasFocus()) notify(`Willy a terminé · ${title()}`, turnSummary(view.blocks));
-          if (!document.hasFocus() || activeRef.current?.id !== payload.session_id)
-            setUnread((u) => new Set(u).add(payload.session_id));
-        }
-      }
-      if (payload.event.type === "title") {
-        for (const [pid, list] of Object.entries(sessionsRef.current)) {
-          if (list.some((s) => s.id === payload.session_id)) refreshSessions(pid);
-        }
-      }
-      if (payload.event.type === "turn_end") {
-        if (payload.session_id === activeRef.current?.id) refreshChanges(payload.session_id);
-        for (const [pid, list] of Object.entries(sessionsRef.current)) {
-          if (list.some((s) => s.id === payload.session_id)) refreshSessions(pid);
-        }
-      }
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, [rerender, refreshSessions]);
-
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
-  const serverOkRef = useRef(serverOk);
-  serverOkRef.current = serverOk;
-
-  function refreshChanges(sessionId: string) {
-    api.sessionChanges(sessionId).then(
-      (c) => activeRef.current?.id === sessionId && setChanges(c),
-      () => setChanges(null),
-    );
-  }
-
-  useEffect(() => {
-    setChanges(null);
-    if (active) refreshChanges(active.id);
-  }, [active?.id]);
-
-  async function selectSession(s: Session) {
-    if (!views.current.has(s.id)) {
-      const data = await api.getSessionData(s.id);
-      views.current.set(s.id, fromStored(data));
-    }
-    if (s.id !== active?.id) {
-      setEditing(false);
-      setDraft(null);
-    }
-    setUnread((u) => (u.has(s.id) ? new Set([...u].filter((x) => x !== s.id)) : u));
-    setActive(s);
-  }
-
-  async function addProject() {
-    const dir = await open({ directory: true, multiple: false });
-    if (!dir || Array.isArray(dir)) return;
-    const p = await api.addProject(dir);
-    setProjects(await api.listProjects());
-    await newSession(p.id);
-  }
 
   async function showError(title: string, e: unknown) {
     await ask({ title, message: String(e), alert: true });
   }
 
-  async function removeProject(p: Project) {
-    const ok = await ask({
-      title: `Retirer « ${p.name} » de Willy ?`,
-      message: "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés.",
-      confirmLabel: "Retirer",
-      danger: true,
-    });
-    if (!ok) return;
-    await api.removeProject(p.id);
-    setProjects(await api.listProjects());
-    if (active?.project_id === p.id) setActive(null);
-  }
-
-  async function newSession(projectId: string, isolated = false) {
-    let s: Session;
-    try {
-      s = await api.createSession(projectId, isolated);
-    } catch (e) {
-      showError("Impossible de créer la session", e);
-      return;
-    }
-    views.current.set(s.id, emptyView());
-    await refreshSessions(projectId);
+  function stopEditing() {
     setEditing(false);
     setDraft(null);
-    setActive(s);
   }
 
-  async function deleteSession(s: Session) {
-    const ok = await ask({
-      title: `Supprimer « ${s.title} » ?`,
-      message: s.worktree
-        ? `La conversation est effacée et le dossier de travail de cette session isolée est supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`
-        : "La conversation est effacée. Les fichiers du dossier ne sont pas touchés.",
-      confirmLabel: "Supprimer",
-      danger: true,
-    });
-    if (!ok) return;
-    disposeTerminal(s.id);
-    await api.deleteSession(s.id);
-    views.current.delete(s.id);
-    if (active?.id === s.id) setActive(null);
-    await refreshSessions(s.project_id);
-  }
+  const { views, rerender } = useSessionViews();
+  const {
+    settings,
+    setSettings,
+    models,
+    checking,
+    serverOk,
+    status: server,
+    checkServer,
+    loadSettings,
+    updateSettings,
+  } = useServer();
+  const {
+    projects,
+    sessions,
+    sessionsRef,
+    active,
+    activeRef,
+    setActive,
+    renaming,
+    setRenaming,
+    unread,
+    setUnread,
+    loadProjects,
+    refreshSessions,
+    selectSession,
+    addProject,
+    removeProject,
+    newSession,
+    deleteSession,
+    renameSession,
+  } = useSessions({ views, ask, showError, onSwitch: stopEditing });
+  const { changes, refreshChanges } = useChanges(active?.id, activeRef);
+  const { queued, sendTo, runCommand: runIn, rewindAndSend, cancelQueued } = useAgentEvents({
+    views,
+    rerender,
+    sessionsRef,
+    activeRef,
+    setUnread,
+    refreshSessions,
+    refreshChanges,
+    showError,
+  });
+
+  // Chargement initial : réglages et serveur, puis projets et sessions.
+  useEffect(() => {
+    (async () => {
+      await loadSettings();
+      await loadProjects();
+    })();
+  }, []);
 
   async function saveSettings(s: Settings) {
     await api.saveSettings(s);
@@ -301,92 +127,15 @@ export default function App() {
     checkServer(s);
   }
 
-  async function updateSettings(patch: Partial<Settings>) {
-    if (!settings) return;
-    const s = { ...settings, ...patch };
-    setSettings(s);
-    await api.saveSettings(s);
-  }
-
-  async function runCommand(command: string) {
+  function runCommand(command: string) {
     if (!active) return;
-    const view = views.current.get(active.id)!;
-    const plan = command.startsWith("/plan ") ? command.slice(6).trim() : null;
-    if (command !== "/compact" && !plan) return;
-    if (plan) view.blocks.push({ kind: "user", text: plan, attachments: [] });
-    view.running = true;
-    view.activity = { phase: command === "/compact" ? "compacting" : "prompt", since: Date.now(), chars: 0, sub: false };
-    rerender();
-    try {
-      if (plan) await api.planTask(active.id, plan);
-      else await api.compactSession(active.id);
-    } catch (e) {
-      view.running = false;
-      view.blocks.push({ kind: "error", message: String(e) });
-      rerender();
-    }
-  }
-
-  /** Envoie un message ; pendant un tour, le met en file (fusionné avec celui déjà en file). */
-  async function sendTo(sessionId: string, text: string, attachments: string[]) {
-    const view = views.current.get(sessionId);
-    if (!view) return;
-    if (view.running) {
-      const cur = queued.current.get(sessionId);
-      queued.current.set(
-        sessionId,
-        cur
-          ? { text: `${cur.text}\n\n${text}`, attachments: [...new Set([...cur.attachments, ...attachments])] }
-          : { text, attachments },
-      );
-      rerender();
-      return;
-    }
-    view.blocks.push({ kind: "user", text, attachments });
-    view.running = true;
-    view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
-    rerender();
-    try {
-      await api.sendMessage(sessionId, text, attachments);
-    } catch (e) {
-      view.running = false;
-      view.activity = null;
-      view.blocks.push({ kind: "error", message: String(e) });
-      rerender();
-    }
-  }
-  const sendToRef = useRef(sendTo);
-  sendToRef.current = sendTo;
-
-  /** Recharge le fil d'une session depuis la base (après un retour en arrière). */
-  async function reloadView(sessionId: string) {
-    views.current.set(sessionId, fromStored(await api.getSessionData(sessionId)));
-    rerender();
-  }
-
-  /** Retire le dernier message et sa suite, puis envoie `replacement` (ou le même message). */
-  async function rewindAndSend(sessionId: string, replacement?: Draft) {
-    const v = views.current.get(sessionId);
-    const last = v ? lastUserBlock(v.blocks) : null;
-    if (!last) return;
-    try {
-      // Le serveur ne retire le message que s'il est bien le dernier enregistré (un envoi refusé
-      // d'emblée ne l'est pas : rien à retirer, on renvoie simplement).
-      await api.rewindSession(sessionId, last.text);
-    } catch (e) {
-      showError("Impossible de revenir en arrière", e);
-      return;
-    }
-    await reloadView(sessionId);
-    const msg = replacement ?? { text: last.text, attachments: last.attachments };
-    await sendTo(sessionId, msg.text, msg.attachments);
+    return runIn(active.id, command);
   }
 
   async function send(text: string, attachments: string[]) {
     if (!active) return;
     if (editing) {
-      setEditing(false);
-      setDraft(null);
+      stopEditing();
       await rewindAndSend(active.id, { text, attachments });
       return;
     }
@@ -419,18 +168,6 @@ export default function App() {
     if (mode !== "yolo") setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
   }
 
-  async function renameSession(s: Session, title: string | null) {
-    setRenaming(null);
-    if (!title) return;
-    try {
-      await api.renameSession(s.id, title);
-    } catch (e) {
-      showError("Impossible de renommer la session", e);
-      return;
-    }
-    await refreshSessions(s.project_id);
-  }
-
   async function reveal(path: string) {
     try {
       await revealItemInDir(path);
@@ -442,16 +179,13 @@ export default function App() {
   /** Fichier cité par un outil : son diff s'il fait partie des modifications, sinon le Finder. */
   function openFile(path: string) {
     if (!active || !project) return;
-    const root = (active.worktree ?? project.path).replace(/[\\/]+$/, "");
-    const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(path);
-    const abs = isAbs ? path : `${root}/${path.replace(/^\.\//, "")}`;
-    const rel = abs.startsWith(root + "/") ? abs.slice(root.length + 1) : null;
-    if (rel && changes?.files.some((f) => f.path === rel)) {
-      setDiffFile(rel);
+    const target = locateFile(path, active.worktree ?? project.path, changes?.files);
+    if ("diff" in target) {
+      setDiffFile(target.diff);
       setDialog("changes");
       return;
     }
-    reveal(abs === `${root}/.` ? root : abs);
+    reveal(target.reveal);
   }
 
   async function installUpdate() {
@@ -479,91 +213,29 @@ export default function App() {
       await ask({ title: "Impossible de vérifier les mises à jour", message: r.message, alert: true });
   }
 
-  function cancelQueued(sessionId: string) {
-    queued.current.delete(sessionId);
-    rerender();
-  }
-
   function openNewSession() {
     const pid = active?.project_id ?? projects[0]?.id;
     if (pid) newSession(pid);
     else addProject();
   }
 
-  // Raccourcis clavier globaux (phase de capture, avant la zone de saisie).
-  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
-  onKey.current = (e: KeyboardEvent) => {
-    const mod = isMac ? e.metaKey : e.ctrlKey;
-    if (e.ctrlKey && e.key === "`") {
-      e.preventDefault();
-      setShowTerminal((v) => !v);
-      return;
-    }
-    if (dialog || showSettings || confirmNode || renaming) return;
-    if (mod && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      setPalette((v) => !v);
-      return;
-    }
-    if (palette) return;
-    if (mod && e.key === ",") {
-      e.preventDefault();
-      setShowSettings(true);
-      return;
-    }
-    if (mod && e.key.toLowerCase() === "n" && !e.shiftKey) {
-      e.preventDefault();
-      openNewSession();
-      return;
-    }
-    if (!active || !view || e.isComposing) return;
-    // Seulement depuis la zone de saisie vide (ou sans élément actif) : ailleurs, Entrée et Échap
-    // gardent leur sens habituel.
-    const t = e.target as HTMLElement;
-    const free =
-      t === document.body || (t instanceof HTMLTextAreaElement && t.dataset.composer !== undefined && t.value === "");
-    if (!free) return;
-    const perm = pendingPermission(view.blocks);
-    if (perm?.permission && (e.key === "Enter" || e.key === "Escape") && !e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      api.respondPermission(perm.permission.requestId, e.key === "Escape" ? "deny" : mod ? "always" : "allow");
-      return;
-    }
-    if (e.key === "Escape" && view.running && !editing) {
-      e.preventDefault();
-      e.stopPropagation();
-      api.cancelTurn(active.id);
-    }
-  };
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => onKey.current(e);
-    window.addEventListener("keydown", h, true);
-    return () => window.removeEventListener("keydown", h, true);
-  }, []);
-
-  // Défilement automatique tant que l'utilisateur est en bas.
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
   const view = active ? views.current.get(active.id) : undefined;
-  useEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  useShortcuts({
+    blocked: !!(dialog || showSettings || confirmNode || renaming),
+    palette,
+    active,
+    view,
+    editing,
+    toggleTerminal: () => setShowTerminal((v) => !v),
+    togglePalette: () => setPalette((v) => !v),
+    openSettings: () => setShowSettings(true),
+    openNewSession,
   });
-  useEffect(() => {
-    stick.current = true;
-    setAwayFromBottom(false);
-  }, [active?.id]);
 
-  const running = new Set<string>();
-  const waiting = new Set<string>();
-  for (const [id, v] of views.current) {
-    if (v.running) running.add(id);
-    if (hasPendingPermission(v.blocks)) waiting.add(id);
-  }
+  const { scroller, awayFromBottom, onScroll, scrollToBottom } = useStickToBottom(active?.id);
 
-  // Badge du Dock : sessions qui attendent ton accord, plus celles qui ont fini sans être vues.
-  const badge = waiting.size + [...unread].filter((id) => !waiting.has(id)).length;
+  const { running, waiting } = sessionStatus(views.current);
+  const badge = badgeCount(waiting, unread);
   useEffect(() => {
     getCurrentWindow()
       .setBadgeCount(badge > 0 ? badge : undefined)
@@ -604,14 +276,6 @@ export default function App() {
   });
 
   const updateCard = <UpdateCard state={updater.state} onDismiss={updater.dismiss} onInstall={installUpdate} />;
-  const mainServer = settings && serverOf(settings, "main");
-  const server: ServerStatus | null = mainServer && {
-    ok: serverOk,
-    checking,
-    name: serverInfo?.kind ?? (mainServer.provider === "ollama" ? "Ollama" : hostOf(mainServer.base_url)),
-    contextWindow: serverInfo?.context_window ?? mainServer.context_window,
-    slots: serverInfo?.slots ?? mainServer.slots,
-  };
   /** Mode effectif de la session ouverte : le sien, sinon celui des réglages. */
   const mode: PermissionMode = active?.permission_mode ?? settings?.permission_mode ?? "manual";
   const noModel =
@@ -666,10 +330,7 @@ export default function App() {
             {awayFromBottom && (
               <button
                 className="btn absolute z-10 bottom-4 left-1/2 -translate-x-1/2 bg-raised text-fg shadow-2xl"
-                onClick={() => {
-                  const el = scroller.current;
-                  if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-                }}
+                onClick={scrollToBottom}
               >
                 <ArrowDown /> Revenir en bas
               </button>
@@ -677,11 +338,7 @@ export default function App() {
             <div
               ref={scroller}
               className="flex-1 overflow-y-auto"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-                if (awayFromBottom === stick.current) setAwayFromBottom(!stick.current);
-              }}
+              onScroll={onScroll}
             >
               <div className="max-w-3xl mx-auto px-6 pt-6 pb-4">
                 {view.blocks.length === 0 ? (
@@ -731,10 +388,7 @@ export default function App() {
                   onEditLast={editLast}
                   draft={draft}
                   editing={editing}
-                  onCancelEdit={() => {
-                    setEditing(false);
-                    setDraft(null);
-                  }}
+                  onCancelEdit={stopEditing}
                   footer={
                     settings && (
                       <ComposerFooter

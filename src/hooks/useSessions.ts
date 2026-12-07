@@ -1,0 +1,150 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, type Project, type Session } from "../api";
+import { emptyView, fromStored, type SessionView } from "../blocks";
+import type { ConfirmOptions } from "../components/Confirm";
+import { disposeTerminal } from "../components/TerminalPanel";
+
+interface Options {
+  views: RefObject<Map<string, SessionView>>;
+  ask: (o: ConfirmOptions) => Promise<boolean>;
+  showError: (title: string, e: unknown) => Promise<void>;
+  /** Appelé quand on ouvre une autre session ou qu'on en crée une : la modification en cours est abandonnée. */
+  onSwitch: () => void;
+}
+
+/** Projets, sessions, session ouverte et sessions non lues ; création, suppression, renommage. */
+export function useSessions({ views, ask, showError, onSwitch }: Options) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sessions, setSessions] = useState<Record<string, Session[]>>({});
+  const [active, setActive] = useState<Session | null>(null);
+  /** Session dont le titre est en cours de modification dans la barre latérale. */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** Sessions qui ont fini un tour pas encore vu. */
+  const [unread, setUnread] = useState<Set<string>>(new Set());
+
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const refreshSessions = useCallback(async (projectId: string) => {
+    const list = await api.listSessions(projectId);
+    setSessions((cur) => ({ ...cur, [projectId]: list }));
+    setActive((cur) => (cur ? (list.find((s) => s.id === cur.id) ?? cur) : cur));
+  }, []);
+
+  /** Chargement initial des projets et de leurs sessions. */
+  async function loadProjects() {
+    const ps = await api.listProjects();
+    setProjects(ps);
+    const all: Record<string, Session[]> = {};
+    for (const p of ps) all[p.id] = await api.listSessions(p.id);
+    setSessions(all);
+  }
+
+  // Retour sur la fenêtre : la session ouverte est vue.
+  useEffect(() => {
+    const onFocus = () => {
+      const id = activeRef.current?.id;
+      if (id) setUnread((u) => (u.has(id) ? new Set([...u].filter((x) => x !== id)) : u));
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  async function selectSession(s: Session) {
+    if (!views.current.has(s.id)) {
+      const data = await api.getSessionData(s.id);
+      views.current.set(s.id, fromStored(data));
+    }
+    if (s.id !== active?.id) onSwitch();
+    setUnread((u) => (u.has(s.id) ? new Set([...u].filter((x) => x !== s.id)) : u));
+    setActive(s);
+  }
+
+  async function addProject() {
+    const dir = await open({ directory: true, multiple: false });
+    if (!dir || Array.isArray(dir)) return;
+    const p = await api.addProject(dir);
+    setProjects(await api.listProjects());
+    await newSession(p.id);
+  }
+
+  async function removeProject(p: Project) {
+    const ok = await ask({
+      title: `Retirer « ${p.name} » de Willy ?`,
+      message: "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés.",
+      confirmLabel: "Retirer",
+      danger: true,
+    });
+    if (!ok) return;
+    await api.removeProject(p.id);
+    setProjects(await api.listProjects());
+    if (active?.project_id === p.id) setActive(null);
+  }
+
+  async function newSession(projectId: string, isolated = false) {
+    let s: Session;
+    try {
+      s = await api.createSession(projectId, isolated);
+    } catch (e) {
+      showError("Impossible de créer la session", e);
+      return;
+    }
+    views.current.set(s.id, emptyView());
+    await refreshSessions(projectId);
+    onSwitch();
+    setActive(s);
+  }
+
+  async function deleteSession(s: Session) {
+    const ok = await ask({
+      title: `Supprimer « ${s.title} » ?`,
+      message: s.worktree
+        ? `La conversation est effacée et le dossier de travail de cette session isolée est supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`
+        : "La conversation est effacée. Les fichiers du dossier ne sont pas touchés.",
+      confirmLabel: "Supprimer",
+      danger: true,
+    });
+    if (!ok) return;
+    disposeTerminal(s.id);
+    await api.deleteSession(s.id);
+    views.current.delete(s.id);
+    if (active?.id === s.id) setActive(null);
+    await refreshSessions(s.project_id);
+  }
+
+  async function renameSession(s: Session, title: string | null) {
+    setRenaming(null);
+    if (!title) return;
+    try {
+      await api.renameSession(s.id, title);
+    } catch (e) {
+      showError("Impossible de renommer la session", e);
+      return;
+    }
+    await refreshSessions(s.project_id);
+  }
+
+  return {
+    projects,
+    sessions,
+    sessionsRef,
+    active,
+    activeRef,
+    setActive,
+    renaming,
+    setRenaming,
+    unread,
+    setUnread,
+    loadProjects,
+    refreshSessions,
+    selectSession,
+    addProject,
+    removeProject,
+    newSession,
+    deleteSession,
+    renameSession,
+  };
+}
