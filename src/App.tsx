@@ -731,6 +731,7 @@ export default function App() {
         onRetryServer={() => checkServer()}
         notice={updateCard}
         server={server}
+        version={updater.version}
       />
 
       <main className="flex-1 min-w-0 flex flex-col bg-bg">
