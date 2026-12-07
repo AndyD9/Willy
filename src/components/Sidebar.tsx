@@ -1,0 +1,216 @@
+import { useState } from "react";
+import type { Project, Session } from "../api";
+import { Branch, Chat, Chevron, Folder, Gear, Plus, Trash } from "./icons";
+
+/** État du serveur de modèles, affiché en bas de la barre latérale. */
+export interface ServerStatus {
+  ok: boolean;
+  name: string;
+  contextWindow: number;
+  slots: number;
+}
+
+interface Props {
+  projects: Project[];
+  sessions: Record<string, Session[]>;
+  activeSession: string | null;
+  running: Set<string>;
+  waiting: Set<string>;
+  onAddProject: () => void;
+  onRemoveProject: (p: Project) => void;
+  onNewSession: (projectId: string, isolated: boolean) => void;
+  onSelectSession: (s: Session) => void;
+  onDeleteSession: (s: Session) => void;
+  onOpenSettings: () => void;
+  server: ServerStatus | null;
+}
+
+function formatK(n: number) {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+function ago(ms: number) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} j`;
+}
+
+export function Sidebar(p: Props) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [menu, setMenu] = useState<string | null>(null);
+
+  return (
+    <aside className="w-64 shrink-0 h-full flex flex-col bg-panel border-r border-line">
+      {/* Zone de déplacement de la fenêtre (barre de titre masquée sur macOS) */}
+      <div data-tauri-drag-region className="h-11 shrink-0 flex items-end px-4 pb-1">
+        <span data-tauri-drag-region className="ml-auto text-sm font-semibold tracking-wide text-muted">
+          Willy
+        </span>
+      </div>
+
+      <div className="px-3 pt-3">
+        <button
+          onClick={p.onAddProject}
+          className="w-full h-10 flex items-center gap-2 px-4 rounded border border-line bg-raised text-sm text-fg hover:bg-hover"
+        >
+          <Plus />
+          Ajouter un dossier
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {p.projects.length === 0 && (
+          <div className="px-3 py-6 text-sm text-faint leading-5">
+            Ajoute un dossier de travail (un dépôt de code, un dossier de documents…) pour commencer.
+          </div>
+        )}
+        {p.projects.map((proj) => {
+          const isCollapsed = collapsed[proj.id];
+          const list = p.sessions[proj.id] ?? [];
+          return (
+            <div key={proj.id}>
+              <div className="group flex items-center gap-1 px-2 py-1 rounded hover:bg-hover">
+                <button
+                  className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                  onClick={() => setCollapsed({ ...collapsed, [proj.id]: !isCollapsed })}
+                  title={proj.path}
+                >
+                  <Chevron open={!isCollapsed} className="text-faint w-4 h-4" />
+                  <Folder className="text-link/80" />
+                  <span className="text-sm font-medium truncate">{proj.name}</span>
+                </button>
+                <button
+                  title="Retirer le dossier de Willy (les fichiers ne sont pas supprimés)"
+                  className="opacity-0 group-hover:opacity-100 p-1 rounded text-faint hover:text-bad"
+                  onClick={() => p.onRemoveProject(proj)}
+                >
+                  <Trash className="w-4 h-4" />
+                </button>
+                <div className="relative">
+                  <button
+                    title="Nouvelle session"
+                    className="p-1 rounded text-muted hover:text-fg hover:bg-raised"
+                    onClick={() => (proj.is_git ? setMenu(menu === proj.id ? null : proj.id) : p.onNewSession(proj.id, false))}
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                  {menu === proj.id && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
+                      <div className="absolute right-0 top-7 z-40 w-64 rounded border border-line bg-raised shadow-2xl py-1">
+                        <button
+                          className="w-full text-left px-3 py-2 hover:bg-hover"
+                          onClick={() => {
+                            setMenu(null);
+                            p.onNewSession(proj.id, false);
+                          }}
+                        >
+                          <div className="flex items-center gap-2 text-sm">
+                            <Chat className="w-4 h-4" /> Dans le dossier
+                          </div>
+                          <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
+                        </button>
+                        <button
+                          className="w-full text-left px-3 py-2 hover:bg-hover"
+                          onClick={() => {
+                            setMenu(null);
+                            p.onNewSession(proj.id, true);
+                          }}
+                        >
+                          <div className="flex items-center gap-2 text-sm">
+                            <Branch className="w-4 h-4" /> Isolée (worktree git)
+                          </div>
+                          <div className="text-xs text-faint mt-1 pl-6">
+                            Copie séparée sur sa propre branche, sans toucher à ton dossier.
+                          </div>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+              {!isCollapsed && (
+                <div className="ml-3 pl-2 border-l border-line space-y-1 my-1">
+                  {list.length === 0 && <div className="px-2 py-1 text-xs text-faint">Aucune session</div>}
+                  {list.map((s) => {
+                    const active = s.id === p.activeSession;
+                    const isRunning = p.running.has(s.id);
+                    const isWaiting = p.waiting.has(s.id);
+                    return (
+                      <div
+                        key={s.id}
+                        onClick={() => p.onSelectSession(s)}
+                        className={`group flex items-center gap-2 px-2 py-2 rounded cursor-default ${
+                          active ? "bg-raised text-fg" : "text-muted hover:bg-hover hover:text-fg"
+                        }`}
+                      >
+                        {isWaiting ? (
+                          <span className="w-4 flex justify-center" title="Attend ta réponse">
+                            <span className="size-2 rounded-full bg-warn ring-4 ring-warn/20" />
+                          </span>
+                        ) : isRunning ? (
+                          <span className="w-4 flex justify-center" title="En cours">
+                            <span className="size-2 rounded-full bg-ok ring-4 ring-ok/20 dot-pulse" />
+                          </span>
+                        ) : s.branch ? (
+                          <span title={`Session isolée : branche ${s.branch}`}>
+                            <Branch className="text-link/70" />
+                          </span>
+                        ) : (
+                          <Chat className="text-faint" />
+                        )}
+                        <span className="flex-1 truncate text-sm">{s.title}</span>
+                        <span className="text-xs text-faint group-hover:hidden">{ago(s.updated_at)}</span>
+                        <button
+                          title="Supprimer la session"
+                          className="hidden group-hover:block text-faint hover:text-bad"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            p.onDeleteSession(s);
+                          }}
+                        >
+                          <Trash className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="p-3 space-y-2">
+        {p.server && (
+          <button
+            onClick={p.onOpenSettings}
+            title="Serveur de modèles : ouvrir les réglages"
+            className="dots w-full rounded-lg border border-line bg-panel p-4 space-y-2 text-left font-mono text-xs hover:border-faint"
+          >
+            <div className="flex items-center gap-2">
+              <span className={`size-2 rounded-full ${p.server.ok ? "bg-ok" : "bg-bad"}`} />
+              <span className="truncate">{p.server.name}</span>
+              <span className="ml-auto text-faint">{p.server.ok ? "connecté" : "injoignable"}</span>
+            </div>
+            <div className="flex text-muted">
+              Contexte<span className="ml-auto text-faint">{formatK(p.server.contextWindow)}</span>
+            </div>
+            <div className="flex text-muted">
+              Slots<span className="ml-auto text-faint">{p.server.slots}</span>
+            </div>
+          </button>
+        )}
+        <button
+          onClick={p.onOpenSettings}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded text-sm text-muted hover:text-fg hover:bg-hover"
+        >
+          <Gear />
+          Réglages
+        </button>
+      </div>
+    </aside>
+  );
+}

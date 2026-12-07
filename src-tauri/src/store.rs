@@ -1,0 +1,299 @@
+use crate::types::*;
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::sync::Mutex;
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS projects(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS sessions(
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '[]',
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS messages(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                parent TEXT, body TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, id);
+             CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+        conn.execute_batch(crate::index::SCHEMA)?;
+        // Migrations : colonnes ajoutées après la première version.
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(sessions)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        for col in ["worktree", "branch", "base"] {
+            if !cols.iter().any(|c| c == col) {
+                conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
+            }
+        }
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    /// Accès direct à la connexion, pour les modules qui ont leurs propres tables (index).
+    pub fn with_conn<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
+        let c = self.conn.lock().unwrap();
+        f(&c)
+    }
+
+    // ---------- réglages ----------
+
+    pub fn settings(&self) -> Result<Settings> {
+        let c = self.conn.lock().unwrap();
+        let v: Option<String> = c
+            .query_row("SELECT value FROM kv WHERE key='settings'", [], |r| r.get(0))
+            .optional()?;
+        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO kv(key, value) VALUES('settings', ?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![serde_json::to_string(s)?],
+        )?;
+        Ok(())
+    }
+
+    // ---------- projets ----------
+
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, name, path, created_at FROM projects ORDER BY name COLLATE NOCASE")?;
+        let rows = st.query_map([], |r| {
+            Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
+        })?;
+        let mut v: Vec<Project> = rows.collect::<Result<_, _>>()?;
+        for p in &mut v {
+            p.is_git = Path::new(&p.path).join(".git").exists();
+        }
+        Ok(v)
+    }
+
+    pub fn project(&self, id: &str) -> Result<Project> {
+        let c = self.conn.lock().unwrap();
+        let mut p = c
+            .query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], |r| {
+                Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
+            })
+            .optional()?
+            .ok_or_else(|| anyhow!("projet introuvable"))?;
+        p.is_git = Path::new(&p.path).join(".git").exists();
+        Ok(p)
+    }
+
+    pub fn add_project(&self, path: &str) -> Result<Project> {
+        let name = Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string());
+        {
+            let c = self.conn.lock().unwrap();
+            if let Some(id) = c
+                .query_row("SELECT id FROM projects WHERE path=?1", [path], |r| r.get::<_, String>(0))
+                .optional()?
+            {
+                drop(c);
+                return self.project(&id);
+            }
+            let p = Project {
+                id: uuid::Uuid::new_v4().to_string(),
+                name,
+                path: path.into(),
+                created_at: now(),
+                is_git: Path::new(path).join(".git").exists(),
+            };
+            c.execute(
+                "INSERT INTO projects(id, name, path, created_at) VALUES(?1, ?2, ?3, ?4)",
+                params![p.id, p.name, p.path, p.created_at],
+            )?;
+            Ok(p)
+        }
+    }
+
+    pub fn remove_project(&self, id: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM projects WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    // ---------- sessions ----------
+
+    fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+        Ok(Session {
+            id: r.get(0)?,
+            project_id: r.get(1)?,
+            title: r.get(2)?,
+            created_at: r.get(3)?,
+            updated_at: r.get(4)?,
+            worktree: r.get(5)?,
+            branch: r.get(6)?,
+            base: r.get(7)?,
+        })
+    }
+
+    pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions
+             WHERE project_id=?1 ORDER BY updated_at DESC",
+        )?;
+        let rows = st.query_map([project_id], Self::row_session)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn session(&self, id: &str) -> Result<Session> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions WHERE id=?1",
+            [id],
+            Self::row_session,
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("session introuvable"))
+    }
+
+    pub fn create_session(&self, project_id: &str) -> Result<Session> {
+        let t = now();
+        let s = Session {
+            id: uuid::Uuid::new_v4().to_string(),
+            project_id: project_id.into(),
+            title: "Nouvelle session".into(),
+            created_at: t,
+            updated_at: t,
+            worktree: None,
+            branch: None,
+            base: None,
+        };
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![s.id, s.project_id, s.title, s.created_at, s.updated_at],
+        )?;
+        Ok(s)
+    }
+
+    pub fn set_worktree(&self, id: &str, worktree: &str, branch: &str, base: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE sessions SET worktree=?2, branch=?3, base=?4 WHERE id=?1",
+            params![id, worktree, branch, base],
+        )?;
+        Ok(())
+    }
+
+    /// Dossier de travail d'une session : son worktree, ou le dossier du projet.
+    pub fn session_root(&self, id: &str) -> Result<std::path::PathBuf> {
+        let s = self.session(id)?;
+        Ok(match s.worktree {
+            Some(w) => w.into(),
+            None => self.project(&s.project_id)?.path.into(),
+        })
+    }
+
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET title=?2 WHERE id=?1", params![id, title])?;
+        Ok(())
+    }
+
+    /// Donne un titre à la session à partir du premier message.
+    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<()> {
+        let title: String = text.lines().next().unwrap_or("").chars().take(60).collect();
+        if title.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn.lock().unwrap().execute(
+            "UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'",
+            params![id, title.trim()],
+        )?;
+        Ok(())
+    }
+
+    pub fn plan(&self, id: &str) -> Result<Vec<TodoItem>> {
+        let c = self.conn.lock().unwrap();
+        let s: String = c.query_row("SELECT plan FROM sessions WHERE id=?1", [id], |r| r.get(0))?;
+        Ok(serde_json::from_str(&s).unwrap_or_default())
+    }
+
+    pub fn set_plan(&self, id: &str, items: &[TodoItem]) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE sessions SET plan=?2 WHERE id=?1",
+            params![id, serde_json::to_string(items)?],
+        )?;
+        Ok(())
+    }
+
+    // ---------- messages ----------
+
+    /// Enregistre un message et renvoie son id.
+    pub fn add_message(&self, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
+            params![session_id, parent, serde_json::to_string(m)?],
+        )?;
+        let id = c.last_insert_rowid();
+        c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
+        Ok(id)
+    }
+
+    /// Historique de l'agent principal tel que le modèle doit le voir : s'il y a eu un
+    /// résumé, le dernier résumé suivi des messages qu'il ne couvre pas.
+    pub fn history(&self, session_id: &str) -> Result<Vec<Message>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut all: Vec<Message> = Vec::new();
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(mut m) = serde_json::from_str::<Message>(&body) {
+                m.db_id = Some(id);
+                all.push(m);
+            }
+        }
+        let last_summary = all.iter().rposition(|m| m.summary_until.is_some());
+        let Some(si) = last_summary else { return Ok(all) };
+        let until = all[si].summary_until.unwrap_or(0);
+        let mut out = vec![all[si].clone()];
+        out.extend(
+            all.into_iter()
+                .filter(|m| m.is_summary != Some(true) && m.db_id.unwrap_or(0) > until),
+        );
+        Ok(out)
+    }
+
+    /// Tous les messages, sous-agents compris, pour l'affichage.
+    pub fn all_messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT parent, body FROM messages WHERE session_id=?1 ORDER BY id")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (parent, body) = row?;
+            if let Ok(message) = serde_json::from_str(&body) {
+                out.push(StoredMessage { parent, message });
+            }
+        }
+        Ok(out)
+    }
+}

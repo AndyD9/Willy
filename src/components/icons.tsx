@@ -1,0 +1,139 @@
+// Petites icônes SVG (traits 1.6 px, 16 px), sans dépendance.
+import type { ReactNode } from "react";
+
+type P = { className?: string };
+const base = "w-4 h-4 shrink-0";
+
+function Svg({ className, children }: P & { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`${base} ${className ?? ""}`}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export const Plus = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 3v10M3 8h10" />
+  </Svg>
+);
+export const Folder = (p: P) => (
+  <Svg {...p}>
+    <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+  </Svg>
+);
+export const FileIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 2h5l3 3v9H4z M9 2v3h3" />
+  </Svg>
+);
+export const Chat = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />
+  </Svg>
+);
+export const Gear = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="2" />
+    <path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6" />
+  </Svg>
+);
+export const Trash = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+  </Svg>
+);
+export const ArrowUp = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 13V3M4 7l4-4 4 4" />
+  </Svg>
+);
+export const Stop = (p: P) => (
+  <svg viewBox="0 0 16 16" className={`${base} ${p.className ?? ""}`}>
+    <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" />
+  </svg>
+);
+export const Chevron = (p: P & { open?: boolean }) => (
+  <Svg className={`${p.className ?? ""} transition-transform ${p.open ? "rotate-90" : ""}`}>
+    <path d="M6 4l4 4-4 4" />
+  </Svg>
+);
+export const Check = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 8.5l3 3 6-7" />
+  </Svg>
+);
+export const Cross = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Svg>
+);
+export const Paperclip = (p: P) => (
+  <Svg {...p}>
+    <path d="M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5a1 1 0 0 1-1.4-1.4L9.5 5" />
+  </Svg>
+);
+export const Terminal = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10H11" />
+  </Svg>
+);
+export const Search = (p: P) => (
+  <Svg {...p}>
+    <circle cx="7" cy="7" r="4" />
+    <path d="M10 10l3.5 3.5" />
+  </Svg>
+);
+export const Pencil = (p: P) => (
+  <Svg {...p}>
+    <path d="M10.5 2.5l3 3L6 13H3v-3z" />
+  </Svg>
+);
+export const Bot = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="5" width="10" height="8" rx="2" />
+    <path d="M8 2.5V5M6 9h.01M10 9h.01" />
+  </Svg>
+);
+export const ListCheck = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 4l1 1 2-2M2.5 9l1 1 2-2M8 4.5h5.5M8 9.5h5.5M8 13h5.5" />
+  </Svg>
+);
+export const Spinner = (p: P) => (
+  <svg viewBox="0 0 16 16" className={`${base} spin ${p.className ?? ""}`} fill="none">
+    <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+    <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+export const Branch = (p: P) => (
+  <Svg {...p}>
+    <circle cx="5" cy="3.5" r="1.5" />
+    <circle cx="5" cy="12.5" r="1.5" />
+    <circle cx="11" cy="5.5" r="1.5" />
+    <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
+  </Svg>
+);
+export const Book = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 3h4a1.5 1.5 0 0 1 1.5 1.5V13A1.5 1.5 0 0 0 7 11.5H3zM13 3H9.5A1.5 1.5 0 0 0 8 4.5V13a1.5 1.5 0 0 1 1.5-1.5H13z" />
+  </Svg>
+);
+export const Diff = (p: P) => (
+  <Svg {...p}>
+    <path d="M5 2.5v6M2 5.5h6M8 11.5h6M10.5 2.5l3 3-3 3" />
+  </Svg>
+);
+export const Refresh = (p: P) => (
+  <Svg {...p}>
+    <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5" />
+  </Svg>
+);

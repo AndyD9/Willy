@@ -1,0 +1,257 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api } from "../api";
+import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
+
+interface Props {
+  sessionId: string;
+  projectPath: string;
+  running: boolean;
+  disabled?: string | null;
+  onSend: (text: string, attachments: string[]) => void;
+  onStop: () => void;
+  onCommand: (command: string) => void;
+  footer: ReactNode;
+}
+
+const COMMANDS = [{ name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place" }];
+
+/** Taille d'un rem en pixels (la hauteur du champ se règle en px). */
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+/** Chemin relatif au projet si possible. */
+function relative(projectPath: string, p: string) {
+  const root = projectPath.endsWith("/") ? projectPath : projectPath + "/";
+  return p.startsWith(root) ? p.slice(root.length) : p;
+}
+
+export function Composer({ sessionId, projectPath, running, disabled, onSend, onStop, onCommand, footer }: Props) {
+  const [text, setText] = useState("");
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
+  const [results, setResults] = useState<string[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  // Hauteur automatique du champ.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 16 * rem()) + "px";
+  }, [text]);
+
+  // Autocomplétion @ : recherche dans les fichiers du projet.
+  useEffect(() => {
+    if (!mention) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api.searchFiles(sessionId, mention.query).then((r) => {
+        if (!cancelled) {
+          setResults(r);
+          setSelected(0);
+        }
+      });
+    }, 90);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [mention?.query, sessionId]);
+
+  // Glisser-déposer de fichiers depuis le Finder.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") setDragging(true);
+      else if (p.type === "leave") setDragging(false);
+      else if (p.type === "drop") {
+        setDragging(false);
+        addAttachments(p.paths.map((x) => relative(projectPath, x)));
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [projectPath]);
+
+  function addAttachments(paths: string[]) {
+    setAttachments((cur) => [...cur, ...paths.filter((p) => !cur.includes(p))]);
+    ref.current?.focus();
+  }
+
+  function onChange(value: string, caret: number) {
+    setText(value);
+    const m = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
+    if (m) setMention({ query: m[2], start: caret - m[2].length - 1 });
+    else setMention(null);
+  }
+
+  function pick(path: string) {
+    if (!mention) return;
+    const caret = ref.current?.selectionStart ?? text.length;
+    setText(text.slice(0, mention.start) + text.slice(caret));
+    setMention(null);
+    addAttachments([path]);
+  }
+
+  function send() {
+    const t = text.trim();
+    if (!t || running || disabled) return;
+    const cmd = COMMANDS.find((c) => t === c.name);
+    if (cmd) {
+      onCommand(cmd.name);
+      setText("");
+      return;
+    }
+    onSend(t, attachments);
+    setText("");
+    setAttachments([]);
+    setMention(null);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (mention && results.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSelected((s) => (s + 1) % results.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelected((s) => (s - 1 + results.length) % results.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        pick(results[selected]);
+        return;
+      }
+    }
+    if (e.key === "Escape" && mention) {
+      setMention(null);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  }
+
+  async function attachFiles() {
+    const picked = await open({ multiple: true, defaultPath: projectPath });
+    if (!picked) return;
+    const list = Array.isArray(picked) ? picked : [picked];
+    addAttachments(list.map((p) => relative(projectPath, p)));
+  }
+
+  const commandHints = text.startsWith("/") && !text.includes(" ") ? COMMANDS.filter((c) => c.name.startsWith(text)) : [];
+
+  return (
+    <div className="relative">
+      {commandHints.length > 0 && (
+        <div className="absolute bottom-full mb-2 left-0 right-0 rounded-lg border border-line bg-raised shadow-2xl py-1 z-20">
+          {commandHints.map((c) => (
+            <button
+              key={c.name}
+              className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-hover"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setText(c.name);
+              }}
+            >
+              <span className="font-mono text-link">{c.name}</span>
+              <span className="text-muted">{c.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {mention && results.length > 0 && (
+        <div className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto rounded-lg border border-line bg-raised shadow-2xl py-1 z-20">
+          {results.map((r, i) => (
+            <button
+              key={r}
+              className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm font-mono ${
+                i === selected ? "bg-hover text-fg" : "text-muted"
+              }`}
+              onMouseEnter={() => setSelected(i)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pick(r);
+              }}
+            >
+              {r.endsWith("/") ? <Folder className="text-link/80" /> : <FileIcon />}
+              <span className="truncate">{r}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div
+        className={`rounded-lg border bg-panel transition-colors ${
+          dragging ? "border-accent" : "border-line focus-within:border-faint"
+        }`}
+      >
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 px-4 pt-4">
+            {attachments.map((p) => (
+              <span
+                key={p}
+                className="inline-flex items-center gap-2 h-6 text-xs font-mono text-link border border-ask-line rounded pl-3 pr-2"
+              >
+                {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
+                <span className="max-w-64 truncate">{p}</span>
+                <button
+                  className="text-faint hover:text-fg"
+                  onClick={() => setAttachments(attachments.filter((x) => x !== p))}
+                >
+                  <Cross className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={ref}
+          rows={1}
+          value={text}
+          placeholder={disabled ?? "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes)"}
+          onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
+          onKeyDown={onKeyDown}
+          onBlur={() => setTimeout(() => setMention(null), 120)}
+          className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-base placeholder:text-faint"
+        />
+        <div className="flex items-center gap-2 px-3 pb-3">
+          <button
+            title="Joindre des fichiers"
+            className="p-2 rounded text-muted hover:text-fg hover:bg-hover"
+            onClick={attachFiles}
+          >
+            <Paperclip />
+          </button>
+          <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
+          {running ? (
+            <button
+              title="Interrompre"
+              className="size-9 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
+              onClick={onStop}
+            >
+              <Stop />
+            </button>
+          ) : (
+            <button
+              title="Envoyer (Entrée)"
+              disabled={!text.trim() || !!disabled}
+              className="size-9 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
+              onClick={send}
+            >
+              <ArrowUp />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

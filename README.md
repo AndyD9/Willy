@@ -1,0 +1,73 @@
+# Willy
+
+Agent de bureau pour LLM locaux, dans l'esprit d'Orca : on discute avec un agent qui travaille dans
+tes dossiers (lecture, recherche, modification de fichiers, commandes), avec plan, sous-agents
+et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa propre boucle d'agent.
+
+## Lancer
+
+```bash
+pnpm install
+pnpm tauri dev
+```
+
+Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
+
+Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
+réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
+`--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
+qui fixe combien de sous-agents tournent en même temps.
+
+## Architecture
+
+```
+src/                     Interface React + Tailwind
+  App.tsx                Mise en page, état des sessions, écoute des événements de l'agent
+  blocks.ts              Messages et événements → blocs affichables
+  components/            Sidebar, Transcript (messages, outils, sous-agents, résumés), Composer (@, /compact),
+                         PlanPanel, ChangesDialog (diff), DocsDialog (index), TerminalPanel (xterm.js), Réglages
+src-tauri/src/           Cœur en Rust
+  agent.rs               Boucle d'agent, sous-agents (outil `task`), permissions, prompt système
+  llm.rs                 Client en streaming : API native Ollama et API compatible OpenAI
+  tools.rs               read_file (texte, PDF, DOCX), list_dir, find_files, grep, write_file, edit_file, bash, search_docs
+  compact.rs             Résumé automatique du contexte (à 75 % de la fenêtre) et /compact
+  index.rs               Index des documents : extraction, extraits, SQLite FTS5, embeddings optionnels, fusion RRF
+  worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
+  terminal.rs            Terminal intégré (PTY)
+  store.rs               SQLite : projets, sessions, messages, plan, réglages
+  lib.rs                 Commandes Tauri
+```
+
+Points propres aux modèles locaux :
+
+- Appels d'outils écrits dans le texte (`<tool_call>` ou JSON brut) récupérés automatiquement.
+- Avec Ollama, la taille du contexte (`num_ctx`) est imposée à chaque appel ; avec llama.cpp, elle est lue sur le serveur.
+- L'historique envoyé reste identique d'un appel à l'autre tant que le contexte n'est pas presque plein,
+  pour que llama.cpp réutilise son cache au lieu de tout recalculer.
+- `parallel_tool_calls` est activé : le modèle peut lancer plusieurs sous-agents d'un coup.
+- Un appel d'outil répété à l'identique est bloqué ; après trois blocages, les outils sont retirés et
+  le modèle doit conclure.
+- `grep` ignore la casse quand le motif est tout en minuscules.
+- Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
+- Instructions de projet lues dans `WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier.
+
+## Fonctions
+
+- **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
+  worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
+  worktree mais garde la branche.
+- **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
+  point de départ de la session (ou au dernier commit).
+- **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
+  interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
+- **Résumé du contexte** : automatique à 75 % de la fenêtre, ou avec `/compact`. Le journal complet reste affiché.
+- **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
+
+## Tests
+
+```bash
+cd src-tauri
+cargo test -- --ignored --nocapture   # Ollama + llama3.2 par défaut
+WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
+  cargo test -- --ignored --nocapture --test-threads 1   # contre un llama-server
+```

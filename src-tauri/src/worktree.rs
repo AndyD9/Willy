@@ -1,0 +1,168 @@
+//! Sessions isolées : un worktree git par session, sur sa propre branche, et la
+//! vue des modifications d'une session par rapport à son point de départ.
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .context("impossible de lancer git")
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = run_git(dir, args)?;
+    if !out.status.success() {
+        bail!("git {} : {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+pub fn is_repo(dir: &Path) -> bool {
+    run_git(dir, &["rev-parse", "--is-inside-work-tree"]).map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn slug(s: &str) -> String {
+    let s: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+pub struct Created {
+    pub path: PathBuf,
+    pub branch: String,
+    pub base: String,
+}
+
+/// Crée un worktree pour une session, sur une nouvelle branche partant de HEAD.
+pub fn create(repo: &Path, data_dir: &Path, project_name: &str, session_id: &str) -> Result<Created> {
+    let base = git(repo, &["rev-parse", "HEAD"])
+        .map_err(|_| anyhow::anyhow!("le dépôt n'a encore aucun commit : fais un premier commit avant d'isoler une session"))?
+        .trim()
+        .to_string();
+    let short = &session_id[..8];
+    let branch = format!("willy/{short}");
+    let path = data_dir.join("worktrees").join(format!("{}-{short}", slug(project_name)));
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    git(repo, &["worktree", "add", "-b", &branch, path.to_str().unwrap(), &base])?;
+    Ok(Created { path, branch, base })
+}
+
+/// Supprime le worktree. La branche est conservée : le travail commité n'est pas perdu.
+pub fn remove(repo: &Path, path: &Path) -> Result<()> {
+    if git(repo, &["worktree", "remove", "--force", path.to_str().unwrap()]).is_err() {
+        let _ = std::fs::remove_dir_all(path);
+        let _ = git(repo, &["worktree", "prune"]);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct FileChange {
+    pub path: String,
+    /// "A" ajouté, "M" modifié, "D" supprimé, "R" renommé, "?" non suivi
+    pub status: String,
+    pub added: i64,
+    pub removed: i64,
+}
+
+#[derive(Serialize)]
+pub struct Changes {
+    pub branch: String,
+    pub base: String,
+    pub commits: i64,
+    pub files: Vec<FileChange>,
+}
+
+/// Modifications du dossier par rapport à `base` (commits + travail non commité + fichiers nouveaux).
+pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
+    let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+    let commits = git(dir, &["rev-list", "--count", &format!("{base}..HEAD")])
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let mut files: Vec<FileChange> = Vec::new();
+    for line in git(dir, &["diff", "--name-status", "-M", base])?.lines() {
+        let mut parts = line.split('\t');
+        let st = parts.next().unwrap_or("");
+        let path = parts.last().unwrap_or("").to_string();
+        if !path.is_empty() {
+            files.push(FileChange { path, status: st.chars().next().unwrap_or('M').to_string(), added: 0, removed: 0 });
+        }
+    }
+    for line in git(dir, &["diff", "--numstat", "-M", base])?.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 3 {
+            let path = parts[parts.len() - 1];
+            if let Some(f) = files.iter_mut().find(|f| f.path == path || path.ends_with(&f.path)) {
+                f.added = parts[0].parse().unwrap_or(0);
+                f.removed = parts[1].parse().unwrap_or(0);
+            }
+        }
+    }
+    for path in git(dir, &["ls-files", "--others", "--exclude-standard"])?.lines() {
+        let lines = std::fs::read_to_string(dir.join(path)).map(|t| t.lines().count() as i64).unwrap_or(0);
+        files.push(FileChange { path: path.to_string(), status: "?".into(), added: lines, removed: 0 });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Changes { branch, base: base.chars().take(8).collect(), commits, files })
+}
+
+/// Diff unifié par rapport à `base`, fichiers non suivis compris.
+pub fn diff(dir: &Path, base: &str) -> Result<String> {
+    let mut out = git(dir, &["diff", "-M", base])?;
+    for path in git(dir, &["ls-files", "--others", "--exclude-standard"])?.lines() {
+        // `git diff --no-index` sort avec le code 1 quand il y a des différences : c'est normal.
+        let o = run_git(dir, &["diff", "--no-index", "--", "/dev/null", path])?;
+        out.push_str(&String::from_utf8_lossy(&o.stdout));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_lifecycle_and_changes() {
+        let tmp = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        git(&repo, &["config", "user.email", "test@example.com"]).unwrap();
+        git(&repo, &["config", "user.name", "Test"]).unwrap();
+        assert!(create(&repo, &tmp, "Repo", "0123456789abcdef").is_err(), "pas de commit : refus");
+        std::fs::write(repo.join("a.txt"), "un\ndeux\n").unwrap();
+        git(&repo, &["add", "."]).unwrap();
+        git(&repo, &["commit", "-q", "-m", "init"]).unwrap();
+
+        let wt = create(&repo, &tmp, "Mon Repo", "0123456789abcdef").unwrap();
+        assert_eq!(wt.branch, "willy/01234567");
+        assert!(wt.path.join("a.txt").exists());
+        std::fs::write(wt.path.join("a.txt"), "un\ndeux\ntrois\n").unwrap();
+        std::fs::write(wt.path.join("b.txt"), "nouveau\n").unwrap();
+
+        let c = changes(&wt.path, &wt.base).unwrap();
+        assert_eq!(c.branch, "willy/01234567");
+        let summary: Vec<(String, String, i64)> = c.files.iter().map(|f| (f.path.clone(), f.status.clone(), f.added)).collect();
+        assert_eq!(summary, vec![("a.txt".into(), "M".into(), 1), ("b.txt".into(), "?".into(), 1)]);
+        let d = diff(&wt.path, &wt.base).unwrap();
+        assert!(d.contains("+trois") && d.contains("+nouveau"));
+        // Le dépôt principal n'est pas touché.
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "un\ndeux\n");
+
+        remove(&repo, &wt.path).unwrap();
+        assert!(!wt.path.exists());
+        assert!(git(&repo, &["branch", "--list", "willy/01234567"]).unwrap().contains("willy/01234567"), "branche conservée");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+}
