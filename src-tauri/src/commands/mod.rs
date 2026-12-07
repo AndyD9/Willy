@@ -1,0 +1,20 @@
+//! Commandes Tauri appelées par l'interface (`invoke("…")`), une famille par fichier.
+//! Le nom vu par l'interface est celui de la fonction ; elles sont enregistrées dans `lib.rs`.
+
+use crate::state::AppState;
+use std::sync::Arc;
+use tauri::State;
+
+pub(crate) mod index;
+pub(crate) mod mcp;
+pub(crate) mod projects;
+pub(crate) mod sessions;
+pub(crate) mod settings;
+pub(crate) mod terminal;
+pub(crate) mod turns;
+
+type S<'a> = State<'a, Arc<AppState>>;
+
+fn e<E: std::fmt::Display>(err: E) -> String {
+    format!("{err:#}")
+}

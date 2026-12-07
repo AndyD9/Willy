@@ -29,7 +29,7 @@ futures-util = "0.3.34"
 anyhow = "1.0.105"
 ignore = "0.4.35"
 regex = "1.13.2"
-chrono = "0.4.45"
+time = { version = "0.3.55", features = ["local-offset"] }
 tauri-plugin-dialog = "2.9.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }

@@ -9,7 +9,7 @@ pub struct Store {
 }
 
 fn now() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::clock::now_ms()
 }
 
 impl Store {
@@ -415,6 +415,45 @@ mod tests {
         // Le mode d'une session lancée par willy run non plus.
         store.pin_session_mode(&b.id, "auto").unwrap();
         assert_eq!(store.settings().unwrap().permission_mode, "full");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Les dates restent des millisecondes UTC en INTEGER, comme du temps de chrono :
+    /// une base existante se lit et se trie comme avant.
+    #[test]
+    fn timestamps_stay_integer_milliseconds() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let before = crate::clock::now_ms();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        let after = crate::clock::now_ms();
+        let (kind, created, updated): (String, i64, i64) = store
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT typeof(created_at), created_at, updated_at FROM sessions WHERE id=?1",
+                    [&s.id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(kind, "integer");
+        assert!((before..=after).contains(&created) && created == updated, "{before} {created} {after}");
+        assert!((before..=after).contains(&project.created_at));
+        // Session écrite par une version avec chrono (7 décembre 2025, 9 h 33 UTC).
+        store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES('old', ?1, 'ancienne', ?2, ?2)",
+                    params![project.id, 1_765_100_000_000_i64],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let sessions = store.sessions(&project.id).unwrap();
+        assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [s.id.as_str(), "old"]);
+        assert_eq!(sessions[1].created_at, 1_765_100_000_000);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
