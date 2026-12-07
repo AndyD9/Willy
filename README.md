@@ -24,6 +24,12 @@ open src-tauri/target/release/bundle/dmg
 L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
 **Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
 
+Pour Windows, l'installateur `.exe` se construit sur GitHub : onglet **Actions** → « Build Windows »
+→ **Run workflow** (ou `gh workflow run windows.yml`), puis télécharger l'artefact « Willy-windows ».
+Il n'est pas signé : Windows SmartScreen demande « Informations complémentaires » → **Exécuter quand
+même**. Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
+PowerShell.
+
 Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
 
 Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les

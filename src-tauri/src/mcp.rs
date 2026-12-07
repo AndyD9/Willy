@@ -121,7 +121,7 @@ fn parse_config(v: &Value) -> Result<ServerConfig> {
 
 /// Fichier de configuration global.
 pub fn global_config_path() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".willy").join("mcp.json")
+    crate::tools::home_dir().unwrap_or_default().join(".willy").join("mcp.json")
 }
 
 /// Les serveurs configurés pour un dossier de projet. Les erreurs de lecture sont renvoyées
@@ -217,17 +217,32 @@ fn answer_server_request(msg: &Value, root: &Path) -> Value {
     }
 }
 
+/// Commande qui lance un serveur MCP en stdio.
+fn launcher(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        // cmd /C trouve aussi les scripts .cmd (npx.cmd, uvx…), sans fenêtre de console.
+        let mut c = Command::new("cmd.exe");
+        c.arg("/C").arg(command);
+        c.creation_flags(0x0800_0000);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        // Une app lancée depuis le Finder n'a pas le PATH du terminal : on passe par le shell
+        // de connexion pour trouver npx, uvx, docker…
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let mut c = Command::new(shell);
+        c.arg("-lc").arg(r#"exec "$0" "$@""#).arg(command);
+        c
+    }
+}
+
 impl Client {
     async fn spawn(cfg: &ServerConfig, root: &Path, log: Arc<Mutex<VecDeque<String>>>) -> Result<Client> {
         let transport = match cfg {
             ServerConfig::Stdio { command, args, env } => {
-                // Une app lancée depuis le Finder n'a pas le PATH du terminal : on passe par le shell
-                // de connexion pour trouver npx, uvx, docker…
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-                let mut child = Command::new(shell)
-                    .arg("-lc")
-                    .arg(r#"exec "$0" "$@""#)
-                    .arg(command)
+                let mut child = launcher(command)
                     .args(args)
                     .envs(env)
                     .current_dir(root)

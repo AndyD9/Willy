@@ -147,7 +147,7 @@ fn normalize(p: &Path) -> PathBuf {
 pub fn resolve(root: &Path, p: &str) -> PathBuf {
     let p = p.trim();
     let pb = if let Some(rest) = p.strip_prefix("~/") {
-        std::env::var("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or_else(|_| PathBuf::from(p))
+        home_dir().map(|h| h.join(rest)).unwrap_or_else(|| PathBuf::from(p))
     } else {
         PathBuf::from(p)
     };
@@ -420,13 +420,69 @@ async fn edit_file(args: &Value, root: &Path) -> Result<String> {
     Ok(format!("Modifié {} ({} remplacement{})", rel(root, &path), count, if count > 1 { "s" } else { "" }))
 }
 
+/// Dossier personnel : HOME, ou USERPROFILE sous Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// Bash de Git for Windows, s'il est installé.
+#[cfg(windows)]
+fn git_bash() -> Option<PathBuf> {
+    ["ProgramFiles", "ProgramW6432", "LocalAppData"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k))
+        .flat_map(|d| [PathBuf::from(&d).join("Git/bin/bash.exe"), PathBuf::from(&d).join("Programs/Git/bin/bash.exe")])
+        .find(|p| p.is_file())
+}
+
+/// Le shell qui exécute l'outil `bash`, nommé pour le prompt système.
+pub fn shell_name() -> String {
+    #[cfg(windows)]
+    {
+        if git_bash().is_some() { "bash (Git for Windows)".into() } else { "PowerShell".into() }
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        shell.rsplit('/').next().unwrap_or("sh").to_string()
+    }
+}
+
+/// Commande qui exécute `command` dans un shell : $SHELL -c sur macOS et Linux ; sous Windows,
+/// le bash de Git s'il est là (les modèles écrivent surtout du bash), sinon PowerShell, sans
+/// ouvrir de fenêtre de console.
+pub fn shell_command(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut c = match git_bash() {
+            Some(bash) => {
+                let mut c = tokio::process::Command::new(bash);
+                c.arg("-c").arg(command);
+                c
+            }
+            None => {
+                let mut c = tokio::process::Command::new("powershell.exe");
+                c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+                    .arg(format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; {command}"));
+                c
+            }
+        };
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let mut c = tokio::process::Command::new(shell);
+        c.arg("-c").arg(command);
+        c
+    }
+}
+
 async fn bash(args: &Value, root: &Path, cancel: &CancellationToken) -> Result<String> {
     let command = str_arg(args, "command")?;
     let secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    let child = tokio::process::Command::new(shell)
-        .arg("-c")
-        .arg(command)
+    let child = shell_command(command)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

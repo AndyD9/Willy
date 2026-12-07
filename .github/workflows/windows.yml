@@ -1,0 +1,46 @@
+# Installateur Windows (.exe), construit à la demande sur un runner Windows.
+# Lancer : onglet Actions → « Build Windows » → Run workflow, ou `gh workflow run windows.yml`.
+# L'installateur est dans les artefacts de l'exécution (« Willy-windows »).
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  # Aussi quand ce fichier change, pour qu'il tourne avant d'être sur la branche par défaut.
+  push:
+    paths:
+      - .github/workflows/windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm tauri build --bundles nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Willy-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
