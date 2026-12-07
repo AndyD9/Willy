@@ -627,4 +627,138 @@ mod tests {
         assert_eq!(c.stats.cached_tokens, Some(3));
         assert!(c.stats.gen_ms.is_some() && c.stats.prompt_ms.is_some());
     }
+
+    // --- Ollama (NDJSON), contre le faux serveur en mode `/api/chat` ---
+
+    const LOOPING: &str = "Le réseau d'échange permet aux opérateurs de s'interconnecter localement, \
+        ce qui réduit la latence et les coûts de transit pour tout le monde. ";
+
+    #[derive(Default)]
+    struct Streamed {
+        text: String,
+        reasoning: String,
+    }
+
+    async fn ollama(mock: &crate::mock_llm::MockLlm, role: &str, msgs: &[Message]) -> (Result<Completion>, Streamed) {
+        let ep = crate::types::Settings::single("ollama", &mock.url, "m", 8192).endpoint(role);
+        let mut seen = Streamed::default();
+        let c = complete(&reqwest::Client::new(), &ep, msgs, &[], &CancellationToken::new(), |d| match d {
+            Delta::Text(t) => seen.text.push_str(&t),
+            Delta::Reasoning(t) => seen.reasoning.push_str(&t),
+            Delta::Progress { .. } => {}
+        })
+        .await;
+        (c, seen)
+    }
+
+    #[tokio::test]
+    async fn ollama_streams_text_reasoning_calls_and_stats() {
+        use crate::mock_llm::{MockLlm, Reply};
+        let mock = MockLlm::start(|_, _| Reply {
+            reasoning: "Je regarde le fichier. ".into(),
+            content: "Je lis a.txt tout de suite.".into(),
+            calls: vec![("read_file".into(), json!({"path": "a.txt"}).to_string())],
+            ..Default::default()
+        })
+        .await;
+        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let c = c.unwrap();
+        assert_eq!(c.content, "Je lis a.txt tout de suite.");
+        assert_eq!(seen.text, c.content);
+        assert_eq!(seen.reasoning, "Je regarde le fichier. ");
+        assert_eq!(c.tool_calls.len(), 1);
+        assert_eq!(c.tool_calls[0].name, "read_file");
+        assert!(c.tool_calls[0].id.starts_with("call_"));
+        assert_eq!(serde_json::from_str::<Value>(&c.tool_calls[0].arguments).unwrap(), json!({"path": "a.txt"}));
+        assert!(c.looped.is_none() && !c.truncated);
+        assert!(c.prompt_tokens.is_some());
+        assert_eq!(c.stats.prompt_tokens, c.prompt_tokens);
+        assert_eq!(c.stats.gen_tokens, Some(10));
+        assert_eq!(c.stats.prompt_ms, Some(12.5));
+        assert_eq!(c.stats.gen_ms, Some(100.0));
+        let req = mock.requests.lock().unwrap()[0].clone();
+        assert_eq!(req["stream"], json!(true));
+        assert_eq!(req["options"]["num_ctx"], json!(8192));
+        assert!(req.get("stream_options").is_none());
+    }
+
+    #[tokio::test]
+    async fn ollama_request_carries_history_and_retries_without_think() {
+        use crate::mock_llm::{MockLlm, Reply};
+        // Modèle sans mode de réflexion : `think` refusé (400), on réessaie sans.
+        let mock = MockLlm::start(|req, _| if req.get("think").is_some() { Reply::fail(400) } else { Reply::text("ok") }).await;
+        let call = ToolCall { id: "call_1".into(), name: "read_file".into(), arguments: r#"{"path":"a.txt"}"#.into() };
+        let msgs = [
+            Message::user("lis a.txt".into()),
+            Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() },
+            Message::tool_result("call_1", "read_file", "contenu".into(), false),
+        ];
+        let (c, _) = ollama(&mock, "summary", &msgs).await;
+        assert_eq!(c.unwrap().content, "ok");
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0]["think"], json!(false));
+        assert!(reqs[1].get("think").is_none());
+        let req = &reqs[1];
+        assert_eq!(req["options"]["num_predict"], json!(2000));
+        assert!(req["options"]["temperature"].as_f64().unwrap() < 0.3);
+        assert_eq!(req["messages"][1]["tool_calls"][0]["function"]["arguments"], json!({"path": "a.txt"}));
+        assert_eq!(req["messages"][2]["tool_name"], json!("read_file"));
+    }
+
+    #[tokio::test]
+    async fn ollama_looping_text_is_cut_and_the_stream_stops() {
+        use crate::mock_llm::{MockLlm, Reply};
+        let full = format!("Voici l'article.\n\n{}", LOOPING.repeat(30));
+        let reply = Reply { content: full.clone(), calls: vec![("write_file".into(), "{}".into())], ..Default::default() };
+        let mock = MockLlm::start(move |_, _| reply.clone()).await;
+        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let c = c.unwrap();
+        assert_eq!(c.looped, Some(Looped::Text));
+        assert_eq!(c.content.matches("réduit la latence").count(), 1, "{}", c.content);
+        assert!(c.tool_calls.is_empty());
+        // Lecture arrêtée à la boucle : ni la fin du texte, ni la ligne finale (mesures).
+        assert!(seen.text.len() < full.len());
+        assert_eq!(c.stats.gen_tokens, None);
+    }
+
+    #[tokio::test]
+    async fn ollama_looping_reasoning_is_reported() {
+        use crate::mock_llm::{MockLlm, Reply};
+        let mock = MockLlm::start(|_, _| Reply { reasoning: LOOPING.repeat(30), content: "ok".into(), ..Default::default() }).await;
+        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let c = c.unwrap();
+        assert_eq!(c.looped, Some(Looped::Reasoning));
+        assert!(c.content.is_empty() && seen.text.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ollama_reports_stream_errors_and_truncation() {
+        use crate::mock_llm::{MockLlm, Reply};
+        let mock = MockLlm::start(|_, n| {
+            if n == 0 { Reply::stream_error("début", "plantage") } else { Reply { truncated: true, ..Reply::text("coupé") } }
+        })
+        .await;
+        let (c, _) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let e = format!("{:#}", c.err().unwrap());
+        assert!(e.contains("erreur d'Ollama") && e.contains("plantage"), "{e}");
+        let (c, _) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        assert!(c.unwrap().truncated);
+    }
+
+    #[tokio::test]
+    async fn openai_reports_truncation_and_stream_errors() {
+        use crate::mock_llm::{MockLlm, Reply};
+        let mock = MockLlm::start(|_, n| {
+            if n == 0 { Reply { truncated: true, ..Reply::text("coupé") } } else { Reply::stream_error("début", "plantage") }
+        })
+        .await;
+        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("main");
+        let (http, msgs, cancel) = (reqwest::Client::new(), [Message::user("hi".into())], CancellationToken::new());
+        let c = complete(&http, &ep, &msgs, &[], &cancel, |_| {}).await.unwrap();
+        assert!(c.truncated && c.looped.is_none());
+        assert_eq!(c.content, "coupé");
+        let e = format!("{:#}", complete(&http, &ep, &msgs, &[], &cancel, |_| {}).await.err().unwrap());
+        assert!(e.contains("erreur du modèle") && e.contains("plantage"), "{e}");
+    }
 }
