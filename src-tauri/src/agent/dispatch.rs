@@ -1,0 +1,188 @@
+//! Exécution d'un appel d'outil : sous-agents, outils de fichiers et MCP, autorisations.
+
+use super::*;
+
+/// Sous-agents en parallèle : dans la limite des slots, moins celui réservé à l'agent principal.
+/// Renvoie (slot 0 réservé, slots libres, sous-agents en même temps).
+pub(crate) fn sub_slots(ctx: &Ctx) -> (bool, u32, usize) {
+    let sub_ep = ctx.settings.endpoint("subagent");
+    let pinned = ctx.settings.pin_slots && sub_ep.slots > 1;
+    let free_slots = if pinned { sub_ep.slots - 1 } else { sub_ep.slots };
+    (pinned, free_slots.max(1), ctx.settings.parallel_agents.max(1).min(free_slots.max(1)) as usize)
+}
+
+/// Indirection nécessaire pour qu'une fonction async puisse s'appeler elle-même (sous-agents).
+pub(super) fn sub_agent_loop<'a>(
+    ctx: &'a Ctx,
+    parent: &'a str,
+    history: &'a mut Vec<Message>,
+    specs: &'a [Value],
+    ep: &'a Endpoint,
+) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
+    Box::pin(agent_loop(ctx, Some(parent), history, specs, ep, SUB_MAX_STEPS))
+}
+
+pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, sub_slot: Option<u32>) -> Result<String> {
+    let mut args = tools::parse_args(&call.arguments)?;
+    tools::validate_args(&call.name, &mut args)?;
+    match call.name.as_str() {
+        "todo_write" => {
+            let items: Vec<TodoItem> = serde_json::from_value(args["todos"].clone())
+                .map_err(|e| anyhow!("liste de tâches invalide : {e}"))?;
+            ctx.state.store.set_plan(&ctx.session_id, &items)?;
+            let n = items.len();
+            let handoff = parent.is_none() && crate::orchestrator::should_take_over(ctx, &items);
+            if handoff {
+                ctx.state.session(&ctx.session_id, |s| s.handoff = Some(items.clone()));
+            }
+            ctx.emit(None, AgentEvent::Plan { items });
+            Ok(if handoff {
+                format!("Plan enregistré ({n} étapes). Willy va exécuter chaque étape avec un sous-agent.")
+            } else {
+                format!("Plan mis à jour ({n} tâches).")
+            })
+        }
+        "search_docs" => {
+            let query = args["query"].as_str().ok_or_else(|| anyhow!("argument manquant : query"))?;
+            let limit = args["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
+            let project_id = ctx.state.store.session(&ctx.session_id)?.project_id;
+            ensure_index(ctx, &project_id).await?;
+            let hits = crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit)
+                .await?;
+            Ok(crate::index::format_hits(&hits))
+        }
+        "task" => {
+            let prompt = args["prompt"].as_str().ok_or_else(|| anyhow!("argument manquant : prompt"))?;
+            let first = Message::user(prompt.to_string());
+            ctx.state.store.add_message(&ctx.session_id, Some(&call.id), &first)?;
+            let mut sub_history = vec![first];
+            let research = args["mode"] == "research";
+            let base = if research { tools::read_only_specs() } else { tools::specs(false) };
+            let specs = with_mcp(ctx, base, research);
+            let mut sub_ep = ctx.settings.endpoint("subagent");
+            sub_ep.slot = sub_slot;
+            let report = sub_agent_loop(ctx, &call.id, &mut sub_history, &specs, &sub_ep).await?;
+            Ok(if report.trim().is_empty() { "(le sous-agent n'a rien renvoyé)".into() } else { report })
+        }
+        "tool_search" => {
+            let query = args["query"].as_str().unwrap_or_default();
+            Ok(crate::mcp::search(&mcp_tools(ctx), query))
+        }
+        name if name.starts_with("mcp__") => {
+            let tool = mcp_tools(ctx)
+                .into_iter()
+                .find(|t| t.full_name == name)
+                .ok_or_else(|| anyhow!("outil MCP inconnu : {name}. Utilise tool_search pour trouver le bon nom."))?;
+            if !tool.read_only && needs_permission_for(ctx, name, Access::Exec) {
+                let title = format!("Outil MCP {} : {}", tool.server, tool.name);
+                let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
+                if !ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await {
+                    return Err(refused(ctx));
+                }
+            }
+            ctx.state.mcp.call(&project_root(ctx), &tool, &args).await
+        }
+        name => {
+            let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));
+            if let (Some(path), "edit_file" | "write_file") = (&target, name)
+                && path.is_file() && !is_known_file(ctx, path) {
+                    bail!(
+                        "{} existe déjà et tu ne l'as pas lu dans cette session : lis-le avec read_file avant de le modifier",
+                        args["path"].as_str().unwrap_or_default()
+                    );
+                }
+            if needs_permission(ctx, name) {
+                let (title, detail) = tools::describe(name, &args);
+                if !ask_permission(ctx, parent, name, title, detail).await {
+                    return Err(refused(ctx));
+                }
+            }
+            let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
+            if let (Some(path), "read_file" | "edit_file" | "write_file") = (&target, name) {
+                remember_file(ctx, path);
+            }
+            Ok(out)
+        }
+    }
+}
+
+pub(super) fn remember_file(ctx: &Ctx, path: &std::path::Path) {
+    ctx.state.session(&ctx.session_id, |s| s.known_files.insert(path.to_path_buf()));
+}
+
+pub(super) fn is_known_file(ctx: &Ctx, path: &std::path::Path) -> bool {
+    ctx.state.session(&ctx.session_id, |s| s.known_files.contains(path))
+}
+
+/// Met l'index à jour avant une recherche, sauf si une indexation tourne déjà
+/// (on cherche alors dans ce qui est déjà indexé).
+pub(super) async fn ensure_index(ctx: &Ctx, project_id: &str) -> Result<()> {
+    if !ctx.state.indexing.lock().unwrap().insert(project_id.to_string()) {
+        return Ok(());
+    }
+    // L'index couvre le dossier du projet, même si la session travaille dans un worktree.
+    let root = std::path::PathBuf::from(ctx.state.store.project(project_id)?.path);
+    let r = crate::index::sync(&ctx.state.store, &ctx.state.http, &ctx.settings, project_id, &root, &|_| {}).await;
+    ctx.state.indexing.lock().unwrap().remove(project_id);
+    r.map(|_| ())
+}
+
+pub(super) fn needs_permission(ctx: &Ctx, name: &str) -> bool {
+    needs_permission_for(ctx, name, tools::access(name))
+}
+
+/// Mode d'autorisation de la session (ou celui des réglages). Relu à chaque fois :
+/// l'utilisateur peut le changer pendant un tour.
+pub(crate) fn permission_mode(ctx: &Ctx) -> String {
+    ctx
+        .state
+        .store
+        .session(&ctx.session_id)
+        .ok()
+        .and_then(|s| s.permission_mode)
+        .or_else(|| ctx.state.store.settings().map(|s| s.permission_mode).ok())
+        .unwrap_or_else(|| "manual".into())
+}
+
+pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
+    let mode = permission_mode(ctx);
+    let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full" | "yolo", _) | ("auto", Access::Edit));
+    ask && !ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(name))
+}
+
+/// Erreur renvoyée au modèle quand une action n'est pas autorisée.
+fn refused(ctx: &Ctx) -> anyhow::Error {
+    if ctx.state.interactive {
+        anyhow!("l'utilisateur a refusé cette action")
+    } else {
+        anyhow!(
+            "action refusée : Willy tourne sans utilisateur (willy run) et son mode d'autorisation ne permet pas \
+             cette action. Fais sans, ou indique dans ton résumé qu'elle reste à faire."
+        )
+    }
+}
+
+pub(super) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> bool {
+    if !ctx.state.interactive {
+        ctx.emit(parent, AgentEvent::Notice { message: format!("Refusé sans utilisateur pour répondre : {title}") });
+        return false;
+    }
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel::<String>();
+    ctx.state.pending.lock().unwrap().insert(request_id.clone(), tx);
+    ctx.emit(
+        parent,
+        AgentEvent::PermissionRequest { request_id: request_id.clone(), tool: tool.into(), title, detail },
+    );
+    let decision = tokio::select! {
+        r = rx => r.unwrap_or_else(|_| "deny".into()),
+        _ = ctx.cancel.cancelled() => "deny".into(),
+    };
+    ctx.state.pending.lock().unwrap().remove(&request_id);
+    if decision == "always" {
+        ctx.state.session(&ctx.session_id, |s| s.always_allowed.insert(tool.to_string()));
+    }
+    let allowed = decision != "deny";
+    ctx.emit(parent, AgentEvent::PermissionResolved { request_id, allowed });
+    allowed
+}

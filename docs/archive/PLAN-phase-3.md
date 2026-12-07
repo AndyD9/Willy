@@ -1,4 +1,4 @@
-# Willy : plan de la phase 3
+# Willy : plan de la phase 3 (archivé : phase terminée, voir docs/TECH-DEBT.md pour la suite)
 
 Quatre pistes. La première passe avant les autres, parce que c'est elle qui fait la différence avec
 un modèle local, et parce que les autres en dépendent en partie.

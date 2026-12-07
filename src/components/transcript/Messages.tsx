@@ -1,0 +1,135 @@
+// Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
+import { useContext, useState } from "react";
+import type { Block } from "../../blocks";
+import { Chevron, FileIcon, Folder, Pencil, Refresh, Spinner } from "../icons";
+import { Actions } from "./actions";
+import { CopyButton, Markdown } from "./Markdown";
+import { ToolCard } from "./ToolCard";
+
+function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="text-xs text-faint">
+      <button className="flex items-center gap-1 h-6 rounded hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Chevron open={open} />
+        {streaming ? "Réflexion…" : "Réflexion"}
+      </button>
+      {open && <div className="mt-1 ml-2 pl-3 border-l border-line whitespace-pre-wrap selectable">{text}</div>}
+    </div>
+  );
+}
+
+function SummaryDivider({ text, covered, pending }: { text: string; covered: number; pending: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="py-1">
+      <div className="flex items-center gap-3 text-xs text-faint">
+        <div className="flex-1 border-t border-dashed border-line" />
+        {pending ? (
+          <span className="flex items-center gap-2">
+            <Spinner className="w-4 h-4" /> Résumé du contexte en cours…
+          </span>
+        ) : (
+          <button className="flex items-center gap-1 h-6 rounded hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Chevron open={open} />
+            Contexte résumé{covered ? ` (${covered} messages)` : ""} : le modèle ne voit plus que ce résumé et la suite
+          </button>
+        )}
+        <div className="flex-1 border-t border-dashed border-line" />
+      </div>
+      {open && (
+        <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
+          <Markdown text={text} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BlockView({ block, last }: { block: Block; last?: boolean }) {
+  const actions = useContext(Actions);
+  switch (block.kind) {
+    case "user":
+      return (
+        <div className="group flex flex-col items-end gap-2">
+          <span className="flex items-center gap-3 h-6 text-xs font-medium text-muted">
+            {last && actions.onEditLast && (
+              <button
+                className="flex items-center gap-1 h-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
+                title="Modifier ce message et relancer (↑ dans la zone de saisie vide)"
+                onClick={actions.onEditLast}
+              >
+                <Pencil className="w-3 h-3" /> Modifier
+              </button>
+            )}
+            Toi
+          </span>
+          <div className="max-w-[85%] rounded-lg border border-accent/30 bg-accent/15 px-4 py-3 text-sm">
+            {block.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-2">
+                {block.attachments.map((p) => (
+                  <span
+                    key={p}
+                    className="inline-flex items-center gap-1 text-xs font-mono text-link bg-bg/40 rounded px-2 py-1"
+                  >
+                    {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
+                    {p}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="whitespace-pre-wrap selectable">{block.text}</div>
+          </div>
+        </div>
+      );
+    case "assistant":
+      return (
+        <div className="space-y-2">
+          {block.reasoning && <Reasoning text={block.reasoning} streaming={block.streaming && !block.text} />}
+          {block.text && (
+            <div className="group/msg">
+              <div className="md selectable">
+                <Markdown text={block.text} />
+              </div>
+              {!block.streaming && (
+                <CopyButton
+                  get={() => block.text}
+                  label="Copier"
+                  className="mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100"
+                />
+              )}
+            </div>
+          )}
+        </div>
+      );
+    case "tool":
+      return <ToolCard tool={block} />;
+    case "summary":
+      return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
+    case "error":
+      return (
+        <div className="flex items-start gap-3 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
+          <span className="flex-1 min-w-0 selectable">{block.message}</span>
+          {last && actions.onRetry && (
+            <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
+              <Refresh className="w-3 h-3" /> Réessayer
+            </button>
+          )}
+        </div>
+      );
+    case "notice":
+      return <div className="px-3 py-2 rounded-lg border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
+  }
+}
+
+/** En-tête d'une réponse de Willy, pour la distinguer des messages de l'utilisateur. */
+export function AgentHeader() {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="size-6 rounded bg-fg text-bg flex items-center justify-center font-mono text-xs font-medium" aria-hidden="true">
+        W
+      </span>
+      <span className="text-xs font-medium text-muted">Willy</span>
+    </div>
+  );
+}

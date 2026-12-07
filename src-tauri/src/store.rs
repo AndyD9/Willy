@@ -9,7 +9,7 @@ pub struct Store {
 }
 
 fn now() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::clock::now_ms()
 }
 
 impl Store {
@@ -218,7 +218,12 @@ impl Store {
     /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
     /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
     /// session ne change pas les autres.
+    /// Mode d'une session, et nouveau mode par défaut — sauf Yolo, qui reste propre à la session :
+    /// une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        if mode == "yolo" {
+            return self.pin_session_mode(id, mode);
+        }
         let mut settings = self.settings()?;
         {
             let c = self.conn.lock().unwrap();
@@ -230,6 +235,13 @@ impl Store {
         }
         settings.permission_mode = mode.into();
         self.save_settings(&settings)
+    }
+
+    /// Mode de cette session seulement, sans toucher au mode par défaut (`willy run`, Yolo).
+    pub fn pin_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
+        Ok(())
     }
 
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
@@ -316,12 +328,11 @@ impl Store {
         let mut found = None;
         for row in rows {
             let (id, body) = row?;
-            if let Ok(m) = serde_json::from_str::<Message>(&body) {
-                if m.role == "user" && m.is_summary != Some(true) {
+            if let Ok(m) = serde_json::from_str::<Message>(&body)
+                && m.role == "user" && m.is_summary != Some(true) {
                     found = Some((id, m));
                     break;
                 }
-            }
         }
         drop(st);
         let Some((id, m)) = found else { return Ok(None) };
@@ -397,6 +408,52 @@ mod tests {
         // Une nouvelle session part du dernier mode choisi.
         let c = store.create_session(&project.id).unwrap();
         assert_eq!(mode(&c.id), None);
+        // Yolo reste propre à sa session : le défaut ne change pas.
+        store.set_session_mode(&c.id, "yolo").unwrap();
+        assert_eq!(mode(&c.id).as_deref(), Some("yolo"));
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
+        // Le mode d'une session lancée par willy run non plus.
+        store.pin_session_mode(&b.id, "auto").unwrap();
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Les dates restent des millisecondes UTC en INTEGER, comme du temps de chrono :
+    /// une base existante se lit et se trie comme avant.
+    #[test]
+    fn timestamps_stay_integer_milliseconds() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let before = crate::clock::now_ms();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        let after = crate::clock::now_ms();
+        let (kind, created, updated): (String, i64, i64) = store
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT typeof(created_at), created_at, updated_at FROM sessions WHERE id=?1",
+                    [&s.id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(kind, "integer");
+        assert!((before..=after).contains(&created) && created == updated, "{before} {created} {after}");
+        assert!((before..=after).contains(&project.created_at));
+        // Session écrite par une version avec chrono (7 décembre 2025, 9 h 33 UTC).
+        store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES('old', ?1, 'ancienne', ?2, ?2)",
+                    params![project.id, 1_765_100_000_000_i64],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let sessions = store.sessions(&project.id).unwrap();
+        assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [s.id.as_str(), "old"]);
+        assert_eq!(sessions[1].created_at, 1_765_100_000_000);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

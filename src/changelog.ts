@@ -1,0 +1,33 @@
+/**
+ * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
+ * Court et concret : 1 à 4 lignes par version. À compléter à chaque nouvelle version.
+ */
+export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.2.2",
+    changes: [
+      "Contexte utile (64k par défaut, réglable) : Willy résume plus tôt, les longues sessions ne partent plus en boucle.",
+      "Numéro de version et nouveautés dans la barre latérale.",
+    ],
+  },
+  {
+    version: "0.2.1",
+    changes: ["Détecteur de boucle : une réponse qui se répète est coupée, et le modèle reprend la suite."],
+  },
+  {
+    version: "0.2.0",
+    changes: [
+      "Mises à jour automatiques sur Windows et macOS.",
+      "Mode d'autorisation propre à chaque session.",
+      "Fil plus lisible, sessions faciles à renommer et à supprimer.",
+    ],
+  },
+  {
+    version: "0.1.0",
+    changes: [
+      "Première version : agent local avec outils de fichiers et shell, sous-agents, orchestrateur et serveurs MCP.",
+      "Suivi du modèle, notifications, file d'attente et raccourcis clavier.",
+      "Installateurs Windows et macOS.",
+    ],
+  },
+];

@@ -1,0 +1,63 @@
+# Vérifications à chaque push et pull request : interface (TypeScript, build, tests), cœur Rust
+# (clippy sans avertissement, tests). Les tests qui demandent un vrai serveur de modèles sont
+# marqués #[ignore] et ne tournent pas ici.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # macOS et Windows : les deux plateformes des releases, sans paquets système à installer.
+    # Windows vérifie entre autres `willy run` (chemins, console) sur la plateforme où il n'a
+    # jamais été essayé à la main.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      # tsc puis vite : vérifie les types et produit dist/, que Tauri embarque à la compilation.
+      - name: Interface
+        run: pnpm build
+
+      # vitest : la logique de l'interface (blocs affichés à partir des événements, résumés).
+      - name: Tests de l'interface
+        run: pnpm test
+
+      - name: clippy
+        working-directory: src-tauri
+        run: cargo clippy --lib --tests -- -D warnings
+
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --lib

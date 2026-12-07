@@ -1,0 +1,463 @@
+use super::*;
+use crate::store::Store;
+use std::sync::Mutex;
+
+/// Un tour complet contre un serveur Ollama local : `cargo test -- --ignored`
+#[tokio::test]
+#[ignore]
+async fn full_turn_reads_a_file() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "Le mot secret est : pamplemousse.\n").unwrap();
+
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = test_settings();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    let sink = events.clone();
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    run_turn(ctx, "Read notes.txt with the read_file tool and tell me the secret word.".into(), vec![]).await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        println!("{:?} {} {:?} {}", m.parent, m.message.role, m.message.tool_calls.iter().map(|t| &t.name).collect::<Vec<_>>(), m.message.content.chars().take(120).collect::<String>());
+    }
+    let evs = events.lock().unwrap();
+    assert!(matches!(evs.first().map(|e| &e.event), Some(AgentEvent::TurnStart)));
+    assert!(matches!(evs.last().map(|e| &e.event), Some(AgentEvent::TurnEnd)));
+    assert!(msgs.iter().any(|m| m.message.tool_calls.iter().any(|t| t.name == "read_file")), "read_file jamais appelé");
+    let last = msgs.last().unwrap();
+    assert_eq!(last.message.role, "assistant");
+    assert!(last.message.content.to_lowercase().contains("pamplemousse"), "réponse finale : {}", last.message.content);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+#[ignore]
+async fn sub_agent_reports_back() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::write(dir.join("docs/a.md"), "Projet Willy. Couleur : orange.\n").unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = test_settings();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx {
+        emitter: Arc::new(|_| {}),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    run_turn(ctx, "Use the task tool to start a sub-agent whose prompt is: 'Read docs/a.md and report the colour it mentions.' Then tell me the colour.".into(), vec![]).await;
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        println!("{:?} {} {:?} {}", m.parent.as_deref().map(|p| &p[..8.min(p.len())]), m.message.role, m.message.tool_calls.iter().map(|t| &t.name).collect::<Vec<_>>(), m.message.content.chars().take(100).collect::<String>().replace('\n', " "));
+    }
+    assert!(msgs.iter().any(|m| m.parent.is_some()), "aucun message de sous-agent");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+#[ignore]
+async fn compaction_keeps_full_log_but_shortens_model_history() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    store.save_settings(&test_settings()).unwrap();
+    let facts = [
+        "Le projet s'appelle Atlas.",
+        "La base de données est PostgreSQL 17.",
+        "Le déploiement se fait le jeudi.",
+        "La couleur de la marque est le vert sapin.",
+        "Le client principal est la mairie de Lyon.",
+    ];
+    for f in facts {
+        store.add_message(&session.id, None, &Message::user(format!("Retiens ceci : {f}"))).unwrap();
+        let a = Message { role: "assistant".into(), content: format!("Noté : {f}"), ..Default::default() };
+        store.add_message(&session.id, None, &a).unwrap();
+    }
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx {
+        emitter: Arc::new(|_| {}),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: dir.clone(),
+        settings: test_settings(),
+        cancel: CancellationToken::new(),
+    };
+    run_compact(ctx).await;
+
+    let history = state.store.history(&session.id).unwrap();
+    println!("--- historique vu par le modèle ({} messages)", history.len());
+    for m in &history {
+        println!("{} | {}", m.role, m.content.chars().take(400).collect::<String>().replace('\n', " / "));
+    }
+    assert_eq!(history.len(), 3, "résumé + 2 messages récents");
+    assert_eq!(history[0].is_summary, Some(true));
+    assert!(history[2].content.contains("Lyon"));
+    assert_eq!(state.store.all_messages(&session.id).unwrap().len(), 11, "le journal complet est conservé");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Gestion du contexte, contre un faux serveur (pas besoin de modèle) ---
+
+use crate::mock_llm::{is_summary_request, MockLlm, Reply};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Run {
+    state: Arc<AppState>,
+    session: String,
+    events: Arc<Mutex<Vec<EventEnvelope>>>,
+    dir: PathBuf,
+}
+
+/// Une session dont le projet contient un gros fichier, et un tour exécuté contre `mock`.
+async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let big: String = (0..4000).map(|i| format!("ligne {i:05} : du contenu de remplissage pour le test\n")).collect();
+    std::fs::write(dir.join("big.txt"), big).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", window);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    let sink = events.clone();
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    run_turn(ctx, prompt.into(), vec![]).await;
+    Run { state, session: session.id, events, dir }
+}
+
+/// Le modèle lit `big.txt` morceau par morceau pendant `steps` étapes, puis conclut.
+fn reader(steps: usize, summary: Reply) -> impl Fn(&Value, usize) -> Reply + Send + Sync + 'static {
+    let k = AtomicUsize::new(0);
+    move |req, _| {
+        if is_summary_request(req) {
+            return summary.clone();
+        }
+        let i = k.fetch_add(1, Ordering::SeqCst);
+        if i < steps && req.get("tools").is_some() {
+            Reply::call("read_file", serde_json::json!({"path": "big.txt", "offset": i * 200 + 1, "limit": 200}))
+        } else {
+            Reply::text("Fini : big.txt contient des lignes numérotées.")
+        }
+    }
+}
+
+/// Taille du plus gros prompt envoyé, en tokens (~3,5 caractères par token).
+fn biggest_prompt(mock: &MockLlm) -> usize {
+    mock.requests.lock().unwrap().iter().map(|r| (r.to_string().len() as f64 / 3.5) as usize).max().unwrap_or(0)
+}
+
+fn final_text(run: &Run) -> String {
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    msgs.iter().rev().find(|m| m.parent.is_none() && m.message.role == "assistant").map(|m| m.message.content.clone()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn long_task_compacts_at_most_twice_and_always_fits() {
+    let window = 8192;
+    let mock = MockLlm::start(reader(30, Reply::text("Requests: lire big.txt. Current state: lecture en cours."))).await;
+    let run = run_against(&mock, window, "Lis big.txt en entier, morceau par morceau.").await;
+
+    let summaries = mock.count(is_summary_request);
+    let biggest = biggest_prompt(&mock);
+    let evs = run.events.lock().unwrap();
+    let errors: Vec<_> = evs.iter().filter_map(|e| match &e.event { AgentEvent::Error { message } => Some(message.clone()), _ => None }).collect();
+    println!("requêtes={} résumés={summaries} plus gros prompt≈{biggest} tokens", mock.requests.lock().unwrap().len());
+    assert!(errors.is_empty(), "erreurs : {errors:?}");
+    assert!(summaries <= compact::MAX_PER_TURN, "{summaries} résumés dans le tour");
+    assert!(biggest < window as usize, "un prompt de {biggest} tokens dépasse la fenêtre de {window}");
+    assert!(final_text(&run).starts_with("Fini"));
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn failed_summary_is_not_retried_and_the_turn_still_ends() {
+    let window = 8192;
+    let mock = MockLlm::start(reader(30, Reply::fail(500))).await;
+    let run = run_against(&mock, window, "Lis big.txt en entier, morceau par morceau.").await;
+
+    let summaries = mock.count(is_summary_request);
+    let biggest = biggest_prompt(&mock);
+    let evs = run.events.lock().unwrap();
+    let notices = evs.iter().filter(|e| matches!(e.event, AgentEvent::Notice { .. })).count();
+    println!("requêtes={} résumés={summaries} notices={notices} plus gros prompt≈{biggest}", mock.requests.lock().unwrap().len());
+    assert_eq!(summaries, 1, "le résumé en échec a été retenté");
+    assert!(notices >= 1);
+    assert!(biggest < window as usize, "un prompt de {biggest} tokens dépasse la fenêtre de {window}");
+    assert!(final_text(&run).starts_with("Fini"));
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+// --- Boucles dans le flux du modèle ---
+
+const LOOPING: &str = "Le réseau d'échange permet aux opérateurs de s'interconnecter localement, \
+    ce qui réduit la latence et les coûts de transit pour tout le monde. ";
+
+fn notices(run: &Run) -> Vec<String> {
+    let evs = run.events.lock().unwrap();
+    evs.iter().filter_map(|e| match &e.event { AgentEvent::Notice { message } => Some(message.clone()), _ => None }).collect()
+}
+
+fn last_user_text(req: &Value) -> String {
+    let msgs = req["messages"].as_array().unwrap();
+    msgs.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("").to_string()
+}
+
+#[tokio::test]
+async fn looping_text_is_cut_and_the_model_resumes() {
+    let mock = MockLlm::start(|_req, n| {
+        if n == 0 {
+            Reply::text(&format!("Voici l'article.\n\n{}", LOOPING.repeat(30)))
+        } else {
+            Reply::text("Fini.")
+        }
+    })
+    .await;
+    let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0]["max_tokens"], serde_json::json!(AGENT_MAX_TOKENS));
+    assert!(last_user_text(&reqs[1]).starts_with("[Willy] Ta réponse s'est mise à répéter"));
+    // L'historique ne garde qu'une copie du passage.
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    let cut = &msgs.iter().find(|m| m.message.role == "assistant").unwrap().message.content;
+    assert_eq!(cut.matches("réduit la latence").count(), 1, "{cut}");
+    assert!(notices(&run).iter().any(|n| n.starts_with("Boucle détectée")));
+    assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn looping_reasoning_turns_thinking_off() {
+    let mock = MockLlm::start(|_req, n| {
+        if n == 0 {
+            Reply { reasoning: LOOPING.repeat(30), ..Default::default() }
+        } else {
+            Reply::text("Fini.")
+        }
+    })
+    .await;
+    let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[1]["chat_template_kwargs"]["enable_thinking"], serde_json::json!(false));
+    assert!(last_user_text(&reqs[1]).starts_with("[Willy] Ta réflexion tournait en boucle"));
+    assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn looping_tool_arguments_cancel_the_call() {
+    let mock = MockLlm::start(|_req, n| {
+        if n == 0 {
+            Reply::call("write_file", serde_json::json!({"path": "article.md", "content": LOOPING.repeat(30)}))
+        } else {
+            Reply::text("Fini.")
+        }
+    })
+    .await;
+    let run = run_against(&mock, 32768, "Écris un article dans article.md.").await;
+
+    assert!(!run.dir.join("article.md").exists(), "l'appel en boucle a été exécuté");
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert!(last_user_text(&reqs[1]).contains("`write_file`"));
+    assert!(notices(&run).iter().any(|n| n.contains("write_file")));
+    assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn a_model_that_keeps_looping_is_stopped() {
+    let mock = MockLlm::start(|_req, _| Reply::text(&format!("Début. {}", LOOPING.repeat(30)))).await;
+    let run = run_against(&mock, 32768, "Écris un article sur les IX.").await;
+
+    assert_eq!(mock.requests.lock().unwrap().len(), 3);
+    // La deuxième relance se fait sans outils : le modèle doit conclure.
+    assert!(mock.requests.lock().unwrap()[2].get("tools").is_none());
+    assert!(notices(&run).iter().any(|n| n.contains("tour arrêté")));
+    let evs = run.events.lock().unwrap();
+    assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
+    drop(evs);
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn unparsable_model_output_is_retried_once() {
+    let bad = "The model produced output that does not match the expected peg-native format";
+    let mock = MockLlm::start(move |_req, n| if n == 0 { Reply::stream_error("<tool_call>{", bad) } else { Reply::text("Fini.") }).await;
+    let run = run_against(&mock, 32768, "Bonjour").await;
+    assert_eq!(mock.requests.lock().unwrap().len(), 2);
+    assert_eq!(final_text(&run), "Fini.");
+    {
+        let evs = run.events.lock().unwrap();
+        assert!(evs.iter().any(|e| matches!(e.event, AgentEvent::ClearText)));
+        assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
+    }
+    // Une seconde erreur du même genre n'est pas retentée sans fin.
+    let mock = MockLlm::start(move |_req, _| Reply::stream_error("", bad)).await;
+    let run = run_against(&mock, 32768, "Bonjour").await;
+    assert_eq!(mock.requests.lock().unwrap().len(), 2);
+    assert!(run.events.lock().unwrap().iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn sloppy_edit_flow_still_lands() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        // L'état se déduit des résultats d'outils déjà reçus.
+        let tool_results: Vec<String> = req["messages"].as_array().unwrap().iter()
+            .filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect();
+        let raw = |name: &str, args: &str| Reply { calls: vec![(name.into(), args.into())], ..Default::default() };
+        match tool_results.len() {
+            0 => raw("write_file", r#"{"path": "app.py", "content": "def f():\n    return 1\n"}"#),
+            // Écrit par l'agent lui-même : il le connaît, l'édition est permise sans relecture.
+            1 => raw("edit_file", "{'path': 'app.py', 'old_string': 'return 1', 'new_string': 'return 2',}"),
+            2 => raw("edit_file", r#"{"path": "other.py", "old_string": "x = 1", "new_string": "x = 2"}"#),
+            3 => raw("read_file", r#"{"path": "other.py"}"#),
+            // Mauvaise indentation : corrigée par la correspondance tolérante.
+            4 => raw("edit_file", r#"{"path": "other.py", "old_string": "if True:\n  x = 1", "new_string": "if True:\n  x = 2"}"#),
+            _ => Reply::text("Fini."),
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("other.py"), "if True:\n        x = 1\n").unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Modifie les fichiers.".into(), vec![]).await;
+
+    let results: Vec<(bool, String)> = state.store.all_messages(&session.id).unwrap().into_iter()
+        .filter(|m| m.message.role == "tool").map(|m| (m.message.is_error == Some(true), m.message.content)).collect();
+    for r in &results { println!("{r:?}"); }
+    assert!(!results[1].0, "édition avec JSON approximatif refusée : {}", results[1].1);
+    assert!(results[2].0 && results[2].1.contains("read_file"), "édition sans lecture acceptée");
+    assert!(!results[4].0, "indentation non tolérée : {}", results[4].1);
+    assert_eq!(std::fs::read_to_string(dir.join("app.py")).unwrap(), "def f():\n    return 2\n");
+    assert_eq!(std::fs::read_to_string(dir.join("other.py")).unwrap(), "if True:\n        x = 2\n");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn slots_are_pinned_and_sessions_get_a_model_title() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        if system.starts_with("Write a short title") {
+            return Reply::text("« Lecture du fichier big. »");
+        }
+        let has_tool_result = req["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+        if system.starts_with("You are a sub-agent") {
+            return Reply::text("Rapport : big.txt existe.");
+        }
+        if has_tool_result { Reply::text("Fini.") } else {
+            Reply::call("task", serde_json::json!({"description": "voir", "prompt": "Regarde big.txt", "mode": "research"}))
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.servers[0].slots = 2;
+    settings.parallel_agents = 2;
+    settings.pin_slots = true;
+    settings.roles.title.model = "petit".into();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    let sink = events.clone();
+    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Regarde big.txt".into(), vec![]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let by = |prefix: &str| reqs.iter().filter(|r| r["messages"][0]["content"].as_str().unwrap_or("").starts_with(prefix)).cloned().collect::<Vec<_>>();
+    let main = by("You are Willy");
+    let sub = by("You are a sub-agent");
+    let title = by("Write a short title");
+    assert!(main.iter().all(|r| r["id_slot"] == 0), "agent principal hors du slot 0");
+    assert!(!sub.is_empty() && sub.iter().all(|r| r["id_slot"] == 1), "sous-agent hors du slot 1");
+    let sub_tools: Vec<&str> = sub[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+    assert!(!sub_tools.contains(&"write_file") && !sub_tools.contains(&"bash"), "sous-agent de recherche avec outils d'écriture : {sub_tools:?}");
+    assert_eq!(title.len(), 1);
+    assert_eq!(title[0]["model"], "petit");
+    assert_eq!(title[0]["chat_template_kwargs"]["enable_thinking"], false);
+    assert_eq!(state.store.session(&session.id).unwrap().title, "Lecture du fichier big");
+    assert!(events.lock().unwrap().iter().any(|e| matches!(e.event, AgentEvent::Stats { .. })));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn mcp_tools_are_found_with_tool_search_and_called() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        let results: Vec<String> = req["messages"].as_array().unwrap().iter()
+            .filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect();
+        match results.len() {
+            0 => Reply::call("tool_search", serde_json::json!({"query": "repeat text"})),
+            1 => Reply::call("mcp__fake__echo", serde_json::json!({"text": "salut MCP"})),
+            _ => Reply::text(&format!("Réponse : {}", results[1])),
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Répète salut".into(), vec![]).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let names: Vec<String> = reqs[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
+    assert!(names.contains(&"tool_search".to_string()), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("mcp__")), "13 outils MCP auraient dû être remplacés : {names:?}");
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    let tool_out: Vec<&str> = msgs.iter().filter(|m| m.message.role == "tool").map(|m| m.message.content.as_str()).collect();
+    assert!(tool_out[0].starts_with("mcp__fake__echo"), "{}", tool_out[0]);
+    assert_eq!(tool_out[1], "salut MCP");
+    assert_eq!(msgs.last().unwrap().message.content, "Réponse : salut MCP");
+    std::fs::remove_dir_all(&dir).ok();
+}

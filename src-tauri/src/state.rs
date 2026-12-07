@@ -1,57 +1,118 @@
 use crate::store::Store;
+use crate::types::TodoItem;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+/// Ce que Willy garde en mémoire pour une session tant que l'app tourne. Tout est au même
+/// endroit pour être oublié d'un coup quand la session est supprimée.
+#[derive(Default)]
+pub struct SessionState {
+    /// Tour en cours, avec son jeton d'interruption.
+    pub running: Option<CancellationToken>,
+    /// Outils autorisés « toujours ».
+    pub always_allowed: HashSet<String>,
+    /// Fichiers lus (ou écrits) par l'agent : on ne modifie pas un fichier existant sans l'avoir lu.
+    pub known_files: HashSet<PathBuf>,
+    /// Plan à confier à l'orchestrateur à la fin de l'étape en cours.
+    pub handoff: Option<Vec<TodoItem>>,
+    /// L'utilisateur a demandé un plan (`/plan`).
+    pub plan_requested: bool,
+    /// Étapes du plan que l'utilisateur a choisi de passer.
+    pub skipped: HashSet<usize>,
+    /// Outils MCP disponibles (au début du dernier tour).
+    pub mcp_tools: Vec<crate::mcp::McpTool>,
+    /// Erreurs MCP déjà signalées, pour ne pas les répéter à chaque tour.
+    pub mcp_warned: HashSet<String>,
+}
+
 pub struct AppState {
     pub store: Store,
+    /// false pour `willy run` : personne ne peut répondre aux demandes d'autorisation.
+    pub interactive: bool,
     /// Dossier de données de l'application (base, worktrees).
     pub data_dir: PathBuf,
     pub http: reqwest::Client,
-    /// Sessions en cours de tour, avec leur jeton d'interruption.
-    pub running: Mutex<HashMap<String, CancellationToken>>,
+    /// État de chaque session (voir `SessionState`).
+    sessions: Mutex<HashMap<String, SessionState>>,
     /// Demandes d'autorisation en attente de réponse de l'utilisateur.
     pub pending: Mutex<HashMap<String, oneshot::Sender<String>>>,
-    /// Outils autorisés « toujours » pour une session.
-    pub always_allowed: Mutex<HashMap<String, HashSet<String>>>,
     /// Projets en cours d'indexation (une seule indexation à la fois par projet).
     pub indexing: Mutex<HashSet<String>>,
-    /// Fichiers lus (ou écrits) par l'agent dans chaque session : on ne modifie pas un
-    /// fichier existant sans l'avoir lu.
-    pub known_files: Mutex<HashMap<String, HashSet<PathBuf>>>,
-    /// Plans à confier à l'orchestrateur à la fin de l'étape en cours.
-    pub handoff: Mutex<HashMap<String, Vec<crate::types::TodoItem>>>,
-    /// Sessions où l'utilisateur a demandé un plan (`/plan`).
-    pub plan_requested: Mutex<HashSet<String>>,
-    /// Étapes du plan que l'utilisateur a choisi de passer.
-    pub skipped: Mutex<HashMap<String, HashSet<usize>>>,
     /// Serveurs MCP lancés.
     pub mcp: crate::mcp::Manager,
-    /// Outils MCP disponibles dans chaque session (au début de son dernier tour).
-    pub mcp_tools: Mutex<HashMap<String, Vec<crate::mcp::McpTool>>>,
-    /// Erreurs MCP déjà signalées, pour ne pas les répéter à chaque tour.
-    pub mcp_warned: Mutex<HashSet<String>>,
 }
 
 impl AppState {
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
         Self {
             store,
+            interactive: true,
             data_dir,
             http: reqwest::Client::new(),
-            running: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
-            always_allowed: Mutex::new(HashMap::new()),
             indexing: Mutex::new(HashSet::new()),
-            known_files: Mutex::new(HashMap::new()),
-            handoff: Mutex::new(HashMap::new()),
-            plan_requested: Mutex::new(HashSet::new()),
-            skipped: Mutex::new(HashMap::new()),
             mcp: crate::mcp::Manager::default(),
-            mcp_tools: Mutex::new(HashMap::new()),
-            mcp_warned: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Pour `willy run` : personne ne répond aux demandes d'autorisation.
+    pub fn headless(store: Store, data_dir: PathBuf) -> Self {
+        Self { interactive: false, ..Self::new(store, data_dir) }
+    }
+
+    /// Lit ou modifie l'état d'une session (créé vide au besoin). Le verrou est tenu le temps
+    /// de `f` seulement : ne rien y attendre.
+    pub fn session<R>(&self, id: &str, f: impl FnOnce(&mut SessionState) -> R) -> R {
+        let mut map = self.sessions.lock().unwrap();
+        f(map.entry(id.to_string()).or_default())
+    }
+
+    /// Un tour est-il en cours dans cette session ?
+    pub fn is_running(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().get(id).is_some_and(|s| s.running.is_some())
+    }
+
+    /// Interrompt le tour en cours, s'il y en a un.
+    pub fn cancel(&self, id: &str) {
+        if let Some(t) = self.sessions.lock().unwrap().get(id).and_then(|s| s.running.as_ref()) {
+            t.cancel();
+        }
+    }
+
+    /// Oublie tout de la session (supprimée) ; son tour éventuel est interrompu.
+    pub fn forget(&self, id: &str) {
+        if let Some(s) = self.sessions.lock().unwrap().remove(id)
+            && let Some(t) = s.running
+        {
+            t.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deleted_session_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new(Store::open(&dir.join("t.db")).unwrap(), dir.clone());
+        let token = CancellationToken::new();
+        state.session("s", |s| {
+            s.running = Some(token.clone());
+            s.always_allowed.insert("bash".into());
+            s.known_files.insert(PathBuf::from("a.rs"));
+        });
+        assert!(state.is_running("s"));
+        state.forget("s");
+        assert!(token.is_cancelled(), "le tour en cours est interrompu");
+        assert!(!state.is_running("s"));
+        assert!(state.session("s", |s| s.always_allowed.is_empty() && s.known_files.is_empty()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

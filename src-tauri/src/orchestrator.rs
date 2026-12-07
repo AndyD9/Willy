@@ -19,15 +19,21 @@ pub fn should_take_over(ctx: &Ctx, items: &[TodoItem]) -> bool {
     if items.is_empty() || items.iter().any(|i| i.status == "completed") {
         return false;
     }
-    ctx.state.plan_requested.lock().unwrap().contains(&ctx.session_id)
+    ctx.state.session(&ctx.session_id, |s| s.plan_requested)
         || (ctx.settings.auto_split && items.len() >= MIN_STEPS)
 }
 
 /// À la fin d'un tour : si un plan a été confié à l'orchestrateur, l'exécuter, puis laisser
 /// l'agent principal vérifier le résultat et répondre.
 pub async fn after_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
-    let Some(items) = ctx.state.handoff.lock().unwrap().remove(&ctx.session_id) else { return Ok(()) };
-    ctx.state.skipped.lock().unwrap().remove(&ctx.session_id);
+    let items = ctx.state.session(&ctx.session_id, |s| {
+        let items = s.handoff.take();
+        if items.is_some() {
+            s.skipped.clear();
+        }
+        items
+    });
+    let Some(items) = items else { return Ok(()) };
     if !run(ctx, history, items, goal).await? {
         return Ok(());
     }
@@ -142,10 +148,10 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
         while j < items.len() && items[j].independent && items[j].status == "pending" && j - i < parallel {
             j += 1;
         }
-        let skipped = ctx.state.skipped.lock().unwrap().get(&ctx.session_id).cloned().unwrap_or_default();
+        let skipped = ctx.state.session(&ctx.session_id, |s| s.skipped.clone());
         let group: Vec<usize> = (i..j).filter(|k| !skipped.contains(k)).collect();
-        for k in i..j {
-            items[k].status = if skipped.contains(&k) { "skipped".into() } else { "in_progress".into() };
+        for (k, item) in items.iter_mut().enumerate().take(j).skip(i) {
+            item.status = if skipped.contains(&k) { "skipped".into() } else { "in_progress".into() };
         }
         save_plan(ctx, &items)?;
         if group.is_empty() {

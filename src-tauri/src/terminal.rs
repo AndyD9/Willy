@@ -1,16 +1,17 @@
 //! Terminal intégré : un vrai pseudo-terminal (PTY) par onglet, affiché avec xterm.js.
 
 use anyhow::{anyhow, Result};
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub struct Terminal {
-    master: Box<dyn MasterPty + Send>,
+    /// Relâché sous Windows quand le shell se termine (voir `open`).
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     writer: Box<dyn Write + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -31,7 +32,7 @@ impl Terminals {
     ) -> Result<String> {
         let pty = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         #[cfg(windows)]
-        let cmd = CommandBuilder::new("powershell.exe");
+        let mut cmd = CommandBuilder::new("powershell.exe");
         #[cfg(not(windows))]
         let mut cmd = {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -39,15 +40,25 @@ impl Terminals {
             c.arg("-l");
             c
         };
-        #[cfg(windows)]
-        let mut cmd = cmd;
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        let child = pty.slave.spawn_command(cmd)?;
+        let mut child = pty.slave.spawn_command(cmd)?;
         drop(pty.slave);
         let mut reader = pty.master.try_clone_reader()?;
         let writer = pty.master.take_writer()?;
+        let killer = child.clone_killer();
+        let master = Arc::new(Mutex::new(Some(pty.master)));
+        // Attend la fin du shell. Sous Windows, la sortie d'un ConPTY ne se ferme qu'avec lui :
+        // sans le relâcher, la lecture attendrait sans fin et `on_exit` ne viendrait jamais.
+        let held = master.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            if cfg!(windows) {
+                let pty = held.lock().unwrap().take();
+                drop(pty);
+            }
+        });
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
@@ -59,7 +70,7 @@ impl Terminals {
             on_exit();
         });
         let id = uuid::Uuid::new_v4().to_string();
-        self.map.lock().unwrap().insert(id.clone(), Terminal { master: pty.master, writer, child });
+        self.map.lock().unwrap().insert(id.clone(), Terminal { master, writer, killer });
         Ok(id)
     }
 
@@ -74,13 +85,19 @@ impl Terminals {
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
         let map = self.map.lock().unwrap();
         let t = map.get(id).ok_or_else(|| anyhow!("terminal fermé"))?;
-        t.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+        let master = t.master.lock().unwrap();
+        master.as_ref().ok_or_else(|| anyhow!("terminal fermé"))?.resize(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
         Ok(())
     }
 
     pub fn close(&self, id: &str) {
         if let Some(mut t) = self.map.lock().unwrap().remove(id) {
-            let _ = t.child.kill();
+            let _ = t.killer.kill();
         }
     }
 }
@@ -106,9 +123,16 @@ mod tests {
             })
             .unwrap();
         terms.resize(&id, 120, 40).unwrap();
-        terms.write(&id, b"ls; echo fin-$((40+2)); exit\n").unwrap();
-        rx.recv_timeout(Duration::from_secs(20)).expect("le shell aurait dû se terminer");
+        if cfg!(windows) {
+            // Au démarrage, ConPTY demande la position du curseur (ESC[6n) et attend la réponse
+            // avant de lancer le shell. Dans l'app, xterm.js répond tout seul.
+            terms.write(&id, b"\x1b[1;1R").unwrap();
+        }
+        // \r comme xterm.js pour Entrée. La ligne marche aussi dans PowerShell (Windows).
+        terms.write(&id, b"ls; echo fin-$((40+2)); exit\r").unwrap();
+        let exited = rx.recv_timeout(Duration::from_secs(20));
         let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+        assert!(exited.is_ok(), "le shell aurait dû se terminer ; sortie : {text:?}");
         assert!(text.contains("marqueur.txt"), "sortie : {text}");
         assert!(text.contains("fin-42"));
         terms.close(&id);

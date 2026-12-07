@@ -1,6 +1,7 @@
 //! Faux serveur compatible OpenAI pour les tests : chaque requête `/chat/completions` est
 //! passée à un script qui décide de la réponse. Permet de tester la boucle d'agent
 //! (compaction, anti-boucle, orchestrateur) sans modèle et sans réseau.
+//! Une requête sur `/api/chat` reçoit la même réponse au format d'Ollama (NDJSON).
 
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,8 @@ pub struct Reply {
     /// Erreur envoyée dans le flux SSE après le texte, comme llama.cpp quand il ne sait pas
     /// lire la sortie du modèle.
     pub stream_error: Option<String>,
+    /// La réponse s'arrête sur la limite de tokens (`finish_reason` / `done_reason` « length »).
+    pub truncated: bool,
 }
 
 impl Reply {
@@ -60,7 +63,7 @@ impl MockLlm {
                 let log = log.clone();
                 let script = script.clone();
                 tokio::spawn(async move {
-                    let Some(body) = read_request(&mut sock).await else { return };
+                    let Some((path, body)) = read_request(&mut sock).await else { return };
                     let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                     let n = {
                         let mut l = log.lock().unwrap();
@@ -68,7 +71,11 @@ impl MockLlm {
                         l.len() - 1
                     };
                     let reply = script(&req, n);
-                    let out = render(&req, &body, &reply);
+                    let out = if path.ends_with("/api/chat") {
+                        render_ollama(&body, &reply)
+                    } else {
+                        render(&req, &body, &reply)
+                    };
                     let _ = sock.write_all(out.as_bytes()).await;
                     let _ = sock.shutdown().await;
                 });
@@ -82,7 +89,8 @@ impl MockLlm {
     }
 }
 
-async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
+/// Chemin et corps de la requête.
+async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     let header_end = loop {
@@ -96,6 +104,7 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
         }
     };
     let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let len: usize = head
         .lines()
         .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
@@ -107,7 +116,7 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    Some(buf[header_end..].to_vec())
+    Some((path, buf[header_end..].to_vec()))
 }
 
 fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
@@ -140,6 +149,9 @@ fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
                         "function": {"name": name, "arguments": args}});
         sse += &format!("data: {}\n\n", json!({"choices":[{"delta":{"tool_calls":[tc]}}]}));
     }
+    if reply.truncated {
+        sse += &format!("data: {}\n\n", json!({"choices":[{"delta":{}, "finish_reason": "length"}]}));
+    }
     if let Some(message) = &reply.stream_error {
         sse += &format!("data: {}\n\n", json!({"error": {"code": 500, "message": message, "type": "server_error"}}));
         return format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{sse}");
@@ -152,4 +164,52 @@ fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
     );
     sse += "data: [DONE]\n\n";
     format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{sse}")
+}
+
+fn http_error(status: u16) -> String {
+    let msg = r#"{"error":"panne simulée"}"#;
+    format!(
+        "HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+        msg.len()
+    )
+}
+
+/// Format d'Ollama : une ligne JSON par morceau, texte et réflexion mot par mot, appels
+/// d'outil entiers (arguments en objet), mesures sur la dernière ligne (`done`).
+fn render_ollama(body: &[u8], reply: &Reply) -> String {
+    if let Some(status) = reply.status {
+        return http_error(status);
+    }
+    let prompt_tokens = (body.len() as f64 / 3.5) as u64;
+    let line = |message: Value| format!("{}\n", json!({"model": "m", "message": message, "done": false}));
+    let mut out = String::new();
+    for w in reply.reasoning.split_inclusive(' ') {
+        out += &line(json!({"role": "assistant", "content": "", "thinking": w}));
+    }
+    for w in reply.content.split_inclusive(' ') {
+        out += &line(json!({"role": "assistant", "content": w}));
+    }
+    if !reply.calls.is_empty() {
+        let calls: Vec<Value> = reply
+            .calls
+            .iter()
+            .map(|(name, args)| {
+                let args: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+                json!({"function": {"name": name, "arguments": args}})
+            })
+            .collect();
+        out += &line(json!({"role": "assistant", "content": "", "tool_calls": calls}));
+    }
+    if let Some(message) = &reply.stream_error {
+        out += &format!("{}\n", json!({"error": message}));
+    } else {
+        out += &format!(
+            "{}\n",
+            json!({"model": "m", "message": {"role": "assistant", "content": ""}, "done": true,
+                   "done_reason": if reply.truncated { "length" } else { "stop" },
+                   "prompt_eval_count": prompt_tokens, "prompt_eval_duration": 12_500_000,
+                   "eval_count": 10, "eval_duration": 100_000_000})
+        );
+    }
+    format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{out}")
 }

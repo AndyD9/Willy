@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Provider = "ollama" | "openai";
-export type PermissionMode = "manual" | "auto" | "full";
+export type PermissionMode = "manual" | "auto" | "full" | "yolo";
 
 export interface Server {
   id: string;

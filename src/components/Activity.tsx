@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Activity } from "../blocks";
-import { TOOL_LABELS } from "./Transcript";
+import { TOOL_LABELS } from "./transcript/tools";
 
 const k = (n: number) =>
   n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k` : String(n);

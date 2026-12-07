@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import type { AgentEvent, SessionData } from "./api";
+import { applyEvent, emptyView, fromStored, pendingPermission, type SessionView } from "./blocks";
+
+function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) {
+  for (const e of events) {
+    const [parent, event] = Array.isArray(e) ? e : [null, e];
+    applyEvent(view, { session_id: "s", parent, event });
+  }
+  return view;
+}
+
+function stored(messages: SessionData["messages"], running = false): SessionData {
+  return { messages, plan: [], running, instructions: null, usage: null };
+}
+
+describe("applyEvent", () => {
+  it("assemble le texte reçu en morceaux dans un seul bloc", () => {
+    const view = play(emptyView(), [
+      { type: "turn_start" },
+      { type: "reasoning_delta", text: "je " },
+      { type: "reasoning_delta", text: "réfléchis" },
+      { type: "text_delta", text: "Bon" },
+      { type: "text_delta", text: "jour" },
+      { type: "assistant_end" },
+      { type: "turn_end" },
+    ]);
+    expect(view.blocks).toEqual([{ kind: "assistant", text: "Bonjour", reasoning: "je réfléchis", streaming: false }]);
+    expect(view.running).toBe(false);
+    expect(view.activity).toBeNull();
+  });
+
+  it("retire une réponse vide à la fin du message", () => {
+    const view = play(emptyView(), [{ type: "text_delta", text: "  " }, { type: "assistant_end" }]);
+    expect(view.blocks).toEqual([]);
+  });
+
+  it("range les événements d'un sous-agent sous son appel d'outil", () => {
+    const view = play(emptyView(), [
+      { type: "tool_call", id: "t1", name: "task", arguments: "{}" },
+      ["t1", { type: "text_delta", text: "dans le sous-agent" }],
+      ["t1", { type: "tool_call", id: "t2", name: "read_file", arguments: "{}" }],
+      ["t1", { type: "tool_result", id: "t2", content: "ok", is_error: false }],
+      { type: "tool_result", id: "t1", content: "rapport", is_error: false },
+    ]);
+    expect(view.blocks).toHaveLength(1);
+    const task = view.blocks[0];
+    if (task.kind !== "tool") throw new Error("bloc d'outil attendu");
+    expect(task.result).toBe("rapport");
+    expect(task.children.map((b) => b.kind)).toEqual(["assistant", "tool"]);
+    const read = task.children[1];
+    expect(read.kind === "tool" && read.status).toBe("done");
+  });
+
+  it("suit une demande d'autorisation jusqu'à la réponse", () => {
+    const view = play(emptyView(), [
+      { type: "tool_call", id: "t1", name: "bash", arguments: "{}" },
+      { type: "permission_request", request_id: "r1", tool: "bash", title: "ls", detail: "" },
+    ]);
+    expect(pendingPermission(view.blocks)?.id).toBe("t1");
+    play(view, [{ type: "permission_resolved", request_id: "r1", allowed: false }]);
+    expect(pendingPermission(view.blocks)).toBeNull();
+  });
+
+  it("trouve une demande d'autorisation dans un sous-agent", () => {
+    const view = play(emptyView(), [
+      { type: "tool_call", id: "t1", name: "task", arguments: "{}" },
+      ["t1", { type: "tool_call", id: "t2", name: "bash", arguments: "{}" }],
+      ["t1", { type: "permission_request", request_id: "r1", tool: "bash", title: "ls", detail: "" }],
+    ]);
+    expect(pendingPermission(view.blocks)?.id).toBe("t2");
+  });
+
+  it("à la fin du tour, ferme ce qui tournait encore", () => {
+    const view = play(emptyView(), [
+      { type: "turn_start" },
+      { type: "tool_call", id: "t1", name: "bash", arguments: "{}" },
+      { type: "permission_request", request_id: "r1", tool: "bash", title: "ls", detail: "" },
+      { type: "compacting" },
+      { type: "error", message: "Interrompu." },
+      { type: "turn_end" },
+    ]);
+    const tool = view.blocks[0];
+    if (tool.kind !== "tool") throw new Error("bloc d'outil attendu");
+    expect(tool.status).toBe("error");
+    expect(tool.result).toBe("Interrompu.");
+    expect(tool.permission?.resolved).toBe(false);
+    expect(view.blocks.some((b) => b.kind === "summary")).toBe(false);
+    expect(view.blocks.at(-1)).toEqual({ kind: "error", message: "Interrompu." });
+  });
+
+  it("remplace le résumé en attente par le résumé reçu", () => {
+    const view = play(emptyView(), [{ type: "compacting" }, { type: "compacted", summary: "résumé", covered: 12 }]);
+    expect(view.blocks).toEqual([{ kind: "summary", text: "résumé", covered: 12, pending: false }]);
+    expect(view.lastCompaction).not.toBeNull();
+  });
+});
+
+describe("fromStored", () => {
+  it("reconstruit les blocs d'une session enregistrée", () => {
+    const view = fromStored(
+      stored([
+        { parent: null, message: { role: "user", content: "salut", attachments: ["a.md"] } },
+        {
+          parent: null,
+          message: { role: "assistant", content: "je lis", tool_calls: [{ id: "t1", name: "task", arguments: "{}" }] },
+        },
+        { parent: "t1", message: { role: "user", content: "consigne du sous-agent" } },
+        { parent: "t1", message: { role: "assistant", content: "fini" } },
+        { parent: null, message: { role: "tool", content: "échec", tool_call_id: "t1", is_error: true } },
+        { parent: null, message: { role: "assistant", content: "[Résumé] ce qui précède", is_summary: true } },
+      ]),
+    );
+    expect(view.blocks.map((b) => b.kind)).toEqual(["user", "assistant", "tool", "summary"]);
+    expect(view.blocks[0]).toEqual({ kind: "user", text: "salut", attachments: ["a.md"] });
+    const tool = view.blocks[2];
+    if (tool.kind !== "tool") throw new Error("bloc d'outil attendu");
+    expect(tool.status).toBe("error");
+    // La consigne envoyée au sous-agent n'est pas affichée comme un message de l'utilisateur.
+    expect(tool.children.map((b) => b.kind)).toEqual(["assistant"]);
+    expect(view.blocks[3]).toMatchObject({ kind: "summary", text: "ce qui précède" });
+  });
+
+  it("marque interrompu un outil resté sans résultat quand rien ne tourne", () => {
+    const calls = [{ id: "t1", name: "bash", arguments: "{}" }];
+    const messages = [{ parent: null, message: { role: "assistant" as const, content: "", tool_calls: calls } }];
+    const idle = fromStored(stored(messages));
+    expect(idle.blocks[0]).toMatchObject({ kind: "tool", status: "error", result: "Interrompu." });
+    const running = fromStored(stored(messages, true));
+    expect(running.blocks[0]).toMatchObject({ kind: "tool", status: "running" });
+    expect(running.activity?.phase).toBe("prompt");
+  });
+});
