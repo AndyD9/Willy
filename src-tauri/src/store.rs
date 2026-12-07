@@ -172,8 +172,6 @@ impl Store {
     }
 
     pub fn create_session(&self, project_id: &str) -> Result<Session> {
-        // Une nouvelle session part du dernier mode choisi.
-        let mode = self.settings().map(|s| s.permission_mode).ok();
         let t = now();
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
@@ -184,7 +182,8 @@ impl Store {
             worktree: None,
             branch: None,
             base: None,
-            permission_mode: mode,
+            // Sans mode propre, la session suit celui des réglages (le dernier choisi).
+            permission_mode: None,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
@@ -216,9 +215,21 @@ impl Store {
         Ok(())
     }
 
+    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
+    /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
+    /// session ne change pas les autres.
     pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
-        Ok(())
+        let mut settings = self.settings()?;
+        {
+            let c = self.conn.lock().unwrap();
+            c.execute(
+                "UPDATE sessions SET permission_mode=?1 WHERE permission_mode IS NULL AND id<>?2",
+                params![settings.permission_mode, id],
+            )?;
+            c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
+        }
+        settings.permission_mode = mode.into();
+        self.save_settings(&settings)
     }
 
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
@@ -364,6 +375,28 @@ mod tests {
         assert_eq!(m.content, "second");
         let left: Vec<String> = store.all_messages(&s.id).unwrap().into_iter().map(|m| m.message.content).collect();
         assert_eq!(left, ["premier", "réponse 1"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn changing_one_session_mode_leaves_the_others_alone() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let a = store.create_session(&project.id).unwrap();
+        let b = store.create_session(&project.id).unwrap();
+        let mode = |id: &str| store.session(id).unwrap().permission_mode;
+        // Sans choix, les sessions suivent les réglages.
+        assert_eq!(mode(&a.id), None);
+
+        store.set_session_mode(&a.id, "full").unwrap();
+        assert_eq!(mode(&a.id).as_deref(), Some("full"));
+        assert_eq!(mode(&b.id).as_deref(), Some("manual"), "b garde l'ancien défaut");
+        assert_eq!(store.settings().unwrap().permission_mode, "full");
+        // Une nouvelle session part du dernier mode choisi.
+        let c = store.create_session(&project.id).unwrap();
+        assert_eq!(mode(&c.id), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -35,10 +35,19 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   R: { label: "R", cls: "text-link" },
 };
 
-export function ChangesDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+export function ChangesDialog({
+  session,
+  initialFile,
+  onClose,
+}: {
+  session: Session;
+  /** Fichier à sélectionner à l'ouverture. */
+  initialFile?: string | null;
+  onClose: () => void;
+}) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [diff, setDiff] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialFile ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 

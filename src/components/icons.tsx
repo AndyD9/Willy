@@ -160,3 +160,19 @@ export const Bell = (p: P) => (
     <path d="M6.5 14h3" />
   </Svg>
 );
+export const More = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth={2.4} />
+  </Svg>
+);
+export const ArrowDown = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 3v10M4 9l4 4 4-4" />
+  </Svg>
+);
+export const Eye = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+    <circle cx="8" cy="8" r="2" />
+  </Svg>
+);

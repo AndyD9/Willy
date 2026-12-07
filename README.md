@@ -96,6 +96,13 @@ Points propres aux modèles locaux :
   conversation est remplacée, mais les fichiers déjà modifiés restent tels quels.
 - **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
+- **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
+  dépliable. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
+  pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
+- **Sessions** : classées par date ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+  d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
+- **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
+  ouverte, et devient le mode des prochaines sessions.
 - **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et embeddings, chacun avec son
   serveur, son modèle et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
   l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.

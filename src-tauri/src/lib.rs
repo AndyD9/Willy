@@ -145,10 +145,7 @@ fn set_session_mode(state: S, id: String, mode: String) -> Result<(), String> {
     if !["manual", "auto", "full"].contains(&mode.as_str()) {
         return Err(format!("mode inconnu : {mode}"));
     }
-    state.store.set_session_mode(&id, &mode).map_err(e)?;
-    let mut settings = state.store.settings().map_err(e)?;
-    settings.permission_mode = mode;
-    state.store.save_settings(&settings).map_err(e)
+    state.store.set_session_mode(&id, &mode).map_err(e)
 }
 
 #[tauri::command]

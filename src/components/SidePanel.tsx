@@ -12,6 +12,7 @@ interface Props {
   serverName: string;
   onOpenSettings: () => void;
   onOpenChanges: () => void;
+  onOpenFile: (path: string) => void;
   onCompact: () => void;
   onSkipStep: (index: number) => void;
 }
@@ -162,7 +163,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, onOpenSettings, onOpenChanges, onCompact, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, model, serverName, onOpenSettings, onOpenChanges, onOpenFile, onCompact, onSkipStep }: Props) {
   // Rafraîchit « il y a N minutes ».
   const [, tick] = useState(0);
   useEffect(() => {
@@ -230,9 +231,16 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
           }
         >
           {files.map((f) => (
-            <Row key={f} icon={<FileIcon />} title={f}>
-              <span className="font-mono text-xs">{f.split("/").pop()}</span>
-            </Row>
+            <button
+              key={f}
+              className="w-full text-left rounded hover:bg-raised -mx-1 px-1"
+              title={`${f} : voir le diff`}
+              onClick={() => onOpenFile(f)}
+            >
+              <Row icon={<FileIcon />}>
+                <span className="font-mono text-xs">{f.split("/").pop()}</span>
+              </Row>
+            </button>
           ))}
         </Section>
       )}

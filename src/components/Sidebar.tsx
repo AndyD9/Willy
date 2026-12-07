@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { Project, Session } from "../api";
-import { Branch, Chat, Chevron, Folder, Gear, Plus, Refresh, Spinner, Trash } from "./icons";
+import { Branch, Chat, Chevron, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Trash } from "./icons";
 
 /** État du serveur de modèles, affiché en bas de la barre latérale. */
 export interface ServerStatus {
@@ -25,6 +25,12 @@ interface Props {
   onNewSession: (projectId: string, isolated: boolean) => void;
   onSelectSession: (s: Session) => void;
   onDeleteSession: (s: Session) => void;
+  /** Session dont le titre est en cours de modification. */
+  renaming: string | null;
+  onStartRename: (id: string) => void;
+  /** Nouveau titre, ou null pour abandonner. */
+  onRename: (s: Session, title: string | null) => void;
+  onRevealProject: (p: Project) => void;
   onOpenSettings: () => void;
   onRetryServer: () => void;
   server: ServerStatus | null;
@@ -42,9 +48,62 @@ function ago(ms: number) {
   return `${Math.floor(s / 86400)} j`;
 }
 
+/** Tranche de date d'une session, pour les intertitres de la liste. */
+function period(ms: number) {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const today = day.getTime();
+  if (ms >= today) return "Aujourd'hui";
+  if (ms >= today - 86400e3) return "Hier";
+  if (ms >= today - 7 * 86400e3) return "7 derniers jours";
+  if (ms >= today - 30 * 86400e3) return "30 derniers jours";
+  return "Plus ancien";
+}
+
+function RenameInput({ s, onRename }: { s: Session; onRename: Props["onRename"] }) {
+  const [value, setValue] = useState(s.title);
+  const done = (title: string | null) => onRename(s, title && title.trim() && title.trim() !== s.title ? title.trim() : null);
+  return (
+    <input
+      autoFocus
+      value={value}
+      aria-label="Titre de la session"
+      className="field h-6 px-2 flex-1 min-w-0"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") done(value);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          done(null);
+        }
+      }}
+      onBlur={() => done(value)}
+    />
+  );
+}
+
 export function Sidebar(p: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<string | null>(null);
+  const [projMenu, setProjMenu] = useState<string | null>(null);
+
+  // Échap ferme les menus ouverts.
+  const menuOpen = menu != null || projMenu != null;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu(null);
+      setProjMenu(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [menuOpen]);
 
   return (
     <aside className="w-56 shrink-0 h-full flex flex-col bg-panel border-r border-line">
@@ -70,10 +129,11 @@ export function Sidebar(p: Props) {
         )}
         {p.projects.map((proj) => {
           const isCollapsed = collapsed[proj.id];
-          const list = p.sessions[proj.id] ?? [];
+          // Plus récentes d'abord : les intertitres de date en dépendent.
+          const list = [...(p.sessions[proj.id] ?? [])].sort((a, b) => b.updated_at - a.updated_at);
           return (
             <div key={proj.id}>
-              <div className="group flex items-center gap-1 h-8 pl-2 pr-1 rounded hover:bg-raised">
+              <div className="group relative flex items-center gap-1 h-8 pl-2 pr-1 rounded hover:bg-raised">
                 <button
                   className="flex-1 min-w-0 h-full flex items-center gap-2 text-left rounded"
                   aria-expanded={!isCollapsed}
@@ -84,15 +144,49 @@ export function Sidebar(p: Props) {
                   <Folder className="text-link" />
                   <span className="text-xs font-medium truncate">{proj.name}</span>
                 </button>
-                <button
-                  title="Retirer le dossier de Willy (les fichiers ne sont pas supprimés)"
-                  aria-label={`Retirer ${proj.name}`}
-                  className="btn-icon btn-icon-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-faint hover:text-bad"
-                  onClick={() => p.onRemoveProject(proj)}
-                >
-                  <Trash />
-                </button>
-                <div className="relative">
+                <div>
+                  <button
+                    title="Plus d'actions"
+                    aria-label={`Actions pour ${proj.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={projMenu === proj.id}
+                    className={`btn-icon btn-icon-sm text-faint ${
+                      projMenu === proj.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                    }`}
+                    onClick={() => setProjMenu(projMenu === proj.id ? null : proj.id)}
+                  >
+                    <More />
+                  </button>
+                  {projMenu === proj.id && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setProjMenu(null)} />
+                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 rounded-lg border border-line bg-raised shadow-2xl p-1">
+                        <button
+                          role="menuitem"
+                          className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left hover:bg-hover"
+                          onClick={() => {
+                            setProjMenu(null);
+                            p.onRevealProject(proj);
+                          }}
+                        >
+                          <Eye /> Afficher dans le Finder
+                        </button>
+                        <div className="my-1 border-t border-line" />
+                        <button
+                          role="menuitem"
+                          className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left text-bad hover:bg-bad/10"
+                          onClick={() => {
+                            setProjMenu(null);
+                            p.onRemoveProject(proj);
+                          }}
+                        >
+                          <Trash /> Retirer de Willy…
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div>
                   <button
                     title="Nouvelle session"
                     aria-label={`Nouvelle session dans ${proj.name}`}
@@ -106,7 +200,7 @@ export function Sidebar(p: Props) {
                   {menu === proj.id && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-                      <div role="menu" className="absolute right-0 top-7 z-40 w-64 rounded-lg border border-line bg-raised shadow-2xl p-1">
+                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 rounded-lg border border-line bg-raised shadow-2xl p-1">
                         <button
                           role="menuitem"
                           className="w-full text-left px-3 py-2 rounded hover:bg-hover"
@@ -143,18 +237,28 @@ export function Sidebar(p: Props) {
               {!isCollapsed && (
                 <div className="ml-4 pl-2 border-l border-line space-y-1 my-1">
                   {list.length === 0 && <div className="px-2 py-1 text-xs text-faint">Aucune session</div>}
-                  {list.map((s) => {
+                  {list.map((s, i) => {
                     const active = s.id === p.activeSession;
+                    // Intertitre de date quand la tranche change (seulement s'il y en a plusieurs).
+                    const label = period(s.updated_at);
+                    const showLabel =
+                      list.some((x) => period(x.updated_at) !== label) &&
+                      (i === 0 || period(list[i - 1].updated_at) !== label);
                     const isRunning = p.running.has(s.id);
                     const isWaiting = p.waiting.has(s.id);
                     const isUnread = !active && p.unread.has(s.id);
                     return (
+                      <Fragment key={s.id}>
+                      {showLabel && (
+                        <div className={`px-2 flex items-end text-xs text-faint ${i > 0 ? "h-8 pt-2" : "h-6"}`}>{label}</div>
+                      )}
                       <div
-                        key={s.id}
                         role="button"
                         tabIndex={0}
                         aria-current={active ? "page" : undefined}
                         onClick={() => p.onSelectSession(s)}
+                        onDoubleClick={() => p.onStartRename(s.id)}
+                        title="Double-clic pour renommer"
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
@@ -184,9 +288,13 @@ export function Sidebar(p: Props) {
                         ) : (
                           <Chat className="text-faint" />
                         )}
-                        <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
-                          {s.title}
-                        </span>
+                        {p.renaming === s.id ? (
+                          <RenameInput s={s} onRename={p.onRename} />
+                        ) : (
+                          <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
+                            {s.title}
+                          </span>
+                        )}
                         <span className="pr-1 text-xs text-faint font-mono group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">
                           {ago(s.updated_at)}
                         </span>
@@ -203,6 +311,7 @@ export function Sidebar(p: Props) {
                           <Trash />
                         </button>
                       </div>
+                      </Fragment>
                     );
                   })}
                 </div>

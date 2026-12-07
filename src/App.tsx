@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   api,
@@ -34,8 +35,21 @@ import { Sidebar, type ServerStatus } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
+import { useConfirm } from "./components/Confirm";
 import { TerminalPanel, disposeTerminal } from "./components/TerminalPanel";
-import { Book, Branch, Diff, Folder, Gear, ListCheck, Plus, Refresh, Terminal as TermIcon } from "./components/icons";
+import {
+  ArrowDown,
+  Book,
+  Branch,
+  Diff,
+  Folder,
+  Gear,
+  ListCheck,
+  Pencil,
+  Plus,
+  Refresh,
+  Terminal as TermIcon,
+} from "./components/icons";
 
 const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
@@ -105,6 +119,13 @@ export default function App() {
   const [termHeight, setTermHeight] = useState(260);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [palette, setPalette] = useState(false);
+  const [ask, confirmNode] = useConfirm();
+  /** Session dont le titre est en cours de modification dans la barre latérale. */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** Fichier à montrer en ouvrant les modifications. */
+  const [diffFile, setDiffFile] = useState<string | null>(null);
+  /** Le fil n'est pas en bas : bouton pour y revenir. */
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [checking, setChecking] = useState(false);
   /** Sessions qui ont fini un tour pas encore vu. */
   const [unread, setUnread] = useState<Set<string>>(new Set());
@@ -271,9 +292,18 @@ export default function App() {
     await newSession(p.id);
   }
 
+  async function showError(title: string, e: unknown) {
+    await ask({ title, message: String(e), alert: true });
+  }
+
   async function removeProject(p: Project) {
-    if (!confirm(`Retirer « ${p.name} » de Willy ? Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés.`))
-      return;
+    const ok = await ask({
+      title: `Retirer « ${p.name} » de Willy ?`,
+      message: "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés.",
+      confirmLabel: "Retirer",
+      danger: true,
+    });
+    if (!ok) return;
     await api.removeProject(p.id);
     setProjects(await api.listProjects());
     if (active?.project_id === p.id) setActive(null);
@@ -284,7 +314,7 @@ export default function App() {
     try {
       s = await api.createSession(projectId, isolated);
     } catch (e) {
-      alert(`Impossible de créer la session : ${String(e)}`);
+      showError("Impossible de créer la session", e);
       return;
     }
     views.current.set(s.id, emptyView());
@@ -295,13 +325,15 @@ export default function App() {
   }
 
   async function deleteSession(s: Session) {
-    if (
-      s.worktree &&
-      !confirm(
-        `Supprimer cette session isolée ? Son dossier de travail sera supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`,
-      )
-    )
-      return;
+    const ok = await ask({
+      title: `Supprimer « ${s.title} » ?`,
+      message: s.worktree
+        ? `La conversation est effacée et le dossier de travail de cette session isolée est supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`
+        : "La conversation est effacée. Les fichiers du dossier ne sont pas touchés.",
+      confirmLabel: "Supprimer",
+      danger: true,
+    });
+    if (!ok) return;
     disposeTerminal(s.id);
     await api.deleteSession(s.id);
     views.current.delete(s.id);
@@ -389,7 +421,7 @@ export default function App() {
       // d'emblée ne l'est pas : rien à retirer, on renvoie simplement).
       await api.rewindSession(sessionId, last.text);
     } catch (e) {
-      alert(String(e));
+      showError("Impossible de revenir en arrière", e);
       return;
     }
     await reloadView(sessionId);
@@ -424,14 +456,49 @@ export default function App() {
     try {
       await api.setSessionMode(id, mode);
     } catch (e) {
-      alert(String(e));
+      showError("Impossible de changer le mode", e);
       return;
     }
-    const patch = (s: Session) => (s.id === id ? { ...s, permission_mode: mode } : s);
-    setActive((cur) => (cur ? patch(cur) : cur));
-    setSessions((cur) => ({ ...cur, [active.project_id]: (cur[active.project_id] ?? []).map(patch) }));
+    setActive((cur) => (cur && cur.id === id ? { ...cur, permission_mode: mode } : cur));
+    // Les sessions qui suivaient l'ancien mode par défaut l'ont gardé : on relit tout.
+    for (const p of projects) refreshSessions(p.id);
     // Le backend a déjà enregistré le mode dans les réglages.
     setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
+  }
+
+  async function renameSession(s: Session, title: string | null) {
+    setRenaming(null);
+    if (!title) return;
+    try {
+      await api.renameSession(s.id, title);
+    } catch (e) {
+      showError("Impossible de renommer la session", e);
+      return;
+    }
+    await refreshSessions(s.project_id);
+  }
+
+  async function reveal(path: string) {
+    try {
+      await revealItemInDir(path);
+    } catch (e) {
+      showError("Impossible d'afficher dans le Finder", e);
+    }
+  }
+
+  /** Fichier cité par un outil : son diff s'il fait partie des modifications, sinon le Finder. */
+  function openFile(path: string) {
+    if (!active || !project) return;
+    const root = (active.worktree ?? project.path).replace(/[\\/]+$/, "");
+    const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(path);
+    const abs = isAbs ? path : `${root}/${path.replace(/^\.\//, "")}`;
+    const rel = abs.startsWith(root + "/") ? abs.slice(root.length + 1) : null;
+    if (rel && changes?.files.some((f) => f.path === rel)) {
+      setDiffFile(rel);
+      setDialog("changes");
+      return;
+    }
+    reveal(abs === `${root}/.` ? root : abs);
   }
 
   function cancelQueued(sessionId: string) {
@@ -454,7 +521,7 @@ export default function App() {
       setShowTerminal((v) => !v);
       return;
     }
-    if (dialog || showSettings) return;
+    if (dialog || showSettings || confirmNode || renaming) return;
     if (mod && e.key.toLowerCase() === "k") {
       e.preventDefault();
       setPalette((v) => !v);
@@ -507,6 +574,7 @@ export default function App() {
   });
   useEffect(() => {
     stick.current = true;
+    setAwayFromBottom(false);
   }, [active?.id]);
 
   const running = new Set<string>();
@@ -543,6 +611,7 @@ export default function App() {
     paletteActions.push(
       { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
       { id: "changes", label: "Voir les modifications", icon: <Diff />, run: () => setDialog("changes") },
+      { id: "rename", label: "Renommer la session", icon: <Pencil />, run: () => setRenaming(active.id) },
       { id: "docs", label: "Index des documents", icon: <Book />, run: () => setDialog("docs") },
     );
     if (!view?.running) paletteActions.push({ id: "compact", label: "Résumer le contexte maintenant", icon: <ListCheck />, run: () => runCommand("/compact") });
@@ -575,6 +644,10 @@ export default function App() {
         onNewSession={newSession}
         onSelectSession={selectSession}
         onDeleteSession={deleteSession}
+        renaming={renaming}
+        onStartRename={setRenaming}
+        onRename={renameSession}
+        onRevealProject={(p) => reveal(p.path)}
         onOpenSettings={() => setShowSettings(true)}
         onRetryServer={() => checkServer()}
         server={server}
@@ -635,12 +708,25 @@ export default function App() {
           <>
             <div className="flex-1 min-h-0 flex">
             <div className="flex-1 min-w-0 flex flex-col">
+            <div className="relative flex-1 min-h-0 flex flex-col">
+            {awayFromBottom && (
+              <button
+                className="btn absolute z-10 bottom-4 left-1/2 -translate-x-1/2 bg-raised text-fg shadow-2xl"
+                onClick={() => {
+                  const el = scroller.current;
+                  if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                }}
+              >
+                <ArrowDown /> Revenir en bas
+              </button>
+            )}
             <div
               ref={scroller}
               className="flex-1 overflow-y-auto"
               onScroll={(e) => {
                 const el = e.currentTarget;
                 stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                if (awayFromBottom === stick.current) setAwayFromBottom(!stick.current);
               }}
             >
               <div className="max-w-3xl mx-auto px-6 pt-6 pb-4">
@@ -666,6 +752,7 @@ export default function App() {
                 ) : (
                   <TranscriptActionsProvider
                     value={{
+                      onOpenFile: openFile,
                       onEditLast: view.running ? undefined : editLast,
                       onRetry: view.running ? undefined : () => rewindAndSend(active.id),
                     }}
@@ -679,6 +766,7 @@ export default function App() {
               </div>
             </div>
 
+            </div>
             <div className="shrink-0 px-6 pb-4">
               <div className="max-w-3xl mx-auto">
                 <div className="lg:hidden">
@@ -815,6 +903,7 @@ export default function App() {
                 serverName={server?.name ?? ""}
                 onOpenSettings={() => setShowSettings(true)}
                 onOpenChanges={() => setDialog("changes")}
+                onOpenFile={openFile}
                 onCompact={() => runCommand("/compact")}
                 onSkipStep={(i) => api.skipStep(active.id, i)}
               />
@@ -865,8 +954,10 @@ export default function App() {
       {dialog === "changes" && active && (
         <ChangesDialog
           session={active}
+          initialFile={diffFile}
           onClose={() => {
             setDialog(null);
+            setDiffFile(null);
             refreshChanges(active.id);
           }}
         />
@@ -874,6 +965,7 @@ export default function App() {
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
       )}
+      {confirmNode}
       {palette && (
         <CommandPalette
           projects={projects}
