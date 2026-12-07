@@ -1,4 +1,4 @@
-# Vérifications à chaque push et pull request : interface (TypeScript + build), cœur Rust
+# Vérifications à chaque push et pull request : interface (TypeScript, build, tests), cœur Rust
 # (clippy sans avertissement, tests). Les tests qui demandent un vrai serveur de modèles sont
 # marqués #[ignore] et ne tournent pas ici.
 name: CI
@@ -42,6 +42,10 @@ jobs:
       # tsc puis vite : vérifie les types et produit dist/, que Tauri embarque à la compilation.
       - name: Interface
         run: pnpm build
+
+      # vitest : la logique de l'interface (blocs affichés à partir des événements, résumés).
+      - name: Tests de l'interface
+        run: pnpm test
 
       - name: clippy
         working-directory: src-tauri
