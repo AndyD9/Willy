@@ -50,7 +50,7 @@ export function ActivityLine({ activity }: { activity: Activity }) {
   }
 
   return (
-    <div className="mt-4 pl-8 flex items-center gap-3 h-6 text-xs text-muted" aria-live="polite">
+    <div className="mt-4 pl-8 flex items-center gap-3 h-6 text-xs text-muted" role="status" aria-live="polite">
       <span className="flex gap-1 shrink-0">
         {[0, 1, 2].map((i) => (
           <span

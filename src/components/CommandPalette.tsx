@@ -65,7 +65,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         (s): PaletteAction => ({
           id: s.id,
           label: s.title,
-          icon: s.branch ? <Branch className="text-link/70" /> : <Chat className="text-faint" />,
+          icon: s.branch ? <Branch className="text-link" /> : <Chat className="text-faint" />,
           hint: `${names.get(s.project_id) ?? ""} · ${ago(s.updated_at)}`,
           run: () => onSelectSession(s),
         }),
@@ -90,6 +90,9 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex justify-center pt-[15vh]" onMouseDown={onClose}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Palette de commandes"
         className="w-full max-w-xl h-fit max-h-[60vh] flex flex-col rounded-lg border border-line bg-raised shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -100,7 +103,8 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Chercher une session ou une action…"
-            className="flex-1 bg-transparent outline-none text-sm placeholder:text-faint"
+            aria-label="Chercher une session ou une action"
+            className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-sm placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -119,7 +123,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
           />
           <Kbd>Échap</Kbd>
         </div>
-        <div ref={list} className="overflow-y-auto py-1">
+        <div ref={list} role="listbox" className="overflow-y-auto p-1">
           {items.length === 0 && <div className="px-4 py-3 text-xs text-faint">Aucun résultat.</div>}
           {items.map((it, i) => (
             <button
@@ -127,7 +131,10 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
               data-index={i}
               onMouseEnter={() => setSelected(i)}
               onClick={() => run(i)}
-              className={`w-full flex items-center gap-3 px-4 h-8 text-left text-xs ${
+              role="option"
+              aria-selected={i === selected}
+              tabIndex={-1}
+              className={`w-full flex items-center gap-3 px-3 h-8 rounded text-left text-xs ${
                 i === selected ? "bg-hover text-fg" : "text-muted"
               }`}
             >

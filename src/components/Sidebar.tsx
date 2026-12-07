@@ -55,11 +55,8 @@ export function Sidebar(p: Props) {
         </span>
       </div>
 
-      <div className="px-3 pt-3">
-        <button
-          onClick={p.onAddProject}
-          className="w-full h-7 flex items-center gap-2 px-3 rounded border border-line bg-raised text-xs text-fg hover:bg-hover"
-        >
+      <div className="px-3 pt-2">
+        <button onClick={p.onAddProject} className="btn w-full justify-start bg-raised text-fg">
           <Plus />
           Ajouter un dossier
         </button>
@@ -76,56 +73,63 @@ export function Sidebar(p: Props) {
           const list = p.sessions[proj.id] ?? [];
           return (
             <div key={proj.id}>
-              <div className="group flex items-center gap-1 px-2 py-1 rounded hover:bg-hover">
+              <div className="group flex items-center gap-1 h-8 pl-2 pr-1 rounded hover:bg-raised">
                 <button
-                  className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                  className="flex-1 min-w-0 h-full flex items-center gap-2 text-left rounded"
+                  aria-expanded={!isCollapsed}
                   onClick={() => setCollapsed({ ...collapsed, [proj.id]: !isCollapsed })}
                   title={proj.path}
                 >
-                  <Chevron open={!isCollapsed} className="text-faint w-4 h-4" />
-                  <Folder className="text-link/80" />
+                  <Chevron open={!isCollapsed} className="text-faint" />
+                  <Folder className="text-link" />
                   <span className="text-xs font-medium truncate">{proj.name}</span>
                 </button>
                 <button
                   title="Retirer le dossier de Willy (les fichiers ne sont pas supprimés)"
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded text-faint hover:text-bad"
+                  aria-label={`Retirer ${proj.name}`}
+                  className="btn-icon btn-icon-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-faint hover:text-bad"
                   onClick={() => p.onRemoveProject(proj)}
                 >
-                  <Trash className="w-4 h-4" />
+                  <Trash />
                 </button>
                 <div className="relative">
                   <button
                     title="Nouvelle session"
-                    className="p-1 rounded text-muted hover:text-fg hover:bg-raised"
+                    aria-label={`Nouvelle session dans ${proj.name}`}
+                    aria-haspopup={proj.is_git ? "menu" : undefined}
+                    aria-expanded={proj.is_git ? menu === proj.id : undefined}
+                    className="btn-icon btn-icon-sm"
                     onClick={() => (proj.is_git ? setMenu(menu === proj.id ? null : proj.id) : p.onNewSession(proj.id, false))}
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus />
                   </button>
                   {menu === proj.id && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-                      <div className="absolute right-0 top-7 z-40 w-56 rounded border border-line bg-raised shadow-2xl py-1">
+                      <div role="menu" className="absolute right-0 top-7 z-40 w-64 rounded-lg border border-line bg-raised shadow-2xl p-1">
                         <button
-                          className="w-full text-left px-3 py-2 hover:bg-hover"
+                          role="menuitem"
+                          className="w-full text-left px-3 py-2 rounded hover:bg-hover"
                           onClick={() => {
                             setMenu(null);
                             p.onNewSession(proj.id, false);
                           }}
                         >
                           <div className="flex items-center gap-2 text-xs">
-                            <Chat className="w-4 h-4" /> Dans le dossier
+                            <Chat /> Dans le dossier
                           </div>
                           <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
                         </button>
                         <button
-                          className="w-full text-left px-3 py-2 hover:bg-hover"
+                          role="menuitem"
+                          className="w-full text-left px-3 py-2 rounded hover:bg-hover"
                           onClick={() => {
                             setMenu(null);
                             p.onNewSession(proj.id, true);
                           }}
                         >
                           <div className="flex items-center gap-2 text-xs">
-                            <Branch className="w-4 h-4" /> Isolée (worktree git)
+                            <Branch /> Isolée (worktree git)
                           </div>
                           <div className="text-xs text-faint mt-1 pl-6">
                             Copie séparée sur sa propre branche, sans toucher à ton dossier.
@@ -137,7 +141,7 @@ export function Sidebar(p: Props) {
                 </div>
               </div>
               {!isCollapsed && (
-                <div className="ml-3 pl-2 border-l border-line space-y-1 my-1">
+                <div className="ml-4 pl-2 border-l border-line space-y-1 my-1">
                   {list.length === 0 && <div className="px-2 py-1 text-xs text-faint">Aucune session</div>}
                   {list.map((s) => {
                     const active = s.id === p.activeSession;
@@ -147,9 +151,18 @@ export function Sidebar(p: Props) {
                     return (
                       <div
                         key={s.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-current={active ? "page" : undefined}
                         onClick={() => p.onSelectSession(s)}
-                        className={`group flex items-center gap-2 px-2 h-7 rounded cursor-default ${
-                          active ? "bg-raised text-fg" : "text-muted hover:bg-hover hover:text-fg"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            p.onSelectSession(s);
+                          }
+                        }}
+                        className={`group flex items-center gap-2 pl-2 pr-1 h-7 rounded cursor-default ${
+                          active ? "bg-hover text-fg" : "text-muted hover:bg-raised hover:text-fg"
                         }`}
                       >
                         {isWaiting ? (
@@ -166,7 +179,7 @@ export function Sidebar(p: Props) {
                           </span>
                         ) : s.branch ? (
                           <span title={`Session isolée : branche ${s.branch}`}>
-                            <Branch className="text-link/70" />
+                            <Branch className="text-link" />
                           </span>
                         ) : (
                           <Chat className="text-faint" />
@@ -174,16 +187,20 @@ export function Sidebar(p: Props) {
                         <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
                           {s.title}
                         </span>
-                        <span className="text-xs text-faint group-hover:hidden">{ago(s.updated_at)}</span>
+                        <span className="pr-1 text-xs text-faint font-mono group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">
+                          {ago(s.updated_at)}
+                        </span>
                         <button
                           title="Supprimer la session"
-                          className="hidden group-hover:block text-faint hover:text-bad"
+                          aria-label={`Supprimer « ${s.title} »`}
+                          className="btn-icon btn-icon-sm hidden group-hover:inline-flex group-focus-visible:inline-flex group-has-[:focus-visible]:inline-flex text-faint hover:text-bad"
                           onClick={(e) => {
                             e.stopPropagation();
                             p.onDeleteSession(s);
                           }}
+                          onKeyDown={(e) => e.stopPropagation()}
                         >
-                          <Trash className="w-4 h-4" />
+                          <Trash />
                         </button>
                       </div>
                     );
@@ -200,19 +217,19 @@ export function Sidebar(p: Props) {
           <div
             onClick={p.onOpenSettings}
             title="Serveur de modèles : ouvrir les réglages"
-            className="dots w-full rounded-lg border border-line bg-panel p-4 space-y-2 text-left font-mono text-xs hover:border-faint cursor-default"
+            className="dots w-full rounded-lg border border-line bg-panel p-3 space-y-1 text-left font-mono text-xs hover:border-faint cursor-default"
           >
-            <div className="flex items-center gap-2">
-              <span className={`size-2 rounded-full ${p.server.ok ? "bg-ok" : "bg-bad"}`} />
+            <div className="flex items-center gap-2 h-6">
+              <span className={`size-2 rounded-full ${p.server.ok ? "bg-ok ring-4 ring-ok/20" : "bg-bad ring-4 ring-bad/20"}`} />
               <span className="truncate">{p.server.name}</span>
               <span className="ml-auto text-faint">{p.server.ok ? "connecté" : "injoignable"}</span>
             </div>
             {p.server.ok ? (
               <>
-                <div className="flex text-muted">
+                <div className="flex items-center h-5 text-muted">
                   Contexte<span className="ml-auto text-faint">{formatK(p.server.contextWindow)}</span>
                 </div>
-                <div className="flex text-muted">
+                <div className="flex items-center h-5 text-muted">
                   Slots<span className="ml-auto text-faint">{p.server.slots}</span>
                 </div>
               </>
@@ -222,7 +239,7 @@ export function Sidebar(p: Props) {
                 <button
                   disabled={p.server.checking}
                   title="Réessayer maintenant"
-                  className="ml-auto shrink-0 flex items-center gap-1 h-6 px-2 rounded border border-line text-muted hover:text-fg hover:bg-hover disabled:opacity-60"
+                  className="btn btn-sm ml-auto shrink-0 font-sans"
                   onClick={(e) => {
                     e.stopPropagation();
                     p.onRetryServer();
@@ -235,10 +252,7 @@ export function Sidebar(p: Props) {
             )}
           </div>
         )}
-        <button
-          onClick={p.onOpenSettings}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded text-xs text-muted hover:text-fg hover:bg-hover"
-        >
+        <button onClick={p.onOpenSettings} className="btn btn-ghost w-full justify-start px-2">
           <Gear />
           Réglages
         </button>

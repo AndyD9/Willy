@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type Provider, type Role, type RoleName, type Server, type ServerInfo, type Settings } from "../api";
-import { Chevron, Cross, Plus, Spinner, Trash } from "./icons";
+import { Chevron, Plus, Spinner, Trash } from "./icons";
+import { Dialog } from "./Dialog";
 import { McpSection } from "./McpSection";
 
 const PRESETS: { label: string; provider: Provider; url: string }[] = [
@@ -51,16 +52,25 @@ interface Probe {
 /** Pastille verte cochée, comme dans la maquette. */
 function CheckDot() {
   return (
-    <svg viewBox="0 0 24 24" className="size-6 shrink-0" aria-hidden="true">
-      <circle cx="12" cy="12" r="10" fill="#22c55e" />
-      <path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#0d2a17" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" className="size-5 shrink-0" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" fill="var(--color-ok-strong)" />
+      <path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="var(--color-ok-ink)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
-const field = "w-full h-7 bg-bg border border-line rounded px-3 text-xs outline-none focus:border-faint disabled:opacity-60";
+const field = "field";
 const label = "block text-xs text-muted mb-2";
 const pill = "inline-flex items-center gap-2 h-7 pl-1 pr-3 rounded border border-ok-line bg-ok/5 text-fg";
+/** Titre de section : plus marqué que les libellés de champ. */
+function SectionTitle({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
+  return (
+    <div>
+      <h3 className="section-title">{children}</h3>
+      {hint && <p className="mt-1 text-xs text-faint leading-5">{hint}</p>}
+    </div>
+  );
+}
 
 export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) {
   const [s, setS] = useState<Settings>(settings);
@@ -140,21 +150,24 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center" onMouseDown={onClose}>
-      <div
-        className="w-160 max-h-[90vh] flex flex-col rounded-lg bg-bg border border-line shadow-2xl"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center px-3 py-2 border-b border-line">
-          <h2 className="text-sm font-medium tracking-tight">Réglages</h2>
-          <button className="ml-auto text-muted hover:text-fg" onClick={onClose}>
-            <Cross />
+    <Dialog
+      title="Réglages"
+      size="w-160 max-h-[90vh]"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose}>
+            Annuler
           </button>
-        </div>
-
-        <div className="p-4 space-y-4 overflow-y-auto">
+          <button className="btn btn-primary" onClick={() => onSave(s)}>
+            Enregistrer
+          </button>
+        </>
+      }
+    >
+        <div className="p-4 space-y-8 overflow-y-auto">
           <section className="space-y-3">
-            <div className={label}>Serveurs de modèles</div>
+            <SectionTitle>Serveurs de modèles</SectionTitle>
             {s.servers.map((server) => (
               <ServerCard
                 key={server.id}
@@ -166,16 +179,13 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
                 onRemove={() => removeServer(server.id)}
               />
             ))}
-            <button
-              onClick={addServer}
-              className="flex items-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted hover:text-fg"
-            >
+            <button onClick={addServer} className="btn">
               <Plus className="w-4 h-4" /> Ajouter un serveur
             </button>
           </section>
 
           <section className="space-y-4">
-            <div className={label}>Modèle par rôle</div>
+            <SectionTitle>Modèle par rôle</SectionTitle>
             {ROLES.map((r) => (
               <RoleRow
                 key={r.name}
@@ -195,7 +205,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           </section>
 
           <section className="space-y-3">
-            <div className={label}>Sous-agents en parallèle</div>
+            <SectionTitle>Sous-agents en parallèle</SectionTitle>
             <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
               <input
                 className={field}
@@ -245,17 +255,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           </section>
           <McpSection projectId={projectId} />
         </div>
-
-        <div className="flex justify-end gap-2 px-3 py-2 border-t border-line">
-          <button className="h-7 px-3 rounded text-xs text-muted hover:text-fg" onClick={onClose}>
-            Annuler
-          </button>
-          <button className="h-7 px-3 rounded bg-fg text-bg text-xs font-medium hover:opacity-90" onClick={() => onSave(s)}>
-            Enregistrer
-          </button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -285,7 +285,7 @@ function ServerCard({
           onChange={(e) => onChange({ name: e.target.value })}
         />
         {removable && (
-          <button className="ml-auto text-faint hover:text-bad" title="Retirer ce serveur" onClick={onRemove}>
+          <button className="ml-auto btn-icon hover:text-bad" title="Retirer ce serveur" aria-label="Retirer ce serveur" onClick={onRemove}>
             <Trash className="w-4 h-4" />
           </button>
         )}
@@ -296,9 +296,7 @@ function ServerCard({
           return (
             <button
               key={p.label}
-              className={`h-7 px-3 rounded text-xs border ${
-                active ? "border-accent text-link bg-accent/10" : "border-line text-muted hover:text-fg"
-              }`}
+              className={`btn ${active ? "border-accent text-link bg-accent/10 hover:bg-accent/10 hover:text-link" : ""}`}
               onClick={() => {
                 const next = { ...server, provider: p.provider, base_url: p.url };
                 onChange({ provider: p.provider, base_url: p.url });
@@ -353,7 +351,7 @@ function ServerCard({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button className="h-7 px-3 rounded bg-raised border border-line hover:bg-hover" onClick={() => onProbe(server)}>
+        <button className="btn text-fg bg-raised" onClick={() => onProbe(server)}>
           Tester la connexion
         </button>
         {probe?.loading && <Spinner className="text-muted" />}
@@ -444,7 +442,7 @@ function RoleRow({
         )}
         {role.name !== "embed" ? (
           <button
-            className={`h-7 px-3 rounded border border-line text-xs flex items-center gap-1 ${advanced ? "text-link" : "text-muted"} hover:text-fg`}
+            className={`btn gap-1 ${advanced ? "text-link" : ""}`}
             title="Réflexion, température, longueur maximale"
             onClick={() => setOpen(!open)}
           >

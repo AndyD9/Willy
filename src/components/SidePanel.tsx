@@ -30,8 +30,8 @@ function shortPath(p: string) {
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="px-3 py-2 border-b border-line last:border-b-0">
-      <div className="flex items-center h-7 text-xs text-fg">
+    <section className="px-4 py-3 border-b border-line last:border-b-0">
+      <div className="flex items-center h-6 section-title">
         {title}
         {aside && <span className="ml-auto">{aside}</span>}
       </div>
@@ -51,10 +51,10 @@ function Row({ icon, children, value, title }: { icon: ReactNode; children: Reac
 }
 
 const PARTS: { key: keyof Pick<ContextUsage, "messages" | "summary" | "tools" | "system">; label: string; color: string }[] = [
-  { key: "messages", label: "Messages", color: "#2f6bff" },
-  { key: "summary", label: "Résumé", color: "#22c55e" },
-  { key: "tools", label: "Outils", color: "#f97316" },
-  { key: "system", label: "Invite système", color: "#eab308" },
+  { key: "messages", label: "Messages", color: "var(--color-part-messages)" },
+  { key: "summary", label: "Résumé", color: "var(--color-part-summary)" },
+  { key: "tools", label: "Outils", color: "var(--color-part-tools)" },
+  { key: "system", label: "Invite système", color: "var(--color-part-system)" },
 ];
 
 function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsage; lastCompaction: number | null; busy: boolean; onCompact: () => void }) {
@@ -73,7 +73,14 @@ function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsa
           {fmt(used)} / {fmt(win)}
         </span>
       </div>
-      <div className="relative h-2 rounded bg-hover overflow-hidden flex">
+      <div
+        className="relative h-2 rounded bg-hover overflow-hidden flex"
+        role="meter"
+        aria-label="Contexte utilisé"
+        aria-valuemin={0}
+        aria-valuemax={win}
+        aria-valuenow={used}
+      >
         {PARTS.map((p) =>
           usage[p.key] > 0 ? (
             <div key={p.key} style={{ width: `${(usage[p.key] / win) * 100}%`, background: p.color }} className="h-full" />
@@ -105,11 +112,7 @@ function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsa
         <span className="text-xs text-faint truncate" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
           {before > 0 ? `${fmt(before)} avant résumé` : "Résumé au prochain appel"}
         </span>
-        <button
-          disabled={busy}
-          onClick={onCompact}
-          className="ml-auto shrink-0 whitespace-nowrap h-7 px-2 rounded bg-raised border border-line text-xs text-muted hover:text-fg disabled:opacity-50"
-        >
+        <button disabled={busy} onClick={onCompact} className="btn btn-sm ml-auto shrink-0">
           Compacter
         </button>
       </div>
@@ -176,7 +179,7 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
         <Row
           icon={<Laptop />}
           value={
-            <button className="text-muted hover:text-fg" title="Réglages" onClick={onOpenSettings}>
+            <button className="btn-icon btn-icon-sm" title="Réglages" aria-label="Réglages" onClick={onOpenSettings}>
               <Gear />
             </button>
           }
@@ -221,7 +224,7 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
         <Section
           title="Résultats"
           aside={
-            <button className="text-xs text-muted hover:text-fg" onClick={onOpenChanges}>
+            <button className="btn btn-sm btn-ghost font-normal -mr-2" onClick={onOpenChanges}>
               Voir les changements
             </button>
           }

@@ -81,7 +81,11 @@ function turnSummary(blocks: Block[]) {
 function Banner({ tone, children }: { tone: "ask" | "bad" | "plain"; children: React.ReactNode }) {
   const cls =
     tone === "ask" ? "border-ask-line bg-ask" : tone === "bad" ? "border-bad/40 bg-bad/5" : "border-line bg-panel";
-  return <div className={`mb-2 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${cls}`}>{children}</div>;
+  return (
+    <div role={tone === "bad" ? "alert" : "status"} className={`mb-2 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${cls}`}>
+      {children}
+    </div>
+  );
 }
 
 function formatTokens(n: number) {
@@ -558,18 +562,18 @@ export default function App() {
       />
 
       <main className="flex-1 min-w-0 flex flex-col bg-bg">
-        <header data-tauri-drag-region className="h-10 shrink-0 flex items-center gap-2 px-3 border-b border-line">
+        <header data-tauri-drag-region className="h-11 shrink-0 flex items-center gap-3 pl-4 pr-2 border-b border-line">
           {active && project && (
             <>
-              <span data-tauri-drag-region className="text-xs font-medium truncate">
+              <span data-tauri-drag-region className="text-sm font-medium truncate">
                 {active.title}
               </span>
               {active.branch ? (
                 <span
-                  className="flex items-center gap-1 text-xs font-mono text-link/90 shrink-0"
+                  className="flex items-center gap-1 text-xs font-mono text-link shrink-0"
                   title={`Session isolée : ${active.worktree}`}
                 >
-                  <Branch className="w-4 h-4" />
+                  <Branch />
                   {active.branch}
                 </span>
               ) : (
@@ -577,14 +581,10 @@ export default function App() {
                   {project.path}
                 </span>
               )}
-              <div className="ml-auto flex items-center gap-1 shrink-0">
+              <div className="ml-auto flex items-center gap-2 shrink-0">
                 {changes && (
-                  <button
-                    onClick={() => setDialog("changes")}
-                    className="flex items-center gap-2 h-7 px-2 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
-                    title="Voir les modifications"
-                  >
-                    <Diff className="w-4 h-4" />
+                  <button onClick={() => setDialog("changes")} className="btn" title="Voir les modifications">
+                    <Diff />
                     {changes.files.length > 0 ? (
                       <>
                         {changes.files.length} fichier{changes.files.length > 1 ? "s" : ""}
@@ -596,21 +596,16 @@ export default function App() {
                     )}
                   </button>
                 )}
-                <button
-                  onClick={() => setDialog("docs")}
-                  className="flex items-center gap-2 h-7 px-2 rounded border border-line text-xs text-muted hover:text-fg hover:bg-hover"
-                  title="Index des documents"
-                >
-                  <Book className="w-4 h-4" /> Documents
+                <button onClick={() => setDialog("docs")} className="btn" title="Index des documents">
+                  <Book /> Documents
                 </button>
                 <button
                   onClick={() => setShowTerminal(!showTerminal)}
-                  className={`flex items-center gap-2 h-8 px-3 rounded border border-line text-xs hover:bg-hover ${
-                    showTerminal ? "text-fg bg-raised border-faint" : "text-muted hover:text-fg"
-                  }`}
+                  className={`btn ${showTerminal ? "btn-on" : ""}`}
+                  aria-pressed={showTerminal}
                   title="Terminal (Ctrl+`)"
                 >
-                  <TermIcon className="w-4 h-4" /> Terminal
+                  <TermIcon /> Terminal
                 </button>
               </div>
             </>
@@ -629,7 +624,7 @@ export default function App() {
                 stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
               }}
             >
-              <div className="max-w-3xl mx-auto px-4 py-3">
+              <div className="max-w-3xl mx-auto px-6 pt-6 pb-4">
                 {view.blocks.length === 0 ? (
                   <div className="pt-[18vh] text-center">
                     <h1 className="text-lg font-medium tracking-tight mb-2">Que fait-on dans {project.name} ?</h1>
@@ -637,9 +632,16 @@ export default function App() {
                       Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou
                       glisse-les depuis le Finder.
                     </div>
-                    <div className="mt-4 text-xs text-faint">
-                      <Kbd>{MOD}K</Kbd> chercher une session · <Kbd>{MOD}N</Kbd> nouvelle session ·{" "}
-                      <Kbd>Échap</Kbd> interrompre
+                    <div className="mt-6 flex items-center justify-center gap-4 text-xs text-faint">
+                      <span className="flex items-center gap-2">
+                        <Kbd>{MOD}K</Kbd> chercher
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <Kbd>{MOD}N</Kbd> nouvelle session
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <Kbd>Échap</Kbd> interrompre
+                      </span>
                     </div>
                   </div>
                 ) : (
@@ -658,7 +660,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="shrink-0 px-4 pb-4">
+            <div className="shrink-0 px-6 pb-4">
               <div className="max-w-3xl mx-auto">
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
@@ -668,17 +670,10 @@ export default function App() {
                     <span className="flex-1 min-w-0 text-muted">
                       <span className="text-bad">Serveur de modèles injoignable.</span> Willy réessaie toutes les 15 s.
                     </span>
-                    <button
-                      disabled={checking}
-                      className="flex items-center gap-1 h-6 px-2 rounded border border-line text-muted hover:text-fg hover:bg-hover disabled:opacity-60"
-                      onClick={() => checkServer()}
-                    >
+                    <button disabled={checking} className="btn btn-sm" onClick={() => checkServer()}>
                       <Refresh className="w-3 h-3" /> Réessayer
                     </button>
-                    <button
-                      className="flex items-center gap-1 h-6 px-2 rounded text-muted hover:text-fg hover:bg-hover"
-                      onClick={() => setShowSettings(true)}
-                    >
+                    <button className="btn btn-sm btn-ghost" onClick={() => setShowSettings(true)}>
                       <Gear className="w-3 h-3" /> Réglages
                     </button>
                   </Banner>
@@ -689,7 +684,7 @@ export default function App() {
                       Willy attend ton accord : <span className="text-link">{pending.permission.title}</span>
                     </span>
                     <button
-                      className="text-muted hover:text-fg"
+                      className="btn btn-sm btn-ghost"
                       onClick={() =>
                         document
                           .getElementById(`perm-${pending.permission!.requestId}`)
@@ -705,12 +700,12 @@ export default function App() {
                 )}
                 {queuedMsg && (
                   <Banner tone="plain">
-                    <ListCheck className="text-muted" />
+                    <ListCheck className="text-muted shrink-0" />
                     <span className="flex-1 min-w-0 truncate">
                       <span className="text-muted">En file, partira à la fin du tour : </span>
                       {queuedMsg.text}
                     </span>
-                    <button className="text-muted hover:text-bad" onClick={() => cancelQueued(active.id)}>
+                    <button className="btn btn-sm btn-ghost hover:text-bad" onClick={() => cancelQueued(active.id)}>
                       Annuler
                     </button>
                   </Banner>
@@ -747,7 +742,7 @@ export default function App() {
                       <>
                         <select
                           title="Modèle"
-                          className="h-6 px-2 rounded border border-line bg-transparent font-mono text-xs text-muted hover:text-fg outline-none max-w-48 truncate"
+                          className="btn btn-sm bg-transparent font-mono max-w-48 truncate"
                           value={settings.roles.main.model}
                           onChange={(e) =>
                             updateSettings({
@@ -764,9 +759,7 @@ export default function App() {
                         </select>
                         <select
                           title={MODES.find((m) => m.value === settings.permission_mode)?.hint}
-                          className={`h-6 px-2 rounded border border-line bg-transparent text-xs outline-none hover:text-fg ${
-                            settings.permission_mode === "full" ? "text-warn" : "text-muted"
-                          }`}
+                          className={`btn btn-sm bg-transparent ${settings.permission_mode === "full" ? "text-warn hover:text-warn border-warn/40" : ""}`}
                           value={settings.permission_mode}
                           onChange={(e) => updateSettings({ permission_mode: e.target.value as PermissionMode })}
                         >
@@ -820,8 +813,11 @@ export default function App() {
         ) : (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center max-w-sm">
+              <div className="mx-auto mb-4 size-12 rounded-lg bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
+                W
+              </div>
               <h1 className="text-xl font-medium tracking-tight mb-2">Willy</h1>
-              <p className="text-sm text-muted mb-6 leading-5">
+              <p className="text-sm text-muted mb-6">
                 Un agent qui travaille dans tes dossiers avec tes modèles locaux.
                 {settings?.roles.main.model && (
                   <>
@@ -831,18 +827,12 @@ export default function App() {
                 )}
               </p>
               {projects.length === 0 ? (
-                <button
-                  onClick={addProject}
-                  className="inline-flex items-center gap-2 h-8 px-4 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
-                >
+                <button onClick={addProject} className="btn btn-primary h-8 px-4 text-sm">
                   <Folder />
                   Ajouter un dossier
                 </button>
               ) : (
-                <button
-                  onClick={() => newSession(projects[0].id)}
-                  className="inline-flex items-center gap-2 h-8 px-4 rounded bg-fg text-bg text-sm font-medium hover:opacity-90"
-                >
+                <button onClick={() => newSession(projects[0].id)} className="btn btn-primary h-8 px-4 text-sm">
                   <Plus />
                   Nouvelle session dans {projects[0].name}
                 </button>

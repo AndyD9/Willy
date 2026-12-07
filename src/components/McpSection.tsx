@@ -42,15 +42,14 @@ export function McpSection({ projectId }: { projectId: string | null }) {
     }
   }
 
-  const label = "block text-xs text-muted mb-2";
-  const button = "h-7 px-2 rounded border border-line text-xs text-muted hover:text-fg";
+  const button = "btn";
   return (
-    <section className="space-y-2">
+    <section className="space-y-3">
       <div className="flex items-center gap-2">
-        <span className={label + " mb-0"}>Serveurs MCP</span>
+        <h3 className="section-title">Serveurs MCP</h3>
         {busy && <Spinner className="text-muted" />}
         {projectId && (
-          <button className={`ml-auto flex items-center gap-1 ${button}`} onClick={() => load(true, data !== null && data.servers.length > 0)}>
+          <button className={`ml-auto ${button}`} onClick={() => load(true, data !== null && data.servers.length > 0)}>
             <Refresh /> {data?.servers.some((s) => s.state === "prêt") ? "Relancer" : "Démarrer"}
           </button>
         )}
@@ -84,7 +83,7 @@ export function McpSection({ projectId }: { projectId: string | null }) {
       <div className="space-y-1">
         {data?.servers.map((s) => (
           <div key={s.name} className="rounded border border-line">
-            <button className="w-full flex items-center gap-2 h-8 px-3 text-xs" onClick={() => setOpen(open === s.name ? null : s.name)}>
+            <button className="w-full flex items-center gap-2 h-8 px-3 text-xs rounded hover:bg-hover" onClick={() => setOpen(open === s.name ? null : s.name)}>
               <span className={`size-2 rounded-full ${STATE_STYLE[s.state] ?? "bg-faint"}`} title={s.state} />
               <span className="text-fg">{s.name}</span>
               <span className="text-faint">{s.scope}</span>
