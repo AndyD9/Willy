@@ -57,14 +57,19 @@ pub fn create(repo: &Path, data_dir: &Path, project_name: &str, session_id: &str
     let short = &session_id[..8];
     let branch = format!("willy/{short}");
     let path = data_dir.join("worktrees").join(format!("{}-{short}", slug(project_name)));
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    git(repo, &["worktree", "add", "-b", &branch, path.to_str().unwrap(), &base])?;
+    std::fs::create_dir_all(data_dir.join("worktrees"))?;
+    git(repo, &["worktree", "add", "-b", &branch, utf8(&path)?, &base])?;
     Ok(Created { path, branch, base })
+}
+
+/// Chemin passé à git : une erreur plutôt qu'une panique (qui fermerait l'app) s'il n'est pas en UTF-8.
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().with_context(|| format!("chemin illisible pour git : {}", path.display()))
 }
 
 /// Supprime le worktree. La branche est conservée : le travail commité n'est pas perdu.
 pub fn remove(repo: &Path, path: &Path) -> Result<()> {
-    if git(repo, &["worktree", "remove", "--force", path.to_str().unwrap()]).is_err() {
+    if git(repo, &["worktree", "remove", "--force", utf8(path)?]).is_err() {
         let _ = std::fs::remove_dir_all(path);
         let _ = git(repo, &["worktree", "prune"]);
     }

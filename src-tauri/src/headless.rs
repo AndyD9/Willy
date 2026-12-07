@@ -205,8 +205,10 @@ async fn run(args: Args) -> i32 {
         println!("{text}");
         let _ = std::io::stdout().flush();
     }
-    if let Some(Err(e)) = out_file.as_ref().map(|path| std::fs::write(path, format!("{text}\n"))) {
-        eprintln!("willy run : écriture de {} impossible : {e}", out_file.unwrap().display());
+    if let Some(path) = &out_file
+        && let Err(e) = std::fs::write(path, format!("{text}\n"))
+    {
+        eprintln!("willy run : écriture de {} impossible : {e}", path.display());
     }
     code
 }
