@@ -142,11 +142,10 @@ pub(super) fn grep(args: &Value, root: &Path) -> Result<String> {
             continue;
         }
         let r = rel(root, e.path());
-        if let Some(f) = &filter {
-            if !f.is_match(&r) {
+        if let Some(f) = &filter
+            && !f.is_match(&r) {
                 continue;
             }
-        }
         if e.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) {
             continue;
         }

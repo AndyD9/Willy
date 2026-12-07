@@ -258,14 +258,13 @@ pub(crate) async fn agent_loop(
             return Ok(last_text);
         }
         stale = if anything_new { 0 } else { stale + 1 };
-        if stale == 2 {
-            if let Some(last) = history.last_mut() {
+        if stale == 2
+            && let Some(last) = history.last_mut() {
                 last.content.push_str(
                     "\n\n[Willy] Tes dernières étapes n'ont rien appris de nouveau. Change d'approche, \
                      ou réponds avec ce que tu sais déjà.",
                 );
             }
-        }
     }
     bail!("limite de {max_steps} étapes atteinte, relance-moi pour continuer")
 }

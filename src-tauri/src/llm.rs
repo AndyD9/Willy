@@ -321,24 +321,22 @@ async fn complete_openai(
             truncated = true;
         }
         let delta = &v["choices"][0]["delta"];
-        if let Some(t) = delta["content"].as_str() {
-            if !t.is_empty() {
+        if let Some(t) = delta["content"].as_str()
+            && !t.is_empty() {
                 content.push_str(t);
                 on_delta(Delta::Text(t.to_string()));
                 if guards.text.push(t) {
                     looped = Some(Looped::Text);
                 }
             }
-        }
         for key in ["reasoning_content", "reasoning"] {
-            if let Some(t) = delta[key].as_str() {
-                if !t.is_empty() {
+            if let Some(t) = delta[key].as_str()
+                && !t.is_empty() {
                     on_delta(Delta::Reasoning(t.to_string()));
                     if guards.reasoning.push(t) {
                         looped = Some(Looped::Reasoning);
                     }
                 }
-            }
         }
         if let Some(tcs) = delta["tool_calls"].as_array() {
             for tc in tcs {
@@ -408,11 +406,10 @@ async fn complete_ollama(
                     })
                     .collect();
             }
-            if m.role == "tool" {
-                if let Some(n) = &m.name {
+            if m.role == "tool"
+                && let Some(n) = &m.name {
                     o["tool_name"] = json!(n);
                 }
-            }
             o
         })
         .collect();
@@ -458,8 +455,8 @@ async fn complete_ollama(
             bail!("erreur d'Ollama : {e}");
         }
         let msg = &v["message"];
-        if let Some(t) = msg["content"].as_str() {
-            if !t.is_empty() {
+        if let Some(t) = msg["content"].as_str()
+            && !t.is_empty() {
                 content.push_str(t);
                 on_delta(Delta::Text(t.to_string()));
                 if guards.text.push(t) {
@@ -467,16 +464,14 @@ async fn complete_ollama(
                     return Ok(false);
                 }
             }
-        }
-        if let Some(t) = msg["thinking"].as_str() {
-            if !t.is_empty() {
+        if let Some(t) = msg["thinking"].as_str()
+            && !t.is_empty() {
                 on_delta(Delta::Reasoning(t.to_string()));
                 if guards.reasoning.push(t) {
                     looped = Some(Looped::Reasoning);
                     return Ok(false);
                 }
             }
-        }
         if let Some(tcs) = msg["tool_calls"].as_array() {
             for tc in tcs {
                 let f = &tc["function"];

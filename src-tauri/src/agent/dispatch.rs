@@ -84,14 +84,13 @@ pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, s
         }
         name => {
             let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));
-            if let (Some(path), "edit_file" | "write_file") = (&target, name) {
-                if path.is_file() && !is_known_file(ctx, path) {
+            if let (Some(path), "edit_file" | "write_file") = (&target, name)
+                && path.is_file() && !is_known_file(ctx, path) {
                     bail!(
                         "{} existe déjà et tu ne l'as pas lu dans cette session : lis-le avec read_file avant de le modifier",
                         args["path"].as_str().unwrap_or_default()
                     );
                 }
-            }
             if needs_permission(ctx, name) {
                 let (title, detail) = tools::describe(name, &args);
                 if !ask_permission(ctx, parent, name, title, detail).await {
@@ -142,12 +141,7 @@ pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> boo
         .and_then(|s| s.permission_mode)
         .or_else(|| ctx.state.store.settings().map(|s| s.permission_mode).ok())
         .unwrap_or_else(|| "manual".into());
-    let ask = match (mode.as_str(), access) {
-        (_, Access::Read) => false,
-        ("full", _) => false,
-        ("auto", Access::Edit) => false,
-        _ => true,
-    };
+    let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full", _) | ("auto", Access::Edit));
     ask && !ctx
         .state
         .always_allowed

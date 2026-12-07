@@ -99,7 +99,7 @@ pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
     for line in git(dir, &["diff", "--name-status", "-M", base])?.lines() {
         let mut parts = line.split('\t');
         let st = parts.next().unwrap_or("");
-        let path = parts.last().unwrap_or("").to_string();
+        let path = parts.next_back().unwrap_or("").to_string();
         if !path.is_empty() {
             files.push(FileChange { path, status: st.chars().next().unwrap_or('M').to_string(), added: 0, removed: 0 });
         }

@@ -144,8 +144,8 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
         }
         let skipped = ctx.state.skipped.lock().unwrap().get(&ctx.session_id).cloned().unwrap_or_default();
         let group: Vec<usize> = (i..j).filter(|k| !skipped.contains(k)).collect();
-        for k in i..j {
-            items[k].status = if skipped.contains(&k) { "skipped".into() } else { "in_progress".into() };
+        for (k, item) in items.iter_mut().enumerate().take(j).skip(i) {
+            item.status = if skipped.contains(&k) { "skipped".into() } else { "in_progress".into() };
         }
         save_plan(ctx, &items)?;
         if group.is_empty() {

@@ -318,10 +318,11 @@ async fn unparsable_model_output_is_retried_once() {
     let run = run_against(&mock, 32768, "Bonjour").await;
     assert_eq!(mock.requests.lock().unwrap().len(), 2);
     assert_eq!(final_text(&run), "Fini.");
-    let evs = run.events.lock().unwrap();
-    assert!(evs.iter().any(|e| matches!(e.event, AgentEvent::ClearText)));
-    assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
-    drop(evs);
+    {
+        let evs = run.events.lock().unwrap();
+        assert!(evs.iter().any(|e| matches!(e.event, AgentEvent::ClearText)));
+        assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
+    }
     // Une seconde erreur du même genre n'est pas retentée sans fin.
     let mock = MockLlm::start(move |_req, _| Reply::stream_error("", bad)).await;
     let run = run_against(&mock, 32768, "Bonjour").await;

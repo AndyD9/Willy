@@ -118,6 +118,7 @@ impl Budget {
 /// 1. raccourcir les vieux résultats d'outils (gratuit) ;
 /// 2. résumer le début de l'historique (un appel au modèle, au plus 2 par tour, espacés) ;
 /// 3. en dernier recours, retirer les plus vieux messages pour que la requête passe.
+///
 /// Rien ne se passe sous le seuil de 75 % : le début du prompt reste stable pour le cache.
 pub(super) async fn manage_context(
     ctx: &Ctx,
@@ -213,11 +214,10 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
             let Ok(args) = serde_json::from_str::<Value>(&t.arguments) else { continue };
             match t.name.as_str() {
                 "write_file" | "edit_file" => {
-                    if let Some(p) = args["path"].as_str() {
-                        if !files.iter().any(|f| f == p) {
+                    if let Some(p) = args["path"].as_str()
+                        && !files.iter().any(|f| f == p) {
                             files.push(p.to_string());
                         }
-                    }
                 }
                 "bash" => {
                     if let Some(c) = args["command"].as_str() {

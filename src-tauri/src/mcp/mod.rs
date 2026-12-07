@@ -115,7 +115,7 @@ pub fn search(tools: &[McpTool], query: &str) -> String {
         })
         .filter(|(s, _)| *s > 0)
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|x| std::cmp::Reverse(x.0));
     if scored.is_empty() {
         let names: Vec<&str> = tools.iter().map(|t| t.full_name.as_str()).collect();
         return format!("Aucun outil ne correspond. Outils disponibles : {}", names.join(", "));

@@ -117,11 +117,10 @@ impl Client {
                                 }
                                 continue; // notification : rien à faire
                             }
-                            if let Some(id) = msg["id"].as_u64() {
-                                if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                            if let Some(id) = msg["id"].as_u64()
+                                && let Some(tx) = pending.lock().unwrap().remove(&id) {
                                     let _ = tx.send(rpc_result(&msg));
                                 }
-                            }
                         }
                         alive.store(false, Ordering::SeqCst);
                         push_log(&log, "(le serveur s'est arrêté)".into());
@@ -297,11 +296,10 @@ impl Client {
                 _ => text.push_str(&item.to_string()),
             }
         }
-        if text.is_empty() {
-            if let Some(s) = r.get("structuredContent") {
+        if text.is_empty()
+            && let Some(s) = r.get("structuredContent") {
                 text = s.to_string();
             }
-        }
         if r["isError"].as_bool() == Some(true) {
             bail!("{}", if text.is_empty() { "l'outil a échoué".into() } else { text });
         }

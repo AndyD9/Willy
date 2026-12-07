@@ -12,11 +12,10 @@ pub fn parse_args(raw: &str) -> Result<Value> {
     }
     if let Ok(v) = serde_json::from_str::<Value>(raw) {
         // Certains modèles encodent les arguments deux fois.
-        if let Value::String(inner) = &v {
-            if let Ok(v2) = serde_json::from_str::<Value>(inner) {
+        if let Value::String(inner) = &v
+            && let Ok(v2) = serde_json::from_str::<Value>(inner) {
                 return Ok(v2);
             }
-        }
         return Ok(v);
     }
     let fixed = repair_json(raw);

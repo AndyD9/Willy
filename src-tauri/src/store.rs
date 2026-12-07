@@ -316,12 +316,11 @@ impl Store {
         let mut found = None;
         for row in rows {
             let (id, body) = row?;
-            if let Ok(m) = serde_json::from_str::<Message>(&body) {
-                if m.role == "user" && m.is_summary != Some(true) {
+            if let Ok(m) = serde_json::from_str::<Message>(&body)
+                && m.role == "user" && m.is_summary != Some(true) {
                     found = Some((id, m));
                     break;
                 }
-            }
         }
         drop(st);
         let Some((id, m)) = found else { return Ok(None) };

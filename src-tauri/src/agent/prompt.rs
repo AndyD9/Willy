@@ -47,10 +47,9 @@ pub(super) fn system_text(root_path: &std::path::Path, settings: &Settings, sub_
             }
         )
     };
-    if let Some(name) = instructions_file(root_path) {
-        if let Ok(t) = std::fs::read_to_string(root_path.join(name)) {
+    if let Some(name) = instructions_file(root_path)
+        && let Ok(t) = std::fs::read_to_string(root_path.join(name)) {
             p.push_str(&format!("\nProject instructions ({name}):\n{}\n", tools::clip(&t, 6000)));
         }
-    }
     p
 }
