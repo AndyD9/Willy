@@ -116,10 +116,17 @@ fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
             msg.len()
         );
     }
-    let _ = req;
     // Tokens du prompt : ~3,5 caractères par token, comme un vrai tokenizer en moyenne.
     let prompt_tokens = (body.len() as f64 / 3.5) as u64;
     let mut sse = String::new();
+    // llama.cpp avec `return_progress` : avancement de la lecture du prompt avant la réponse.
+    if req["return_progress"] == json!(true) {
+        sse += &format!(
+            "data: {}\n\n",
+            json!({"choices":[{"delta":{"role":"assistant","content":null}}],
+                   "prompt_progress": {"total": prompt_tokens, "cache": 3, "processed": prompt_tokens, "time_ms": 5}})
+        );
+    }
     if !reply.content.is_empty() {
         sse += &format!("data: {}\n\n", json!({"choices":[{"delta":{"content": reply.content}}]}));
     }

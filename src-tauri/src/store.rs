@@ -283,6 +283,34 @@ impl Store {
         Ok(out)
     }
 
+    /// Retire le dernier message de l'utilisateur et tout ce qui le suit (réponses, sous-agents,
+    /// résumés), puis le renvoie, pour le réessayer ou le modifier. Ne fait rien si ce message
+    /// n'a pas le texte attendu (l'interface affiche un message qui n'a jamais été enregistré).
+    pub fn rewind_last_user(&self, session_id: &str, expected: &str) -> Result<Option<Message>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC",
+        )?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut found = None;
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(m) = serde_json::from_str::<Message>(&body) {
+                if m.role == "user" && m.is_summary != Some(true) {
+                    found = Some((id, m));
+                    break;
+                }
+            }
+        }
+        drop(st);
+        let Some((id, m)) = found else { return Ok(None) };
+        if m.content != expected {
+            return Ok(None);
+        }
+        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, id])?;
+        Ok(Some(m))
+    }
+
     /// Tous les messages, sous-agents compris, pour l'affichage.
     pub fn all_messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
         let c = self.conn.lock().unwrap();
@@ -296,5 +324,36 @@ impl Store {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_removes_last_exchange_only_when_text_matches() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        let reply = |t: &str| Message { role: "assistant".into(), content: t.into(), ..Default::default() };
+        store.add_message(&s.id, None, &Message::user("premier".into())).unwrap();
+        store.add_message(&s.id, None, &reply("réponse 1")).unwrap();
+        store.add_message(&s.id, None, &Message::user("second".into())).unwrap();
+        store.add_message(&s.id, None, &reply("appel d'un sous-agent")).unwrap();
+        store.add_message(&s.id, Some("call_1"), &Message::user("tâche du sous-agent".into())).unwrap();
+        store.add_message(&s.id, None, &reply("réponse 2")).unwrap();
+
+        // Texte différent : rien n'est retiré.
+        assert!(store.rewind_last_user(&s.id, "autre").unwrap().is_none());
+        assert_eq!(store.all_messages(&s.id).unwrap().len(), 6);
+
+        let m = store.rewind_last_user(&s.id, "second").unwrap().unwrap();
+        assert_eq!(m.content, "second");
+        let left: Vec<String> = store.all_messages(&s.id).unwrap().into_iter().map(|m| m.message.content).collect();
+        assert_eq!(left, ["premier", "réponse 1"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

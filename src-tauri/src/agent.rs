@@ -549,6 +549,9 @@ pub(crate) async fn agent_loop(
             let result = llm::complete(&ctx.state.http, ep, &msgs, tools_now, &ctx.cancel, |d| match d {
                 llm::Delta::Text(text) => ctx.emit(parent, AgentEvent::TextDelta { text }),
                 llm::Delta::Reasoning(text) => ctx.emit(parent, AgentEvent::ReasoningDelta { text }),
+                llm::Delta::Progress { processed, total, cache } => {
+                    ctx.emit(parent, AgentEvent::PromptProgress { processed, total, cache })
+                }
             })
             .await;
             match result {

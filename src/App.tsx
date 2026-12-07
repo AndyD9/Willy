@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   api,
   serverOf,
@@ -12,8 +14,19 @@ import {
   type Session,
   type Settings,
 } from "./api";
-import { applyEvent, emptyView, fromStored, hasPendingPermission, type SessionView } from "./blocks";
-import { BlockList } from "./components/Transcript";
+import {
+  applyEvent,
+  emptyView,
+  fromStored,
+  hasPendingPermission,
+  lastUserBlock,
+  pendingPermission,
+  type Block,
+  type SessionView,
+} from "./blocks";
+import { BlockList, Kbd, MOD, PermissionButtons, TranscriptActionsProvider, isMac } from "./components/Transcript";
+import { ActivityLine } from "./components/Activity";
+import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { PlanPanel } from "./components/PlanPanel";
 import { SidePanel } from "./components/SidePanel";
@@ -22,7 +35,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { TerminalPanel, disposeTerminal } from "./components/TerminalPanel";
-import { Book, Branch, Diff, Folder, Plus, Terminal as TermIcon } from "./components/icons";
+import { Book, Branch, Diff, Folder, Gear, ListCheck, Plus, Refresh, Terminal as TermIcon } from "./components/icons";
 
 const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
@@ -36,6 +49,39 @@ function hostOf(url: string) {
   } catch {
     return url;
   }
+}
+
+type Draft = { text: string; attachments: string[] };
+
+/** Notification système, si l'utilisateur l'a permise (demandée à la première). */
+async function notify(title: string, body: string) {
+  try {
+    let ok = await isPermissionGranted();
+    if (!ok) ok = (await requestPermission()) === "granted";
+    if (ok) sendNotification({ title, body });
+  } catch {
+    /* notifications indisponibles */
+  }
+}
+
+/** Une ligne pour résumer la fin d'un tour : l'erreur, ou le début de la dernière réponse. */
+function turnSummary(blocks: Block[]) {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.kind === "error") return `Erreur : ${b.message}`;
+    if (b.kind === "assistant" && b.text.trim()) {
+      const line = b.text.trim().split("\n")[0].replace(/[#*`_>]/g, "").trim();
+      return line.length > 140 ? line.slice(0, 140) + "…" : line;
+    }
+    if (b.kind === "user") break;
+  }
+  return "Tour terminé.";
+}
+
+function Banner({ tone, children }: { tone: "ask" | "bad" | "plain"; children: React.ReactNode }) {
+  const cls =
+    tone === "ask" ? "border-ask-line bg-ask" : tone === "bad" ? "border-bad/40 bg-bad/5" : "border-line bg-panel";
+  return <div className={`mb-2 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${cls}`}>{children}</div>;
 }
 
 function formatTokens(n: number) {
@@ -54,7 +100,16 @@ export default function App() {
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
   const [changes, setChanges] = useState<Changes | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [checking, setChecking] = useState(false);
+  /** Sessions qui ont fini un tour pas encore vu. */
+  const [unread, setUnread] = useState<Set<string>>(new Set());
+  /** Modification du dernier message de la session ouverte. */
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
   const [, setTick] = useState(0);
+  /** Message mis en file pendant un tour, envoyé à la fin de celui-ci. */
+  const queued = useRef(new Map<string, Draft>());
 
   // Vues des sessions, modifiées sur place par les événements ; `tick` force le rendu.
   const views = useRef(new Map<string, SessionView>());
@@ -73,22 +128,33 @@ export default function App() {
     setActive((cur) => (cur ? (list.find((s) => s.id === cur.id) ?? cur) : cur));
   }, []);
 
+  /** Interroge le serveur de l'agent principal ; choisit un modèle s'il n'y en a pas encore. */
+  const checkServer = useCallback(async (base?: Settings) => {
+    let s = base ?? settingsRef.current;
+    if (!s) return;
+    setChecking(true);
+    try {
+      const m = await api.listModels(serverOf(s, "main"));
+      setModels(m);
+      if (!s.roles.main.model && m.length) {
+        s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
+        await api.saveSettings(s);
+        setSettings(s);
+      }
+      api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
+    } catch {
+      setModels([]);
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
   // Chargement initial.
   useEffect(() => {
     (async () => {
-      let s = await api.getSettings();
-      try {
-        const m = await api.listModels(serverOf(s, "main"));
-        setModels(m);
-        if (!s.roles.main.model && m.length) {
-          s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
-          await api.saveSettings(s);
-        }
-      } catch {
-        /* serveur injoignable : on le signalera dans la zone de saisie */
-      }
-      api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
+      const s = await api.getSettings();
       setSettings(s);
+      await checkServer(s);
       const ps = await api.listProjects();
       setProjects(ps);
       const all: Record<string, Session[]> = {};
@@ -97,6 +163,25 @@ export default function App() {
     })();
   }, []);
 
+  // Serveur injoignable : nouvel essai toutes les 15 s, et au retour sur la fenêtre.
+  // Joignable : vérification chaque minute, pour voir s'il tombe.
+  const serverOk = models.length > 0;
+  useEffect(() => {
+    const id = setInterval(() => checkServer(), serverOk ? 60000 : 15000);
+    return () => clearInterval(id);
+  }, [serverOk, checkServer]);
+
+  // Retour sur la fenêtre : la session ouverte est vue, et on revérifie le serveur s'il était tombé.
+  useEffect(() => {
+    const onFocus = () => {
+      const id = activeRef.current?.id;
+      if (id) setUnread((u) => (u.has(id) ? new Set([...u].filter((x) => x !== id)) : u));
+      if (!serverOkRef.current) checkServer();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [checkServer]);
+
   // Événements de l'agent.
   useEffect(() => {
     const un = listen<EventEnvelope>("agent", ({ payload }) => {
@@ -104,6 +189,25 @@ export default function App() {
       if (!view) return;
       applyEvent(view, payload);
       rerender();
+      const ev = payload.event;
+      const title = () =>
+        Object.values(sessionsRef.current)
+          .flat()
+          .find((s) => s.id === payload.session_id)?.title ?? "Willy";
+      if (ev.type === "permission_request" && !document.hasFocus()) {
+        notify("Willy attend ton accord", `${title()} : ${ev.title}`);
+      }
+      if (ev.type === "turn_end") {
+        const next = queued.current.get(payload.session_id);
+        if (next) {
+          queued.current.delete(payload.session_id);
+          sendToRef.current(payload.session_id, next.text, next.attachments);
+        } else {
+          if (!document.hasFocus()) notify(`Willy a terminé · ${title()}`, turnSummary(view.blocks));
+          if (!document.hasFocus() || activeRef.current?.id !== payload.session_id)
+            setUnread((u) => new Set(u).add(payload.session_id));
+        }
+      }
       if (payload.event.type === "title") {
         for (const [pid, list] of Object.entries(sessionsRef.current)) {
           if (list.some((s) => s.id === payload.session_id)) refreshSessions(pid);
@@ -125,6 +229,10 @@ export default function App() {
   sessionsRef.current = sessions;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const serverOkRef = useRef(serverOk);
+  serverOkRef.current = serverOk;
 
   function refreshChanges(sessionId: string) {
     api.sessionChanges(sessionId).then(
@@ -138,23 +246,16 @@ export default function App() {
     if (active) refreshChanges(active.id);
   }, [active?.id]);
 
-  // Ctrl+` : afficher ou masquer le terminal.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === "`") {
-        e.preventDefault();
-        setShowTerminal((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   async function selectSession(s: Session) {
     if (!views.current.has(s.id)) {
       const data = await api.getSessionData(s.id);
       views.current.set(s.id, fromStored(data));
     }
+    if (s.id !== active?.id) {
+      setEditing(false);
+      setDraft(null);
+    }
+    setUnread((u) => (u.has(s.id) ? new Set([...u].filter((x) => x !== s.id)) : u));
     setActive(s);
   }
 
@@ -184,6 +285,8 @@ export default function App() {
     }
     views.current.set(s.id, emptyView());
     await refreshSessions(projectId);
+    setEditing(false);
+    setDraft(null);
     setActive(s);
   }
 
@@ -206,8 +309,7 @@ export default function App() {
     await api.saveSettings(s);
     setSettings(s);
     setShowSettings(false);
-    api.listModels(serverOf(s, "main")).then(setModels, () => setModels([]));
-    api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
+    checkServer(s);
   }
 
   async function updateSettings(patch: Partial<Settings>) {
@@ -224,6 +326,7 @@ export default function App() {
     if (command !== "/compact" && !plan) return;
     if (plan) view.blocks.push({ kind: "user", text: plan, attachments: [] });
     view.running = true;
+    view.activity = { phase: command === "/compact" ? "compacting" : "prompt", since: Date.now(), chars: 0, sub: false };
     rerender();
     try {
       if (plan) await api.planTask(active.id, plan);
@@ -235,20 +338,143 @@ export default function App() {
     }
   }
 
-  async function send(text: string, attachments: string[]) {
-    if (!active) return;
-    const view = views.current.get(active.id)!;
+  /** Envoie un message ; pendant un tour, le met en file (fusionné avec celui déjà en file). */
+  async function sendTo(sessionId: string, text: string, attachments: string[]) {
+    const view = views.current.get(sessionId);
+    if (!view) return;
+    if (view.running) {
+      const cur = queued.current.get(sessionId);
+      queued.current.set(
+        sessionId,
+        cur
+          ? { text: `${cur.text}\n\n${text}`, attachments: [...new Set([...cur.attachments, ...attachments])] }
+          : { text, attachments },
+      );
+      rerender();
+      return;
+    }
     view.blocks.push({ kind: "user", text, attachments });
     view.running = true;
+    view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
     rerender();
     try {
-      await api.sendMessage(active.id, text, attachments);
+      await api.sendMessage(sessionId, text, attachments);
     } catch (e) {
       view.running = false;
+      view.activity = null;
       view.blocks.push({ kind: "error", message: String(e) });
       rerender();
     }
   }
+  const sendToRef = useRef(sendTo);
+  sendToRef.current = sendTo;
+
+  /** Recharge le fil d'une session depuis la base (après un retour en arrière). */
+  async function reloadView(sessionId: string) {
+    views.current.set(sessionId, fromStored(await api.getSessionData(sessionId)));
+    rerender();
+  }
+
+  /** Retire le dernier message et sa suite, puis envoie `replacement` (ou le même message). */
+  async function rewindAndSend(sessionId: string, replacement?: Draft) {
+    const v = views.current.get(sessionId);
+    const last = v ? lastUserBlock(v.blocks) : null;
+    if (!last) return;
+    try {
+      // Le serveur ne retire le message que s'il est bien le dernier enregistré (un envoi refusé
+      // d'emblée ne l'est pas : rien à retirer, on renvoie simplement).
+      await api.rewindSession(sessionId, last.text);
+    } catch (e) {
+      alert(String(e));
+      return;
+    }
+    await reloadView(sessionId);
+    const msg = replacement ?? { text: last.text, attachments: last.attachments };
+    await sendTo(sessionId, msg.text, msg.attachments);
+  }
+
+  async function send(text: string, attachments: string[]) {
+    if (!active) return;
+    if (editing) {
+      setEditing(false);
+      setDraft(null);
+      await rewindAndSend(active.id, { text, attachments });
+      return;
+    }
+    await sendTo(active.id, text, attachments);
+  }
+
+  function editLast() {
+    if (!active) return;
+    const v = views.current.get(active.id);
+    const last = v && !v.running ? lastUserBlock(v.blocks) : null;
+    if (!last) return;
+    setDraft({ text: last.text, attachments: last.attachments, nonce: Date.now() });
+    setEditing(true);
+  }
+
+  function cancelQueued(sessionId: string) {
+    queued.current.delete(sessionId);
+    rerender();
+  }
+
+  function openNewSession() {
+    const pid = active?.project_id ?? projects[0]?.id;
+    if (pid) newSession(pid);
+    else addProject();
+  }
+
+  // Raccourcis clavier globaux (phase de capture, avant la zone de saisie).
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKey.current = (e: KeyboardEvent) => {
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    if (e.ctrlKey && e.key === "`") {
+      e.preventDefault();
+      setShowTerminal((v) => !v);
+      return;
+    }
+    if (dialog || showSettings) return;
+    if (mod && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      setPalette((v) => !v);
+      return;
+    }
+    if (palette) return;
+    if (mod && e.key === ",") {
+      e.preventDefault();
+      setShowSettings(true);
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "n" && !e.shiftKey) {
+      e.preventDefault();
+      openNewSession();
+      return;
+    }
+    if (!active || !view || e.isComposing) return;
+    // Seulement depuis la zone de saisie vide (ou sans élément actif) : ailleurs, Entrée et Échap
+    // gardent leur sens habituel.
+    const t = e.target as HTMLElement;
+    const free =
+      t === document.body || (t instanceof HTMLTextAreaElement && t.dataset.composer !== undefined && t.value === "");
+    if (!free) return;
+    const perm = pendingPermission(view.blocks);
+    if (perm?.permission && (e.key === "Enter" || e.key === "Escape") && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      api.respondPermission(perm.permission.requestId, e.key === "Escape" ? "deny" : mod ? "always" : "allow");
+      return;
+    }
+    if (e.key === "Escape" && view.running && !editing) {
+      e.preventDefault();
+      e.stopPropagation();
+      api.cancelTurn(active.id);
+    }
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, []);
 
   // Défilement automatique tant que l'utilisateur est en bas.
   const scroller = useRef<HTMLDivElement>(null);
@@ -269,10 +495,42 @@ export default function App() {
     if (hasPendingPermission(v.blocks)) waiting.add(id);
   }
 
+  // Badge du Dock : sessions qui attendent ton accord, plus celles qui ont fini sans être vues.
+  const badge = waiting.size + [...unread].filter((id) => !waiting.has(id)).length;
+  useEffect(() => {
+    getCurrentWindow()
+      .setBadgeCount(badge > 0 ? badge : undefined)
+      .catch(() => {});
+  }, [badge]);
+
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
+  const pending = view ? pendingPermission(view.blocks) : null;
+  const queuedMsg = active ? queued.current.get(active.id) : undefined;
+
+  const paletteActions: PaletteAction[] = [];
+  const here = project ?? projects[0];
+  if (here) {
+    paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: `${MOD}N`, run: () => newSession(here.id) });
+    if (here.is_git)
+      paletteActions.push({ id: "new-iso", label: `Nouvelle session isolée dans ${here.name}`, icon: <Branch />, run: () => newSession(here.id, true) });
+  }
+  for (const p of projects)
+    if (p.id !== here?.id)
+      paletteActions.push({ id: `new-${p.id}`, label: `Nouvelle session dans ${p.name}`, icon: <Plus />, run: () => newSession(p.id) });
+  paletteActions.push({ id: "add", label: "Ajouter un dossier", icon: <Folder />, run: addProject });
+  if (active) {
+    paletteActions.push(
+      { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
+      { id: "changes", label: "Voir les modifications", icon: <Diff />, run: () => setDialog("changes") },
+      { id: "docs", label: "Index des documents", icon: <Book />, run: () => setDialog("docs") },
+    );
+    if (!view?.running) paletteActions.push({ id: "compact", label: "Résumer le contexte maintenant", icon: <ListCheck />, run: () => runCommand("/compact") });
+  }
+  paletteActions.push({ id: "settings", label: "Réglages", icon: <Gear />, hint: `${MOD},`, run: () => setShowSettings(true) });
   const mainServer = settings && serverOf(settings, "main");
   const server: ServerStatus | null = mainServer && {
-    ok: models.length > 0,
+    ok: serverOk,
+    checking,
     name: serverInfo?.kind ?? (mainServer.provider === "ollama" ? "Ollama" : hostOf(mainServer.base_url)),
     contextWindow: serverInfo?.context_window ?? mainServer.context_window,
     slots: serverInfo?.slots ?? mainServer.slots,
@@ -288,12 +546,14 @@ export default function App() {
         activeSession={active?.id ?? null}
         running={running}
         waiting={waiting}
+        unread={unread}
         onAddProject={addProject}
         onRemoveProject={removeProject}
         onNewSession={newSession}
         onSelectSession={selectSession}
         onDeleteSession={deleteSession}
         onOpenSettings={() => setShowSettings(true)}
+        onRetryServer={() => checkServer()}
         server={server}
       />
 
@@ -377,20 +637,23 @@ export default function App() {
                       Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou
                       glisse-les depuis le Finder.
                     </div>
+                    <div className="mt-4 text-xs text-faint">
+                      <Kbd>{MOD}K</Kbd> chercher une session · <Kbd>{MOD}N</Kbd> nouvelle session ·{" "}
+                      <Kbd>Échap</Kbd> interrompre
+                    </div>
                   </div>
                 ) : (
-                  <BlockList blocks={view.blocks} />
+                  <TranscriptActionsProvider
+                    value={{
+                      onEditLast: view.running ? undefined : editLast,
+                      onRetry: view.running ? undefined : () => rewindAndSend(active.id),
+                    }}
+                  >
+                    <BlockList blocks={view.blocks} />
+                  </TranscriptActionsProvider>
                 )}
-                {view.running && !hasPendingPermission(view.blocks) && (
-                  <div className="flex gap-1 mt-4 pl-8">
-                    {[0, 1, 2].map((i) => (
-                      <span
-                        key={i}
-                        className="w-2 h-2 rounded-full bg-accent dot-pulse"
-                        style={{ animationDelay: `${i * 0.18}s` }}
-                      />
-                    ))}
-                  </div>
+                {view.running && view.activity && !hasPendingPermission(view.blocks) && (
+                  <ActivityLine activity={view.activity} />
                 )}
               </div>
             </div>
@@ -400,6 +663,69 @@ export default function App() {
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
                 </div>
+                {settings && !serverOk && (
+                  <Banner tone="bad">
+                    <span className="flex-1 min-w-0 text-muted">
+                      <span className="text-bad">Serveur de modèles injoignable.</span> Willy réessaie toutes les 15 s.
+                    </span>
+                    <button
+                      disabled={checking}
+                      className="flex items-center gap-1 h-6 px-2 rounded border border-line text-muted hover:text-fg hover:bg-hover disabled:opacity-60"
+                      onClick={() => checkServer()}
+                    >
+                      <Refresh className="w-3 h-3" /> Réessayer
+                    </button>
+                    <button
+                      className="flex items-center gap-1 h-6 px-2 rounded text-muted hover:text-fg hover:bg-hover"
+                      onClick={() => setShowSettings(true)}
+                    >
+                      <Gear className="w-3 h-3" /> Réglages
+                    </button>
+                  </Banner>
+                )}
+                {pending?.permission && (
+                  <Banner tone="ask">
+                    <span className="flex-1 min-w-0 truncate">
+                      Willy attend ton accord : <span className="text-link">{pending.permission.title}</span>
+                    </span>
+                    <button
+                      className="text-muted hover:text-fg"
+                      onClick={() =>
+                        document
+                          .getElementById(`perm-${pending.permission!.requestId}`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                      }
+                    >
+                      Voir le détail
+                    </button>
+                    <div className="w-full">
+                      <PermissionButtons requestId={pending.permission.requestId} toolName={pending.name} />
+                    </div>
+                  </Banner>
+                )}
+                {queuedMsg && (
+                  <Banner tone="plain">
+                    <ListCheck className="text-muted" />
+                    <span className="flex-1 min-w-0 truncate">
+                      <span className="text-muted">En file, partira à la fin du tour : </span>
+                      {queuedMsg.text}
+                    </span>
+                    <button className="text-muted hover:text-bad" onClick={() => cancelQueued(active.id)}>
+                      Annuler
+                    </button>
+                  </Banner>
+                )}
+                {editing && (
+                  <Banner tone="plain">
+                    <span className="flex-1 min-w-0 text-muted">
+                      <span className="text-fg">Modification de ton dernier message.</span> À l'envoi, la suite de la
+                      conversation est remplacée ; les fichiers déjà modifiés restent tels quels.
+                    </span>
+                    <span className="flex items-center gap-2 text-faint">
+                      <Kbd>Échap</Kbd> pour annuler
+                    </span>
+                  </Banner>
+                )}
                 <Composer
                   key={active.id}
                   sessionId={active.id}
@@ -409,6 +735,13 @@ export default function App() {
                   onSend={send}
                   onStop={() => api.cancelTurn(active.id)}
                   onCommand={runCommand}
+                  onEditLast={editLast}
+                  draft={draft}
+                  editing={editing}
+                  onCancelEdit={() => {
+                    setEditing(false);
+                    setDraft(null);
+                  }}
                   footer={
                     settings && (
                       <>
@@ -530,6 +863,16 @@ export default function App() {
       )}
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
+      )}
+      {palette && (
+        <CommandPalette
+          projects={projects}
+          sessions={sessions}
+          activeSession={active?.id ?? null}
+          actions={paletteActions}
+          onSelectSession={selectSession}
+          onClose={() => setPalette(false)}
+        />
       )}
       {showSettings && settings && (
         <SettingsDialog

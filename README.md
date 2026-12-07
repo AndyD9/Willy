@@ -84,6 +84,18 @@ Points propres aux modèles locaux :
   interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % de la fenêtre, ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
+- **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
+  avancement sur llama.cpp, réflexion, rédaction, outil) et depuis combien de temps. Quand la fenêtre
+  n'est pas au premier plan, une notification prévient d'une demande d'autorisation ou de la fin d'un
+  tour, et le Dock affiche le nombre de sessions qui t'attendent.
+- **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
+  toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
+- **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
+- **Modifier, réessayer, copier** : ↑ dans la zone de saisie vide reprend le dernier message pour le
+  modifier ; « Réessayer » renvoie le message après une erreur. Dans les deux cas la suite de la
+  conversation est remplacée, mais les fichiers déjà modifiés restent tels quels.
+- **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
+- **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et embeddings, chacun avec son
   serveur, son modèle et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
   l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.

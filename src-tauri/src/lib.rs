@@ -207,6 +207,23 @@ fn send_message(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct Rewound {
+    text: String,
+    attachments: Vec<String>,
+}
+
+/// Retire le dernier message de l'utilisateur et la suite, pour le renvoyer ou le modifier.
+/// Les fichiers déjà modifiés par l'agent ne sont pas restaurés.
+#[tauri::command]
+fn rewind_session(state: S, session_id: String, expected: String) -> Result<Option<Rewound>, String> {
+    if state.running.lock().unwrap().contains_key(&session_id) {
+        return Err("Willy travaille encore dans cette session.".into());
+    }
+    let m = state.store.rewind_last_user(&session_id, &expected).map_err(e)?;
+    Ok(m.map(|m| Rewound { text: m.content, attachments: m.attachments }))
+}
+
 #[tauri::command]
 fn compact_session(app: AppHandle, state: S, session_id: String) -> Result<(), String> {
     let ctx = start_run(app, &state, session_id)?;
@@ -444,6 +461,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -468,6 +486,7 @@ pub fn run() {
             session_diff,
             get_session_data,
             send_message,
+            rewind_session,
             compact_session,
             plan_task,
             skip_step,

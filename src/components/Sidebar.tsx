@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Project, Session } from "../api";
-import { Branch, Chat, Chevron, Folder, Gear, Plus, Trash } from "./icons";
+import { Branch, Chat, Chevron, Folder, Gear, Plus, Refresh, Spinner, Trash } from "./icons";
 
 /** État du serveur de modèles, affiché en bas de la barre latérale. */
 export interface ServerStatus {
@@ -8,6 +8,8 @@ export interface ServerStatus {
   name: string;
   contextWindow: number;
   slots: number;
+  /** Vérification en cours. */
+  checking: boolean;
 }
 
 interface Props {
@@ -16,12 +18,15 @@ interface Props {
   activeSession: string | null;
   running: Set<string>;
   waiting: Set<string>;
+  /** Sessions qui ont fini un tour que tu n'as pas encore vu. */
+  unread: Set<string>;
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
   onNewSession: (projectId: string, isolated: boolean) => void;
   onSelectSession: (s: Session) => void;
   onDeleteSession: (s: Session) => void;
   onOpenSettings: () => void;
+  onRetryServer: () => void;
   server: ServerStatus | null;
 }
 
@@ -138,6 +143,7 @@ export function Sidebar(p: Props) {
                     const active = s.id === p.activeSession;
                     const isRunning = p.running.has(s.id);
                     const isWaiting = p.waiting.has(s.id);
+                    const isUnread = !active && p.unread.has(s.id);
                     return (
                       <div
                         key={s.id}
@@ -154,6 +160,10 @@ export function Sidebar(p: Props) {
                           <span className="w-4 flex justify-center" title="En cours">
                             <span className="size-2 rounded-full bg-ok ring-4 ring-ok/20 dot-pulse" />
                           </span>
+                        ) : isUnread ? (
+                          <span className="w-4 flex justify-center" title="Terminé, pas encore vu">
+                            <span className="size-2 rounded-full bg-accent" />
+                          </span>
                         ) : s.branch ? (
                           <span title={`Session isolée : branche ${s.branch}`}>
                             <Branch className="text-link/70" />
@@ -161,7 +171,9 @@ export function Sidebar(p: Props) {
                         ) : (
                           <Chat className="text-faint" />
                         )}
-                        <span className="flex-1 truncate text-xs">{s.title}</span>
+                        <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
+                          {s.title}
+                        </span>
                         <span className="text-xs text-faint group-hover:hidden">{ago(s.updated_at)}</span>
                         <button
                           title="Supprimer la session"
@@ -185,23 +197,43 @@ export function Sidebar(p: Props) {
 
       <div className="p-3 space-y-2">
         {p.server && (
-          <button
+          <div
             onClick={p.onOpenSettings}
             title="Serveur de modèles : ouvrir les réglages"
-            className="dots w-full rounded-lg border border-line bg-panel p-4 space-y-2 text-left font-mono text-xs hover:border-faint"
+            className="dots w-full rounded-lg border border-line bg-panel p-4 space-y-2 text-left font-mono text-xs hover:border-faint cursor-default"
           >
             <div className="flex items-center gap-2">
               <span className={`size-2 rounded-full ${p.server.ok ? "bg-ok" : "bg-bad"}`} />
               <span className="truncate">{p.server.name}</span>
               <span className="ml-auto text-faint">{p.server.ok ? "connecté" : "injoignable"}</span>
             </div>
-            <div className="flex text-muted">
-              Contexte<span className="ml-auto text-faint">{formatK(p.server.contextWindow)}</span>
-            </div>
-            <div className="flex text-muted">
-              Slots<span className="ml-auto text-faint">{p.server.slots}</span>
-            </div>
-          </button>
+            {p.server.ok ? (
+              <>
+                <div className="flex text-muted">
+                  Contexte<span className="ml-auto text-faint">{formatK(p.server.contextWindow)}</span>
+                </div>
+                <div className="flex text-muted">
+                  Slots<span className="ml-auto text-faint">{p.server.slots}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-faint" title="Willy réessaie toutes les 15 s">
+                <span className="truncate">Essai auto</span>
+                <button
+                  disabled={p.server.checking}
+                  title="Réessayer maintenant"
+                  className="ml-auto shrink-0 flex items-center gap-1 h-6 px-2 rounded border border-line text-muted hover:text-fg hover:bg-hover disabled:opacity-60"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onRetryServer();
+                  }}
+                >
+                  {p.server.checking ? <Spinner className="w-3 h-3" /> : <Refresh className="w-3 h-3" />}
+                  Réessayer
+                </button>
+              </div>
+            )}
+          </div>
         )}
         <button
           onClick={p.onOpenSettings}

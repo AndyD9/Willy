@@ -149,6 +149,7 @@ export type AgentEvent =
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
   | { type: "stats"; stats: Stats }
+  | { type: "prompt_progress"; processed: number; total: number; cache: number }
   | { type: "title"; title: string }
   | { type: "compacting" }
   | { type: "compacted"; summary: string; covered: number }
@@ -234,6 +235,9 @@ export const api = {
   getSessionData: (id: string) => invoke<SessionData>("get_session_data", { id }),
   sendMessage: (sessionId: string, text: string, attachments: string[]) =>
     invoke<void>("send_message", { sessionId, text, attachments }),
+  /** Retire le dernier message de l'utilisateur et la suite, s'il a bien le texte `expected`. */
+  rewindSession: (sessionId: string, expected: string) =>
+    invoke<{ text: string; attachments: string[] } | null>("rewind_session", { sessionId, expected }),
   cancelTurn: (sessionId: string) => invoke<void>("cancel_turn", { sessionId }),
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),

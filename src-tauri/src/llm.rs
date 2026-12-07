@@ -6,12 +6,23 @@ use anyhow::{bail, Result};
 use futures_util::StreamExt;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::sync::LazyLock;
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 use tokio_util::sync::CancellationToken;
 
 pub enum Delta {
     Text(String),
     Reasoning(String),
+    /// llama.cpp : avancement de la lecture du prompt (tokens lus, total, repris du cache).
+    Progress { processed: u64, total: u64, cache: u64 },
+}
+
+/// Adresses reconnues comme des serveurs llama.cpp (par `server_info`) : eux seuls reçoivent
+/// `return_progress`, qu'un serveur strict pourrait refuser.
+static LLAMA_CPP: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+fn is_llama_cpp(base_url: &str) -> bool {
+    LLAMA_CPP.lock().unwrap().contains(&base(base_url))
 }
 
 pub struct Completion {
@@ -84,11 +95,14 @@ pub async fn server_info(http: &reqwest::Client, s: &Server) -> Result<ServerInf
     let b = base(&s.base_url);
     let root = b.strip_suffix("/v1").unwrap_or(&b);
     match get_json(with_auth(http.get(format!("{root}/props")), &s.api_key)).await {
-        Ok(v) => Ok(ServerInfo {
+        Ok(v) => {
+            LLAMA_CPP.lock().unwrap().insert(b.clone());
+            Ok(ServerInfo {
             context_window: v["default_generation_settings"]["n_ctx"].as_u64(),
             slots: v["total_slots"].as_u64(),
             kind: Some("llama.cpp".into()),
-        }),
+            })
+        }
         // Pas un serveur llama.cpp (LM Studio, vLLM…) : rien à détecter.
         Err(_) => Ok(ServerInfo::default()),
     }
@@ -211,6 +225,9 @@ async fn complete_openai(
     if let Some(slot) = ep.slot {
         body["id_slot"] = json!(slot);
     }
+    if is_llama_cpp(&ep.base_url) {
+        body["return_progress"] = json!(true);
+    }
 
     let resp = with_auth(http.post(format!("{}/chat/completions", base(&ep.base_url))), &ep.api_key)
         .json(&body)
@@ -242,6 +259,10 @@ async fn complete_openai(
         }
         if let Some(u) = v["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64() {
             stats.cached_tokens = Some(u);
+        }
+        let pp = &v["prompt_progress"];
+        if let (Some(processed), Some(total)) = (pp["processed"].as_u64(), pp["total"].as_u64()) {
+            on_delta(Delta::Progress { processed, total, cache: pp["cache"].as_u64().unwrap_or(0) });
         }
         // llama.cpp : temps de traitement et part reprise du cache.
         let t = &v["timings"];
@@ -493,6 +514,33 @@ mod tests {
         if s.provider == "openai" {
             assert!(info.context_window.is_some() && info.slots.is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn asks_llama_cpp_for_prompt_progress() {
+        let mock = crate::mock_llm::MockLlm::start(|_, _| crate::mock_llm::Reply::text("ok")).await;
+        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("main");
+        let run = |ep: Endpoint| async move {
+            let mut seen = Vec::new();
+            complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |d| {
+                if let Delta::Progress { processed, total, cache } = d {
+                    seen.push((processed, total, cache));
+                }
+            })
+            .await
+            .unwrap();
+            seen
+        };
+        // Serveur inconnu : on ne demande rien de spécial.
+        assert!(run(ep.clone()).await.is_empty());
+        assert!(mock.requests.lock().unwrap()[0].get("return_progress").is_none());
+        // Reconnu comme llama.cpp : progression demandée et relayée.
+        LLAMA_CPP.lock().unwrap().insert(base(&mock.url));
+        let seen = run(ep).await;
+        assert_eq!(mock.requests.lock().unwrap()[1]["return_progress"], json!(true));
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].2, 3);
+        assert_eq!(seen[0].0, seen[0].1);
     }
 
     #[tokio::test]

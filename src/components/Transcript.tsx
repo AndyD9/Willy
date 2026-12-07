@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { createContext, useContext, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
 import type { Block, ToolBlock } from "../blocks";
 import {
   Bot,
+  Check,
   Chevron,
+  Copy,
   FileIcon,
   Folder,
   ListCheck,
   Pencil,
+  Refresh,
   Search,
   Spinner,
   Terminal,
@@ -26,7 +29,83 @@ function parseArgs(raw: string): Record<string, unknown> {
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
-const TOOL_LABELS: Record<string, string> = {
+/** Actions sur le fil, fournies par l'application. */
+export interface TranscriptActions {
+  /** Modifier le dernier message (absent pendant un tour). */
+  onEditLast?: () => void;
+  /** Renvoyer le dernier message après une erreur (absent pendant un tour). */
+  onRetry?: () => void;
+}
+const Actions = createContext<TranscriptActions>({});
+export const TranscriptActionsProvider = Actions.Provider;
+
+export const isMac = /Mac/.test(navigator.userAgent);
+/** Touche de commande affichée : ⌘ sur macOS, Ctrl ailleurs. */
+export const MOD = isMac ? "⌘" : "Ctrl+";
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="font-mono text-xs text-faint">{children}</kbd>;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+}
+
+/** Bouton « copier » qui confirme d'une coche. */
+function CopyButton({ get, className, label }: { get: () => string; className?: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      title="Copier"
+      className={`flex items-center gap-1 text-xs text-faint hover:text-fg ${className ?? ""}`}
+      onClick={() => {
+        copyText(get());
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      }}
+    >
+      {done ? <Check className="text-ok" /> : <Copy />}
+      {label && (done ? "Copié" : label)}
+    </button>
+  );
+}
+
+/** Bloc de code Markdown, avec un bouton pour le copier. */
+function CodeBlock({ children, node: _node, ...rest }: ComponentProps<"pre"> & { node?: unknown }) {
+  const ref = useRef<HTMLPreElement>(null);
+  return (
+    <div className="relative group/code">
+      <pre ref={ref} {...rest}>
+        {children}
+      </pre>
+      <CopyButton
+        get={() => ref.current?.innerText ?? ""}
+        className="absolute top-2 right-2 p-1 rounded bg-raised opacity-0 group-hover/code:opacity-100"
+      />
+    </div>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock };
+
+function Markdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
+      {text}
+    </ReactMarkdown>
+  );
+}
+
+export const TOOL_LABELS: Record<string, string> = {
   read_file: "Lecture",
   search_docs: "Documents",
   list_dir: "Dossier",
@@ -120,7 +199,7 @@ function PermissionPrompt({ tool }: { tool: ToolBlock }) {
   const p = tool.permission!;
   const isDiff = tool.name === "edit_file";
   return (
-    <div className="mt-2 rounded-lg border border-ask-line bg-ask p-4">
+    <div id={`perm-${p.requestId}`} className="mt-2 rounded-lg border border-ask-line bg-ask p-4">
       <div className="text-xs font-medium mb-3">
         Willy demande l'autorisation : <span className="text-link">{p.title}</span>
       </div>
@@ -133,26 +212,35 @@ function PermissionPrompt({ tool }: { tool: ToolBlock }) {
           )}
         </div>
       )}
-      <div className="flex gap-2">
-        <button
-          className="h-7 px-3 rounded bg-fg text-bg text-xs font-medium hover:opacity-90"
-          onClick={() => api.respondPermission(p.requestId, "allow")}
-        >
-          Autoriser
-        </button>
-        <button
-          className="h-7 px-3 rounded border border-faint/50 text-xs hover:bg-hover"
-          onClick={() => api.respondPermission(p.requestId, "always")}
-        >
-          Toujours pour « {TOOL_LABELS[tool.name] ?? tool.name} » dans cette session
-        </button>
-        <button
-          className="h-7 px-3 rounded text-xs text-muted hover:text-bad"
-          onClick={() => api.respondPermission(p.requestId, "deny")}
-        >
-          Refuser
-        </button>
-      </div>
+      <PermissionButtons requestId={p.requestId} toolName={tool.name} />
+    </div>
+  );
+}
+
+/** Autoriser / Toujours / Refuser, avec leurs raccourcis (gérés par l'application). */
+export function PermissionButtons({ requestId, toolName }: { requestId: string; toolName: string }) {
+  const label = TOOL_LABELS[toolName] ?? toolName;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        className="h-7 flex items-center gap-2 px-3 rounded bg-fg text-bg text-xs font-medium hover:opacity-90"
+        onClick={() => api.respondPermission(requestId, "allow")}
+      >
+        Autoriser <kbd className="font-mono opacity-60">↵</kbd>
+      </button>
+      <button
+        className="h-7 flex items-center gap-2 px-3 rounded border border-faint/50 text-xs hover:bg-hover"
+        title={`Ne plus demander pour « ${label} » dans cette session`}
+        onClick={() => api.respondPermission(requestId, "always")}
+      >
+        Toujours dans cette session <Kbd>{MOD}↵</Kbd>
+      </button>
+      <button
+        className="h-7 flex items-center gap-2 px-3 rounded text-xs text-muted hover:text-bad"
+        onClick={() => api.respondPermission(requestId, "deny")}
+      >
+        Refuser <Kbd>Échap</Kbd>
+      </button>
     </div>
   );
 }
@@ -225,7 +313,7 @@ function ToolCard({ tool }: { tool: ToolBlock }) {
               {isTask && <div className="text-xs uppercase tracking-wide text-faint mb-1">Rapport</div>}
               {isTask && !tool.isError ? (
                 <div className="md selectable text-sm">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{tool.result}</ReactMarkdown>
+                  <Markdown text={tool.result} />
                 </div>
               ) : (
                 <pre
@@ -277,19 +365,31 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
       </div>
       {open && (
         <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+          <Markdown text={text} />
         </div>
       )}
     </div>
   );
 }
 
-function BlockView({ block }: { block: Block }) {
+function BlockView({ block, last }: { block: Block; last?: boolean }) {
+  const actions = useContext(Actions);
   switch (block.kind) {
     case "user":
       return (
-        <div className="flex flex-col items-end gap-2">
-          <span className="font-mono text-xs text-faint">Toi</span>
+        <div className="group flex flex-col items-end gap-2">
+          <span className="flex items-center gap-3 font-mono text-xs text-faint">
+            {last && actions.onEditLast && (
+              <button
+                className="flex items-center gap-1 opacity-0 group-hover:opacity-100 hover:text-fg"
+                title="Modifier ce message et relancer (↑ dans la zone de saisie vide)"
+                onClick={actions.onEditLast}
+              >
+                <Pencil className="w-3 h-3" /> Modifier
+              </button>
+            )}
+            Toi
+          </span>
           <div className="max-w-[85%] rounded-lg border border-accent/30 bg-accent/15 px-4 py-3">
             {block.attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
@@ -313,8 +413,17 @@ function BlockView({ block }: { block: Block }) {
         <div className="space-y-2">
           {block.reasoning && <Reasoning text={block.reasoning} streaming={block.streaming && !block.text} />}
           {block.text && (
-            <div className="md selectable">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
+            <div className="group/msg">
+              <div className="md selectable">
+                <Markdown text={block.text} />
+              </div>
+              {!block.streaming && (
+                <CopyButton
+                  get={() => block.text}
+                  label="Copier"
+                  className="mt-1 opacity-0 group-hover/msg:opacity-100"
+                />
+              )}
             </div>
           )}
         </div>
@@ -325,8 +434,16 @@ function BlockView({ block }: { block: Block }) {
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
     case "error":
       return (
-        <div className="rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad selectable">
-          {block.message}
+        <div className="flex items-start gap-3 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
+          <span className="flex-1 min-w-0 selectable">{block.message}</span>
+          {last && actions.onRetry && (
+            <button
+              className="shrink-0 flex items-center gap-1 h-6 px-2 rounded border border-bad/40 text-fg hover:bg-hover"
+              onClick={actions.onRetry}
+            >
+              <Refresh className="w-3 h-3" /> Réessayer
+            </button>
+          )}
         </div>
       );
     case "notice":
@@ -360,6 +477,9 @@ function groupBlocks(blocks: Block[]): Group[] {
 }
 
 export function BlockList({ blocks, nested }: { blocks: Block[]; nested?: boolean }) {
+  const lastUser = nested ? null : [...blocks].reverse().find((b) => b.kind === "user");
+  const lastBlock = blocks.at(-1);
+  const isLast = (b: Block) => (b.kind === "user" ? b === lastUser : b === lastBlock);
   if (nested)
     return (
       <div className="space-y-2 text-sm">
@@ -377,12 +497,12 @@ export function BlockList({ blocks, nested }: { blocks: Block[]; nested?: boolea
             <AgentHeader />
             <div className="pl-8 space-y-2">
               {g.items.map(({ block, key }) => (
-                <BlockView key={key} block={block} />
+                <BlockView key={key} block={block} last={isLast(block)} />
               ))}
             </div>
           </div>
         ) : (
-          <BlockView key={g.items[0].key} block={g.items[0].block} />
+          <BlockView key={g.items[0].key} block={g.items[0].block} last={isLast(g.items[0].block)} />
         ),
       )}
     </div>

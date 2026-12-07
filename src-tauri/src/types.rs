@@ -340,6 +340,8 @@ pub enum AgentEvent {
     Plan { items: Vec<TodoItem> },
     Usage { usage: ContextUsage },
     Stats { stats: Stats },
+    /// llama.cpp : lecture du prompt en cours (tokens lus sur le total, dont repris du cache).
+    PromptProgress { processed: u64, total: u64, cache: u64 },
     /// Titre de session proposé par le modèle des titres.
     Title { title: String },
     Compacting,

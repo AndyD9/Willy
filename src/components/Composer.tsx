@@ -12,6 +12,13 @@ interface Props {
   onSend: (text: string, attachments: string[]) => void;
   onStop: () => void;
   onCommand: (command: string) => void;
+  /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
+  onEditLast?: () => void;
+  /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
+  draft?: { text: string; attachments: string[]; nonce: number } | null;
+  /** Un message est en cours de modification : Échap l'abandonne. */
+  editing?: boolean;
+  onCancelEdit?: () => void;
   footer: ReactNode;
 }
 
@@ -29,7 +36,20 @@ function relative(projectPath: string, p: string) {
   return p.startsWith(root) ? p.slice(root.length) : p;
 }
 
-export function Composer({ sessionId, projectPath, running, disabled, onSend, onStop, onCommand, footer }: Props) {
+export function Composer({
+  sessionId,
+  projectPath,
+  running,
+  disabled,
+  onSend,
+  onStop,
+  onCommand,
+  onEditLast,
+  draft,
+  editing,
+  onCancelEdit,
+  footer,
+}: Props) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
@@ -37,6 +57,18 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+
+  // Brouillon imposé par l'application (modification du dernier message).
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    setAttachments(draft.attachments);
+    const el = ref.current;
+    if (el) {
+      el.focus();
+      requestAnimationFrame(() => el.setSelectionRange(draft.text.length, draft.text.length));
+    }
+  }, [draft?.nonce]);
 
   // Hauteur automatique du champ.
   useEffect(() => {
@@ -102,9 +134,11 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
 
   function send() {
     const t = text.trim();
-    if (!t || running || disabled) return;
+    if (!t || disabled) return;
     const cmd = COMMANDS.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
     if (cmd) {
+      // Les commandes ne se mettent pas en file : elles attendent la fin du tour.
+      if (running) return;
       onCommand(t);
       setText("");
       return;
@@ -134,7 +168,20 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
       }
     }
     if (e.key === "Escape" && mention) {
+      e.preventDefault();
       setMention(null);
+      return;
+    }
+    if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      setText("");
+      setAttachments([]);
+      onCancelEdit?.();
+      return;
+    }
+    if (e.key === "ArrowUp" && !text && !running && onEditLast) {
+      e.preventDefault();
+      onEditLast();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -220,7 +267,13 @@ export function Composer({ sessionId, projectPath, running, disabled, onSend, on
           ref={ref}
           rows={1}
           value={text}
-          placeholder={disabled ?? "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes)"}
+          data-composer
+          placeholder={
+            disabled ??
+            (running
+              ? "Willy travaille… Entrée met ton message en file, il partira à la fin du tour"
+              : "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes, ↑ pour modifier)")
+          }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}

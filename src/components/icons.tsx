@@ -148,3 +148,15 @@ export const Note = (p: P) => (
     <path d="M3.5 2.5h9v7l-3 3h-6zM9.5 12.5v-3h3" />
   </Svg>
 );
+export const Copy = (p: P) => (
+  <Svg {...p}>
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+    <path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+  </Svg>
+);
+export const Bell = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z" />
+    <path d="M6.5 14h3" />
+  </Svg>
+);
