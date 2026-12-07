@@ -314,6 +314,8 @@ pub struct Session {
     pub branch: Option<String>,
     /// Commit de départ de la session isolée.
     pub base: Option<String>,
+    /// Mode d'autorisation propre à la session (sinon celui des réglages).
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

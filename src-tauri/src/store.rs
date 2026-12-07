@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base"] {
+        for col in ["worktree", "branch", "base", "permission_mode"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -146,13 +146,14 @@ impl Store {
             worktree: r.get(5)?,
             branch: r.get(6)?,
             base: r.get(7)?,
+            permission_mode: r.get(8)?,
         })
     }
 
     pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions
              WHERE project_id=?1 ORDER BY updated_at DESC",
         )?;
         let rows = st.query_map([project_id], Self::row_session)?;
@@ -162,7 +163,7 @@ impl Store {
     pub fn session(&self, id: &str) -> Result<Session> {
         let c = self.conn.lock().unwrap();
         c.query_row(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base FROM sessions WHERE id=?1",
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions WHERE id=?1",
             [id],
             Self::row_session,
         )
@@ -171,6 +172,8 @@ impl Store {
     }
 
     pub fn create_session(&self, project_id: &str) -> Result<Session> {
+        // Une nouvelle session part du dernier mode choisi.
+        let mode = self.settings().map(|s| s.permission_mode).ok();
         let t = now();
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
@@ -181,10 +184,12 @@ impl Store {
             worktree: None,
             branch: None,
             base: None,
+            permission_mode: mode,
         };
         self.conn.lock().unwrap().execute(
-            "INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![s.id, s.project_id, s.title, s.created_at, s.updated_at],
+            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode],
         )?;
         Ok(s)
     }
@@ -208,6 +213,11 @@ impl Store {
 
     pub fn delete_session(&self, id: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
         Ok(())
     }
 

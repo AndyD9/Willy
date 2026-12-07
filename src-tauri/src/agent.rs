@@ -821,7 +821,14 @@ fn needs_permission(ctx: &Ctx, name: &str) -> bool {
 
 fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
     // Le mode est relu à chaque fois : l'utilisateur peut le changer pendant un tour.
-    let mode = ctx.state.store.settings().map(|s| s.permission_mode).unwrap_or_else(|_| "manual".into());
+    let mode = ctx
+        .state
+        .store
+        .session(&ctx.session_id)
+        .ok()
+        .and_then(|s| s.permission_mode)
+        .or_else(|| ctx.state.store.settings().map(|s| s.permission_mode).ok())
+        .unwrap_or_else(|| "manual".into());
     let ask = match (mode.as_str(), access) {
         (_, Access::Read) => false,
         ("full", _) => false,

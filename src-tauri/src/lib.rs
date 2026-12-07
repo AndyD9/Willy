@@ -139,6 +139,18 @@ async fn session_diff(state: S<'_>, id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || worktree::diff(&root, &base)).await.map_err(e)?.map_err(e)
 }
 
+/// Change le mode d'autorisation d'une session ; il devient aussi celui des prochaines sessions.
+#[tauri::command]
+fn set_session_mode(state: S, id: String, mode: String) -> Result<(), String> {
+    if !["manual", "auto", "full"].contains(&mode.as_str()) {
+        return Err(format!("mode inconnu : {mode}"));
+    }
+    state.store.set_session_mode(&id, &mode).map_err(e)?;
+    let mut settings = state.store.settings().map_err(e)?;
+    settings.permission_mode = mode;
+    state.store.save_settings(&settings).map_err(e)
+}
+
 #[tauri::command]
 fn rename_session(state: S, id: String, title: String) -> Result<(), String> {
     state.store.rename_session(&id, &title).map_err(e)
@@ -482,6 +494,7 @@ pub fn run() {
             create_session,
             delete_session,
             rename_session,
+            set_session_mode,
             session_changes,
             session_diff,
             get_session_data,
