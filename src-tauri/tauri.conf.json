@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Willy",
-  "version": "0.1.0",
+  "version": "../package.json",
   "identifier": "dev.willy.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -61,6 +61,18 @@
       "minimumSystemVersion": "11.0"
     },
     "category": "DeveloperTool",
-    "shortDescription": "Agent de code pour modèles locaux"
+    "shortDescription": "Agent de code pour modèles locaux",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3Njg0MkJBQkNGOUQ2MTMKUldRVDF2bTh1a0pvNStsWGVRWm12aGRUc3I1YUtDaHMrZXM2TDN5U0dkNGtjdmZqOGo1bjM1SzkK",
+      "endpoints": [
+        "https://github.com/AndyD9/Willy/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

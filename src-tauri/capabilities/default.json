@@ -11,6 +11,8 @@
     "dialog:default",
     "core:window:allow-start-dragging",
     "notification:default",
-    "core:window:allow-set-badge-count"
+    "core:window:allow-set-badge-count",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

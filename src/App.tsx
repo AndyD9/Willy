@@ -36,11 +36,13 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
+import { useUpdater } from "./updates";
 import { TerminalPanel, disposeTerminal } from "./components/TerminalPanel";
 import {
   ArrowDown,
   Book,
   Branch,
+  Cross,
   Diff,
   Folder,
   Gear,
@@ -48,6 +50,7 @@ import {
   Pencil,
   Plus,
   Refresh,
+  Spinner,
   Terminal as TermIcon,
 } from "./components/icons";
 
@@ -120,6 +123,7 @@ export default function App() {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [palette, setPalette] = useState(false);
   const [ask, confirmNode] = useConfirm();
+  const updater = useUpdater();
   /** Session dont le titre est en cours de modification dans la barre latérale. */
   const [renaming, setRenaming] = useState<string | null>(null);
   /** Fichier à montrer en ouvrant les modifications. */
@@ -501,6 +505,31 @@ export default function App() {
     reveal(abs === `${root}/.` ? root : abs);
   }
 
+  async function installUpdate() {
+    const s = updater.state;
+    const update = s.kind === "available" || s.kind === "error" ? s.update : undefined;
+    if (!update) return;
+    const busy = [...views.current.values()].filter((v) => v.running).length;
+    if (busy > 0) {
+      const ok = await ask({
+        title: `Installer Willy ${update.version} maintenant ?`,
+        message: `${busy} session${busy > 1 ? "s travaillent" : " travaille"} encore : Willy va redémarrer et les interrompre.`,
+        confirmLabel: "Installer et redémarrer",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    updater.install(update);
+  }
+
+  async function checkForUpdates() {
+    const r = await updater.lookup(true);
+    if (r.kind === "latest")
+      await ask({ title: "Willy est à jour", message: `Tu as la dernière version (${updater.version}).`, alert: true });
+    else if (r.kind === "error")
+      await ask({ title: "Impossible de vérifier les mises à jour", message: r.message, alert: true });
+  }
+
   function cancelQueued(sessionId: string) {
     queued.current.delete(sessionId);
     rerender();
@@ -617,6 +646,56 @@ export default function App() {
     if (!view?.running) paletteActions.push({ id: "compact", label: "Résumer le contexte maintenant", icon: <ListCheck />, run: () => runCommand("/compact") });
   }
   paletteActions.push({ id: "settings", label: "Réglages", icon: <Gear />, hint: `${MOD},`, run: () => setShowSettings(true) });
+  paletteActions.push({
+    id: "update",
+    label: "Rechercher des mises à jour",
+    icon: <Refresh />,
+    hint: updater.version ? `v${updater.version}` : undefined,
+    run: checkForUpdates,
+  });
+
+  const up = updater.state;
+  const updateCard = (up.kind === "available" || up.kind === "installing" || (up.kind === "error" && up.update)) && (
+    <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 space-y-2 text-xs">
+      {up.kind === "installing" ? (
+        <>
+          <div className="flex items-center gap-2">
+            <Spinner className="text-link" />
+            <span className="truncate">
+              {up.total && up.done >= up.total ? "Installation…" : `Téléchargement de Willy ${up.update.version}…`}
+            </span>
+          </div>
+          {up.total ? (
+            <div className="h-1 rounded bg-hover overflow-hidden">
+              <div className="h-full bg-accent" style={{ width: `${Math.min(100, Math.round((up.done / up.total) * 100))}%` }} />
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            <span className="flex-1 min-w-0">
+              {up.kind === "error" ? (
+                <span className="text-bad">La mise à jour a échoué.</span>
+              ) : (
+                <>
+                  <span className="font-medium">Willy {up.update!.version}</span>{" "}
+                  <span className="text-muted">est disponible</span>
+                </>
+              )}
+            </span>
+            <button className="btn-icon btn-icon-sm" title="Plus tard" aria-label="Plus tard" onClick={updater.dismiss}>
+              <Cross />
+            </button>
+          </div>
+          {up.kind === "error" && <div className="text-faint truncate" title={up.message}>{up.message}</div>}
+          <button className="btn btn-sm btn-primary w-full" onClick={installUpdate}>
+            {up.kind === "error" ? "Réessayer" : "Installer et redémarrer"}
+          </button>
+        </>
+      )}
+    </div>
+  );
   const mainServer = settings && serverOf(settings, "main");
   const server: ServerStatus | null = mainServer && {
     ok: serverOk,
@@ -650,6 +729,7 @@ export default function App() {
         onRevealProject={(p) => reveal(p.path)}
         onOpenSettings={() => setShowSettings(true)}
         onRetryServer={() => checkServer()}
+        notice={updateCard}
         server={server}
       />
 
