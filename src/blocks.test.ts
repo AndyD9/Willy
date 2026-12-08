@@ -11,7 +11,7 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, plan: [], running, instructions: null, usage: null };
+  return { messages, plan: [], running, instructions: null, usage: null, supervision: null };
 }
 
 describe("applyEvent", () => {
@@ -129,5 +129,24 @@ describe("fromStored", () => {
     const running = fromStored(stored(messages, true));
     expect(running.blocks[0]).toMatchObject({ kind: "tool", status: "running" });
     expect(running.activity?.phase).toBe("prompt");
+  });
+});
+
+describe("supervision", () => {
+  it("affiche les messages du superviseur et suit qui pilote", () => {
+    const view = play(emptyView(), [
+      { type: "supervision", by: "Claude Code", active: true },
+      { type: "turn_start" },
+      { type: "user_message", text: "Lis d'abord src/a.rs.", origin: "Claude Code" },
+    ]);
+    expect(view.supervision).toEqual({ by: "Claude Code", active: true });
+    expect(view.blocks).toEqual([{ kind: "user", text: "Lis d'abord src/a.rs.", attachments: [], origin: "Claude Code" }]);
+    play(view, [{ type: "supervision", by: "Claude Code", active: false }]);
+    expect(view.supervision?.active).toBe(false);
+  });
+
+  it("garde l'auteur d'un message relu depuis la base", () => {
+    const view = fromStored(stored([{ parent: null, message: { role: "user", content: "Stop.", origin: "Codex" } }]));
+    expect(view.blocks[0]).toMatchObject({ kind: "user", origin: "Codex" });
   });
 });

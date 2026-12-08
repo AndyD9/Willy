@@ -198,9 +198,17 @@ pub fn facts_text(f: &Facts) -> String {
             let mark = match it.status.as_str() {
                 "completed" => "[x]",
                 "in_progress" => "[>]",
+                "skipped" => "[-]",
                 _ => "[ ]",
             };
             let _ = writeln!(out, "{mark} {}", it.content);
+        }
+        // Sans cela, un modèle qui a perdu le fil après le résumé réécrit le plan déjà exécuté.
+        if f.plan.iter().all(|it| matches!(it.status.as_str(), "completed" | "skipped")) {
+            out.push_str(
+                "Toutes les étapes de ce plan ont déjà été exécutées : tu en es à vérifier le résultat. \
+                 Corrige toi-même ce qui manque, n'écris pas de nouveau plan pour ce travail.\n",
+            );
         }
     }
     if !f.files_changed.is_empty() {
@@ -271,6 +279,14 @@ mod tests {
         assert!(saved > 1500);
         assert!(h[0].content.len() < 1200);
         assert_eq!(h[2].content.len(), 3000);
+    }
+
+    #[test]
+    fn facts_say_when_the_plan_is_already_done() {
+        let item = |status: &str| crate::types::TodoItem { content: "Étape".into(), status: status.into(), independent: false };
+        let facts = |plan| facts_text(&Facts { plan, files_changed: vec![], commands: vec![] });
+        assert!(facts(vec![item("completed"), item("skipped")]).contains("déjà été exécutées"));
+        assert!(!facts(vec![item("completed"), item("pending")]).contains("déjà été exécutées"));
     }
 
     #[test]

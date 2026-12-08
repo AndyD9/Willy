@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, serverOf, type ServerInfo, type Settings } from "../api";
 import { hostOf } from "../appHelpers";
 import type { ServerStatus } from "../components/Sidebar";
@@ -25,12 +26,20 @@ export function useServer() {
         await api.saveSettings(s);
         setSettings(s);
       }
-      api.serverInfo(serverOf(s, "main")).then(setServerInfo, () => setServerInfo(null));
+      api.serverInfo(serverOf(s, "main"), s.roles.main.model).then(setServerInfo, () => setServerInfo(null));
     } catch {
       setModels([]);
     } finally {
       setChecking(false);
     }
+  }, []);
+
+  // Willy a repris des valeurs sur le serveur avant un tour (contexte, slots) : on relit les réglages.
+  useEffect(() => {
+    const un = listen("settings", () => api.getSettings().then(setSettings));
+    return () => {
+      un.then((f) => f());
+    };
   }, []);
 
   // Serveur injoignable : nouvel essai toutes les 15 s, et au retour sur la fenêtre.

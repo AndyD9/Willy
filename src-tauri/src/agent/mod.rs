@@ -1,6 +1,7 @@
 //! La boucle d'agent : appel au modèle, exécution des outils, sous-agents, permissions.
 
-use crate::state::AppState;
+use crate::orchestrator::PlanPolicy;
+use crate::state::{AppState, Decision};
 use crate::tools::{self, Access};
 use crate::types::*;
 use crate::{compact, llm};
@@ -53,27 +54,68 @@ impl Ctx {
 /// Un tour tel que l'interface le voit : début, travail, erreur éventuelle (« Interrompu. » si
 /// l'utilisateur a arrêté), puis fin. La session est libérée pour le tour suivant.
 pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
+    let started = std::time::Instant::now();
+    ctx.state.session(&ctx.session_id, |s| s.waited_ms = 0);
     ctx.emit(None, AgentEvent::TurnStart);
     if let Err(e) = work.await {
         let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
         ctx.emit(None, AgentEvent::Error { message });
     }
-    ctx.state.session(&ctx.session_id, |s| s.running = None);
+    // Libéré en même temps que la file est relevée : un recadrage arrivé après lance un tour.
+    let (leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
+        s.running = None;
+        (std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
+    });
+    // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
+    let worked = (started.elapsed().as_millis() as u64).saturating_sub(waited) as i64;
+    if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
+        ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
+    }
     ctx.emit(None, AgentEvent::TurnEnd);
+    crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
+}
+
+/// Avant un tour : reprend le contexte et les slots que les serveurs annoncent, et les
+/// enregistre s'ils ont changé (la jauge de contexte lit les réglages). Renvoie aussi true dans
+/// ce cas. À appeler là où un tour est lancé pour l'utilisateur, pas dans `run_turn` : les
+/// tests comptent les requêtes.
+pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
+    let changed = llm::sync_servers(&ctx.state.http, &mut ctx.settings).await;
+    if changed {
+        // Les réglages ont pu être modifiés depuis le début du tour : on n'y reporte que ce qui a été lu.
+        let saved = ctx.state.store.settings().and_then(|mut s| {
+            s.take_detected(&ctx.settings);
+            ctx.state.store.save_settings(&s)
+        });
+        if let Err(e) = saved {
+            ctx.emit(None, AgentEvent::Notice { message: format!("Réglages du serveur non enregistrés : {e:#}") });
+        }
+    }
+    (ctx, changed)
 }
 
 pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
-    in_turn(&ctx, turn(&ctx, text, attachments)).await
+    run_turn_as(ctx, text, attachments, None).await
 }
 
-async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>) -> Result<()> {
+/// Un tour lancé par l'utilisateur (`origin` vide) ou par le superviseur (son nom).
+pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origin: Option<String>) {
+    in_turn(&ctx, turn(&ctx, text, attachments, origin)).await
+}
+
+async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
     let context = tools::attachment_context(&ctx.root, &attachments).await;
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
-    let user = Message { role: "user".into(), content: text.clone(), attachments, context, ..Default::default() };
+    let user =
+        Message { role: "user".into(), content: text.clone(), attachments, context, origin: origin.clone(), ..Default::default() };
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-    if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint("title").model.is_empty() {
+    // L'interface affiche d'elle-même les messages de l'utilisateur, pas ceux du superviseur.
+    if let Some(origin) = origin {
+        ctx.emit(None, AgentEvent::UserMessage { text: text.clone(), origin });
+    }
+    if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
         tokio::spawn(name_session(ctx.clone(), text.clone()));
     }
     let mut history = ctx.state.store.history(&ctx.session_id)?;
@@ -82,10 +124,15 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>) -> Result<()> {
     {
         last.content.push_str(AUTONOMOUS_NOTE);
     }
+    main_turn(ctx, &mut history, &text).await
+}
+
+/// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
+async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
     load_mcp(ctx).await;
     let specs = with_mcp(ctx, tools::specs(true), false);
-    agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS).await?;
-    crate::orchestrator::after_turn(ctx, &mut history, &text).await
+    let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
+    crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
 }
 
 /// Consigne ajoutée (sans être enregistrée) au message d'un tour autonome : mode Yolo ou `willy run`.
@@ -104,10 +151,7 @@ pub async fn run_script(ctx: &Ctx, text: String) -> Result<String> {
     if let Some(last) = history.last_mut() {
         last.content.push_str(AUTONOMOUS_NOTE);
     }
-    load_mcp(ctx).await;
-    let specs = with_mcp(ctx, tools::specs(true), false);
-    agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS).await?;
-    crate::orchestrator::after_turn(ctx, &mut history, &text).await?;
+    main_turn(ctx, &mut history, &text).await?;
     Ok(history
         .iter()
         .rev()
@@ -160,40 +204,34 @@ pub async fn run_plan(ctx: Ctx, text: String) {
 }
 
 async fn plan(ctx: &Ctx, text: String) -> Result<()> {
-    ctx.state.session(&ctx.session_id, |s| s.plan_requested = true);
-    let result = async {
-        let user = Message::user(text.clone());
-        ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-        if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint("title").model.is_empty() {
-            tokio::spawn(name_session(ctx.clone(), text.clone()));
-        }
-        let mut history = ctx.state.store.history(&ctx.session_id)?;
-        // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
-        if let Some(last) = history.last_mut() {
-            last.content.push_str(
-                "\n\n[Willy] Plan this task before doing it. Look at the files you need, then call todo_write \
-                 with 3 to 8 concrete steps, each one a self-contained piece of work. Mark with independent=true \
-                 the steps that do not depend on the previous one. Do not do the steps yourself: Willy runs them.",
-            );
-        }
-        load_mcp(ctx).await;
-        let mut specs = tools::read_only_specs();
-        specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
-        let specs = with_mcp(ctx, specs, true);
-        agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), 15).await?;
-        if !ctx.state.session(&ctx.session_id, |s| s.handoff.is_some()) {
-            bail!("le modèle n'a pas écrit de plan (todo_write)");
-        }
-        crate::orchestrator::after_turn(ctx, &mut history, &text).await
+    let user = Message::user(text.clone());
+    ctx.state.store.add_message(&ctx.session_id, None, &user)?;
+    if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
+        tokio::spawn(name_session(ctx.clone(), text.clone()));
     }
-    .await;
-    ctx.state.session(&ctx.session_id, |s| s.plan_requested = false);
-    result
+    let mut history = ctx.state.store.history(&ctx.session_id)?;
+    // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
+    if let Some(last) = history.last_mut() {
+        last.content.push_str(
+            "\n\n[Willy] Plan this task before doing it. Look at the files you need, then call todo_write \
+             with 3 to 8 concrete steps, each one a self-contained piece of work. Mark with independent=true \
+             the steps that do not depend on the previous one. Do not do the steps yourself: Willy runs them.",
+        );
+    }
+    load_mcp(ctx).await;
+    let mut specs = tools::read_only_specs();
+    specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
+    let specs = with_mcp(ctx, specs, true);
+    let end = agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), 15, PlanPolicy::Always).await?;
+    if end.handoff.is_none() {
+        bail!("le modèle n'a pas écrit de plan (todo_write)");
+    }
+    crate::orchestrator::after_turn(ctx, &mut history, &text, PlanPolicy::Always, end.handoff).await
 }
 
 /// Le modèle principal, épinglé sur le slot 0 si l'utilisateur l'a demandé.
 pub(crate) fn main_endpoint(ctx: &Ctx) -> Endpoint {
-    let mut ep = ctx.settings.endpoint("main");
+    let mut ep = ctx.settings.endpoint(RoleName::Main);
     if ctx.settings.pin_slots && ep.slots > 1 {
         ep.slot = Some(0);
     }
@@ -202,7 +240,7 @@ pub(crate) fn main_endpoint(ctx: &Ctx) -> Endpoint {
 
 /// Titre court de la session, proposé par le modèle des titres.
 async fn name_session(ctx: Ctx, first_message: String) {
-    let ep = ctx.settings.endpoint("title");
+    let ep = ctx.settings.endpoint(RoleName::Title);
     let request = [
         Message::system(
             "Write a short title (3 to 6 words) for a conversation that starts with the user message below. \

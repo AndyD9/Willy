@@ -34,10 +34,40 @@ pub(super) fn loop_messages(kind: &llm::Looped) -> (String, String) {
     }
 }
 
+/// Messages du superviseur arrivés pendant le tour : ajoutés à l'historique (et enregistrés)
+/// avant l'appel suivant au modèle, qu'il soit en train de lire, d'écrire ou de tester.
+fn take_steer(ctx: &Ctx, history: &mut Vec<Message>) -> Result<()> {
+    let texts = ctx.state.session(&ctx.session_id, |s| std::mem::take(&mut s.steer));
+    if texts.is_empty() {
+        return Ok(());
+    }
+    let origin = crate::runner::supervisor_name(&ctx.state, &ctx.session_id);
+    for text in texts {
+        let mut msg = Message::supervisor(text.clone(), &origin);
+        msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+        history.push(msg);
+        ctx.emit(None, AgentEvent::UserMessage { text, origin: origin.clone() });
+    }
+    Ok(())
+}
+
 /// Clé d'un appel d'outil, pour repérer les répétitions à l'identique.
 pub(super) fn call_key(call: &ToolCall) -> String {
     let args = tools::parse_args(&call.arguments).map(|v| v.to_string()).unwrap_or_default();
     format!("{}:{args}", call.name)
+}
+
+/// Fin d'une boucle d'agent : la dernière réponse du modèle, et le plan qu'il vient de confier
+/// à l'orchestrateur s'il y en a un (agent principal seulement).
+pub(crate) struct LoopEnd {
+    pub text: String,
+    pub handoff: Option<Vec<TodoItem>>,
+}
+
+impl LoopEnd {
+    fn answer(text: String) -> Self {
+        LoopEnd { text, handoff: None }
+    }
 }
 
 pub(crate) async fn agent_loop(
@@ -47,7 +77,8 @@ pub(crate) async fn agent_loop(
     specs: &[Value],
     ep: &Endpoint,
     max_steps: usize,
-) -> Result<String> {
+    policy: PlanPolicy,
+) -> Result<LoopEnd> {
     let mut names: Vec<String> =
         specs.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
     // Avec tool_search, les outils MCP ne sont pas dans la liste mais restent appelables.
@@ -71,6 +102,9 @@ pub(crate) async fn agent_loop(
 
     for step in 0..max_steps {
         manage_context(ctx, parent, history, ep.slot, &mut budget, step).await?;
+        if parent.is_none() {
+            take_steer(ctx, history)?;
+        }
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
         let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;
         let mut msgs = vec![Message::system(system.clone())];
@@ -158,7 +192,7 @@ pub(crate) async fn agent_loop(
         if looped.is_some() && content.trim().is_empty() {
             ctx.emit(parent, AgentEvent::AssistantEnd);
             if loops >= 3 {
-                return Ok(last_text);
+                return Ok(LoopEnd::answer(last_text));
             }
             continue;
         }
@@ -177,16 +211,17 @@ pub(crate) async fn agent_loop(
         }
         if looped.is_some() {
             if loops >= 3 {
-                return Ok(last_text);
+                return Ok(LoopEnd::answer(last_text));
             }
             continue;
         }
         if calls.is_empty() {
-            return Ok(last_text);
+            return Ok(LoopEnd::answer(last_text));
         }
 
         // Les appels `task` consécutifs tournent en parallèle, dans la limite des slots du serveur.
         let mut anything_new = false;
+        let mut handoff = None;
         let mut i = 0;
         while i < calls.len() {
             let mut j = i + 1;
@@ -223,13 +258,16 @@ pub(crate) async fn agent_loop(
                             n - 1
                         ));
                     }
-                    run_tool(ctx, parent, call, sub_slot).await
+                    run_tool(ctx, parent, call, sub_slot, policy).await
                 }
             }))
             .await;
             for (call, result) in group.iter().zip(results) {
                 let (out, is_error) = match result {
-                    Ok(s) => (s, false),
+                    Ok(o) => {
+                        handoff = o.handoff.or(handoff);
+                        (o.text, false)
+                    }
                     Err(e) if ctx.cancel.is_cancelled() => return Err(e),
                     Err(e) => (format!("Erreur : {e:#}"), true),
                 };
@@ -254,8 +292,8 @@ pub(crate) async fn agent_loop(
             i = j;
         }
         // Un plan assez long a été écrit : l'orchestrateur prend la suite.
-        if parent.is_none() && ctx.state.session(&ctx.session_id, |s| s.handoff.is_some()) {
-            return Ok(last_text);
+        if handoff.is_some() {
+            return Ok(LoopEnd { text: last_text, handoff });
         }
         stale = if anything_new { 0 } else { stale + 1 };
         if stale == 2

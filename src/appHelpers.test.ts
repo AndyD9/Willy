@@ -3,6 +3,7 @@ import type { Session } from "./api";
 import {
   badgeCount,
   formatTokens,
+  formatWork,
   hostOf,
   locateFile,
   projectsOf,
@@ -77,6 +78,9 @@ const session = (id: string, project_id: string, title = id): Session => ({
   branch: null,
   base: null,
   permission_mode: null,
+  supervisor: null,
+  supervision_off: false,
+  work_ms: 0,
 });
 
 describe("sessionTitle et projectsOf", () => {
@@ -163,5 +167,15 @@ describe("sessionStatus et badgeCount", () => {
   it("compte une seule fois une session en attente et non lue", () => {
     expect(badgeCount(new Set(["b"]), new Set(["b", "c"]))).toBe(2);
     expect(badgeCount(new Set(), new Set())).toBe(0);
+  });
+});
+
+describe("formatWork", () => {
+  it("écrit le temps de travail en secondes, minutes puis heures", () => {
+    expect(formatWork(400)).toBe("");
+    expect(formatWork(42_000)).toBe("42 s");
+    expect(formatWork(12 * 60_000 + 30_000)).toBe("12 min");
+    expect(formatWork(65 * 60_000)).toBe("1 h 05");
+    expect(formatWork(10 * 3_600_000)).toBe("10 h 00");
   });
 });

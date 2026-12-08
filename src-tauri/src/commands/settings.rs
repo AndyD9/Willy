@@ -10,8 +10,11 @@ pub(crate) fn get_settings(state: S) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(state: S, settings: Settings) -> Result<(), String> {
-    state.store.save_settings(&settings).map_err(e)
+pub(crate) async fn save_settings(state: S<'_>, settings: Settings) -> Result<(), String> {
+    state.store.save_settings(&settings).map_err(e)?;
+    // Le serveur du superviseur suit les réglages (activé, port).
+    crate::supervise::apply(&state).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -20,6 +23,6 @@ pub(crate) async fn list_models(state: S<'_>, server: Server) -> Result<Vec<Stri
 }
 
 #[tauri::command]
-pub(crate) async fn server_info(state: S<'_>, server: Server) -> Result<llm::ServerInfo, String> {
-    llm::server_info(&state.http, &server).await.map_err(e)
+pub(crate) async fn server_info(state: S<'_>, server: Server, model: Option<String>) -> Result<llm::ServerInfo, String> {
+    Ok(llm::server_info(&state.http, &server, model.as_deref().unwrap_or(""), true).await)
 }

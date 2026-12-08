@@ -369,6 +369,10 @@ export default function App() {
                   <PlanPanel items={view.plan} />
                 </div>
                 <SessionBanners
+                  supervision={view.supervision}
+                  onSetSupervision={(on) =>
+                    api.setSupervision(active.id, on).catch((e) => showError("Impossible de changer la supervision", e))
+                  }
                   serverDown={!!settings && !serverOk}
                   checking={checking}
                   onRetryServer={() => checkServer()}

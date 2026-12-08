@@ -8,19 +8,21 @@ mod llm;
 mod loopguard;
 mod mcp;
 mod orchestrator;
+mod runner;
 #[cfg(test)]
 mod mock_llm;
 mod state;
 mod store;
+mod supervise;
 mod terminal;
 mod tools;
 mod types;
 mod worktree;
 
-use state::AppState;
+use state::{AppState, UiSink};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// Base de données : `willy.db` pour l'app installée, `willy-dev.db` pour `pnpm tauri dev`,
 /// pour que les essais de développement ne touchent pas aux vraies sessions. Au premier
@@ -62,7 +64,19 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&database_path(&dir))?;
-            app.manage(Arc::new(AppState::new(store, dir)));
+            let state = Arc::new(AppState::new(store, dir));
+            let (a, b) = (app.handle().clone(), app.handle().clone());
+            let _ = state.ui.set(UiSink {
+                agent: Arc::new(move |env| {
+                    let _ = a.emit("agent", env);
+                }),
+                signal: Arc::new(move |name, payload| {
+                    let _ = b.emit(name, payload.to_string());
+                }),
+            });
+            let started = state.clone();
+            tauri::async_runtime::spawn(async move { supervise::apply(&started).await });
+            app.manage(state);
             app.manage(terminal::Terminals::default());
             Ok(())
         })
@@ -90,6 +104,9 @@ pub fn run() {
             commands::turns::skip_step,
             commands::turns::cancel_turn,
             commands::turns::respond_permission,
+            commands::supervise::supervise_info,
+            commands::supervise::supervise_new_token,
+            commands::supervise::set_supervision,
             commands::mcp::mcp_status,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_config_file,

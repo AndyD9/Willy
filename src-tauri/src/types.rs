@@ -42,6 +42,10 @@ pub struct Role {
     pub thinking: String,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
+    /// Contexte du modèle de ce rôle quand il diffère de celui du serveur (LM Studio et Ollama
+    /// ont un contexte par modèle). Lu sur le serveur avant chaque tour, pas un réglage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -53,6 +57,9 @@ pub struct Roles {
     pub title: Role,
     pub embed: Role,
 }
+
+/// Port par défaut du serveur MCP de supervision.
+pub const DEFAULT_SUPERVISE_PORT: u16 = 47321;
 
 /// Réglages globaux de Willy, enregistrés dans SQLite.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -73,6 +80,9 @@ pub struct Settings {
     /// cette taille. Les petits modèles se dégradent (répétitions, boucles) bien avant la fin
     /// d'une grande fenêtre. 0 = toute la fenêtre du serveur.
     pub useful_context: u32,
+    /// Serveur MCP local qui laisse un agent CLI piloter Willy (voir `supervise/`).
+    pub supervise_enabled: bool,
+    pub supervise_port: u16,
 }
 
 impl Default for Settings {
@@ -85,8 +95,25 @@ impl Default for Settings {
             pin_slots: false,
             auto_split: true,
             useful_context: DEFAULT_USEFUL_CONTEXT,
+            supervise_enabled: false,
+            supervise_port: DEFAULT_SUPERVISE_PORT,
         }
     }
+}
+
+/// Les rôles pour lesquels Willy appelle un modèle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum RoleName {
+    Main,
+    Subagent,
+    Summary,
+    Title,
+    Embed,
+}
+
+impl RoleName {
+    /// Rôles qui font tourner un agent ou un résumé : ceux dont le contexte compte.
+    pub const AGENTS: [RoleName; 3] = [RoleName::Main, RoleName::Subagent, RoleName::Summary];
 }
 
 /// Contexte utile par défaut : au-delà, les modèles locaux courants perdent le fil.
@@ -181,31 +208,63 @@ impl Settings {
         self.server(&self.roles.main.server).or(self.servers.first()).cloned().unwrap_or_default()
     }
 
-    /// Le serveur, le modèle et les options d'un rôle : "main", "subagent", "summary",
-    /// "title" ou "embed". Un rôle sans modèle reprend l'agent principal, sauf les titres et
-    /// les embeddings (rôle désactivé : modèle vide).
     /// La fenêtre limitée au contexte utile (jamais sous 8k, pour garder de la place au travail).
     pub fn budget_window(&self, window: u32) -> u32 {
         if self.useful_context == 0 { window } else { window.min(self.useful_context.max(8192)) }
     }
 
-    pub fn endpoint(&self, role: &str) -> Endpoint {
-        let r = match role {
-            "subagent" => &self.roles.subagent,
-            "summary" => &self.roles.summary,
-            "title" => &self.roles.title,
-            "embed" => &self.roles.embed,
-            _ => &self.roles.main,
-        };
-        let optional = matches!(role, "title" | "embed");
-        let (server, model) = if r.model.trim().is_empty() && !optional {
-            (self.main_server(), self.roles.main.model.clone())
-        } else {
-            let server = if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
-            (server, r.model.clone())
-        };
+    fn role(&self, role: RoleName) -> &Role {
+        match role {
+            RoleName::Main => &self.roles.main,
+            RoleName::Subagent => &self.roles.subagent,
+            RoleName::Summary => &self.roles.summary,
+            RoleName::Title => &self.roles.title,
+            RoleName::Embed => &self.roles.embed,
+        }
+    }
+
+    pub fn role_mut(&mut self, role: RoleName) -> &mut Role {
+        match role {
+            RoleName::Main => &mut self.roles.main,
+            RoleName::Subagent => &mut self.roles.subagent,
+            RoleName::Summary => &mut self.roles.summary,
+            RoleName::Title => &mut self.roles.title,
+            RoleName::Embed => &mut self.roles.embed,
+        }
+    }
+
+    /// Reprend de `live` ce qui a été lu sur les serveurs (contexte, slots, contexte par rôle),
+    /// sans toucher aux autres réglages.
+    pub fn take_detected(&mut self, live: &Settings) {
+        for from in &live.servers {
+            if let Some(to) = self.servers.iter_mut().find(|x| x.id == from.id) {
+                (to.context_window, to.slots) = (from.context_window, from.slots);
+            }
+        }
+        for role in RoleName::AGENTS {
+            self.role_mut(role).context_window = live.role(role).context_window;
+        }
+    }
+
+    /// Le serveur et le modèle réellement utilisés par un rôle.
+    pub fn role_target(&self, role: RoleName) -> (Server, String) {
+        let r = self.role(role);
+        let optional = matches!(role, RoleName::Title | RoleName::Embed);
+        if r.model.trim().is_empty() && !optional {
+            return (self.main_server(), self.roles.main.model.clone());
+        }
+        let server = if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
+        (server, r.model.clone())
+    }
+
+    /// Le serveur, le modèle et les options d'un rôle. Un rôle sans modèle reprend l'agent
+    /// principal, sauf les titres et les embeddings (rôle désactivé : modèle vide).
+    pub fn endpoint(&self, role: RoleName) -> Endpoint {
+        let r = self.role(role);
+        let (server, model) = self.role_target(role);
+        let window = r.context_window.unwrap_or(server.context_window).max(2048);
         // Résumés et titres : pas de réflexion, peu de hasard, longueur bornée.
-        let utility = matches!(role, "summary" | "title");
+        let utility = matches!(role, RoleName::Summary | RoleName::Title);
         let thinking = match r.thinking.as_str() {
             "on" => Some(true),
             "off" => Some(false),
@@ -217,16 +276,16 @@ impl Settings {
             base_url: server.base_url,
             api_key: server.api_key,
             model,
-            context_window: server.context_window.max(2048),
-            budget_window: self.budget_window(server.context_window.max(2048)),
+            context_window: window,
+            budget_window: self.budget_window(window),
             slots: server.slots.max(1),
             temperature: r.temperature.or(if utility { Some(0.2) } else { None }),
             max_tokens: r.max_tokens.or(match role {
-                "summary" => Some(2000),
-                "title" => Some(40),
-                "embed" => None,
+                RoleName::Summary => Some(2000),
+                RoleName::Title => Some(40),
+                RoleName::Embed => None,
                 // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
-                _ => Some(AGENT_MAX_TOKENS),
+                RoleName::Main | RoleName::Subagent => Some(AGENT_MAX_TOKENS),
             }),
             thinking,
             slot: None,
@@ -268,6 +327,10 @@ pub struct Message {
     /// Id du dernier message couvert par le résumé (agent principal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_until: Option<i64>,
+    /// Message écrit par le superviseur (nom de l'agent CLI qui pilote la session), pas par
+    /// l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -290,14 +353,25 @@ impl Message {
             ..Default::default()
         }
     }
+    /// Message du superviseur, affiché comme tel et marqué pour le modèle.
+    pub fn supervisor(content: String, origin: &str) -> Self {
+        Self { role: "user".into(), content, origin: Some(origin.into()), ..Default::default() }
+    }
     /// Texte réellement envoyé au modèle.
     pub fn wire_content(&self) -> String {
+        let content = match &self.origin {
+            Some(_) => format!("{SUPERVISOR_TAG} {}", self.content),
+            None => self.content.clone(),
+        };
         match &self.context {
-            Some(ctx) if !ctx.is_empty() => format!("{ctx}\n\n{}", self.content),
-            _ => self.content.clone(),
+            Some(ctx) if !ctx.is_empty() => format!("{ctx}\n\n{content}"),
+            _ => content,
         }
     }
 }
+
+/// Marque des messages du superviseur dans ce que lit le modèle local.
+pub const SUPERVISOR_TAG: &str = "[Supervisor]";
 
 fn pending() -> String {
     "pending".into()
@@ -338,6 +412,13 @@ pub struct Session {
     pub base: Option<String>,
     /// Mode d'autorisation propre à la session (sinon celui des réglages).
     pub permission_mode: Option<String>,
+    /// Agent CLI qui a piloté la session (voir `supervise/`).
+    pub supervisor: Option<String>,
+    /// L'utilisateur a repris la main : le superviseur ne peut plus agir sur la session.
+    pub supervision_off: bool,
+    /// Temps de travail de l'agent dans la session (durée des tours, sans l'attente des
+    /// autorisations), en millisecondes.
+    pub work_ms: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -361,6 +442,11 @@ pub enum AgentEvent {
     ToolResult { id: String, content: String, is_error: bool },
     PermissionRequest { request_id: String, tool: String, title: String, detail: String },
     PermissionResolved { request_id: String, allowed: bool },
+    /// Message envoyé par le superviseur (l'interface n'affiche d'elle-même que ceux de
+    /// l'utilisateur).
+    UserMessage { text: String, origin: String },
+    /// Un agent CLI (`by`) pilote la session ; `active` = false quand l'utilisateur a repris la main.
+    Supervision { by: String, active: bool },
     Plan { items: Vec<TodoItem> },
     Usage { usage: ContextUsage },
     Stats { stats: Stats },
@@ -434,16 +520,16 @@ mod settings_tests {
             "parallel_agents": 2, "embed_model": "emb", "embed_url": "http://localhost:8081/v1", "embed_api_key": ""
         });
         let s = Settings::from_json(old);
-        let main = s.endpoint("main");
+        let main = s.endpoint(RoleName::Main);
         assert_eq!((main.provider.as_str(), main.base_url.as_str(), main.api_key.as_str(), main.model.as_str()), ("openai", "http://localhost:8080/v1", "k", "qwen"));
         assert_eq!((main.context_window, main.slots, s.parallel_agents), (344064, 2, 2));
         assert_eq!(s.permission_mode, "auto");
-        assert_eq!(s.endpoint("subagent").model, "qwen");
-        let embed = s.endpoint("embed");
+        assert_eq!(s.endpoint(RoleName::Subagent).model, "qwen");
+        let embed = s.endpoint(RoleName::Embed);
         assert_eq!((embed.base_url.as_str(), embed.model.as_str()), ("http://localhost:8081/v1", "emb"));
-        let summary = s.endpoint("summary");
+        let summary = s.endpoint(RoleName::Summary);
         assert_eq!((summary.model.as_str(), summary.thinking, summary.temperature), ("qwen", Some(false), Some(0.2)));
-        assert_eq!(s.endpoint("title").model, "", "titres par le modèle : désactivés par défaut");
+        assert_eq!(s.endpoint(RoleName::Title).model, "", "titres par le modèle : désactivés par défaut");
         // Et ça se relit tel quel une fois enregistré dans le nouveau format.
         let again = Settings::from_json(serde_json::to_value(&s).unwrap());
         assert_eq!(again.servers.len(), 2);
@@ -453,13 +539,13 @@ mod settings_tests {
     fn large_windows_are_managed_as_the_useful_context() {
         // Réglages enregistrés avant le contexte utile : la valeur par défaut s'applique.
         let mut s = Settings::from_json(serde_json::json!({ "servers": [{ "context_window": 344064, "slots": 2 }] }));
-        let main = s.endpoint("main");
+        let main = s.endpoint(RoleName::Main);
         assert_eq!((main.context_window, main.budget_window), (344064, DEFAULT_USEFUL_CONTEXT));
         // Une petite fenêtre n'est pas agrandie.
         assert_eq!(s.budget_window(16384), 16384);
         // 0 = toute la fenêtre ; jamais sous 8k.
         s.useful_context = 0;
-        assert_eq!(s.endpoint("main").budget_window, 344064);
+        assert_eq!(s.endpoint(RoleName::Main).budget_window, 344064);
         s.useful_context = 1000;
         assert_eq!(s.budget_window(344064), 8192);
     }

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn embeddings_enabled(s: &Settings) -> bool {
-    !s.endpoint("embed").model.trim().is_empty()
+    !s.endpoint(crate::types::RoleName::Embed).model.trim().is_empty()
 }
 
 fn embed_base(ep: &crate::types::Endpoint) -> String {
@@ -13,7 +13,7 @@ fn embed_base(ep: &crate::types::Endpoint) -> String {
 }
 
 pub(super) async fn embed(http: &reqwest::Client, s: &Settings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
-    let ep = s.endpoint("embed");
+    let ep = s.endpoint(crate::types::RoleName::Embed);
     let key = ep.api_key.trim();
     let mut req = http
         .post(format!("{}/embeddings", embed_base(&ep)))

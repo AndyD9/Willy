@@ -5,7 +5,8 @@ import { McpSection } from "./McpSection";
 import { ParallelSection, UsefulContextSection } from "./settings/AgentSections";
 import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
-import { mainServerId, modelWarnings, roleServer, withoutServer, type Probe } from "./settings/logic";
+import { SuperviseSection } from "./settings/SuperviseSection";
+import { detectedContext, mainServerId, modelOn, modelWarnings, roleServer, takeDetected, withoutServer, type Probe } from "./settings/logic";
 
 interface Props {
   settings: Settings;
@@ -19,6 +20,12 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
   const [s, setS] = useState<Settings>(settings);
   const [probes, setProbes] = useState<Record<string, Probe>>({});
 
+  // Un tour lancé pendant que la fenêtre est ouverte a repris des valeurs sur le serveur :
+  // on les suit, pour ne pas les écraser à l'enregistrement.
+  useEffect(() => {
+    setS((cur) => takeDetected(cur, settings));
+  }, [settings]);
+
   const setServer = (id: string, patch: Partial<Server>) =>
     setS((cur) => ({ ...cur, servers: cur.servers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const setRole = (name: RoleName, patch: Partial<Role>) =>
@@ -30,14 +37,14 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
     setProbes((p) => ({ ...p, [server.id]: { loading: true, error: null, models: p[server.id]?.models ?? [], info: null } }));
     try {
       const models = await api.listModels(server);
-      // llama.cpp : on reprend la taille du contexte et le nombre de slots du serveur.
-      const info = await api.serverInfo(server);
+      // On reprend la taille du contexte et le nombre de slots que le serveur annonce.
+      const info = await api.serverInfo(server, modelOn(s, server.id));
       setProbes((p) => ({
         ...p,
         [server.id]: { loading: false, error: models.length ? null : "Le serveur répond mais n'a aucun modèle.", models, info },
       }));
       setServer(server.id, {
-        context_window: info.context_window ?? server.context_window,
+        context_window: detectedContext(info, server.context_window),
         slots: info.slots ?? server.slots,
       });
     } catch (e) {
@@ -106,6 +113,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           <UsefulContextSection value={s.useful_context} onChange={patch} />
           <ParallelSection settings={s} subServer={serverFor("subagent")} onChange={patch} />
           <McpSection projectId={projectId} />
+          <SuperviseSection settings={s} onChange={patch} />
         </div>
     </Dialog>
   );

@@ -20,6 +20,12 @@ function Svg({ className, children }: P & { children: ReactNode }) {
   );
 }
 
+export const Clock = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M8 5v3l2 1.5" />
+  </Svg>
+);
 export const Plus = (p: P) => (
   <Svg {...p}>
     <path d="M8 3v10M3 8h10" />

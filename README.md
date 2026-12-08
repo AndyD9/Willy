@@ -85,6 +85,13 @@ réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et l
 `--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
 qui fixe combien de sous-agents tournent en même temps.
 
+Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
+avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
+chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
+le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
+travaille avec le contexte de son modèle.
+
 ## Lancer Willy depuis un script
 
 Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un
@@ -114,6 +121,27 @@ sessions gardent le mode par défaut.
 Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
 l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
 
+## Piloter Willy depuis un agent CLI
+
+Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) peut faire travailler le modèle local
+de Willy et le superviser : il lance une session, regarde ce que fait le modèle, le recadre en cours de
+route, répond aux demandes d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le
+diff. Le gros du travail se fait en local ; le CLI passe par son propre compte, sans clé d'API.
+
+Réglages → **Pilotage par un agent CLI** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement,
+avec un jeton), puis copier la commande affichée, par exemple pour Claude Code :
+
+```bash
+claude mcp add --transport http willy http://127.0.0.1:47321/mcp --header "Authorization: Bearer <jeton>"
+```
+
+Ensuite, dans le CLI : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
+suivent une session (`willy_start`, `willy_wait`), la recadrent (`willy_send`), répondent aux demandes
+(`willy_permission`) et montrent le diff (`willy_changes`). Pas de fusion ni de suppression : elles
+restent à toi. La session s'affiche en direct dans l'app, les messages du superviseur marqués comme
+tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
+Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
+
 ## Architecture
 
 ```
@@ -131,6 +159,9 @@ src-tauri/src/           Cœur en Rust
                          contexte, résumés) · prompt.rs (prompt système)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
+  supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
+                         (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs, client.rs (stdio et HTTP), manager.rs (serveurs lancés)
   llm.rs                 Client en streaming : API native Ollama et API compatible OpenAI
   tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
@@ -141,7 +172,8 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
   terminal.rs            Terminal intégré (PTY)
   store.rs               SQLite : projets, sessions, messages, plan, réglages
-  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, mcp, index, terminal
+  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, supervise, mcp,
+                         index, terminal
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -186,6 +218,9 @@ Points propres aux modèles locaux :
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
   dépliable. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
+- **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
+  le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
+  à la fin de chaque tour.
 - **Sessions** : classées par date ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session

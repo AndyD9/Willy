@@ -94,6 +94,23 @@ export function useAgentEvents({
     };
   }, [views, rerender, sessionsRef, activeRef, setUnread, refreshSessions, refreshChanges]);
 
+  // Le superviseur agit sans passer par l'interface : session créée ou mode changé (liste des
+  // sessions du projet à relire), retour en arrière (fil à relire).
+  useEffect(() => {
+    const unSessions = listen<string>("sessions", ({ payload }) => {
+      if (payload) refreshSessions(payload);
+    });
+    const unReload = listen<string>("session-reload", async ({ payload }) => {
+      if (!views.current.has(payload)) return;
+      views.current.set(payload, fromStored(await api.getSessionData(payload)));
+      rerender();
+    });
+    return () => {
+      unSessions.then((f) => f());
+      unReload.then((f) => f());
+    };
+  }, [views, rerender, refreshSessions]);
+
   /** `/compact` ou `/plan …` dans la session. */
   async function runCommand(sessionId: string, command: string) {
     const view = views.current.get(sessionId)!;

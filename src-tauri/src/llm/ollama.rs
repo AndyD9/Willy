@@ -131,7 +131,7 @@ mod tests {
     }
 
     /// Le faux serveur répond au format d'Ollama quand la requête vise `/api/chat`.
-    async fn ollama(mock: &MockLlm, role: &str, msgs: &[Message]) -> (Result<Completion>, Streamed) {
+    async fn ollama(mock: &MockLlm, role: crate::types::RoleName, msgs: &[Message]) -> (Result<Completion>, Streamed) {
         let ep = crate::types::Settings::single("ollama", &mock.url, "m", 8192).endpoint(role);
         let mut seen = Streamed::default();
         let c = complete(&reqwest::Client::new(), &ep, msgs, &[], &CancellationToken::new(), |d| match d {
@@ -152,7 +152,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let (c, seen) = ollama(&mock, crate::types::RoleName::Main, &[Message::user("hi".into())]).await;
         let c = c.unwrap();
         assert_eq!(c.content, "Je lis a.txt tout de suite.");
         assert_eq!(seen.text, c.content);
@@ -183,7 +183,7 @@ mod tests {
             Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() },
             Message::tool_result("call_1", "read_file", "contenu".into(), false),
         ];
-        let (c, _) = ollama(&mock, "summary", &msgs).await;
+        let (c, _) = ollama(&mock, crate::types::RoleName::Summary, &msgs).await;
         assert_eq!(c.unwrap().content, "ok");
         let reqs = mock.requests.lock().unwrap().clone();
         assert_eq!(reqs.len(), 2);
@@ -201,7 +201,7 @@ mod tests {
         let full = format!("Voici l'article.\n\n{}", LOOPING.repeat(30));
         let reply = Reply { content: full.clone(), calls: vec![("write_file".into(), "{}".into())], ..Default::default() };
         let mock = MockLlm::start(move |_, _| reply.clone()).await;
-        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let (c, seen) = ollama(&mock, crate::types::RoleName::Main, &[Message::user("hi".into())]).await;
         let c = c.unwrap();
         assert_eq!(c.looped, Some(Looped::Text));
         assert_eq!(c.content.matches("réduit la latence").count(), 1, "{}", c.content);
@@ -214,7 +214,7 @@ mod tests {
     #[tokio::test]
     async fn looping_reasoning_is_reported() {
         let mock = MockLlm::start(|_, _| Reply { reasoning: LOOPING.repeat(30), content: "ok".into(), ..Default::default() }).await;
-        let (c, seen) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let (c, seen) = ollama(&mock, crate::types::RoleName::Main, &[Message::user("hi".into())]).await;
         let c = c.unwrap();
         assert_eq!(c.looped, Some(Looped::Reasoning));
         assert!(c.content.is_empty() && seen.text.is_empty());
@@ -226,10 +226,10 @@ mod tests {
             if n == 0 { Reply::stream_error("début", "plantage") } else { Reply { truncated: true, ..Reply::text("coupé") } }
         })
         .await;
-        let (c, _) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let (c, _) = ollama(&mock, crate::types::RoleName::Main, &[Message::user("hi".into())]).await;
         let e = format!("{:#}", c.err().unwrap());
         assert!(e.contains("erreur d'Ollama") && e.contains("plantage"), "{e}");
-        let (c, _) = ollama(&mock, "main", &[Message::user("hi".into())]).await;
+        let (c, _) = ollama(&mock, crate::types::RoleName::Main, &[Message::user("hi".into())]).await;
         assert!(c.unwrap().truncated);
     }
 

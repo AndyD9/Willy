@@ -243,7 +243,7 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     std::fs::create_dir_all(&data)?;
     let store = Store::open(&crate::database_path(&data))?;
     let settings = store.settings()?;
-    if settings.endpoint("main").model.trim().is_empty() {
+    if settings.endpoint(RoleName::Main).model.trim().is_empty() {
         bail!("aucun modèle choisi : ouvre les réglages de Willy");
     }
     let project = store.add_project(&dir.to_string_lossy())?;
@@ -276,6 +276,7 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     if !quiet {
         eprintln!("Willy · {} · mode {} · session {}", dir.display(), args.mode, session.id);
     }
+    let (ctx, _) = agent::with_live_servers(ctx).await;
     let summary = agent::run_script(&ctx, text).await;
     if cancel.is_cancelled() {
         bail!("interrompu");

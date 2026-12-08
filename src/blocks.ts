@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { ContextUsage, EventEnvelope, SessionData, Stats, TodoItem } from "./api";
+import type { ContextUsage, EventEnvelope, SessionData, Stats, Supervision, TodoItem } from "./api";
 
 export interface PermissionAsk {
   requestId: string;
@@ -12,7 +12,7 @@ export interface PermissionAsk {
 }
 
 export type Block =
-  | { kind: "user"; text: string; attachments: string[] }
+  | { kind: "user"; text: string; attachments: string[]; origin?: string }
   | { kind: "assistant"; text: string; reasoning: string; streaming: boolean }
   | {
       kind: "tool";
@@ -56,10 +56,22 @@ export interface SessionView {
   /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
   lastCompaction: number | null;
   activity: Activity | null;
+  /** Agent CLI qui pilote la session, s'il y en a un. */
+  supervision: Supervision | null;
 }
 
 export function emptyView(): SessionView {
-  return { blocks: [], plan: [], running: false, usage: null, stats: null, instructions: null, lastCompaction: null, activity: null };
+  return {
+    blocks: [],
+    plan: [],
+    running: false,
+    usage: null,
+    stats: null,
+    instructions: null,
+    lastCompaction: null,
+    activity: null,
+    supervision: null,
+  };
 }
 
 export function findTool(blocks: Block[], id: string): ToolBlock | null {
@@ -86,14 +98,14 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored({ messages, plan, running, usage, instructions }: SessionData): SessionView {
-  const view: SessionView = { ...emptyView(), plan, running, usage, instructions };
+export function fromStored({ messages, plan, running, usage, instructions, supervision }: SessionData): SessionView {
+  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, supervision };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
       list.push({ kind: "summary", text: m.content.replace(/^\[[^\]]*\]\s*/, ""), covered: 0, pending: false });
     } else if (m.role === "user") {
-      if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [] });
+      if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin });
     } else if (m.role === "assistant") {
       if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false });
       for (const tc of m.tool_calls ?? []) list.push(newTool(tc.id, tc.name, tc.arguments));
@@ -228,6 +240,12 @@ export function applyEvent(view: SessionView, env: EventEnvelope) {
       visit(view.blocks);
       break;
     }
+    case "user_message":
+      view.blocks.push({ kind: "user", text: ev.text, attachments: [], origin: ev.origin });
+      break;
+    case "supervision":
+      view.supervision = { by: ev.by, active: ev.active };
+      break;
     case "plan":
       view.plan = ev.items;
       break;

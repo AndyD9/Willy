@@ -1,54 +1,13 @@
 //! Tours de l'agent : message, plan, résumé du contexte, retour arrière, arrêt, permissions.
 
 use super::{e, S};
-use crate::agent;
-use crate::types::*;
+use crate::{agent, runner};
 use serde::Serialize;
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
-use tokio_util::sync::CancellationToken;
-
-/// Prépare le contexte d'un tour d'agent et marque la session comme occupée.
-fn start_run(app: AppHandle, state: &S, session_id: String) -> Result<agent::Ctx, String> {
-    let root = state.store.session_root(&session_id).map_err(e)?;
-    let settings = state.store.settings().map_err(e)?;
-    if settings.endpoint("main").model.trim().is_empty() {
-        return Err("Aucun modèle choisi : ouvre les réglages.".into());
-    }
-    let cancel = CancellationToken::new();
-    // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
-    let busy = state.session(&session_id, |s| {
-        if s.running.is_some() {
-            return true;
-        }
-        s.running = Some(cancel.clone());
-        false
-    });
-    if busy {
-        return Err("Willy travaille déjà dans cette session.".into());
-    }
-    Ok(agent::Ctx {
-        emitter: Arc::new(move |env: EventEnvelope| {
-            let _ = app.emit("agent", env);
-        }),
-        state: state.inner().clone(),
-        session_id,
-        root,
-        settings,
-        cancel,
-    })
-}
 
 #[tauri::command]
-pub(crate) fn send_message(
-    app: AppHandle,
-    state: S,
-    session_id: String,
-    text: String,
-    attachments: Vec<String>,
-) -> Result<(), String> {
-    let ctx = start_run(app, &state, session_id)?;
-    tauri::async_runtime::spawn(agent::run_turn(ctx, text, attachments));
+pub(crate) fn send_message(state: S, session_id: String, text: String, attachments: Vec<String>) -> Result<(), String> {
+    let ctx = runner::start(&state, &session_id).map_err(e)?;
+    runner::spawn(ctx, |ctx| agent::run_turn(ctx, text, attachments));
     Ok(())
 }
 
@@ -70,16 +29,16 @@ pub(crate) fn rewind_session(state: S, session_id: String, expected: String) -> 
 }
 
 #[tauri::command]
-pub(crate) fn compact_session(app: AppHandle, state: S, session_id: String) -> Result<(), String> {
-    let ctx = start_run(app, &state, session_id)?;
-    tauri::async_runtime::spawn(agent::run_compact(ctx));
+pub(crate) fn compact_session(state: S, session_id: String) -> Result<(), String> {
+    let ctx = runner::start(&state, &session_id).map_err(e)?;
+    runner::spawn(ctx, agent::run_compact);
     Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn plan_task(app: AppHandle, state: S, session_id: String, text: String) -> Result<(), String> {
-    let ctx = start_run(app, &state, session_id)?;
-    tauri::async_runtime::spawn(agent::run_plan(ctx, text));
+pub(crate) fn plan_task(state: S, session_id: String, text: String) -> Result<(), String> {
+    let ctx = runner::start(&state, &session_id).map_err(e)?;
+    runner::spawn(ctx, |ctx| agent::run_plan(ctx, text));
     Ok(())
 }
 
@@ -92,11 +51,13 @@ pub(crate) fn skip_step(state: S, session_id: String, index: usize) {
 #[tauri::command]
 pub(crate) fn cancel_turn(state: S, session_id: String) {
     state.cancel(&session_id);
+    // Les recadrages en attente visaient le tour arrêté.
+    state.session(&session_id, |s| s.steer.clear());
 }
 
 #[tauri::command]
 pub(crate) fn respond_permission(state: S, request_id: String, decision: String) {
     if let Some(tx) = state.pending.lock().unwrap().remove(&request_id) {
-        let _ = tx.send(decision);
+        let _ = tx.send(crate::state::Decision::from_user(decision));
     }
 }

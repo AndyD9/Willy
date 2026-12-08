@@ -12,7 +12,7 @@ mod server;
 mod stream;
 
 pub use inline::extract_inline_tool_calls;
-pub use server::{list_models, server_info, ServerInfo};
+pub use server::{list_models, server_info, sync_servers, ServerInfo};
 
 use crate::types::{Endpoint, Message, Stats, ToolCall};
 use anyhow::{bail, Result};
@@ -112,7 +112,7 @@ mod tests {
         let specs = crate::tools::specs(true);
         let names: Vec<String> = specs.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
         let s = crate::types::test_settings();
-        let ep = s.endpoint("main");
+        let ep = s.endpoint(crate::types::RoleName::Main);
         let (provider, model) = (ep.provider.clone(), ep.model.clone());
         {
             assert!(list_models(&http, &s.servers[0]).await.unwrap().iter().any(|m| m == &model), "{provider}: modèle absent");
