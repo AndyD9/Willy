@@ -10,8 +10,11 @@ pub(crate) fn get_settings(state: S) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(state: S, settings: Settings) -> Result<(), String> {
-    state.store.save_settings(&settings).map_err(e)
+pub(crate) async fn save_settings(state: S<'_>, settings: Settings) -> Result<(), String> {
+    state.store.save_settings(&settings).map_err(e)?;
+    // Le serveur du superviseur suit les réglages (activé, port).
+    crate::supervise::apply(&state).await;
+    Ok(())
 }
 
 #[tauri::command]

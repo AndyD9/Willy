@@ -94,9 +94,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             if !tool.read_only && needs_permission_for(ctx, name, Access::Exec) {
                 let title = format!("Outil MCP {} : {}", tool.server, tool.name);
                 let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
-                if !ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await {
-                    return Err(refused(ctx));
-                }
+                ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
             }
             ctx.state.mcp.call(&project_root(ctx), &tool, &args).await
         }
@@ -111,9 +109,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                 }
             if needs_permission(ctx, name) {
                 let (title, detail) = tools::describe(name, &args);
-                if !ask_permission(ctx, parent, name, title, detail).await {
-                    return Err(refused(ctx));
-                }
+                ask_permission(ctx, parent, name, title, detail).await?;
             }
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
             if let (Some(path), "read_file" | "edit_file" | "write_file") = (&target, name) {
@@ -169,7 +165,13 @@ pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> boo
 }
 
 /// Erreur renvoyée au modèle quand une action n'est pas autorisée.
-fn refused(ctx: &Ctx) -> anyhow::Error {
+fn refused(ctx: &Ctx, decision: &Decision) -> anyhow::Error {
+    if let Some(by) = &decision.by {
+        return match decision.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+            Some(reason) => anyhow!("refused by the supervisor ({by}): {reason}"),
+            None => anyhow!("refused by the supervisor ({by})"),
+        };
+    }
     if ctx.state.interactive {
         anyhow!("l'utilisateur a refusé cette action")
     } else {
@@ -180,27 +182,40 @@ fn refused(ctx: &Ctx) -> anyhow::Error {
     }
 }
 
-pub(super) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> bool {
+/// Demande l'autorisation à l'utilisateur et au superviseur s'il y en a un : le premier qui
+/// répond l'emporte. Un refus revient en erreur, avec la raison du superviseur s'il en a donné une.
+pub(super) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> Result<()> {
     if !ctx.state.interactive {
         ctx.emit(parent, AgentEvent::Notice { message: format!("Refusé sans utilisateur pour répondre : {title}") });
-        return false;
+        return Err(refused(ctx, &Decision::default()));
     }
     let request_id = uuid::Uuid::new_v4().to_string();
-    let (tx, rx) = oneshot::channel::<String>();
+    let (tx, rx) = oneshot::channel::<Decision>();
     ctx.state.pending.lock().unwrap().insert(request_id.clone(), tx);
     ctx.emit(
         parent,
-        AgentEvent::PermissionRequest { request_id: request_id.clone(), tool: tool.into(), title, detail },
+        AgentEvent::PermissionRequest { request_id: request_id.clone(), tool: tool.into(), title: title.clone(), detail },
     );
+    let asked = std::time::Instant::now();
     let decision = tokio::select! {
-        r = rx => r.unwrap_or_else(|_| "deny".into()),
-        _ = ctx.cancel.cancelled() => "deny".into(),
+        r = rx => r.unwrap_or_else(|_| Decision::from_user("deny".into())),
+        _ = ctx.cancel.cancelled() => Decision::from_user("deny".into()),
     };
+    let waited = asked.elapsed().as_millis() as u64;
+    ctx.state.session(&ctx.session_id, |s| s.waited_ms += waited);
     ctx.state.pending.lock().unwrap().remove(&request_id);
-    if decision == "always" {
+    if decision.verdict == "always" {
         ctx.state.session(&ctx.session_id, |s| s.always_allowed.insert(tool.to_string()));
     }
-    let allowed = decision != "deny";
+    let allowed = decision.verdict != "deny";
     ctx.emit(parent, AgentEvent::PermissionResolved { request_id, allowed });
-    allowed
+    if let Some(by) = &decision.by {
+        let message = match (allowed, decision.reason.as_deref()) {
+            (true, _) => format!("Autorisé par {by} : {title}"),
+            (false, Some(r)) if !r.trim().is_empty() => format!("Refusé par {by} : {}", r.trim()),
+            (false, _) => format!("Refusé par {by} : {title}"),
+        };
+        ctx.emit(parent, AgentEvent::Notice { message });
+    }
+    if allowed { Ok(()) } else { Err(refused(ctx, &decision)) }
 }

@@ -5,6 +5,7 @@ import { McpSection } from "./McpSection";
 import { ParallelSection, UsefulContextSection } from "./settings/AgentSections";
 import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
+import { SuperviseSection } from "./settings/SuperviseSection";
 import { detectedContext, mainServerId, modelOn, modelWarnings, roleServer, takeDetected, withoutServer, type Probe } from "./settings/logic";
 
 interface Props {
@@ -112,6 +113,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           <UsefulContextSection value={s.useful_context} onChange={patch} />
           <ParallelSection settings={s} subServer={serverFor("subagent")} onChange={patch} />
           <McpSection projectId={projectId} />
+          <SuperviseSection settings={s} onChange={patch} />
         </div>
     </Dialog>
   );

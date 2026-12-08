@@ -1,7 +1,8 @@
 use crate::store::Store;
+use crate::types::EventEnvelope;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +22,41 @@ pub struct SessionState {
     pub mcp_tools: Vec<crate::mcp::McpTool>,
     /// Erreurs MCP déjà signalées, pour ne pas les répéter à chaque tour.
     pub mcp_warned: HashSet<String>,
+    /// Messages du superviseur arrivés pendant un tour, glissés au modèle avant son étape
+    /// suivante (voir `agent_loop`).
+    pub steer: Vec<String>,
+    /// Attente des réponses aux demandes d'autorisation pendant le tour en cours (ms), retirée
+    /// de son temps de travail.
+    pub waited_ms: u64,
+}
+
+/// Réponse à une demande d'autorisation : `allow`, `always` ou `deny`, avec la raison d'un
+/// refus et le nom du superviseur quand c'est lui qui répond.
+#[derive(Debug, Default)]
+pub struct Decision {
+    pub verdict: String,
+    pub reason: Option<String>,
+    pub by: Option<String>,
+}
+
+impl Decision {
+    pub fn from_user(verdict: String) -> Self {
+        Decision { verdict, ..Default::default() }
+    }
+}
+
+/// Émetteur d'événements d'agent (interface, journal, tests).
+pub type Emitter = Arc<dyn Fn(EventEnvelope) + Send + Sync>;
+
+/// Signal à l'interface : nom de l'événement et texte qui l'accompagne.
+pub type Signal = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// Ce que l'app branche au démarrage pour prévenir l'interface : les événements d'agent, et des
+/// signaux (« settings », « sessions », « session-reload ») qui lui demandent de relire quelque
+/// chose, avec un texte (l'id d'une session, ou rien).
+pub struct UiSink {
+    pub agent: Emitter,
+    pub signal: Signal,
 }
 
 pub struct AppState {
@@ -33,11 +69,17 @@ pub struct AppState {
     /// État de chaque session (voir `SessionState`).
     sessions: Mutex<HashMap<String, SessionState>>,
     /// Demandes d'autorisation en attente de réponse de l'utilisateur.
-    pub pending: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    pub pending: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
     /// Projets en cours d'indexation (une seule indexation à la fois par projet).
     pub indexing: Mutex<HashSet<String>>,
     /// Serveurs MCP lancés.
     pub mcp: crate::mcp::Manager,
+    /// Interface de l'app ; absente pour `willy run` et les tests.
+    pub ui: OnceLock<UiSink>,
+    /// Journal des événements de chaque session, lu par le superviseur.
+    pub journal: crate::supervise::Journal,
+    /// Serveur MCP du superviseur.
+    pub supervise: crate::supervise::Service,
 }
 
 impl AppState {
@@ -51,6 +93,27 @@ impl AppState {
             pending: Mutex::new(HashMap::new()),
             indexing: Mutex::new(HashSet::new()),
             mcp: crate::mcp::Manager::default(),
+            ui: OnceLock::new(),
+            journal: crate::supervise::Journal::default(),
+            supervise: crate::supervise::Service::default(),
+        }
+    }
+
+    /// Émetteur des tours lancés dans l'app : chaque événement va au journal, puis à l'interface.
+    pub fn emitter(self: &Arc<Self>) -> Emitter {
+        let state = self.clone();
+        Arc::new(move |env: EventEnvelope| {
+            state.journal.record(&env);
+            if let Some(ui) = state.ui.get() {
+                (ui.agent)(env);
+            }
+        })
+    }
+
+    /// Demande à l'interface de relire quelque chose (voir `UiSink`).
+    pub fn signal(&self, name: &str, payload: &str) {
+        if let Some(ui) = self.ui.get() {
+            (ui.signal)(name, payload);
         }
     }
 
@@ -85,6 +148,7 @@ impl AppState {
         {
             t.cancel();
         }
+        self.journal.forget(id);
     }
 }
 

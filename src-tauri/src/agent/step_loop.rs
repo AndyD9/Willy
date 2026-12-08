@@ -34,6 +34,23 @@ pub(super) fn loop_messages(kind: &llm::Looped) -> (String, String) {
     }
 }
 
+/// Messages du superviseur arrivés pendant le tour : ajoutés à l'historique (et enregistrés)
+/// avant l'appel suivant au modèle, qu'il soit en train de lire, d'écrire ou de tester.
+fn take_steer(ctx: &Ctx, history: &mut Vec<Message>) -> Result<()> {
+    let texts = ctx.state.session(&ctx.session_id, |s| std::mem::take(&mut s.steer));
+    if texts.is_empty() {
+        return Ok(());
+    }
+    let origin = crate::runner::supervisor_name(&ctx.state, &ctx.session_id);
+    for text in texts {
+        let mut msg = Message::supervisor(text.clone(), &origin);
+        msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+        history.push(msg);
+        ctx.emit(None, AgentEvent::UserMessage { text, origin: origin.clone() });
+    }
+    Ok(())
+}
+
 /// Clé d'un appel d'outil, pour repérer les répétitions à l'identique.
 pub(super) fn call_key(call: &ToolCall) -> String {
     let args = tools::parse_args(&call.arguments).map(|v| v.to_string()).unwrap_or_default();
@@ -85,6 +102,9 @@ pub(crate) async fn agent_loop(
 
     for step in 0..max_steps {
         manage_context(ctx, parent, history, ep.slot, &mut budget, step).await?;
+        if parent.is_none() {
+            take_steer(ctx, history)?;
+        }
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
         let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;
         let mut msgs = vec![Message::system(system.clone())];

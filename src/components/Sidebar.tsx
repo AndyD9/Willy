@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { Project, Session } from "../api";
-import { Branch, Chat, Chevron, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Trash } from "./icons";
+import { formatWork } from "../appHelpers";
+import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Trash } from "./icons";
 
 /** État du serveur de modèles, affiché en bas de la barre latérale. */
 export interface ServerStatus {
@@ -44,6 +45,9 @@ interface Props {
 function formatK(n: number) {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
+
+/** Masqué au survol ou au focus de la ligne, quand ses boutons apparaissent à la place. */
+const HIDE_ON_HOVER = "group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden";
 
 function ago(ms: number) {
   const s = (Date.now() - ms) / 1000;
@@ -300,7 +304,27 @@ export function Sidebar(p: Props) {
                             {s.title}
                           </span>
                         )}
-                        <span className="pr-1 text-xs text-faint font-mono group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">
+                        {s.supervisor && !s.supervision_off && p.renaming !== s.id && (
+                          <span
+                            className="shrink-0 max-w-20 truncate text-xs text-link group-hover:hidden"
+                            title={`Pilotée par ${s.supervisor}`}
+                          >
+                            {s.supervisor}
+                          </span>
+                        )}
+                        {formatWork(s.work_ms) && (
+                          <span
+                            className={`flex items-center gap-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
+                            title="Temps de travail de l'agent dans cette session (sans l'attente des autorisations)"
+                          >
+                            <Clock className="w-3 h-3" />
+                            {formatWork(s.work_ms)}
+                          </span>
+                        )}
+                        <span
+                          className={`pr-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
+                          title="Dernière activité"
+                        >
                           {ago(s.updated_at)}
                         </span>
                         <button

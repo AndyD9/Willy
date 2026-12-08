@@ -14,27 +14,7 @@ pub(crate) fn list_sessions(state: S, project_id: String) -> Result<Vec<Session>
 /// `isolated` : la session travaille dans son propre worktree git, sur sa propre branche.
 #[tauri::command]
 pub(crate) async fn create_session(state: S<'_>, project_id: String, isolated: bool) -> Result<Session, String> {
-    let session = state.store.create_session(&project_id).map_err(e)?;
-    if isolated {
-        let project = state.store.project(&project_id).map_err(e)?;
-        let (data_dir, sid) = (state.data_dir.clone(), session.id.clone());
-        let created = tauri::async_runtime::spawn_blocking(move || {
-            worktree::create(&PathBuf::from(&project.path), &data_dir, &project.name, &sid)
-        })
-        .await
-        .map_err(e)?;
-        match created {
-            Ok(wt) => state
-                .store
-                .set_worktree(&session.id, &wt.path.to_string_lossy(), &wt.branch, &wt.base)
-                .map_err(e)?,
-            Err(err) => {
-                let _ = state.store.delete_session(&session.id);
-                return Err(format!("{err:#}"));
-            }
-        }
-    }
-    state.store.session(&session.id).map_err(e)
+    crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)
 }
 
 #[tauri::command]
@@ -101,6 +81,8 @@ pub(crate) struct SessionData {
     /// Fichier d'instructions du projet (WILLY.md, AGENTS.md ou CLAUDE.md).
     instructions: Option<String>,
     usage: Option<ContextUsage>,
+    /// Agent CLI qui pilote la session, s'il y en a un.
+    supervision: Option<crate::supervise::Supervision>,
 }
 
 #[tauri::command]
@@ -113,6 +95,7 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
         running: state.is_running(&id),
         instructions: agent::instructions_file(&root).map(String::from),
         usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
+        supervision: crate::supervise::supervision_of(&state, &id),
     })
 }
 

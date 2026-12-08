@@ -39,10 +39,13 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
+        }
+        if !cols.iter().any(|c| c == "work_ms") {
+            conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -69,6 +72,21 @@ impl Store {
             "INSERT INTO kv(key, value) VALUES('settings', ?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![serde_json::to_string(s)?],
+        )?;
+        Ok(())
+    }
+
+    /// Valeur enregistrée sous `key` (hors réglages).
+    pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.query_row("SELECT value FROM kv WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn kv_set(&self, key: &str, value: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
         )?;
         Ok(())
     }
@@ -147,14 +165,17 @@ impl Store {
             branch: r.get(6)?,
             base: r.get(7)?,
             permission_mode: r.get(8)?,
+            supervisor: r.get(9)?,
+            supervision_off: r.get::<_, Option<String>>(10)?.is_some(),
+            work_ms: r.get(11)?,
         })
     }
 
     pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions
-             WHERE project_id=?1 ORDER BY updated_at DESC",
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode, supervisor,
+             supervision_off, work_ms FROM sessions WHERE project_id=?1 ORDER BY updated_at DESC",
         )?;
         let rows = st.query_map([project_id], Self::row_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -163,7 +184,8 @@ impl Store {
     pub fn session(&self, id: &str) -> Result<Session> {
         let c = self.conn.lock().unwrap();
         c.query_row(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode FROM sessions WHERE id=?1",
+            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode, supervisor,
+             supervision_off, work_ms FROM sessions WHERE id=?1",
             [id],
             Self::row_session,
         )
@@ -184,6 +206,9 @@ impl Store {
             base: None,
             // Sans mode propre, la session suit celui des réglages (le dernier choisi).
             permission_mode: None,
+            supervisor: None,
+            supervision_off: false,
+            work_ms: 0,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
@@ -198,6 +223,25 @@ impl Store {
             "UPDATE sessions SET worktree=?2, branch=?3, base=?4 WHERE id=?1",
             params![id, worktree, branch, base],
         )?;
+        Ok(())
+    }
+
+    /// Ajoute la durée d'un tour au temps de travail de la session.
+    pub fn add_work(&self, id: &str, ms: i64) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET work_ms = work_ms + ?2 WHERE id=?1", params![id, ms])?;
+        Ok(())
+    }
+
+    /// Agent CLI qui pilote la session.
+    pub fn set_supervisor(&self, id: &str, name: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET supervisor=?2 WHERE id=?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// `off` : l'utilisateur a repris la main. Enregistré pour tenir après un redémarrage.
+    pub fn set_supervision_off(&self, id: &str, off: bool) -> Result<()> {
+        let value = off.then_some("1");
+        self.conn.lock().unwrap().execute("UPDATE sessions SET supervision_off=?2 WHERE id=?1", params![id, value])?;
         Ok(())
     }
 
@@ -362,6 +406,28 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_time_and_supervision_are_kept_with_the_session() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        assert_eq!((s.work_ms, s.supervisor.as_deref(), s.supervision_off), (0, None, false));
+        store.add_work(&s.id, 1500).unwrap();
+        store.add_work(&s.id, 2500).unwrap();
+        store.set_supervisor(&s.id, "Claude Code").unwrap();
+        store.set_supervision_off(&s.id, true).unwrap();
+        // Relu après réouverture de la base, comme après un redémarrage de l'app.
+        drop(store);
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let s = store.sessions(&project.id).unwrap().remove(0);
+        assert_eq!((s.work_ms, s.supervisor.as_deref(), s.supervision_off), (4000, Some("Claude Code"), true));
+        store.set_supervision_off(&s.id, false).unwrap();
+        assert!(!store.session(&s.id).unwrap().supervision_off);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn rewind_removes_last_exchange_only_when_text_matches() {

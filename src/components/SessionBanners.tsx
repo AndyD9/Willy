@@ -1,3 +1,4 @@
+import type { Supervision } from "../api";
 import type { Draft } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
@@ -5,8 +6,13 @@ import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { PermissionButtons } from "./transcript/Permission";
 
-/** Bandeaux au-dessus de la zone de saisie : serveur injoignable, accord attendu, message en file, modification. */
+/**
+ * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI,
+ * accord attendu, message en file, modification.
+ */
 export function SessionBanners(p: {
+  supervision: Supervision | null;
+  onSetSupervision: (active: boolean) => void;
   serverDown: boolean;
   checking: boolean;
   onRetryServer: () => void;
@@ -29,6 +35,26 @@ export function SessionBanners(p: {
           </button>
           <button className="btn btn-sm btn-ghost" onClick={p.onOpenSettings}>
             <Gear className="w-3 h-3" /> Réglages
+          </button>
+        </Banner>
+      )}
+      {p.supervision && (
+        <Banner tone="plain">
+          <span className="flex-1 min-w-0 text-muted">
+            {p.supervision.active ? (
+              <>
+                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il voit ce que fait le
+                modèle, peut le recadrer et répondre aux demandes d'autorisation. Tu peux écrire aussi.
+              </>
+            ) : (
+              <>
+                <span className="text-fg">Tu as repris la main.</span> {p.supervision.by} ne peut plus agir sur
+                cette session.
+              </>
+            )}
+          </span>
+          <button className="btn btn-sm" onClick={() => p.onSetSupervision(!p.supervision!.active)}>
+            {p.supervision.active ? "Reprendre la main" : `Rendre la main à ${p.supervision.by}`}
           </button>
         </Banner>
       )}

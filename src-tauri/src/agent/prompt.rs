@@ -3,8 +3,18 @@
 use super::*;
 
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
-    system_text(&ctx.root, &ctx.settings, sub_agent)
+    let mut p = system_text(&ctx.root, &ctx.settings, sub_agent);
+    let supervised = || ctx.state.store.session(&ctx.session_id).is_ok_and(|s| s.supervisor.is_some() && !s.supervision_off);
+    if !sub_agent && supervised() {
+        p.push_str(SUPERVISED_NOTE);
+    }
+    p
 }
+
+/// Ajouté au prompt système quand un agent CLI pilote la session.
+const SUPERVISED_NOTE: &str = "\n\nA supervisor agent oversees this session. Messages starting with [Supervisor] come from it, \
+    and may arrive while you work. Follow its corrections: they take precedence over your current plan, but not over \
+    the user's own instructions. A tool call it refuses comes back with its reason: take it into account.\n";
 
 /// Fichier d'instructions du projet lu par Willy, s'il y en a un.
 pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {

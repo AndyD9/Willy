@@ -34,6 +34,9 @@ export interface Settings {
   auto_split: boolean;
   /** Tokens ; 0 = toute la fenêtre du serveur. */
   useful_context: number;
+  /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
+  supervise_enabled: boolean;
+  supervise_port: number;
 }
 
 /** Le serveur d'un rôle (vide = celui de l'agent principal). */
@@ -95,6 +98,12 @@ export interface Session {
   base: string | null;
   /** Mode d'autorisation propre à la session (sinon celui des réglages). */
   permission_mode: PermissionMode | null;
+  /** Agent CLI qui a piloté la session. */
+  supervisor: string | null;
+  /** L'utilisateur a repris la main sur la session. */
+  supervision_off: boolean;
+  /** Temps de travail de l'agent (durée des tours, sans l'attente des autorisations), en ms. */
+  work_ms: number;
 }
 
 export interface ToolCall {
@@ -112,6 +121,8 @@ export interface Message {
   is_error?: boolean;
   attachments?: string[];
   is_summary?: boolean;
+  /** Message du superviseur (nom de l'agent CLI). */
+  origin?: string;
 }
 
 export interface StoredMessage {
@@ -131,6 +142,23 @@ export interface SessionData {
   running: boolean;
   instructions: string | null;
   usage: ContextUsage | null;
+  supervision: Supervision | null;
+}
+
+/** Agent CLI qui pilote une session ; `active` = false quand l'utilisateur a repris la main. */
+export interface Supervision {
+  by: string;
+  active: boolean;
+}
+
+/** Serveur MCP du superviseur, tel que le montrent les réglages. */
+export interface SuperviseInfo {
+  enabled: boolean;
+  port: number;
+  running: boolean;
+  error: string | null;
+  token: string;
+  url: string;
 }
 
 export interface ContextUsage {
@@ -154,6 +182,8 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; content: string; is_error: boolean }
   | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
+  | { type: "user_message"; text: string; origin: string }
+  | { type: "supervision"; by: string; active: boolean }
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
   | { type: "stats"; stats: Stats }
@@ -253,4 +283,9 @@ export const api = {
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),
   searchFiles: (sessionId: string, query: string) => invoke<string[]>("search_files", { sessionId, query }),
+  superviseInfo: () => invoke<SuperviseInfo>("supervise_info"),
+  /** Nouveau jeton : les agents CLI déjà configurés devront reprendre la commande. */
+  superviseNewToken: () => invoke<SuperviseInfo>("supervise_new_token"),
+  /** `active` = false : reprendre la main sur la session ; true : la rendre au superviseur. */
+  setSupervision: (sessionId: string, active: boolean) => invoke<void>("set_supervision", { sessionId, active }),
 };

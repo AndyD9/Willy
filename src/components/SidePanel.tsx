@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ContextUsage, Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
+import { formatWork } from "../appHelpers";
 import { Steps } from "./PlanPanel";
-import { Branch, FileIcon, Folder, Gear, Laptop, Note } from "./icons";
+import { Branch, Clock, FileIcon, Folder, Gear, Laptop, Note } from "./icons";
 
 interface Props {
   view: SessionView;
@@ -196,6 +197,13 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
         </Row>
         <Row icon={<Note />} value={view.instructions ? undefined : "Aucune"} title="WILLY.md, AGENTS.md ou CLAUDE.md à la racine">
           {view.instructions ? <span className="font-mono text-xs">{view.instructions}</span> : "Instructions"}
+        </Row>
+        <Row
+          icon={<Clock />}
+          value={formatWork(session.work_ms) || "—"}
+          title="Temps de travail de l'agent sur cette session, sans l'attente des autorisations. Compté à la fin de chaque tour."
+        >
+          Temps de travail
         </Row>
       </Section>
 

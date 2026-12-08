@@ -53,7 +53,7 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
       return (
         <div className="group flex flex-col items-end gap-2">
           <span className="flex items-center gap-3 h-6 text-xs font-medium text-muted">
-            {last && actions.onEditLast && (
+            {last && !block.origin && actions.onEditLast && (
               <button
                 className="flex items-center gap-1 h-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
                 title="Modifier ce message et relancer (↑ dans la zone de saisie vide)"
@@ -62,9 +62,13 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
                 <Pencil className="w-3 h-3" /> Modifier
               </button>
             )}
-            Toi
+            {block.origin ? `Superviseur · ${block.origin}` : "Toi"}
           </span>
-          <div className="max-w-[85%] rounded-lg border border-accent/30 bg-accent/15 px-4 py-3 text-sm">
+          <div
+            className={`max-w-[85%] rounded-lg border px-4 py-3 text-sm ${
+              block.origin ? "border-link/30 bg-link/10" : "border-accent/30 bg-accent/15"
+            }`}
+          >
             {block.attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
                 {block.attachments.map((p) => (

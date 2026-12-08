@@ -1,7 +1,7 @@
 //! La boucle d'agent : appel au modèle, exécution des outils, sous-agents, permissions.
 
 use crate::orchestrator::PlanPolicy;
-use crate::state::AppState;
+use crate::state::{AppState, Decision};
 use crate::tools::{self, Access};
 use crate::types::*;
 use crate::{compact, llm};
@@ -54,13 +54,25 @@ impl Ctx {
 /// Un tour tel que l'interface le voit : début, travail, erreur éventuelle (« Interrompu. » si
 /// l'utilisateur a arrêté), puis fin. La session est libérée pour le tour suivant.
 pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
+    let started = std::time::Instant::now();
+    ctx.state.session(&ctx.session_id, |s| s.waited_ms = 0);
     ctx.emit(None, AgentEvent::TurnStart);
     if let Err(e) = work.await {
         let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
         ctx.emit(None, AgentEvent::Error { message });
     }
-    ctx.state.session(&ctx.session_id, |s| s.running = None);
+    // Libéré en même temps que la file est relevée : un recadrage arrivé après lance un tour.
+    let (leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
+        s.running = None;
+        (std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
+    });
+    // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
+    let worked = (started.elapsed().as_millis() as u64).saturating_sub(waited) as i64;
+    if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
+        ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
+    }
     ctx.emit(None, AgentEvent::TurnEnd);
+    crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
 }
 
 /// Avant un tour : reprend le contexte et les slots que les serveurs annoncent, et les
@@ -83,16 +95,26 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
 }
 
 pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
-    in_turn(&ctx, turn(&ctx, text, attachments)).await
+    run_turn_as(ctx, text, attachments, None).await
 }
 
-async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>) -> Result<()> {
+/// Un tour lancé par l'utilisateur (`origin` vide) ou par le superviseur (son nom).
+pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origin: Option<String>) {
+    in_turn(&ctx, turn(&ctx, text, attachments, origin)).await
+}
+
+async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
     let context = tools::attachment_context(&ctx.root, &attachments).await;
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
-    let user = Message { role: "user".into(), content: text.clone(), attachments, context, ..Default::default() };
+    let user =
+        Message { role: "user".into(), content: text.clone(), attachments, context, origin: origin.clone(), ..Default::default() };
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
+    // L'interface affiche d'elle-même les messages de l'utilisateur, pas ceux du superviseur.
+    if let Some(origin) = origin {
+        ctx.emit(None, AgentEvent::UserMessage { text: text.clone(), origin });
+    }
     if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
         tokio::spawn(name_session(ctx.clone(), text.clone()));
     }

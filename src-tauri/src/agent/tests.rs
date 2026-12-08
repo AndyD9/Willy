@@ -461,3 +461,40 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     assert_eq!(msgs.last().unwrap().message.content, "Réponse : salut MCP");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_for_a_permission_does_not_count_as_work() {
+    let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", serde_json::json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.permission_mode = "manual".into();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx {
+        emitter: Arc::new(|_| {}),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let turn = tokio::spawn(run_turn(ctx, "Lance true.".into(), vec![]));
+    // L'utilisateur met 400 ms à répondre.
+    let tx = loop {
+        let first = state.pending.lock().unwrap().drain().next();
+        if let Some((_, tx)) = first {
+            break tx;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    tx.send(Decision::from_user("allow".into())).unwrap();
+    turn.await.unwrap();
+    let work = state.store.session(&session.id).unwrap().work_ms;
+    assert!(work < 300, "l'attente de la réponse est retirée : {work} ms comptés");
+    std::fs::remove_dir_all(&dir).ok();
+}

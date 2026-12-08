@@ -1,6 +1,11 @@
 # Willy : un agent CLI pilote le modèle local (spec)
 
-Spec du 8 décembre 2026, validée (voir « Décisions » en fin de document). Remplace `PLAN-agents-externes.md`, dont on
+Spec du 8 décembre 2026, validée (voir « Décisions » en fin de document).
+
+**État (8 décembre 2026)** : étape 1 faite (serveur MCP, journal, recadrage, refus motivés, réglages,
+bandeau « Reprendre la main », marque du CLI dans la barre latérale, tests de bout en bout contre
+`mock_llm.rs`). Le superviseur et la reprise en main sont enregistrés avec la session. Reste à
+faire : l'essai avec un vrai Claude Code. Étapes 2 à 4 à venir. Remplace `PLAN-agents-externes.md`, dont on
 ne reprend que le lancement des CLI dans un terminal (son étape 1).
 
 **L'idée.** Un agent en ligne de commande, Claude Code, Codex, Gemini CLI, OpenCode ou un autre,

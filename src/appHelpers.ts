@@ -49,6 +49,16 @@ export function turnSummary(blocks: Block[]) {
   return "Tour terminé.";
 }
 
+/** Temps de travail d'une session : « 42 s », « 12 min », « 1 h 05 ». Vide sous la seconde. */
+export function formatWork(ms: number) {
+  const s = Math.floor(ms / 1000);
+  if (s < 1) return "";
+  if (s < 60) return `${s} s`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
+}
+
 export function formatTokens(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 }

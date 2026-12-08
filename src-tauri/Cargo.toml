@@ -40,6 +40,8 @@ portable-pty = "0.9.0"
 base64 = "0.23.1"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
+# Serveur MCP local du superviseur (supervise/server.rs).
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

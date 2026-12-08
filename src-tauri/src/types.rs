@@ -58,6 +58,9 @@ pub struct Roles {
     pub embed: Role,
 }
 
+/// Port par défaut du serveur MCP de supervision.
+pub const DEFAULT_SUPERVISE_PORT: u16 = 47321;
+
 /// Réglages globaux de Willy, enregistrés dans SQLite.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -77,6 +80,9 @@ pub struct Settings {
     /// cette taille. Les petits modèles se dégradent (répétitions, boucles) bien avant la fin
     /// d'une grande fenêtre. 0 = toute la fenêtre du serveur.
     pub useful_context: u32,
+    /// Serveur MCP local qui laisse un agent CLI piloter Willy (voir `supervise/`).
+    pub supervise_enabled: bool,
+    pub supervise_port: u16,
 }
 
 impl Default for Settings {
@@ -89,6 +95,8 @@ impl Default for Settings {
             pin_slots: false,
             auto_split: true,
             useful_context: DEFAULT_USEFUL_CONTEXT,
+            supervise_enabled: false,
+            supervise_port: DEFAULT_SUPERVISE_PORT,
         }
     }
 }
@@ -319,6 +327,10 @@ pub struct Message {
     /// Id du dernier message couvert par le résumé (agent principal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_until: Option<i64>,
+    /// Message écrit par le superviseur (nom de l'agent CLI qui pilote la session), pas par
+    /// l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -341,14 +353,25 @@ impl Message {
             ..Default::default()
         }
     }
+    /// Message du superviseur, affiché comme tel et marqué pour le modèle.
+    pub fn supervisor(content: String, origin: &str) -> Self {
+        Self { role: "user".into(), content, origin: Some(origin.into()), ..Default::default() }
+    }
     /// Texte réellement envoyé au modèle.
     pub fn wire_content(&self) -> String {
+        let content = match &self.origin {
+            Some(_) => format!("{SUPERVISOR_TAG} {}", self.content),
+            None => self.content.clone(),
+        };
         match &self.context {
-            Some(ctx) if !ctx.is_empty() => format!("{ctx}\n\n{}", self.content),
-            _ => self.content.clone(),
+            Some(ctx) if !ctx.is_empty() => format!("{ctx}\n\n{content}"),
+            _ => content,
         }
     }
 }
+
+/// Marque des messages du superviseur dans ce que lit le modèle local.
+pub const SUPERVISOR_TAG: &str = "[Supervisor]";
 
 fn pending() -> String {
     "pending".into()
@@ -389,6 +412,13 @@ pub struct Session {
     pub base: Option<String>,
     /// Mode d'autorisation propre à la session (sinon celui des réglages).
     pub permission_mode: Option<String>,
+    /// Agent CLI qui a piloté la session (voir `supervise/`).
+    pub supervisor: Option<String>,
+    /// L'utilisateur a repris la main : le superviseur ne peut plus agir sur la session.
+    pub supervision_off: bool,
+    /// Temps de travail de l'agent dans la session (durée des tours, sans l'attente des
+    /// autorisations), en millisecondes.
+    pub work_ms: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -412,6 +442,11 @@ pub enum AgentEvent {
     ToolResult { id: String, content: String, is_error: bool },
     PermissionRequest { request_id: String, tool: String, title: String, detail: String },
     PermissionResolved { request_id: String, allowed: bool },
+    /// Message envoyé par le superviseur (l'interface n'affiche d'elle-même que ceux de
+    /// l'utilisateur).
+    UserMessage { text: String, origin: String },
+    /// Un agent CLI (`by`) pilote la session ; `active` = false quand l'utilisateur a repris la main.
+    Supervision { by: String, active: bool },
     Plan { items: Vec<TodoItem> },
     Usage { usage: ContextUsage },
     Stats { stats: Stats },
