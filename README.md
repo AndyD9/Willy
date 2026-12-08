@@ -85,6 +85,13 @@ réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et l
 `--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
 qui fixe combien de sous-agents tournent en même temps.
 
+Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
+avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
+chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
+le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
+travaille avec le contexte de son modèle.
+
 ## Lancer Willy depuis un script
 
 Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un

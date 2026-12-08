@@ -20,6 +20,6 @@ pub(crate) async fn list_models(state: S<'_>, server: Server) -> Result<Vec<Stri
 }
 
 #[tauri::command]
-pub(crate) async fn server_info(state: S<'_>, server: Server) -> Result<llm::ServerInfo, String> {
-    llm::server_info(&state.http, &server).await.map_err(e)
+pub(crate) async fn server_info(state: S<'_>, server: Server, model: Option<String>) -> Result<llm::ServerInfo, String> {
+    Ok(llm::server_info(&state.http, &server, model.as_deref().unwrap_or(""), true).await)
 }

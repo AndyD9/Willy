@@ -1,5 +1,4 @@
 use crate::store::Store;
-use crate::types::TodoItem;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -16,10 +15,6 @@ pub struct SessionState {
     pub always_allowed: HashSet<String>,
     /// Fichiers lus (ou écrits) par l'agent : on ne modifie pas un fichier existant sans l'avoir lu.
     pub known_files: HashSet<PathBuf>,
-    /// Plan à confier à l'orchestrateur à la fin de l'étape en cours.
-    pub handoff: Option<Vec<TodoItem>>,
-    /// L'utilisateur a demandé un plan (`/plan`).
-    pub plan_requested: bool,
     /// Étapes du plan que l'utilisateur a choisi de passer.
     pub skipped: HashSet<usize>,
     /// Outils MCP disponibles (au début du dernier tour).

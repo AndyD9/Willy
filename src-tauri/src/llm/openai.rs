@@ -148,7 +148,7 @@ mod tests {
     #[tokio::test]
     async fn asks_llama_cpp_for_prompt_progress() {
         let mock = MockLlm::start(|_, _| Reply::text("ok")).await;
-        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("main");
+        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Main);
         let run = |ep: Endpoint| async move {
             let mut seen = Vec::new();
             complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |d| {
@@ -175,7 +175,7 @@ mod tests {
     #[tokio::test]
     async fn sends_role_options_and_reads_timings() {
         let mock = MockLlm::start(|_, _| Reply::text("ok")).await;
-        let mut ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("summary");
+        let mut ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Summary);
         ep.slot = Some(1);
         let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |_| {})
             .await
@@ -195,7 +195,7 @@ mod tests {
             if n == 0 { Reply { truncated: true, ..Reply::text("coupé") } } else { Reply::stream_error("début", "plantage") }
         })
         .await;
-        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint("main");
+        let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Main);
         let (http, msgs, cancel) = (reqwest::Client::new(), [Message::user("hi".into())], CancellationToken::new());
         let c = complete(&http, &ep, &msgs, &[], &cancel, |_| {}).await.unwrap();
         assert!(c.truncated && c.looped.is_none());

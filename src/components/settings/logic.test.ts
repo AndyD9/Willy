@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Role, RoleName, Server, Settings } from "../../api";
-import { mainServerId, modelWarnings, roleServer, withoutServer, type Probe } from "./logic";
+import { mainServerId, modelWarnings, roleServer, withoutServer, type Probe, detectedContext, modelOn, takeDetected } from "./logic";
 
 const server = (id: string, provider: Server["provider"] = "openai"): Server => ({
   id,
@@ -37,7 +37,7 @@ const probe = (models: string[], kind: string | null): Probe => ({
   loading: false,
   error: null,
   models,
-  info: { context_window: null, slots: null, kind },
+  info: { context_window: null, max_context: null, slots: null, kind },
 });
 
 describe("serveur de chaque rôle", () => {
@@ -94,5 +94,36 @@ describe("withoutServer", () => {
     expect(next.servers.map((x) => x.id)).toEqual(["a"]);
     expect(next.roles.main.server).toBe("a");
     expect(next.roles.summary.server).toBe("");
+  });
+});
+
+describe("ce que le serveur annonce", () => {
+  it("le modèle qui fait foi est celui du premier rôle du serveur", () => {
+    const s = settings([server("a"), server("b")], { main: role("a", "gros"), subagent: role("b", "petit"), summary: role("b", "") });
+    expect(modelOn(s, "a")).toBe("gros");
+    expect(modelOn(s, "b")).toBe("petit");
+    expect(modelOn(settings([server("a"), server("b")], { main: role("a", "gros") }), "b")).toBeUndefined();
+  });
+
+  it("le contexte annoncé remplace celui des réglages, dans la limite du modèle", () => {
+    const info = { context_window: null, max_context: null, slots: null, kind: null };
+    expect(detectedContext(info, 8192)).toBe(8192);
+    expect(detectedContext({ ...info, context_window: 32768 }, 8192)).toBe(32768);
+    expect(detectedContext({ ...info, max_context: 4096 }, 8192)).toBe(4096);
+    expect(detectedContext({ ...info, max_context: 131072 }, 8192)).toBe(8192);
+  });
+});
+
+describe("valeurs lues pendant que les réglages sont ouverts", () => {
+  it("reprend contexte et slots sans toucher aux modifications en cours", () => {
+    const cur = settings([{ ...server("a"), name: "Renommé", context_window: 8192, slots: 1 }], { main: role("a", "nouveau") });
+    const live = settings([{ ...server("a"), context_window: 32768, slots: 3 }], {
+      main: role("a", "ancien"),
+      subagent: { ...role("a", "petit"), context_window: 4096 },
+    });
+    const s = takeDetected(cur, live);
+    expect(s.servers[0]).toMatchObject({ name: "Renommé", context_window: 32768, slots: 3 });
+    expect(s.roles.main.model).toBe("nouveau");
+    expect(s.roles.subagent.context_window).toBe(4096);
   });
 });

@@ -116,7 +116,7 @@ pub async fn sync(
             Ok(c.query_row("SELECT embed_model FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0))
                 .optional()?)
         })?;
-        if previous.as_deref().is_some_and(|p| !p.is_empty() && p != settings.endpoint("embed").model) {
+        if previous.as_deref().is_some_and(|p| !p.is_empty() && p != settings.endpoint(crate::types::RoleName::Embed).model) {
             store.with_conn(|c| {
                 c.execute("UPDATE doc_chunks SET embedding=NULL WHERE project_id=?1", [project_id])?;
                 Ok(())
@@ -161,7 +161,7 @@ pub async fn sync(
         c.execute(
             "INSERT INTO doc_meta(project_id, indexed_at, embed_model) VALUES(?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET indexed_at=excluded.indexed_at, embed_model=excluded.embed_model",
-            params![project_id, crate::clock::now_ms(), settings.endpoint("embed").model],
+            params![project_id, crate::clock::now_ms(), settings.endpoint(crate::types::RoleName::Embed).model],
         )?;
         Ok(())
     })?;

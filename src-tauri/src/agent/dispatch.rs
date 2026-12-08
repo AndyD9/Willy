@@ -5,7 +5,7 @@ use super::*;
 /// Sous-agents en parallèle : dans la limite des slots, moins celui réservé à l'agent principal.
 /// Renvoie (slot 0 réservé, slots libres, sous-agents en même temps).
 pub(crate) fn sub_slots(ctx: &Ctx) -> (bool, u32, usize) {
-    let sub_ep = ctx.settings.endpoint("subagent");
+    let sub_ep = ctx.settings.endpoint(RoleName::Subagent);
     let pinned = ctx.settings.pin_slots && sub_ep.slots > 1;
     let free_slots = if pinned { sub_ep.slots - 1 } else { sub_ep.slots };
     (pinned, free_slots.max(1), ctx.settings.parallel_agents.max(1).min(free_slots.max(1)) as usize)
@@ -19,29 +19,47 @@ pub(super) fn sub_agent_loop<'a>(
     specs: &'a [Value],
     ep: &'a Endpoint,
 ) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
-    Box::pin(agent_loop(ctx, Some(parent), history, specs, ep, SUB_MAX_STEPS))
+    Box::pin(async move { Ok(agent_loop(ctx, Some(parent), history, specs, ep, SUB_MAX_STEPS, PlanPolicy::Keep).await?.text) })
 }
 
-pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, sub_slot: Option<u32>) -> Result<String> {
+/// Résultat d'un outil : le texte rendu au modèle, et le plan à confier à l'orchestrateur
+/// quand `todo_write` vient d'en écrire un assez long.
+pub(crate) struct ToolOutput {
+    pub text: String,
+    pub handoff: Option<Vec<TodoItem>>,
+}
+
+pub(crate) async fn run_tool(
+    ctx: &Ctx,
+    parent: Option<&str>,
+    call: &ToolCall,
+    sub_slot: Option<u32>,
+    policy: PlanPolicy,
+) -> Result<ToolOutput> {
     let mut args = tools::parse_args(&call.arguments)?;
     tools::validate_args(&call.name, &mut args)?;
+    if call.name == "todo_write" {
+        return write_plan(ctx, policy, &args);
+    }
+    let text = run_parsed(ctx, parent, call, args, sub_slot).await?;
+    Ok(ToolOutput { text, handoff: None })
+}
+
+fn write_plan(ctx: &Ctx, policy: PlanPolicy, args: &Value) -> Result<ToolOutput> {
+    let items: Vec<TodoItem> =
+        serde_json::from_value(args["todos"].clone()).map_err(|e| anyhow!("liste de tâches invalide : {e}"))?;
+    ctx.state.store.set_plan(&ctx.session_id, &items)?;
+    ctx.emit(None, AgentEvent::Plan { items: items.clone() });
+    let n = items.len();
+    if crate::orchestrator::should_take_over(ctx, policy, &items) {
+        let text = format!("Plan enregistré ({n} étapes). Willy va exécuter chaque étape avec un sous-agent.");
+        return Ok(ToolOutput { text, handoff: Some(items) });
+    }
+    Ok(ToolOutput { text: format!("Plan mis à jour ({n} tâches)."), handoff: None })
+}
+
+async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Value, sub_slot: Option<u32>) -> Result<String> {
     match call.name.as_str() {
-        "todo_write" => {
-            let items: Vec<TodoItem> = serde_json::from_value(args["todos"].clone())
-                .map_err(|e| anyhow!("liste de tâches invalide : {e}"))?;
-            ctx.state.store.set_plan(&ctx.session_id, &items)?;
-            let n = items.len();
-            let handoff = parent.is_none() && crate::orchestrator::should_take_over(ctx, &items);
-            if handoff {
-                ctx.state.session(&ctx.session_id, |s| s.handoff = Some(items.clone()));
-            }
-            ctx.emit(None, AgentEvent::Plan { items });
-            Ok(if handoff {
-                format!("Plan enregistré ({n} étapes). Willy va exécuter chaque étape avec un sous-agent.")
-            } else {
-                format!("Plan mis à jour ({n} tâches).")
-            })
-        }
         "search_docs" => {
             let query = args["query"].as_str().ok_or_else(|| anyhow!("argument manquant : query"))?;
             let limit = args["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
@@ -59,7 +77,7 @@ pub(crate) async fn run_tool(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, s
             let research = args["mode"] == "research";
             let base = if research { tools::read_only_specs() } else { tools::specs(false) };
             let specs = with_mcp(ctx, base, research);
-            let mut sub_ep = ctx.settings.endpoint("subagent");
+            let mut sub_ep = ctx.settings.endpoint(RoleName::Subagent);
             sub_ep.slot = sub_slot;
             let report = sub_agent_loop(ctx, &call.id, &mut sub_history, &specs, &sub_ep).await?;
             Ok(if report.trim().is_empty() { "(le sous-agent n'a rien renvoyé)".into() } else { report })

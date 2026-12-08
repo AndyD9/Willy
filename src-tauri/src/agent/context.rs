@@ -29,7 +29,7 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
 /// Estimation de l'occupation du contexte d'une session, avant tout appel au modèle.
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
     let history = state.store.history(session_id)?;
-    let ep = settings.endpoint("main");
+    let ep = settings.endpoint(RoleName::Main);
     Ok(context_usage(&system_text(root, settings, false), &tools::specs(true), &history, None, ep.budget_window))
 }
 
@@ -251,7 +251,7 @@ pub(super) async fn summarize_into(
     cut: usize,
 ) -> Result<()> {
     ctx.emit(parent, AgentEvent::Compacting);
-    let mut ep = ctx.settings.endpoint("summary");
+    let mut ep = ctx.settings.endpoint(RoleName::Summary);
     ep.slot = slot;
     let summary = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
     let facts = if parent.is_none() { compact::facts_text(&tracked_facts(ctx)) } else { String::new() };

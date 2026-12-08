@@ -37,6 +37,11 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   - 11 : `chrono` retiré (`clock.rs` : `std` pour les horodatages, `time` pour la date locale du
     prompt ; formats vérifiés identiques). Il reste listé dans `Cargo.lock` comme dépendance
     optionnelle non compilée de `serde_with` (via Tauri). TypeScript 7.
+- **8 décembre 2026, relais à l'orchestrateur** : un plan écrit pendant la vérification d'un plan
+  déjà exécuté n'était jamais lancé (le tour s'arrêtait sans rien dire). Il l'est maintenant, deux
+  fois au plus par tour. Le relais passe par la valeur de retour de la boucle d'agent (`LoopEnd`)
+  et par un paramètre (`PlanPolicy`) : `handoff` et `plan_requested` ne sont plus dans
+  `SessionState`.
 - **Reste 14 (signature)** : c'est une décision et un coût, pas du code. Il faut un compte Apple
   Developer (99 $/an) pour signer et notariser sous macOS, et un certificat de signature de code
   pour Windows (par exemple Azure Trusted Signing, quelques euros par mois, ou un certificat OV).

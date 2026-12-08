@@ -19,6 +19,8 @@ export interface Role {
   thinking: "" | "on" | "off";
   temperature: number | null;
   max_tokens: number | null;
+  /** Contexte du modèle de ce rôle s'il diffère de celui du serveur : lu par Willy, pas un réglage. */
+  context_window?: number | null;
 }
 
 export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
@@ -68,6 +70,8 @@ export interface Stats {
 
 export interface ServerInfo {
   context_window: number | null;
+  /** Contexte maximal du modèle, quand c'est Willy qui fixe le contexte (Ollama). */
+  max_context: number | null;
   slots: number | null;
   kind: string | null;
 }
@@ -210,7 +214,8 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   listModels: (server: Server) => invoke<string[]>("list_models", { server }),
-  serverInfo: (server: Server) => invoke<ServerInfo>("server_info", { server }),
+  /** `model` : le modèle dont on veut le contexte (LM Studio, Ollama) ; sans lui, le modèle chargé. */
+  serverInfo: (server: Server, model?: string) => invoke<ServerInfo>("server_info", { server, model }),
   listProjects: () => invoke<Project[]>("list_projects"),
   addProject: (path: string) => invoke<Project>("add_project", { path }),
   removeProject: (id: string) => invoke<void>("remove_project", { id }),

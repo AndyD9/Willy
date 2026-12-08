@@ -12,39 +12,62 @@ use serde_json::json;
 pub const MIN_STEPS: usize = 4;
 /// Taille maximale du rapport d'une étape transmis aux étapes suivantes.
 const REPORT_CHARS: usize = 1500;
+/// Nombre de fois où le modèle peut confier un nouveau plan après la vérification, dans un même tour.
+const MAX_REPLANS: usize = 2;
+
+/// Ce que devient un plan écrit par le modèle pendant une boucle d'agent.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PlanPolicy {
+    /// Le plan reste au modèle : sous-agent, ou dernier passage de vérification.
+    Keep,
+    /// Confié à l'orchestrateur s'il est assez long (réglage « découpage automatique »).
+    Auto,
+    /// Toujours confié à l'orchestrateur (`/plan`).
+    Always,
+}
 
 /// Le plan qui vient d'être écrit doit-il être exécuté par l'orchestrateur ?
 /// Seulement un plan neuf (rien de terminé) : sinon c'est le modèle qui coche ses étapes.
-pub fn should_take_over(ctx: &Ctx, items: &[TodoItem]) -> bool {
+pub fn should_take_over(ctx: &Ctx, policy: PlanPolicy, items: &[TodoItem]) -> bool {
     if items.is_empty() || items.iter().any(|i| i.status == "completed") {
         return false;
     }
-    ctx.state.session(&ctx.session_id, |s| s.plan_requested)
-        || (ctx.settings.auto_split && items.len() >= MIN_STEPS)
+    match policy {
+        PlanPolicy::Keep => false,
+        PlanPolicy::Auto => ctx.settings.auto_split && items.len() >= MIN_STEPS,
+        PlanPolicy::Always => true,
+    }
 }
 
-/// À la fin d'un tour : si un plan a été confié à l'orchestrateur, l'exécuter, puis laisser
-/// l'agent principal vérifier le résultat et répondre.
-pub async fn after_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
-    let items = ctx.state.session(&ctx.session_id, |s| {
-        let items = s.handoff.take();
-        if items.is_some() {
-            s.skipped.clear();
+/// À la fin d'un tour : si l'agent a confié un plan à l'orchestrateur, l'exécuter, puis laisser
+/// l'agent principal vérifier le résultat et répondre. S'il écrit un nouveau plan pendant la
+/// vérification (il manque des choses), ce plan est exécuté à son tour, `MAX_REPLANS` fois au plus.
+/// `policy` est celle du tour : elle vaut aussi pour les plans écrits pendant la vérification.
+pub async fn after_turn(
+    ctx: &Ctx,
+    history: &mut Vec<Message>,
+    goal: &str,
+    policy: PlanPolicy,
+    mut handoff: Option<Vec<TodoItem>>,
+) -> Result<()> {
+    for round in 0..=MAX_REPLANS {
+        let Some(items) = handoff.take() else { return Ok(()) };
+        ctx.state.session(&ctx.session_id, |s| s.skipped.clear());
+        if !run(ctx, history, items, goal).await? {
+            return Ok(());
         }
-        items
-    });
-    let Some(items) = items else { return Ok(()) };
-    if !run(ctx, history, items, goal).await? {
-        return Ok(());
+        history.push(Message::user(
+            "[Willy] Every step of the plan has been done by a sub-agent; their reports are above. \
+             If the project has tests or a build, run them to check the result and fix what is needed. \
+             Then give the user a short summary of what was done."
+                .into(),
+        ));
+        let specs = agent::with_mcp(ctx, tools::specs(true), false);
+        // Dernier passage : un plan écrit pendant la vérification reste au modèle.
+        let policy = if round == MAX_REPLANS { PlanPolicy::Keep } else { policy };
+        let ep = agent::main_endpoint(ctx);
+        handoff = agent::agent_loop(ctx, None, history, &specs, &ep, agent::MAIN_MAX_STEPS, policy).await?.handoff;
     }
-    history.push(Message::user(
-        "[Willy] Every step of the plan has been done by a sub-agent; their reports are above. \
-         If the project has tests or a build, run them to check the result and fix what is needed. \
-         Then give the user a short summary of what was done."
-            .into(),
-    ));
-    let specs = agent::with_mcp(ctx, tools::specs(true), false);
-    agent::agent_loop(ctx, None, history, &specs, &agent::main_endpoint(ctx), agent::MAIN_MAX_STEPS).await?;
     Ok(())
 }
 
@@ -108,7 +131,7 @@ async fn run_step(ctx: &Ctx, call: &ToolCall, slot: Option<u32>) -> Result<Strin
             ));
             call.arguments = args.to_string();
         }
-        match agent::run_tool(ctx, None, &call, slot).await {
+        match agent::run_tool(ctx, None, &call, slot, PlanPolicy::Keep).await.map(|o| o.text) {
             Ok(report) if !report.trim_start().starts_with("FAILED") => return Ok(report),
             Ok(report) => last_error = tools::clip(&report, 600),
             Err(e) if ctx.cancel.is_cancelled() => return Err(e),
@@ -342,6 +365,56 @@ mod tests {
         let plan = r.state.store.plan(&r.session).unwrap();
         assert!(plan.iter().all(|i| i.status == "completed"), "{plan:?}");
         assert_eq!(final_answer(&r), "Tout est fait.");
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    fn verifications(req: &Value) -> usize {
+        req["messages"].as_array().unwrap().iter().filter(|m| m["content"].as_str().unwrap_or("").contains("Every step of the plan has been done")).count()
+    }
+
+    /// Le modèle écrit un nouveau plan pendant la vérification : il est exécuté, le tour ne s'arrête pas là.
+    #[tokio::test]
+    async fn a_plan_written_during_the_check_is_run_too() {
+        let r = run(
+            |req, _| {
+                if system(req).starts_with("You are a sub-agent") {
+                    return Reply::text("fait");
+                }
+                match verifications(req) {
+                    0 if !has_tool_results(req) => plan(4),
+                    1 if last_text(req).contains("Every step of the plan has been done") => plan(5),
+                    2 => Reply::text("Tout est fait."),
+                    _ => Reply::text("ne devrait pas arriver"),
+                }
+            },
+            false,
+        )
+        .await;
+        assert_eq!(sub_requests(&r).len(), 9, "les deux plans doivent être exécutés");
+        let plan = r.state.store.plan(&r.session).unwrap();
+        assert!(plan.len() == 5 && plan.iter().all(|i| i.status == "completed"), "{plan:?}");
+        assert_eq!(final_answer(&r), "Tout est fait.");
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    /// Un modèle qui replanifie sans fin : après `MAX_REPLANS`, le plan lui reste et il conclut.
+    #[tokio::test]
+    async fn replanning_is_bounded() {
+        let r = run(
+            |req, _| {
+                if system(req).starts_with("You are a sub-agent") {
+                    return Reply::text("fait");
+                }
+                if last_text(req).contains("Plan mis à jour") {
+                    return Reply::text("Je termine moi-même.");
+                }
+                plan(4)
+            },
+            false,
+        )
+        .await;
+        assert_eq!(sub_requests(&r).len(), 4 * (1 + MAX_REPLANS));
+        assert_eq!(final_answer(&r), "Je termine moi-même.");
         std::fs::remove_dir_all(&r.dir).ok();
     }
 

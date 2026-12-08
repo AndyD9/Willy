@@ -24,6 +24,9 @@ export const ROLES: { name: RoleName; label: string; hint: string; empty: string
   },
 ];
 
+/** Rôles qui font tourner un agent ou un résumé : ceux dont le contexte compte. */
+const AGENT_ROLES = ["main", "subagent", "summary"] as const;
+
 /** Résultat du test de connexion d'un serveur. */
 export interface Probe {
   loading: boolean;
@@ -41,6 +44,40 @@ export function mainServerId(s: Settings) {
 export function roleServer(s: Settings, r: RoleName) {
   const mainId = mainServerId(s);
   return s.servers.find((x) => x.id === (s.roles[r].server || mainId)) ?? s.servers[0];
+}
+
+/** Modèle dont le contexte fait foi pour un serveur : celui de son premier rôle, l'agent principal d'abord. */
+export function modelOn(s: Settings, serverId: string): string | undefined {
+  for (const r of AGENT_ROLES) {
+    // Un rôle sans modèle reprend l'agent principal, serveur compris.
+    const own = r === "main" || s.roles[r].model !== "";
+    const target = own ? roleServer(s, r) : roleServer(s, "main");
+    const model = own ? s.roles[r].model : s.roles.main.model;
+    if (target.id === serverId && model) return model;
+  }
+  return undefined;
+}
+
+/** Contexte à retenir d'après ce que le serveur annonce ; `current` s'il n'annonce rien. */
+export function detectedContext(info: ServerInfo, current: number): number {
+  const window = info.context_window || current;
+  return info.max_context ? Math.min(window, info.max_context) : window;
+}
+
+/**
+ * Reprend de `live` ce que Willy a lu sur les serveurs avant un tour (contexte, slots, contexte
+ * par rôle), sans toucher aux réglages en cours de modification.
+ */
+export function takeDetected(cur: Settings, live: Settings): Settings {
+  const servers = cur.servers.map((x) => {
+    const from = live.servers.find((l) => l.id === x.id);
+    return from ? { ...x, context_window: from.context_window, slots: from.slots } : x;
+  });
+  const roles = { ...cur.roles };
+  for (const r of AGENT_ROLES) {
+    roles[r] = { ...roles[r], context_window: live.roles[r].context_window ?? null };
+  }
+  return { ...cur, servers, roles };
 }
 
 /** Deux modèles différents sur le même serveur : llama.cpp n'en charge qu'un, Ollama recharge. */

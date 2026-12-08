@@ -64,6 +64,12 @@ impl MockLlm {
                 let script = script.clone();
                 tokio::spawn(async move {
                     let Some((path, body)) = read_request(&mut sock).await else { return };
+                    // Le reste (/props, /models…) : ce faux serveur n'annonce rien sur lui-même.
+                    if !path.ends_with("/chat/completions") && !path.ends_with("/api/chat") {
+                        let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                        let _ = sock.shutdown().await;
+                        return;
+                    }
                     let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                     let n = {
                         let mut l = log.lock().unwrap();
