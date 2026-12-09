@@ -3,6 +3,8 @@
 Agent de bureau pour LLM locaux, dans l'esprit d'Orca : on discute avec un agent qui travaille dans
 tes dossiers (lecture, recherche, modification de fichiers, commandes), avec plan, sous-agents
 et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa propre boucle d'agent.
+Une session peut aussi être confiée à un agent CLI que tu as déjà (Claude Code, Gemini CLI…), sur
+ton abonnement, et repasser au modèle local en cours de route.
 
 ![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
 
@@ -144,15 +146,19 @@ Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
 ## Choisir qui travaille : le modèle local ou un agent CLI
 
-Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Tant que la
-conversation n'a pas commencé, le menu sous la zone de saisie propose aussi les agents CLI installés
-(Claude Code, Codex, Gemini CLI, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude
-Code », etc., sur une copie isolée quand le projet est un dépôt git.
+Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
+la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
+OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
+quand le projet est un dépôt git.
 
 L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
 un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
+
+Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, avec tes droits,
+comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
+le borne pas au dossier de la session.
 
 **Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
 mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
@@ -171,8 +177,8 @@ Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les r
 appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
 
 **Comparer plusieurs moteurs** : dans une session encore vide d'un projet git, « Comparer » (sous la
-zone de saisie) envoie ta prochaine demande en même temps au modèle local et à Claude Code, chacun
-dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
+zone de saisie) envoie ta prochaine demande en même temps aux moteurs que tu choisis (le modèle
+local, Claude Code, Gemini CLI), chacun dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
 ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le travail de la session
 choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
 et propose de supprimer les autres.
@@ -180,11 +186,16 @@ et propose de supprimer les autres.
 **Gemini CLI** répond lui aussi dans le fil, par l'Agent Client Protocol (`gemini --acp`) : mêmes
 cartes, mêmes demandes d'autorisation, mêmes bascules et comparaisons que Claude Code. Son premier
 message met une dizaine de secondes à partir, le temps que le CLI démarre ; Willy le garde ensuite
-ouvert pour la session.
+ouvert pour la session. **Pas encore essayé avec un vrai compte Gemini** : vérifié avec un faux
+agent et le démarrage du vrai CLI seulement.
+
+Changer de moteur, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
+pas encore dans la fenêtre de Willy.
 
 **Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
 place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
-redémarrage, **Relancer** reprend leur conversation.
+redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
+une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
 
 Dans les deux cas, le diff se relit dans la fenêtre des modifications. Conception et suite :
 [docs/PLAN-agents-externes.md](docs/PLAN-agents-externes.md).
@@ -194,12 +205,17 @@ Dans les deux cas, le diff se relit dans la fenêtre des modifications. Concepti
 ```
 src/                     Interface React + Tailwind
   App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
-  appHelpers.ts          Modes d'autorisation, notifications, petits formats
+  appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
-  blocks.ts              Messages et événements → blocs affichables
+  blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
+  speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
+  hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
+                         useChanges, useServer, useShortcuts
   components/            Sidebar, Transcript, Composer (@, /compact), SessionHeader, SessionBanners,
-                         ComposerFooter, PlanPanel, ChangesDialog (diff), DocsDialog (index),
-                         TerminalPanel (xterm.js), Réglages, Welcome, UpdateCard, ChangelogDialog
+                         ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
+                         CompareDialog (une demande sur plusieurs moteurs), Réglages, Welcome, UpdateCard,
+                         ChangelogDialog
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
@@ -219,7 +235,8 @@ src-tauri/src/           Cœur en Rust
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs, client.rs (stdio et HTTP), manager.rs (serveurs lancés)
-  llm.rs                 Client en streaming : API native Ollama et API compatible OpenAI
+  llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
+                         · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
   tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
                          write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
@@ -297,8 +314,12 @@ Points propres aux modèles locaux :
 
 ```bash
 cd src-tauri
-cargo test                                # sans modèle (faux serveur OpenAI et faux serveur MCP)
-cargo test -- --ignored --nocapture   # Ollama + llama3.2 par défaut
+cargo test                                # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
+cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
-  cargo test -- --ignored --nocapture --test-threads 1   # contre un llama-server
+  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server
 ```
+
+Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
+`real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :
+`cargo test real_claude_code_answers -- --ignored --nocapture`.

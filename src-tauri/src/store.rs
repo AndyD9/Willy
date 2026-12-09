@@ -274,7 +274,6 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Confie la session à un agent CLI. Tant qu'elle n'a pas de titre, elle prend `title`.
     /// Change le moteur de la session : un agent CLI, ou le modèle local (None). `title` : titre
     /// donné à la session si elle n'en a pas encore.
     pub fn set_agent(&self, id: &str, agent: Option<&str>, title: Option<&str>) -> Result<()> {
@@ -286,7 +285,6 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Le CLI de la session a été lancé : la prochaine fois, on reprend sa conversation.
     /// Range la session dans un lot (voir `batch.rs`).
     pub fn set_batch(&self, id: &str, batch: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE sessions SET batch=?2 WHERE id=?1", params![id, batch])?;
@@ -304,6 +302,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Le CLI de la session a été lancé : la prochaine fois, on reprend sa conversation.
     pub fn set_agent_started(&self, id: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute("UPDATE sessions SET agent_started='1', updated_at=?2 WHERE id=?1", params![id, now()])?;
