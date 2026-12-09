@@ -69,7 +69,7 @@ tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mi
 Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
 soient prêts) :
 
-1. Écris les nouveautés de la version dans `src/changelog.ts` (une à trois lignes, affichées au
+1. Écris les nouveautés de la version dans `src/changelog.ts` (une à quatre lignes, affichées au
    clic sur la version dans l'app) et commite-les.
 2. Puis :
 

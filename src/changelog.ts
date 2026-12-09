@@ -4,6 +4,15 @@
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.3.0",
+    changes: [
+      "Nouvelle interface : noire, à angles droits, le jaune réservé aux actions principales. Les réglages sont une page pleine.",
+      "Agents CLI : Claude Code et Gemini CLI dans le fil, avec changement de moteur en cours de conversation.",
+      "Une demande, plusieurs moteurs : lancer en parallèle, comparer, garder le meilleur.",
+      "Pilotage : un agent CLI peut piloter Willy par MCP. Temps de travail affiché par session.",
+    ],
+  },
+  {
     version: "0.2.3",
     changes: [
       "willy run : Willy sans fenêtre, lancé avec un fichier d'instructions, rend un résumé à la fin.",
