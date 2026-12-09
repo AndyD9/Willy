@@ -31,12 +31,12 @@ export function PermissionPrompt({ tool }: { tool: ToolBlock }) {
   const speaker = useSpeaker();
   const isDiff = tool.name === "edit_file";
   return (
-    <div id={`perm-${p.requestId}`} className="mt-2 rounded-lg border border-ask-line bg-ask p-4">
+    <div id={`perm-${p.requestId}`} className="mt-2 border border-line-strong border-l-4 border-l-fg bg-panel p-4">
       <div className="text-sm font-medium mb-3">
-        {speaker.name} demande l'autorisation : <span className="text-link">{p.title}</span>
+        {speaker.name} demande l'autorisation : <span className="font-mono">{p.title}</span>
       </div>
       {p.detail && (
-        <div className="max-h-64 overflow-auto rounded bg-ask-code border border-ask-code-line px-3 py-2 mb-4">
+        <div className="max-h-64 overflow-auto bg-bg border border-line px-3 py-2 mb-4">
           {isDiff ? (
             <DiffView text={p.detail.trimEnd()} />
           ) : (
@@ -54,17 +54,17 @@ export function PermissionButtons({ requestId, toolName }: { requestId: string; 
   const label = TOOL_LABELS[toolName] ?? toolName;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button className="btn btn-primary" onClick={() => api.respondPermission(requestId, "allow")}>
+      <button className="btn btn-primary h-8 px-4" onClick={() => api.respondPermission(requestId, "allow")}>
         Autoriser <kbd className="font-mono opacity-60">↵</kbd>
       </button>
       <button
-        className="btn text-fg border-faint/50"
+        className="btn h-8 text-fg"
         title={`Ne plus demander pour « ${label} » dans cette session`}
         onClick={() => api.respondPermission(requestId, "always")}
       >
         Toujours dans cette session <Kbd>{MOD}↵</Kbd>
       </button>
-      <button className="btn btn-ghost hover:text-bad" onClick={() => api.respondPermission(requestId, "deny")}>
+      <button className="btn btn-ghost h-8 ml-auto hover:text-bad" onClick={() => api.respondPermission(requestId, "deny")}>
         Refuser <Kbd>Échap</Kbd>
       </button>
     </div>

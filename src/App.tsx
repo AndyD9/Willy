@@ -12,7 +12,7 @@ import { Composer } from "./components/Composer";
 import { PlanPanel } from "./components/PlanPanel";
 import { SidePanel } from "./components/SidePanel";
 import { Sidebar } from "./components/Sidebar";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsPage } from "./components/SettingsPage";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
@@ -22,7 +22,7 @@ import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
-import { EmptySession, Welcome } from "./components/Welcome";
+import { EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
 import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { AgentTerminal } from "./components/AgentTerminal";
@@ -42,6 +42,7 @@ import {
   ArrowDown,
   Book,
   Branch,
+  Columns,
   Diff,
   Folder,
   Gear,
@@ -49,12 +50,17 @@ import {
   Pencil,
   Plus,
   Refresh,
+  Search,
   Terminal as TermIcon,
 } from "./components/icons";
 
+/** Colonne de lecture, centrée et bordée de deux filets : le fil, la zone de saisie, l'accueil de session. */
+const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
 
 export default function App() {
+  /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
@@ -148,9 +154,25 @@ export default function App() {
   async function saveSettings(s: Settings) {
     await api.saveSettings(s);
     setSettings(s);
-    setShowSettings(false);
     checkServer(s);
     loadAgents();
+  }
+
+  /** Quitte la page des réglages, après accord s'il reste des modifications non enregistrées. */
+  async function leaveSettings() {
+    if (!showSettings) return true;
+    if (
+      settingsDirty &&
+      !(await ask({
+        title: "Quitter les réglages ?",
+        message: "Tes modifications ne sont pas enregistrées : elles seront perdues.",
+        confirmLabel: "Quitter sans enregistrer",
+        danger: true,
+      }))
+    )
+      return false;
+    setShowSettings(false);
+    return true;
   }
 
   function runCommand(command: string) {
@@ -330,6 +352,11 @@ export default function App() {
       .catch(() => {});
   }, [badge]);
 
+  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages.
+  useEffect(() => {
+    setShowSettings(false);
+  }, [active?.id]);
+
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
   const pending = view ? pendingPermission(view.blocks) : null;
   // Comparer se décide avant la première demande, dans un dépôt git (une branche par moteur),
@@ -340,6 +367,23 @@ export default function App() {
     view.blocks.length === 0 &&
     chatAgents.length + (settings?.roles.main.model ? 1 : 0) >= 2;
   const queuedMsg = active ? queued.current.get(active.id) : undefined;
+  /** Session ouverte et encore vide : le titre, la zone de saisie, puis les raccourcis. */
+  const empty = !!view && view.blocks.length === 0;
+  const startActions: StartAction[] = [];
+  if (empty && active && project) {
+    if (!active.agent)
+      startActions.push({ label: "/plan", icon: <ListCheck />, mono: true, run: () => setDraft({ text: "/plan ", attachments: [], nonce: Date.now() }) });
+    if (canCompare) startActions.push({ label: "Comparer des moteurs", icon: <Columns />, run: () => setDialog("engines") });
+    if (project.is_git) startActions.push({ label: "Session isolée", icon: <Branch />, run: () => newSession(project.id, true) });
+    startActions.push({ label: "Chercher", icon: <Search />, run: () => setPalette(true) });
+  }
+  const recent =
+    empty && active
+      ? (sessions[active.project_id] ?? [])
+          .filter((s) => s.id !== active.id)
+          .sort((a, b) => b.updated_at - a.updated_at)
+          .slice(0, 4)
+      : [];
 
   const paletteActions: PaletteAction[] = [];
   const here = project ?? projects[0];
@@ -396,14 +440,20 @@ export default function App() {
         agents={agents}
         onAddProject={addProject}
         onRemoveProject={removeProject}
-        onNewSession={newSession}
-        onSelectSession={selectSession}
+        onNewSession={async (...args) => {
+          if (await leaveSettings()) newSession(...args);
+        }}
+        onSelectSession={async (s) => {
+          if (await leaveSettings()) selectSession(s);
+        }}
         onDeleteSession={deleteSession}
         renaming={renaming}
         onStartRename={setRenaming}
         onRename={renameSession}
         onRevealProject={(p) => reveal(p.path)}
         onOpenSettings={() => setShowSettings(true)}
+        settingsOpen={showSettings}
+        onSearch={() => setPalette(true)}
         onRetryServer={() => checkServer()}
         notice={updateCard}
         server={server}
@@ -411,9 +461,9 @@ export default function App() {
         onOpenChangelog={() => setDialog("changelog")}
       />
 
-      <main className="flex-1 min-w-0 flex flex-col bg-bg">
+      <main className="relative flex-1 min-w-0 flex flex-col bg-bg">
         <SpeakerProvider value={speakers}>
-        <header data-tauri-drag-region className="h-11 shrink-0 flex items-center gap-3 pl-4 pr-2 border-b border-line">
+        <header data-tauri-drag-region className="h-10 shrink-0 flex items-stretch border-b border-line">
           {active && project && (
             <SessionHeader
               session={active}
@@ -448,7 +498,7 @@ export default function App() {
             ) : (
             <div className="flex-1 min-h-0 flex">
             <div className="flex-1 min-w-0 flex flex-col">
-            <div className="relative flex-1 min-h-0 flex flex-col">
+            <div className={`relative min-h-0 flex flex-col ${empty ? "shrink-0" : "flex-1"}`}>
             {awayFromBottom && (
               <button
                 className="btn absolute z-10 bottom-4 left-1/2 -translate-x-1/2 bg-raised text-fg shadow-2xl"
@@ -459,12 +509,15 @@ export default function App() {
             )}
             <div
               ref={scroller}
-              className="flex-1 overflow-y-auto"
+              className="flex-1 overflow-y-scroll"
               onScroll={onScroll}
             >
-              <div className="max-w-3xl mx-auto px-6 pt-6 pb-4">
-                {view.blocks.length === 0 ? (
-                  <EmptySession projectName={project.name} />
+              {/* Colonne de lecture : ses deux filets courent sur toute la hauteur, jusque sous la
+                  zone de saisie. La piste de défilement est toujours réservée (overflow-y-scroll),
+                  et compensée par pr-3 sur les zones voisines, pour que les filets s'alignent. */}
+              <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
+                {empty ? (
+                  <EmptySession projectName={project.name} branch={active.branch} />
                 ) : (
                   <TranscriptActionsProvider
                     value={{
@@ -484,8 +537,8 @@ export default function App() {
             </div>
 
             </div>
-            <div className="shrink-0 px-6 pb-4">
-              <div className="max-w-3xl mx-auto">
+            <div className="shrink-0 pr-3">
+              <div className={`${COLUMN} pb-4`}>
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
                 </div>
@@ -549,6 +602,18 @@ export default function App() {
                 />
               </div>
             </div>
+            {empty && (
+              <div className="flex-1 min-h-0 overflow-y-scroll">
+                <div className={`${COLUMN} min-h-full pb-4 flex flex-col`}>
+                  <SessionStart
+                    actions={startActions}
+                    recent={recent}
+                    engineOf={(s) => (s.agent ? agentName(agents, s.agent) : "modèle local")}
+                    onSelectSession={selectSession}
+                  />
+                </div>
+              </div>
+            )}
             </div>
             {settings && project && (
               <SidePanel
@@ -586,6 +651,16 @@ export default function App() {
           />
         )}
         </SpeakerProvider>
+        {/* Par-dessus la session, qui reste montée dessous (terminal, position dans le fil). */}
+        {showSettings && settings && (
+          <SettingsPage
+            settings={settings}
+            projectId={active?.project_id ?? projects[0]?.id ?? null}
+            onSave={saveSettings}
+            onDirty={setSettingsDirty}
+            onClose={leaveSettings}
+          />
+        )}
       </main>
 
       {dialog === "changes" && active && (
@@ -648,14 +723,6 @@ export default function App() {
           actions={paletteActions}
           onSelectSession={selectSession}
           onClose={() => setPalette(false)}
-        />
-      )}
-      {showSettings && settings && (
-        <SettingsDialog
-          settings={settings}
-          projectId={active?.project_id ?? projects[0]?.id ?? null}
-          onSave={saveSettings}
-          onClose={() => setShowSettings(false)}
         />
       )}
     </div>

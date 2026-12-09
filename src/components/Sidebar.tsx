@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AgentInfo, Project, Session } from "../api";
-import { agentChats, agentName, formatWork } from "../appHelpers";
-import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Terminal, Trash } from "./icons";
+import { ago, agentChats, agentName, formatWork } from "../appHelpers";
+import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Search, Spinner, Terminal, Trash } from "./icons";
 import { AgentIcon } from "../speaker";
+import { Kbd, MOD } from "./Kbd";
 
 /** État du serveur de modèles, affiché en bas de la barre latérale. */
 export interface ServerStatus {
@@ -37,6 +38,10 @@ interface Props {
   onRename: (s: Session, title: string | null) => void;
   onRevealProject: (p: Project) => void;
   onOpenSettings: () => void;
+  /** La page des réglages est affichée. */
+  settingsOpen?: boolean;
+  /** Ouvre la palette de recherche. */
+  onSearch: () => void;
   onRetryServer: () => void;
   server: ServerStatus | null;
   /** Encart au-dessus de l'état du serveur (mise à jour disponible…). */
@@ -50,16 +55,11 @@ function formatK(n: number) {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
+/** Ligne d'action pleine largeur, en tête et en pied de la barre latérale. */
+const ROW = "shrink-0 w-full h-10 flex items-center gap-2 px-3 border-b border-line text-xs text-muted text-left hover:bg-hover hover:text-fg";
+
 /** Masqué au survol ou au focus de la ligne, quand ses boutons apparaissent à la place. */
 const HIDE_ON_HOVER = "group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden";
-
-function ago(ms: number) {
-  const s = (Date.now() - ms) / 1000;
-  if (s < 60) return "à l'instant";
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} j`;
-}
 
 /** Tranche de date d'une session, pour les intertitres de la liste. */
 function period(ms: number) {
@@ -120,22 +120,30 @@ export function Sidebar(p: Props) {
   }, [menuOpen]);
 
   return (
-    <aside className="w-56 shrink-0 h-full flex flex-col bg-panel border-r border-line">
+    <aside className="w-64 shrink-0 h-full flex flex-col bg-panel border-r border-line">
       {/* Zone de déplacement de la fenêtre (barre de titre masquée sur macOS) */}
-      <div data-tauri-drag-region className="h-11 shrink-0 flex items-end px-3 pb-1">
-        <span data-tauri-drag-region className="ml-auto text-xs font-semibold tracking-wide text-muted">
+      <div data-tauri-drag-region className="h-10 shrink-0 flex items-center justify-end gap-2 px-3 border-b border-line">
+        <span data-tauri-drag-region className="size-4 bg-fg text-bg font-mono text-xs leading-4 font-semibold text-center" aria-hidden="true">
+          W
+        </span>
+        <span data-tauri-drag-region className="label text-fg">
           Willy
         </span>
       </div>
 
-      <div className="px-3 pt-2">
-        <button onClick={p.onAddProject} className="btn w-full justify-start bg-raised text-fg">
-          <Plus />
-          Ajouter un dossier
-        </button>
-      </div>
+      <button onClick={p.onSearch} className={ROW}>
+        <Search />
+        Chercher
+        <span className="ml-auto">
+          <Kbd>{MOD}K</Kbd>
+        </span>
+      </button>
+      <button onClick={p.onAddProject} className={ROW}>
+        <Plus />
+        Ajouter un dossier
+      </button>
 
-      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+      <div className="flex-1 overflow-y-auto py-2">
         {p.projects.length === 0 && (
           <div className="px-3 py-2 text-xs text-faint leading-5">
             Ajoute un dossier de travail (un dépôt de code, un dossier de documents…) pour commencer.
@@ -147,15 +155,15 @@ export function Sidebar(p: Props) {
           const list = [...(p.sessions[proj.id] ?? [])].sort((a, b) => b.updated_at - a.updated_at);
           return (
             <div key={proj.id}>
-              <div className="group relative flex items-center gap-1 h-8 pl-2 pr-1 rounded hover:bg-raised">
+              <div className="group relative flex items-center gap-1 h-8 pl-3 pr-2 hover:bg-hover">
                 <button
-                  className="flex-1 min-w-0 h-full flex items-center gap-2 text-left rounded"
+                  className="flex-1 min-w-0 h-full flex items-center gap-2 text-left"
                   aria-expanded={!isCollapsed}
                   onClick={() => setCollapsed({ ...collapsed, [proj.id]: !isCollapsed })}
                   title={proj.path}
                 >
                   <Chevron open={!isCollapsed} className="text-faint" />
-                  <Folder className="text-link" />
+                  <Folder className="text-muted" />
                   <span className="text-xs font-medium truncate">{proj.name}</span>
                 </button>
                 <div>
@@ -174,10 +182,10 @@ export function Sidebar(p: Props) {
                   {projMenu === proj.id && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setProjMenu(null)} />
-                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 rounded-lg border border-line bg-raised shadow-2xl p-1">
+                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 menu p-1">
                         <button
                           role="menuitem"
-                          className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left hover:bg-hover"
+                          className="w-full flex items-center gap-2 h-8 px-3 text-xs text-left hover:bg-hover"
                           onClick={() => {
                             setProjMenu(null);
                             p.onRevealProject(proj);
@@ -188,7 +196,7 @@ export function Sidebar(p: Props) {
                         <div className="my-1 border-t border-line" />
                         <button
                           role="menuitem"
-                          className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left text-bad hover:bg-bad/10"
+                          className="w-full flex items-center gap-2 h-8 px-3 text-xs text-left text-bad hover:bg-bad/10"
                           onClick={() => {
                             setProjMenu(null);
                             p.onRemoveProject(proj);
@@ -218,10 +226,10 @@ export function Sidebar(p: Props) {
                   {menu === proj.id && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 rounded-lg border border-line bg-raised shadow-2xl p-1">
+                      <div role="menu" className="absolute right-0 top-8 z-40 w-48 menu p-1">
                         <button
                           role="menuitem"
-                          className="w-full text-left px-3 py-2 rounded hover:bg-hover"
+                          className="w-full text-left px-3 py-2 hover:bg-hover"
                           onClick={() => {
                             setMenu(null);
                             p.onNewSession(proj.id, false);
@@ -235,7 +243,7 @@ export function Sidebar(p: Props) {
                         {proj.is_git && (
                           <button
                             role="menuitem"
-                            className="w-full text-left px-3 py-2 rounded hover:bg-hover"
+                            className="w-full text-left px-3 py-2 hover:bg-hover"
                             onClick={() => {
                               setMenu(null);
                               p.onNewSession(proj.id, true);
@@ -254,7 +262,7 @@ export function Sidebar(p: Props) {
                           <button
                             key={a.id}
                             role="menuitem"
-                            className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left hover:bg-hover"
+                            className="w-full flex items-center gap-2 h-8 px-3 text-xs text-left hover:bg-hover"
                             title={
                               proj.is_git
                                 ? `${a.name} ${a.chat ? "répond dans le fil" : "travaille dans son terminal"}, sur une copie isolée, avec ton abonnement`
@@ -274,8 +282,8 @@ export function Sidebar(p: Props) {
                 </div>
               </div>
               {!isCollapsed && (
-                <div className="ml-4 pl-2 border-l border-line space-y-1 my-1">
-                  {list.length === 0 && <div className="px-2 py-1 text-xs text-faint">Aucune session</div>}
+                <div className="mb-2">
+                  {list.length === 0 && <div className="h-8 flex items-center pl-9 text-xs text-faint">Aucune session</div>}
                   {list.map((s, i) => {
                     const active = s.id === p.activeSession;
                     // Intertitre de date quand la tranche change (seulement s'il y en a plusieurs).
@@ -292,7 +300,7 @@ export function Sidebar(p: Props) {
                     return (
                       <Fragment key={s.id}>
                       {showLabel && (
-                        <div className={`px-2 flex items-end text-xs text-faint ${i > 0 ? "h-8 pt-2" : "h-6"}`}>{label}</div>
+                        <div className="label h-8 flex items-end pb-1 pl-9 pr-3">{label}</div>
                       )}
                       <div
                         role="button"
@@ -307,33 +315,33 @@ export function Sidebar(p: Props) {
                             p.onSelectSession(s);
                           }
                         }}
-                        className={`group flex items-center gap-2 pl-2 pr-1 h-7 rounded cursor-default ${
-                          active ? "bg-hover text-fg" : "text-muted hover:bg-raised hover:text-fg"
+                        className={`group flex items-center gap-2 pl-2 pr-2 h-8 border-l-4 cursor-default ${
+                          active ? "border-fg bg-raised text-fg" : "border-transparent text-muted hover:bg-hover hover:text-fg"
                         }`}
                       >
                         {isWaiting ? (
                           <span className="w-4 flex justify-center" title="Attend ta réponse">
-                            <span className="size-2 rounded-full bg-warn ring-4 ring-warn/20" />
+                            <span className="mark bg-fg dot-pulse" />
                           </span>
                         ) : isRunning ? (
                           <span className="w-4 flex justify-center" title="En cours">
-                            <span className="size-2 rounded-full bg-ok ring-4 ring-ok/20 dot-pulse" />
+                            <span className="mark bg-ok dot-pulse" />
                           </span>
                         ) : isUnread ? (
                           <span className="w-4 flex justify-center" title="Terminé, pas encore vu">
-                            <span className="size-2 rounded-full bg-accent" />
+                            <span className="mark bg-fg" />
                           </span>
                         ) : s.agent ? (
                           <span title={`Menée par ${agentName(p.agents, s.agent)}${s.branch ? ` · branche ${s.branch}` : ""}`}>
                             {inChat ? (
                               <AgentIcon agent={s.agent} tinted />
                             ) : (
-                              <Terminal className="text-link" />
+                              <Terminal className="text-muted" />
                             )}
                           </span>
                         ) : s.branch ? (
                           <span title={`Session isolée : branche ${s.branch}`}>
-                            <Branch className="text-link" />
+                            <Branch className="text-muted" />
                           </span>
                         ) : (
                           <Chat className="text-faint" />
@@ -391,35 +399,26 @@ export function Sidebar(p: Props) {
         })}
       </div>
 
-      <div className="p-3 space-y-2">
+      <div className="shrink-0 border-t border-line">
         {p.notice}
-        {p.version && (
-          <button
-            onClick={p.onOpenChangelog}
-            title="Nouveautés de cette version"
-            className="w-full h-6 px-2 flex items-center rounded font-mono text-xs text-faint hover:text-fg hover:bg-hover"
-          >
-            WillyAlpha-{p.version}
-          </button>
-        )}
         {p.server && (
           <div
             onClick={p.onOpenSettings}
             title="Serveur de modèles : ouvrir les réglages"
-            className="dots w-full rounded-lg border border-line bg-panel p-3 space-y-1 text-left font-mono text-xs hover:border-faint cursor-default"
+            className="p-3 border-b border-line font-mono text-xs hover:bg-hover cursor-default"
           >
             <div className="flex items-center gap-2 h-6">
-              <span className={`size-2 rounded-full ${p.server.ok ? "bg-ok ring-4 ring-ok/20" : "bg-bad ring-4 ring-bad/20"}`} />
+              <span className={`mark ${p.server.ok ? "bg-ok" : "bg-bad"}`} />
               <span className="truncate">{p.server.name}</span>
               <span className="ml-auto text-faint">{p.server.ok ? "connecté" : "injoignable"}</span>
             </div>
             {p.server.ok ? (
               <>
-                <div className="flex items-center h-5 text-muted">
-                  Contexte<span className="ml-auto text-faint">{formatK(p.server.contextWindow)}</span>
+                <div className="flex items-center h-5 text-faint">
+                  Contexte<span className="ml-auto text-muted">{formatK(p.server.contextWindow)}</span>
                 </div>
-                <div className="flex items-center h-5 text-muted">
-                  Slots<span className="ml-auto text-faint">{p.server.slots}</span>
+                <div className="flex items-center h-5 text-faint">
+                  Slots<span className="ml-auto text-muted">{p.server.slots}</span>
                 </div>
               </>
             ) : (
@@ -441,10 +440,28 @@ export function Sidebar(p: Props) {
             )}
           </div>
         )}
-        <button onClick={p.onOpenSettings} className="btn btn-ghost w-full justify-start px-2">
-          <Gear />
-          Réglages
-        </button>
+        <div className="h-10 flex items-stretch text-xs text-muted">
+          <button
+            onClick={p.onOpenSettings}
+            aria-current={p.settingsOpen ? "page" : undefined}
+            className={`flex-1 flex items-center gap-2 px-3 text-left hover:bg-hover hover:text-fg ${p.settingsOpen ? "bg-raised text-fg" : ""}`}
+          >
+            <Gear />
+            Réglages
+            <span className="ml-auto">
+              <Kbd>{MOD},</Kbd>
+            </span>
+          </button>
+          {p.version && (
+            <button
+              onClick={p.onOpenChangelog}
+              title="Nouveautés de cette version"
+              className="flex items-center px-3 border-l border-line font-mono text-faint hover:bg-hover hover:text-fg"
+            >
+              v{p.version}
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

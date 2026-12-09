@@ -23,7 +23,7 @@ export function CopyButton({ get, className, label }: { get: () => string; class
     <button
       title="Copier"
       aria-label={label ? undefined : "Copier"}
-      className={`flex items-center gap-1 h-6 px-1 rounded text-xs text-faint hover:text-fg hover:bg-hover ${className ?? ""}`}
+      className={`flex items-center gap-1 h-6 px-1 text-xs text-faint hover:text-fg hover:bg-hover ${className ?? ""}`}
       onClick={() => {
         copyText(get());
         setDone(true);

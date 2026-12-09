@@ -24,7 +24,8 @@ ton abonnement, et repasser au modèle local en cours de route.
   </tr>
 </table>
 
-<sub>Captures faites avec des données de démo.</sub>
+<sub>Captures faites avec des données de démo, avant la refonte de l'interface : elle est maintenant noire, à
+angles droits, avec le jaune réservé aux actions principales, et les réglages sont une page pleine.</sub>
 
 ## Lancer
 
@@ -214,7 +215,8 @@ src/                     Interface React + Tailwind
   components/            Sidebar, Transcript, Composer (@, /compact), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
-                         CompareDialog (une demande sur plusieurs moteurs), Réglages, Welcome, UpdateCard,
+                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
+                         pleine, par sections), Welcome (accueil et session vide), UpdateCard,
                          ChangelogDialog
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)

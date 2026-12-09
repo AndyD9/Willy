@@ -37,7 +37,7 @@ export function AgentIcon({ agent, tinted }: { agent: string; tinted?: boolean }
 
 /** Pastille de celui qui parle, en tête de ses réponses. */
 export function SpeakerBadge({ speaker }: { speaker: Speaker }) {
-  const box = "size-6 shrink-0 rounded flex items-center justify-center";
+  const box = "size-6 shrink-0 flex items-center justify-center";
   if (!speaker.agent)
     return (
       <span className={`${box} bg-fg text-bg font-mono text-xs font-medium`} aria-hidden="true">

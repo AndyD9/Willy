@@ -132,7 +132,7 @@ export function ChangesDialog({
                       key={i}
                       className={`px-3 ${
                         l.startsWith("@@")
-                          ? "text-link/80 bg-accent/5 mt-2"
+                          ? "text-link/80 bg-hover mt-2"
                           : l.startsWith("+")
                             ? "bg-ok/10 text-ok"
                             : l.startsWith("-")

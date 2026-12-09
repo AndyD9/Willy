@@ -104,7 +104,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             )}
           </p>
 
-          <section className="rounded-lg border border-line bg-panel p-4">
+          <section className="border border-line bg-panel p-4">
             <div className="flex items-center gap-4 text-xs">
               {status && (
                 <>
@@ -144,15 +144,15 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
           </section>
 
           <section>
-            <h3 className="section-title mb-2">Sources</h3>
+            <h3 className="label mb-2">Sources</h3>
             <div className="space-y-1">
-              <div className="flex items-center gap-2 px-3 h-8 rounded bg-raised text-xs">
+              <div className="flex items-center gap-2 px-3 h-8 bg-raised text-xs">
                 <Folder className="text-link/80" />
                 <span className="font-mono truncate">{project.path}</span>
                 <span className="ml-auto text-faint text-xs">dossier du projet</span>
               </div>
               {status?.sources.map((s) => (
-                <div key={s} className="group flex items-center gap-2 pl-3 pr-1 h-8 rounded bg-raised text-xs">
+                <div key={s} className="group flex items-center gap-2 pl-3 pr-1 h-8 bg-raised text-xs">
                   {s.match(/\.[a-z0-9]+$/i) ? <FileIcon /> : <Folder className="text-link/80" />}
                   <span className="font-mono truncate">{s}</span>
                   <button
@@ -177,7 +177,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
           </section>
 
           <section>
-            <h3 className="section-title mb-2">Tester une recherche</h3>
+            <h3 className="label mb-2">Tester une recherche</h3>
             <div className="flex gap-2">
               <input
                 value={query}
@@ -194,11 +194,11 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
               <div className="mt-3 space-y-2">
                 {hits.length === 0 && <div className="text-xs text-faint">Aucun résultat.</div>}
                 {hits.map((h, i) => (
-                  <div key={i} className="rounded border border-line p-3">
+                  <div key={i} className="border border-line p-3">
                     <div className="flex items-center gap-2 text-xs mb-1">
                       <span className="font-mono text-fg truncate">{h.path}</span>
                       <span className="text-faint">extrait {h.chunk + 1}</span>
-                      <span className="ml-auto h-5 inline-flex items-center px-2 rounded bg-raised text-xs text-muted">{h.via}</span>
+                      <span className="ml-auto h-5 inline-flex items-center px-2 bg-raised text-xs text-muted">{h.via}</span>
                     </div>
                     <div className="selectable text-xs text-muted whitespace-pre-wrap line-clamp-5">{h.text}</div>
                   </div>

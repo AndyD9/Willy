@@ -35,8 +35,8 @@ function shortPath(p: string) {
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="px-4 py-3 border-b border-line last:border-b-0">
-      <div className="flex items-center h-6 section-title">
-        {title}
+      <div className="flex items-center h-6">
+        <h3 className="label">{title}</h3>
         {aside && <span className="ml-auto">{aside}</span>}
       </div>
       <div className="mt-1">{children}</div>
@@ -61,6 +61,19 @@ const PARTS: { key: keyof Pick<ContextUsage, "messages" | "summary" | "tools" | 
   { key: "system", label: "Invite système", color: "var(--color-part-system)" },
 ];
 
+/** Nombre de cases de la jauge de contexte. */
+const METER_CELLS = 32;
+
+/** Couleur de chaque case de la jauge : celle de la part qui couvre son milieu, ou rien si elle est libre. */
+function meterCells(usage: ContextUsage): (string | undefined)[] {
+  let end = 0;
+  const bounds = PARTS.map((p) => ({ end: (end += usage[p.key]), color: p.color }));
+  return Array.from({ length: METER_CELLS }, (_, i) => {
+    const mid = ((i + 0.5) / METER_CELLS) * usage.context_window;
+    return bounds.find((b) => mid < b.end)?.color;
+  });
+}
+
 function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsage; lastCompaction: number | null; busy: boolean; onCompact: () => void }) {
   const win = usage.context_window;
   const used = usage.prompt_tokens;
@@ -78,20 +91,18 @@ function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsa
         </span>
       </div>
       <div
-        className="relative h-2 rounded bg-hover overflow-hidden flex"
+        className="relative h-3 grid grid-flow-col auto-cols-fr gap-px"
         role="meter"
         aria-label="Contexte utilisé"
         aria-valuemin={0}
         aria-valuemax={win}
         aria-valuenow={used}
       >
-        {PARTS.map((p) =>
-          usage[p.key] > 0 ? (
-            <div key={p.key} style={{ width: `${(usage[p.key] / win) * 100}%`, background: p.color }} className="h-full" />
-          ) : null,
-        )}
+        {meterCells(usage).map((color, i) => (
+          <div key={i} className="bg-hover" style={color ? { background: color } : undefined} />
+        ))}
         <div
-          className="absolute top-0 bottom-0 w-px bg-fg/60"
+          className="absolute -top-1 -bottom-1 w-px bg-fg"
           style={{ left: `${usage.threshold * 100}%` }}
           title={`Résumé automatique à ${Math.round(usage.threshold * 100)} %`}
         />
@@ -99,14 +110,14 @@ function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsa
       <div className="space-y-1">
         {PARTS.map((p) => (
           <div key={p.key} className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
-            <span className="size-2 rounded-xs" style={{ background: p.color }} />
+            <span className="size-2" style={{ background: p.color }} />
             <span className="text-muted truncate">{p.label}</span>
             <span className="text-faint font-mono">{fmt(usage[p.key])}</span>
             <span className="text-faint font-mono text-right">{pct(usage[p.key], win)}</span>
           </div>
         ))}
         <div className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
-          <span className="size-2 rounded-xs bg-hover" />
+          <span className="size-2 bg-hover" />
           <span className="text-muted">Espace libre</span>
           <span className="text-faint font-mono">{fmt(free)}</span>
           <span className="text-faint font-mono text-right">{pct(free, win)}</span>
@@ -178,7 +189,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (
-    <aside className="hidden lg:flex w-64 shrink-0 flex-col border-l border-line overflow-y-auto">
+    <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-panel border-l border-line overflow-y-auto">
       <Section title="Environnement">
         <Row
           icon={<Laptop />}
@@ -245,7 +256,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           {files.map((f) => (
             <button
               key={f}
-              className="w-full text-left rounded hover:bg-raised -mx-1 px-1"
+              className="w-full text-left hover:bg-hover -mx-1 px-1"
               title={`${f} : voir le diff`}
               onClick={() => onOpenFile(f)}
             >

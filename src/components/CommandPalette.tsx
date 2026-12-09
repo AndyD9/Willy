@@ -93,7 +93,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         role="dialog"
         aria-modal="true"
         aria-label="Palette de commandes"
-        className="w-full max-w-xl h-fit max-h-[60vh] flex flex-col rounded-lg border border-line bg-raised shadow-2xl overflow-hidden"
+        className="w-full max-w-xl h-fit max-h-[60vh] flex flex-col menu overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 px-4 h-12 border-b border-line">
@@ -134,7 +134,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
               role="option"
               aria-selected={i === selected}
               tabIndex={-1}
-              className={`w-full flex items-center gap-3 px-3 h-8 rounded text-left text-xs ${
+              className={`w-full flex items-center gap-3 px-3 h-8 text-left text-xs ${
                 i === selected ? "bg-hover text-fg" : "text-muted"
               }`}
             >

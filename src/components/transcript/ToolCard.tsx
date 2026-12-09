@@ -7,12 +7,12 @@ import { Markdown } from "./Markdown";
 import { DiffView, PermissionPrompt } from "./Permission";
 import { PATH_TOOLS, TOOL_LABELS, editDiff, parseArgs, str, toolIcon, toolSummary } from "./tools";
 
-/** Statut d'un outil ou d'un groupe : pastille verte, rouge, ou qui pulse. */
+/** Statut d'un outil ou d'un groupe : carré vert, rouge, ou qui pulse. */
 function StatusDot({ status }: { status: ToolBlock["status"] }) {
   if (status === "running")
-    return <span title="En cours" className="size-2 rounded-full bg-ok ring-4 ring-ok/20 dot-pulse" />;
-  if (status === "done") return <span title="Terminé" aria-label="Terminé" className="size-2 rounded-full bg-ok" />;
-  return <span title="Échec" aria-label="Échec" className="size-2 rounded-full bg-bad" />;
+    return <span title="En cours" className="mark bg-ok dot-pulse" />;
+  if (status === "done") return <span title="Terminé" aria-label="Terminé" className="mark bg-ok" />;
+  return <span title="Échec" aria-label="Échec" className="mark bg-bad" />;
 }
 
 export function ToolCard({ tool }: { tool: ToolBlock }) {
@@ -26,11 +26,11 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   const path = PATH_TOOLS.has(tool.name) ? str(a.path) || "." : "";
 
   return (
-    <div className="rounded-lg border border-line bg-panel">
+    <div className="border border-line bg-panel">
       <div
         role="button"
         tabIndex={0}
-        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 rounded-lg cursor-default"
+        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
         aria-expanded={expanded}
         onClick={() => setOpen(!expanded)}
         onKeyDown={(e) => {
@@ -41,10 +41,10 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
         }}
       >
         <span className="text-muted">{toolIcon(tool.name)}</span>
-        <span className="text-xs font-medium shrink-0">{TOOL_LABELS[tool.name] ?? tool.name}</span>
+        <span className="text-xs font-medium text-fg shrink-0">{TOOL_LABELS[tool.name] ?? tool.name}</span>
         {path && onOpenFile ? (
           <button
-            className="text-xs text-muted font-mono truncate min-w-0 hover:text-link hover:underline"
+            className="text-xs text-muted font-mono truncate min-w-0 hover:text-fg hover:underline"
             title={tool.name === "list_dir" ? "Afficher dans le Finder" : "Voir le diff s'il a changé, sinon afficher dans le Finder"}
             onClick={(e) => {
               e.stopPropagation();
@@ -63,8 +63,8 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
             </span>
           )}
           {pending ? (
-            <span className="flex items-center gap-2 text-xs text-link">
-              <span className="size-2 rounded-full bg-accent dot-pulse" />
+            <span className="flex items-center gap-2 text-xs text-fg">
+              <span className="mark bg-fg dot-pulse" />
               en attente
             </span>
           ) : (
@@ -77,12 +77,12 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
       {expanded && (
         <div className="px-4 pb-4 space-y-3">
           {tool.name === "edit_file" && !pending && (
-            <div className="rounded bg-bg border border-line px-3 py-2 max-h-72 overflow-auto">
+            <div className="bg-bg border border-line px-3 py-2 max-h-72 overflow-auto">
               <DiffView text={editDiff(a)} />
             </div>
           )}
           {tool.name === "bash" && (
-            <pre className="selectable font-mono text-xs rounded bg-bg border border-line px-3 py-2 whitespace-pre-wrap">
+            <pre className="selectable font-mono text-xs bg-bg border border-line px-3 py-2 whitespace-pre-wrap">
               $ {str(a.command)}
             </pre>
           )}
@@ -93,7 +93,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
           )}
           {pending && <PermissionPrompt tool={tool} />}
           {isTask && tool.children.length > 0 && (
-            <div className="border-l-2 border-accent/40 pl-4">
+            <div className="border-l border-line-strong pl-4">
               <BlockList blocks={tool.children} nested />
             </div>
           )}
@@ -106,7 +106,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
                 </div>
               ) : (
                 <pre
-                  className={`selectable font-mono text-xs rounded bg-bg border border-line px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
+                  className={`selectable font-mono text-xs bg-bg border border-line px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
                     tool.isError ? "text-bad" : "text-muted"
                   }`}
                 >
@@ -136,9 +136,9 @@ export function ReadGroup({ items }: { items: Item[] }) {
   const failed = tools.filter((t) => t.status === "error").length;
   const status = tools.some((t) => t.status === "running") ? "running" : "done";
   return (
-    <div className="rounded-lg border border-line bg-panel">
+    <div className="border border-line bg-panel">
       <button
-        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 rounded-lg"
+        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >

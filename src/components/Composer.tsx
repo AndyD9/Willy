@@ -209,17 +209,17 @@ export function Composer({
   return (
     <div className="relative">
       {commandHints.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-0 right-0 rounded-lg border border-line bg-raised shadow-2xl p-1 z-20">
+        <div className="absolute bottom-full mb-2 left-0 right-0 menu p-1 z-20">
           {commandHints.map((c) => (
             <button
               key={c.name}
-              className="w-full flex items-center gap-3 px-3 h-8 rounded text-left text-xs hover:bg-hover"
+              className="w-full flex items-center gap-3 px-3 h-8 text-left text-xs hover:bg-hover"
               onMouseDown={(e) => {
                 e.preventDefault();
                 setText(c.arg ? c.name + " " : c.name);
               }}
             >
-              <span className="font-mono text-link">{c.name}</span>
+              <span className="font-mono text-fg">{c.name}</span>
               <span className="text-muted">{c.hint}</span>
             </button>
           ))}
@@ -228,14 +228,14 @@ export function Composer({
       {mention && results.length > 0 && (
         <div
           role="listbox"
-          className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto rounded-lg border border-line bg-raised shadow-2xl p-1 z-20"
+          className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto menu p-1 z-20"
         >
           {results.map((r, i) => (
             <button
               key={r}
               role="option"
               aria-selected={i === selected}
-              className={`w-full flex items-center gap-2 px-3 h-8 rounded text-left text-xs font-mono ${
+              className={`w-full flex items-center gap-2 px-3 h-8 text-left text-xs font-mono ${
                 i === selected ? "bg-hover text-fg" : "text-muted"
               }`}
               onMouseEnter={() => setSelected(i)}
@@ -244,7 +244,7 @@ export function Composer({
                 pick(r);
               }}
             >
-              {r.endsWith("/") ? <Folder className="text-link" /> : <FileIcon />}
+              {r.endsWith("/") ? <Folder /> : <FileIcon />}
               <span className="truncate">{r}</span>
             </button>
           ))}
@@ -252,8 +252,8 @@ export function Composer({
       )}
 
       <div
-        className={`rounded-lg border bg-panel transition-colors ${
-          dragging ? "border-accent bg-accent/5" : "border-line focus-within:border-faint"
+        className={`border transition-colors ${
+          dragging ? "border-fg bg-hover" : "border-line-strong bg-panel focus-within:border-fg"
         }`}
       >
         {attachments.length > 0 && (
@@ -261,12 +261,12 @@ export function Composer({
             {attachments.map((p) => (
               <span
                 key={p}
-                className="inline-flex items-center gap-1 h-6 text-xs font-mono text-link border border-ask-line bg-ask rounded pl-2 pr-1"
+                className="inline-flex items-center gap-1 h-6 text-xs font-mono text-fg border border-line-strong bg-raised pl-2 pr-1"
               >
                 {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
                 <span className="max-w-64 truncate">{p}</span>
                 <button
-                  className="size-4 inline-flex items-center justify-center rounded text-faint hover:text-fg hover:bg-hover"
+                  className="size-4 inline-flex items-center justify-center text-faint hover:text-fg hover:bg-hover"
                   title="Retirer"
                   aria-label={`Retirer ${p}`}
                   onClick={() => setAttachments(attachments.filter((x) => x !== p))}
@@ -292,18 +292,19 @@ export function Composer({
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}
           aria-label={`Message à ${speaker.name}`}
-          className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-sm placeholder:text-faint"
+          className="block w-full min-h-16 resize-none bg-transparent outline-none px-4 py-3 text-sm placeholder:text-faint"
         />
-        <div className="flex items-center gap-2 pl-2 pr-2 pb-2">
-          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon" onClick={attachFiles}>
+        {/* Pied en cases : joindre, moteur, mode, contexte, puis l'envoi dans l'angle. */}
+        <div className="flex items-stretch h-10 border-t border-line">
+          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="cell border-r w-10 px-0 justify-center" onClick={attachFiles}>
             <Paperclip />
           </button>
-          <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
+          <div className="flex-1 min-w-0 flex items-stretch">{footer}</div>
           {running ? (
             <button
               title="Interrompre (Échap)"
               aria-label="Interrompre"
-              className="size-8 rounded bg-fg text-bg flex items-center justify-center hover:opacity-90"
+              className="w-10 shrink-0 bg-fg text-bg flex items-center justify-center hover:opacity-90"
               onClick={onStop}
             >
               <Stop />
@@ -313,7 +314,7 @@ export function Composer({
               title="Envoyer (Entrée)"
               aria-label="Envoyer"
               disabled={!text.trim() || !!disabled}
-              className="size-8 rounded bg-fg text-bg flex items-center justify-center disabled:opacity-30 hover:opacity-90"
+              className="w-10 shrink-0 bg-accent text-accent-fg flex items-center justify-center hover:bg-accent-hover disabled:bg-raised disabled:text-faint"
               onClick={send}
             >
               <ArrowUp />

@@ -19,51 +19,51 @@ export function SessionHeader(p: {
   const total = changeTotals(changes);
   return (
     <>
-      <span data-tauri-drag-region className="text-sm font-medium truncate">
-        {session.title}
-      </span>
-      {session.branch ? (
-        <span className="flex items-center gap-1 text-xs font-mono text-link shrink-0" title={`Session isolée : ${session.worktree}`}>
-          <Branch />
-          {session.branch}
+      <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center gap-3 px-4">
+        <span data-tauri-drag-region className="text-sm font-medium truncate">
+          {session.title}
         </span>
-      ) : (
-        <span data-tauri-drag-region className="text-xs text-faint font-mono truncate">
-          {project.path}
-        </span>
-      )}
-      <div className="ml-auto flex items-center gap-2 shrink-0">
-        {!!p.compared && p.compared > 1 && (
-          <button onClick={p.onCompare} className="btn" title="Comparer le travail des moteurs lancés sur cette demande, et garder le meilleur">
-            <Columns /> Comparer {p.compared} moteurs
-          </button>
+        {session.branch ? (
+          <span className="flex items-center gap-1 text-xs font-mono text-muted shrink-0" title={`Session isolée : ${session.worktree}`}>
+            <Branch />
+            {session.branch}
+          </span>
+        ) : (
+          <span data-tauri-drag-region className="text-xs text-faint font-mono truncate">
+            {project.path}
+          </span>
         )}
-        {changes && (
-          <button onClick={p.onOpenChanges} className="btn" title="Voir les modifications">
-            <Diff />
-            {total.files > 0 ? (
-              <>
-                {total.files} fichier{total.files > 1 ? "s" : ""}
-                <span className="font-mono text-ok">+{total.added}</span>
-                <span className="font-mono text-bad">−{total.removed}</span>
-              </>
-            ) : (
-              "Aucune modification"
-            )}
-          </button>
-        )}
-        <button onClick={p.onOpenDocs} className="btn" title="Index des documents">
-          <Book /> Documents
-        </button>
-        <button
-          onClick={p.onToggleTerminal}
-          className={`btn ${p.showTerminal ? "btn-on" : ""}`}
-          aria-pressed={p.showTerminal}
-          title="Terminal (Ctrl+`)"
-        >
-          <TermIcon /> Terminal
-        </button>
       </div>
+      {!!p.compared && p.compared > 1 && (
+        <button onClick={p.onCompare} className="cell border-l" title="Comparer le travail des moteurs lancés sur cette demande, et garder le meilleur">
+          <Columns /> Comparer {p.compared} moteurs
+        </button>
+      )}
+      {changes && (
+        <button onClick={p.onOpenChanges} className="cell border-l" title="Voir les modifications">
+          <Diff />
+          {total.files > 0 ? (
+            <>
+              {total.files} fichier{total.files > 1 ? "s" : ""}
+              <span className="font-mono text-ok">+{total.added}</span>
+              <span className="font-mono text-bad">−{total.removed}</span>
+            </>
+          ) : (
+            "Aucune modification"
+          )}
+        </button>
+      )}
+      <button onClick={p.onOpenDocs} className="cell border-l" title="Index des documents">
+        <Book /> Documents
+      </button>
+      <button
+        onClick={p.onToggleTerminal}
+        className={`cell border-l ${p.showTerminal ? "cell-on" : ""}`}
+        aria-pressed={p.showTerminal}
+        title="Terminal (Ctrl+`)"
+      >
+        <TermIcon /> Terminal
+      </button>
     </>
   );
 }

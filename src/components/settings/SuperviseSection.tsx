@@ -73,7 +73,7 @@ export function SuperviseSection({ settings: s, onChange }: { settings: Settings
             <div className="space-y-2">
               <p className="text-xs text-muted">Pour Claude Code, une fois pour toutes :</p>
               <div className="flex items-start gap-2">
-                <pre className="selectable flex-1 min-w-0 font-mono text-xs whitespace-pre-wrap break-all rounded border border-line bg-panel px-3 py-2">
+                <pre className="selectable flex-1 min-w-0 font-mono text-xs whitespace-pre-wrap break-all border border-line bg-panel px-3 py-2">
                   {command}
                 </pre>
                 <button className="btn btn-sm shrink-0" onClick={() => copy(command)}>

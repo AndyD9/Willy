@@ -55,7 +55,7 @@ export function ActivityLine({ activity }: { activity: Activity }) {
         {[0, 1, 2].map((i) => (
           <span
             key={i}
-            className="size-2 rounded-full bg-accent dot-pulse"
+            className="mark bg-fg dot-pulse"
             style={{ animationDelay: `${i * 0.18}s` }}
           />
         ))}
@@ -66,8 +66,8 @@ export function ActivityLine({ activity }: { activity: Activity }) {
       </span>
       {activity.phase === "prompt" && p && p.total > 0 && (
         <>
-          <span className="w-24 h-1 rounded bg-hover overflow-hidden shrink-0">
-            <span className="block h-full bg-accent" style={{ width: `${Math.round(ratio * 100)}%` }} />
+          <span className="w-24 h-1 bg-hover overflow-hidden shrink-0">
+            <span className="block h-full bg-fg" style={{ width: `${Math.round(ratio * 100)}%` }} />
           </span>
           <span className="font-mono text-faint">
             {Math.round(ratio * 100)} % · {k(read)} / {k(toRead)} tokens à lire

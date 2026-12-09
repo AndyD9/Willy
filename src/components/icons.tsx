@@ -1,4 +1,4 @@
-// Petites icônes SVG (traits 1.6 px, 16 px), sans dépendance.
+// Petites icônes SVG (traits 1.5 px à bouts droits, 16 px), sans dépendance.
 import type { ReactNode } from "react";
 
 type P = { className?: string };
@@ -10,9 +10,9 @@ function Svg({ className, children }: P & { children: ReactNode }) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      strokeWidth={1.5}
+      strokeLinecap="square"
+      strokeLinejoin="miter"
       className={`${base} ${className ?? ""}`}
     >
       {children}

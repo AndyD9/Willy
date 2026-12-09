@@ -59,7 +59,7 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
 
   return (
     <div className="shrink-0 flex flex-col border-t border-line bg-bg" style={{ height }}>
-      <div className="h-1 -mt-px cursor-row-resize hover:bg-accent/40" title="Glisser pour redimensionner" onMouseDown={dragStart} />
+      <div className="h-1 -mt-px cursor-row-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={dragStart} />
       <div className="flex items-center gap-2 pl-4 pr-2 h-8 text-xs text-muted border-b border-line">
         <TermIcon />
         <span>Terminal</span>

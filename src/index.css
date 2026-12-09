@@ -2,43 +2,39 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-/* Grille de 4px : 0.25rem = 4px. Espacements, tailles, rayons et hauteurs de ligne
+/* Grille de 4px : 0.25rem = 4px. Espacements, tailles et hauteurs de ligne
    restent des multiples de 0.25rem ; seules les bordures de 1px y échappent.
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
-  --color-bg: #141414;
-  --color-panel: #191919;
-  --color-raised: #1f1f1f;
-  --color-hover: #262626;
-  --color-line: #2a2a2a;
-  --color-fg: #ededed;
-  --color-muted: #a3a3a3;
-  --color-faint: #858585;
-  --color-accent: #2f6bff;
-  --color-accent-fg: #ffffff;
-  --color-link: #8fb4ff;
+  /* Noir, filets d'un pixel, angles droits. Le jaune soleil (accent) ne sert qu'aux actions
+     principales et au focus clavier : l'actif, l'attente et le non-lu se disent en blanc. */
+  --color-bg: #0a0a0a;
+  --color-panel: #0e0e0e;
+  --color-raised: #141414;
+  --color-hover: #1c1c1c;
+  --color-line: #242424;
+  --color-line-strong: #383838;
+  --color-fg: #f2f2f2;
+  --color-muted: #a0a0a0;
+  --color-faint: #7d7d7d;
+  --color-accent: #ffd21f;
+  --color-accent-hover: #ffe04d;
+  --color-accent-fg: #141000;
+  --color-link: #e6e6e6;
   --color-ok: #4ade80;
-  --color-ok-strong: #22c55e;
-  --color-ok-ink: #0d2a17;
-  --color-ok-line: #23663b;
-  --color-warn: #fbbf24;
+  --color-warn: #ff8a3d;
   /* Mode Yolo (autonome) */
   --color-claude: #d97757;
   --color-yolo: #c084fc;
   --color-yolo-2: #f472b6;
   --color-bad: #f87171;
-  --color-ask: #161b26;
-  --color-ask-line: #33415f;
-  --color-ask-code: #10141c;
-  --color-ask-code-line: #26314a;
-  --color-ring: #4a4a4a;
   --color-scroll: #2e2e2e;
-  /* Parts du contexte (barre de la colonne de droite) */
-  --color-part-messages: #2f6bff;
-  --color-part-summary: #22c55e;
-  --color-part-tools: #f97316;
-  --color-part-system: #eab308;
+  /* Parts du contexte (barre de la colonne de droite) : du plus clair au plus sombre */
+  --color-part-messages: #f2f2f2;
+  --color-part-summary: #9a9a9a;
+  --color-part-tools: #5c5c5c;
+  --color-part-system: #3a3a3a;
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", "SF Mono", Menlo, monospace;
 
@@ -56,9 +52,8 @@
   --text-2xl: 2rem;
   --text-2xl--line-height: 2.5rem;
 
-  --radius-xs: 0.25rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.25rem;
+  /* Aucun rayon : les classes rounded-* ne sont pas utilisées. */
+  --radius-*: initial;
 }
 
 html,
@@ -101,7 +96,6 @@ select {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--color-scroll);
-  border-radius: 0.75rem;
   border: 0.25rem solid transparent;
   background-clip: padding-box;
 }
@@ -115,7 +109,7 @@ select {
   :focus-visible {
     outline: 1px solid var(--color-accent);
     outline-offset: 1px;
-    box-shadow: 0 0 0 0.25rem rgb(47 107 255 / 0.25);
+    box-shadow: 0 0 0 0.25rem rgb(255 210 31 / 0.2);
   }
   textarea:focus-visible,
   input:focus-visible,
@@ -129,46 +123,59 @@ select {
   }
 }
 
-/* Contrôles partagés. Trois hauteurs seulement : 6 (compact), 7 (normal), 8 (action principale). */
+/* Contrôles partagés. Boutons : trois hauteurs seulement, 6 (compact), 7 (normal), 8 (action
+   principale). Barres et leurs cases (.cell) : 10. */
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 h-7 px-3 rounded border border-line text-xs text-muted whitespace-nowrap
+    @apply inline-flex items-center justify-center gap-2 h-7 px-3 border border-line-strong text-xs text-muted whitespace-nowrap
       hover:text-fg hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
   }
   .btn-sm {
     @apply h-6 px-2 gap-1;
   }
   .btn-primary {
-    @apply border-fg bg-fg text-bg font-medium hover:bg-fg hover:text-bg hover:opacity-90;
+    @apply border-accent bg-accent text-accent-fg font-semibold hover:bg-accent-hover hover:border-accent-hover hover:text-accent-fg;
   }
   .btn-ghost {
     @apply border-transparent;
   }
   .btn-on {
-    @apply text-fg bg-raised border-faint/50;
+    @apply text-bg bg-fg border-fg hover:bg-fg hover:text-bg;
   }
   .btn-icon {
-    @apply inline-flex items-center justify-center size-7 shrink-0 rounded text-muted hover:text-fg hover:bg-hover
+    @apply inline-flex items-center justify-center size-7 shrink-0 text-muted hover:text-fg hover:bg-hover
       disabled:opacity-50;
   }
   .btn-icon-sm {
     @apply size-6;
   }
   .field {
-    @apply w-full h-7 bg-bg border border-line rounded px-3 text-xs outline-none focus:border-faint disabled:opacity-60;
+    @apply w-full h-7 bg-panel border border-line-strong px-3 text-xs outline-none focus:border-fg disabled:opacity-60;
   }
   .kbd {
-    @apply inline-flex items-center h-4 px-1 rounded-xs border border-line font-mono text-xs leading-4 text-faint;
+    @apply inline-flex items-center h-4 px-1 border border-line font-mono text-xs leading-4 text-faint;
   }
-  .section-title {
-    @apply text-xs font-medium text-fg;
+  /* Libellé technique : mono, capitales, espacé. */
+  .label {
+    @apply font-mono text-xs uppercase tracking-widest text-faint;
   }
-}
-
-/* Trame de points, comme sous les cartes de la maquette */
-.dots {
-  background-image: radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1.4px);
-  background-size: 0.5rem 0.5rem;
+  /* Marque d'état carrée (en cours, en attente, terminé…) : la couleur vient d'un utilitaire bg-*. */
+  .mark {
+    @apply inline-block size-2 shrink-0;
+  }
+  /* Case d'une barre (en-tête de session, pied de la zone de saisie) : pleine hauteur, séparée de
+     ses voisines par un filet. Le côté du filet se choisit avec border-l ou border-r. */
+  .cell {
+    @apply flex items-center gap-2 px-3 border-line text-xs text-muted whitespace-nowrap
+      hover:text-fg hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .cell-on {
+    @apply text-fg bg-raised shadow-[inset_0_-1px_0_var(--color-fg)];
+  }
+  /* Menu ou liste flottante. */
+  .menu {
+    @apply border border-line-strong bg-raised shadow-2xl;
+  }
 }
 
 /* Rendu Markdown des réponses */
@@ -219,13 +226,11 @@ select {
   font-size: 0.75rem;
   background: var(--color-raised);
   border: 1px solid var(--color-line);
-  border-radius: 0.25rem;
   padding: 0 0.25rem;
 }
 .md pre {
   background: var(--color-panel);
   border: 1px solid var(--color-line);
-  border-radius: 0.5rem;
   padding: 0.75rem 1rem;
   overflow-x: auto;
 }
