@@ -23,6 +23,9 @@ impl Fixture {
         git(&repo, &["init", "-q", "-b", "main"]).unwrap();
         git(&repo, &["config", "user.email", "test@example.com"]).unwrap();
         git(&repo, &["config", "user.name", "Test"]).unwrap();
+        // Git pour Windows convertit par défaut les fins de ligne en CRLF dans le dossier : les
+        // tests comparent le contenu des fichiers, ils ne doivent pas dépendre de ce réglage.
+        git(&repo, &["config", "core.autocrlf", "false"]).unwrap();
         std::fs::write(repo.join("a.txt"), "un\n").unwrap();
         git(&repo, &["add", "."]).unwrap();
         git(&repo, &["commit", "-q", "-m", "init"]).unwrap();
