@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -154,7 +154,35 @@ impl Store {
 
     // ---------- sessions ----------
 
-    fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+    /// Colonnes lues par `row_session`, dans l'ordre.
+    const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started";
+
+    /// Un agent CLI donne sa réponse par morceaux, enregistrés un par un : un texte, puis chaque appel
+/// d'outil. Pour le modèle local qui reprend la conversation, ils redeviennent un seul message
+/// suivi des résultats, la forme qu'attendent les serveurs de modèles. L'id gardé est celui du
+/// dernier morceau : un résumé qui couvre le message couvre tous ses morceaux.
+fn merge_agent_replies(all: Vec<Message>) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::with_capacity(all.len());
+    for m in all {
+        match out.last_mut() {
+            Some(last) if m.role == "assistant" && last.role == "assistant" && m.agent.is_some() && m.agent == last.agent => {
+                if !m.content.is_empty() {
+                    if !last.content.is_empty() {
+                        last.content.push_str("\n\n");
+                    }
+                    last.content.push_str(&m.content);
+                }
+                last.tool_calls.extend(m.tool_calls);
+                last.db_id = m.db_id;
+            }
+            _ => out.push(m),
+        }
+    }
+    out
+}
+
+fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(Session {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -168,27 +196,24 @@ impl Store {
             supervisor: r.get(9)?,
             supervision_off: r.get::<_, Option<String>>(10)?.is_some(),
             work_ms: r.get(11)?,
+            agent: r.get(12)?,
+            agent_started: r.get::<_, Option<String>>(13)?.is_some(),
         })
     }
 
     pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode, supervisor,
-             supervision_off, work_ms FROM sessions WHERE project_id=?1 ORDER BY updated_at DESC",
-        )?;
+        let mut st = c.prepare(&format!(
+            "SELECT {} FROM sessions WHERE project_id=?1 ORDER BY updated_at DESC",
+            Self::SESSION_COLS
+        ))?;
         let rows = st.query_map([project_id], Self::row_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn session(&self, id: &str) -> Result<Session> {
         let c = self.conn.lock().unwrap();
-        c.query_row(
-            "SELECT id, project_id, title, created_at, updated_at, worktree, branch, base, permission_mode, supervisor,
-             supervision_off, work_ms FROM sessions WHERE id=?1",
-            [id],
-            Self::row_session,
-        )
+        c.query_row(&format!("SELECT {} FROM sessions WHERE id=?1", Self::SESSION_COLS), [id], Self::row_session)
         .optional()?
         .ok_or_else(|| anyhow!("session introuvable"))
     }
@@ -209,6 +234,8 @@ impl Store {
             supervisor: None,
             supervision_off: false,
             work_ms: 0,
+            agent: None,
+            agent_started: false,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
@@ -243,6 +270,40 @@ impl Store {
         let value = off.then_some("1");
         self.conn.lock().unwrap().execute("UPDATE sessions SET supervision_off=?2 WHERE id=?1", params![id, value])?;
         Ok(())
+    }
+
+    /// Confie la session à un agent CLI. Tant qu'elle n'a pas de titre, elle prend `title`.
+    /// Change le moteur de la session : un agent CLI, ou le modèle local (None). `title` : titre
+    /// donné à la session si elle n'en a pas encore.
+    pub fn set_agent(&self, id: &str, agent: Option<&str>, title: Option<&str>) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE sessions SET agent=?2 WHERE id=?1", params![id, agent])?;
+        if let Some(title) = title {
+            c.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'", params![id, title])?;
+        }
+        Ok(())
+    }
+
+    /// Le CLI de la session a été lancé : la prochaine fois, on reprend sa conversation.
+    pub fn set_agent_started(&self, id: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE sessions SET agent_started='1', updated_at=?2 WHERE id=?1", params![id, now()])?;
+        Ok(())
+    }
+
+    /// La session a-t-elle déjà des messages (ceux de la boucle de Willy) ?
+    pub fn has_messages(&self, id: &str) -> Result<bool> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1)", [id], |r| r.get(0))?)
+    }
+    /// Agent CLI qui a échangé le dernier message de la conversation (None : le modèle local, ou
+    /// une conversation vide).
+    pub fn last_message_agent(&self, id: &str) -> Result<Option<String>> {
+        let c = self.conn.lock().unwrap();
+        let body: Option<String> = c
+            .query_row("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC LIMIT 1", [id], |r| r.get(0))
+            .optional()?;
+        Ok(body.and_then(|b| serde_json::from_str::<Message>(&b).ok()).and_then(|m| m.agent))
     }
 
     /// Dossier de travail d'une session : son worktree, ou le dossier du projet.
@@ -349,6 +410,7 @@ impl Store {
                 all.push(m);
             }
         }
+        let all = Self::merge_agent_replies(all);
         let last_summary = all.iter().rposition(|m| m.summary_until.is_some());
         let Some(si) = last_summary else { return Ok(all) };
         let until = all[si].summary_until.unwrap_or(0);
@@ -426,6 +488,88 @@ mod tests {
         assert_eq!((s.work_ms, s.supervisor.as_deref(), s.supervision_off), (4000, Some("Claude Code"), true));
         store.set_supervision_off(&s.id, false).unwrap();
         assert!(!store.session(&s.id).unwrap().supervision_off);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Un agent CLI donne sa réponse par morceaux ; le modèle local qui reprend la conversation la
+    /// lit comme une seule réponse suivie de ses résultats. Le fil, lui, garde tout tel quel.
+    #[test]
+    fn an_agent_reply_reads_as_one_message_in_the_history() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        store.set_agent(&s.id, Some("claude"), None).unwrap();
+        let by = |m: Message| Message { agent: Some("claude".into()), ..m };
+        let said = |text: &str| Message { role: "assistant".into(), content: text.into(), ..Default::default() };
+        let call = |id: &str| Message {
+            role: "assistant".into(),
+            tool_calls: vec![ToolCall { id: id.into(), name: "read_file".into(), arguments: "{}".into() }],
+            ..Default::default()
+        };
+        for m in [by(Message::user("Lis".into())), by(said("Je lis.")), by(call("t1")), by(call("t2"))] {
+            store.add_message(&s.id, None, &m).unwrap();
+        }
+        store.add_message(&s.id, None, &by(Message::tool_result("t1", "read_file", "a".into(), false))).unwrap();
+        store.add_message(&s.id, None, &by(Message::tool_result("t2", "read_file", "b".into(), false))).unwrap();
+        let last = store.add_message(&s.id, None, &by(said("Voilà."))).unwrap();
+        assert_eq!(store.last_message_agent(&s.id).unwrap().as_deref(), Some("claude"));
+
+        // Retour au modèle local : la session n'a plus d'agent, ses messages gardent leur auteur.
+        store.set_agent(&s.id, None, None).unwrap();
+        assert_eq!(store.session(&s.id).unwrap().agent, None);
+        store.add_message(&s.id, None, &Message::user("Continue".into())).unwrap();
+        // Deux réponses du modèle local à la suite ne sont pas fusionnées.
+        store.add_message(&s.id, None, &said("Un")).unwrap();
+        store.add_message(&s.id, None, &said("Deux")).unwrap();
+        assert_eq!(store.last_message_agent(&s.id).unwrap(), None);
+
+        let history = store.history(&s.id).unwrap();
+        let shape: Vec<(&str, &str, usize)> =
+            history.iter().map(|m| (m.role.as_str(), m.content.as_str(), m.tool_calls.len())).collect();
+        assert_eq!(
+            shape,
+            [
+                ("user", "Lis", 0),
+                ("assistant", "Je lis.", 2),
+                ("tool", "a", 0),
+                ("tool", "b", 0),
+                ("assistant", "Voilà.", 0),
+                ("user", "Continue", 0),
+                ("assistant", "Un", 0),
+                ("assistant", "Deux", 0),
+            ]
+        );
+        // La réponse fusionnée porte l'id de son dernier morceau.
+        assert_eq!(history[1].db_id, Some(last - 3));
+        assert_eq!(store.all_messages(&s.id).unwrap().len(), 10);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_session_keeps_its_agent_and_whether_it_ran() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        assert_eq!((s.agent.as_deref(), s.agent_started), (None, false));
+        assert!(!store.has_messages(&s.id).unwrap());
+        store.set_agent(&s.id, Some("claude"), Some("Claude Code")).unwrap();
+        store.set_agent_started(&s.id).unwrap();
+        // Une session déjà nommée garde son titre.
+        let named = store.create_session(&project.id).unwrap();
+        store.rename_session(&named.id, "Mon titre").unwrap();
+        store.set_agent(&named.id, Some("codex"), Some("Codex")).unwrap();
+        store.add_message(&named.id, None, &Message::user("bonjour".into())).unwrap();
+        drop(store);
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let s = store.session(&s.id).unwrap();
+        assert_eq!((s.agent.as_deref(), s.agent_started, s.title.as_str()), (Some("claude"), true, "Claude Code"));
+        let named = store.session(&named.id).unwrap();
+        assert_eq!((named.agent.as_deref(), named.agent_started, named.title.as_str()), (Some("codex"), false, "Mon titre"));
+        assert!(store.has_messages(&named.id).unwrap());
         std::fs::remove_dir_all(&dir).ok();
     }
 

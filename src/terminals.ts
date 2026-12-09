@@ -1,0 +1,143 @@
+// Terminaux xterm.js de l'app : le shell d'une session (TerminalPanel) et le CLI d'un agent
+// (AgentTerminal). Chacun est gardé en mémoire quand on change de session ou qu'on le masque.
+import { listen } from "@tauri-apps/api/event";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import { api } from "./api";
+
+export interface TermEntry {
+  term: Terminal;
+  fit: FitAddon;
+  el: HTMLDivElement;
+  /** Id du terminal côté Rust ; null tant qu'il n'est pas lancé, ou après sa fin. */
+  id: string | null;
+  opened: boolean;
+  /** Un lancement est en cours : ne pas en démarrer un second. */
+  starting: boolean;
+  /** Appelé quand le programme du terminal se termine. */
+  onExit: () => void;
+}
+
+/** Terminaux par clé (`shell:<session>`, `agent:<session>`). */
+const entries = new Map<string, TermEntry>();
+const byId = new Map<string, TermEntry>();
+/**
+ * Sortie arrivée avant que l'interface connaisse l'id de son terminal (l'événement peut devancer
+ * la réponse de la commande qui l'ouvre) : gardée pour lui, sur quelques terminaux au plus.
+ */
+const early = new Map<string, Uint8Array[]>();
+const EARLY_TERMINALS = 8;
+
+export function decode(b64: string) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+listen<{ id: string; data: string }>("term", ({ payload }) => {
+  const data = decode(payload.data);
+  const e = byId.get(payload.id);
+  if (e) return e.term.write(data);
+  const kept = early.get(payload.id);
+  if (kept) return void kept.push(data);
+  if (early.size >= EARLY_TERMINALS) early.delete(early.keys().next().value!);
+  early.set(payload.id, [data]);
+});
+listen<string>("term-exit", ({ payload }) => {
+  early.delete(payload);
+  const e = byId.get(payload);
+  if (!e) return;
+  byId.delete(payload);
+  e.id = null;
+  e.onExit();
+});
+
+/** Couleur du thème (index.css), pour que le terminal suive les mêmes tokens. */
+const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
+
+/** Le terminal de cette clé, créé au besoin. `onExit` n'est pris qu'à la création. */
+export function entryFor(key: string, onExit: (e: TermEntry) => void): TermEntry {
+  const existing = entries.get(key);
+  if (existing) return existing;
+  const term = new Terminal({
+    fontFamily: '"Geist Mono Variable", "SF Mono", Menlo, monospace',
+    fontSize: 12,
+    lineHeight: 4 / 3, // 16px : reste sur la grille de 4px
+    cursorBlink: true,
+    allowProposedApi: true,
+    scrollback: 5000,
+    theme: {
+      background: token("bg"),
+      foreground: token("fg"),
+      cursor: token("accent"),
+      selectionBackground: token("accent") + "55",
+      black: token("raised"),
+      brightBlack: token("faint"),
+    },
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  const el = document.createElement("div");
+  el.style.height = "100%";
+  el.style.width = "100%";
+  const e: TermEntry = { term, fit, el, id: null, opened: false, starting: false, onExit: () => onExit(e) };
+  term.onData((d) => {
+    if (e.id) api.termWrite(e.id, d);
+  });
+  term.onResize(({ cols, rows }) => {
+    if (e.id) api.termResize(e.id, cols, rows);
+  });
+  entries.set(key, e);
+  return e;
+}
+
+/** Relie l'entrée au terminal `id` qui vient d'être ouvert, avec la sortie arrivée avant. */
+export function bind(e: TermEntry, id: string) {
+  e.id = id;
+  byId.set(id, e);
+  for (const data of early.get(id) ?? []) e.term.write(data);
+  early.delete(id);
+}
+
+/** Arrête le programme du terminal, sans toucher à ce qui est affiché. */
+export function stop(e: TermEntry) {
+  if (!e.id) return;
+  api.termClose(e.id);
+  byId.delete(e.id);
+  e.id = null;
+}
+
+/** Ferme et oublie le terminal de cette clé (session supprimée). */
+export function dispose(key: string) {
+  const e = entries.get(key);
+  if (!e) return;
+  stop(e);
+  e.term.dispose();
+  entries.delete(key);
+}
+
+/** Affiche le terminal dans `container` et le garde à sa taille. Renvoie de quoi le retirer. */
+export function mount(e: TermEntry, container: HTMLElement) {
+  container.appendChild(e.el);
+  if (!e.opened) {
+    e.term.open(e.el);
+    e.opened = true;
+  }
+  const doFit = () => {
+    try {
+      e.fit.fit();
+    } catch {
+      /* panneau pas encore mesuré */
+    }
+  };
+  doFit();
+  e.term.focus();
+  const ro = new ResizeObserver(doFit);
+  ro.observe(container);
+  return () => {
+    ro.disconnect();
+    if (e.el.parentNode === container) container.removeChild(e.el);
+  };
+}

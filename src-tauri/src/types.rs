@@ -58,6 +58,28 @@ pub struct Roles {
     pub embed: Role,
 }
 
+/// Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) qui peut mener une session à
+/// la place de la boucle de Willy, dans un terminal. Voir `agents.rs`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExternalAgent {
+    pub id: String,
+    /// Nom affiché.
+    pub name: String,
+    /// Programme lancé, tel qu'on le tape dans un terminal.
+    pub command: String,
+    /// Arguments d'une nouvelle conversation. `{session}` = id de la session Willy (un UUID).
+    pub args: Vec<String>,
+    /// Arguments pour reprendre la conversation de la session.
+    pub resume_args: Vec<String>,
+    /// Laisser au CLI les clés d'API trouvées dans l'environnement. Par défaut Willy les retire,
+    /// pour que le CLI passe par l'abonnement de l'utilisateur et pas par l'API.
+    pub keep_api_keys: bool,
+    /// Protocole par lequel Willy converse avec le CLI sans terminal, dans le fil de la session :
+    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`). Vide = terminal seulement.
+    pub chat: String,
+}
+
 /// Port par défaut du serveur MCP de supervision.
 pub const DEFAULT_SUPERVISE_PORT: u16 = 47321;
 
@@ -83,6 +105,8 @@ pub struct Settings {
     /// Serveur MCP local qui laisse un agent CLI piloter Willy (voir `supervise/`).
     pub supervise_enabled: bool,
     pub supervise_port: u16,
+    /// Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main.
+    pub agents: Vec<ExternalAgent>,
 }
 
 impl Default for Settings {
@@ -97,6 +121,7 @@ impl Default for Settings {
             useful_context: DEFAULT_USEFUL_CONTEXT,
             supervise_enabled: false,
             supervise_port: DEFAULT_SUPERVISE_PORT,
+            agents: crate::agents::presets(),
         }
     }
 }
@@ -146,7 +171,16 @@ impl Settings {
     /// Lit les réglages enregistrés, y compris l'ancien format à un seul serveur.
     pub fn from_json(v: serde_json::Value) -> Settings {
         if v.get("servers").is_some() {
-            return serde_json::from_value(v).unwrap_or_default();
+            let mut s: Settings = serde_json::from_value(v).unwrap_or_default();
+            // Un préréglage apparu dans une version plus récente rejoint la liste enregistrée.
+            for preset in crate::agents::presets() {
+                match s.agents.iter_mut().find(|a| a.id == preset.id) {
+                    // Le protocole de chat tient au programme, pas à un choix de l'utilisateur.
+                    Some(saved) => saved.chat = preset.chat,
+                    None => s.agents.push(preset),
+                }
+            }
+            return s;
         }
         let str_of = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let mut s = Settings::default();
@@ -198,6 +232,10 @@ impl Settings {
         s.roles.main.model = model.into();
         s.permission_mode = "full".into();
         s
+    }
+
+    pub fn agent(&self, id: &str) -> Option<&ExternalAgent> {
+        self.agents.iter().find(|a| a.id == id)
     }
 
     pub fn server(&self, id: &str) -> Option<&Server> {
@@ -331,6 +369,10 @@ pub struct Message {
     /// l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Agent CLI qui menait la session quand ce message a été échangé (son id) ; absent pour le
+    /// modèle local. Sert à dire qui a répondu, et à savoir où le moteur a changé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -419,6 +461,10 @@ pub struct Session {
     /// Temps de travail de l'agent dans la session (durée des tours, sans l'attente des
     /// autorisations), en millisecondes.
     pub work_ms: i64,
+    /// Agent CLI qui mène la session dans un terminal ; None = la boucle de Willy et le modèle local.
+    pub agent: Option<String>,
+    /// Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation.
+    pub agent_started: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -511,6 +557,30 @@ pub fn test_settings() -> Settings {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    /// Les réglages enregistrés avant les agents CLI reçoivent les préréglages ; ceux qui ont
+    /// déjà une liste la gardent, complétée des préréglages qui lui manquent.
+    #[test]
+    fn saved_settings_get_the_agent_presets() {
+        let presets = crate::agents::presets();
+        let before = Settings::from_json(serde_json::json!({ "servers": [] }));
+        assert_eq!(before.agents, presets);
+        let mine = serde_json::json!({
+            "servers": [],
+            "agents": [
+                { "id": "claude", "name": "Claude Code", "command": "claude", "keep_api_keys": true },
+                { "id": "custom-aider", "name": "Aider", "command": "aider" },
+            ],
+        });
+        let s = Settings::from_json(mine);
+        let ids: Vec<&str> = s.agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["claude", "custom-aider", "codex", "gemini", "opencode"]);
+        assert!(s.agent("claude").unwrap().keep_api_keys, "le réglage de l'utilisateur est gardé");
+        // Enregistré avant que Willy sache converser avec lui dans le fil : il le sait maintenant.
+        assert_eq!(s.agent("claude").unwrap().chat, crate::agents::chat::CLAUDE);
+        assert_eq!(s.agent("custom-aider").unwrap().chat, "");
+        assert!(s.agent("inconnu").is_none());
+    }
 
     #[test]
     fn old_settings_are_migrated_without_loss() {

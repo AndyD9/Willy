@@ -80,6 +80,8 @@ pub struct AppState {
     pub journal: crate::supervise::Journal,
     /// Serveur MCP du superviseur.
     pub supervise: crate::supervise::Service,
+    /// CLI des agents en route dans un terminal, un par session.
+    pub agent_runs: crate::agents::Runs,
 }
 
 impl AppState {
@@ -96,6 +98,7 @@ impl AppState {
             ui: OnceLock::new(),
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
+            agent_runs: crate::agents::Runs::default(),
         }
     }
 

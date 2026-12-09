@@ -11,6 +11,8 @@ interface Props {
   project: Project;
   model: string;
   serverName: string;
+  /** La session est menée par cet agent CLI : il gère lui-même son contexte et son plan. */
+  agent?: string;
   onOpenSettings: () => void;
   onOpenChanges: () => void;
   onOpenFile: (path: string) => void;
@@ -164,7 +166,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, onOpenSettings, onOpenChanges, onOpenFile, onCompact, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onCompact, onSkipStep }: Props) {
   // Rafraîchit « il y a N minutes ».
   const [, tick] = useState(0);
   useEffect(() => {
@@ -185,9 +187,9 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
               <Gear />
             </button>
           }
-          title={serverName}
+          title={agent ? "Sur ton abonnement, par son CLI" : serverName}
         >
-          <span className="font-mono text-xs">{model || "aucun modèle"}</span>
+          {agent ?? <span className="font-mono text-xs">{model || "aucun modèle"}</span>}
         </Row>
         <Row icon={<Folder />} title={project.path}>
           {project.name} <span className="text-faint">· {shortPath(project.path)}</span>
@@ -210,13 +212,15 @@ export function SidePanel({ view, session, project, model, serverName, onOpenSet
       {view.plan.length > 0 && (
         <Section title="Plan" aside={<span className="font-mono text-xs text-faint">{done}/{view.plan.length}</span>}>
           <div className="py-1">
-            <Steps items={view.plan} onSkip={view.running ? onSkipStep : undefined} />
+            <Steps items={view.plan} onSkip={view.running && !agent ? onSkipStep : undefined} />
           </div>
         </Section>
       )}
 
       <Section title="Contexte">
-        {view.usage ? (
+        {agent ? (
+          <div className="text-xs text-faint">Géré par {agent}.</div>
+        ) : view.usage ? (
           <Context usage={view.usage} lastCompaction={view.lastCompaction} busy={view.running} onCompact={onCompact} />
         ) : (
           <div className="text-xs text-faint">Pas encore mesuré.</div>

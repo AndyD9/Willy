@@ -184,7 +184,7 @@ fn refused(ctx: &Ctx, decision: &Decision) -> anyhow::Error {
 
 /// Demande l'autorisation à l'utilisateur et au superviseur s'il y en a un : le premier qui
 /// répond l'emporte. Un refus revient en erreur, avec la raison du superviseur s'il en a donné une.
-pub(super) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> Result<()> {
+pub(crate) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> Result<()> {
     if !ctx.state.interactive {
         ctx.emit(parent, AgentEvent::Notice { message: format!("Refusé sans utilisateur pour répondre : {title}") });
         return Err(refused(ctx, &Decision::default()));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, SessionData } from "./api";
-import { applyEvent, emptyView, fromStored, pendingPermission, type SessionView } from "./blocks";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, type Block, type SessionView } from "./blocks";
 
 function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) {
   for (const e of events) {
@@ -11,8 +11,42 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, plan: [], running, instructions: null, usage: null, supervision: null };
+  return { messages, plan: [], running, instructions: null, usage: null, supervision: null, agent: null };
 }
+
+describe("auteur des réponses", () => {
+  it("garde l'auteur de chaque réponse enregistrée, et signe celles du tour en cours", () => {
+    const view = fromStored({
+      ...stored([
+        { parent: null, message: { role: "user", content: "Salut", agent: "claude" } },
+        { parent: null, message: { role: "assistant", content: "Bonjour", agent: "claude" } },
+        { parent: null, message: { role: "user", content: "Continue" } },
+        { parent: null, message: { role: "assistant", content: "Je reprends" } },
+      ]),
+      agent: null,
+    });
+    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null]);
+    // Le moteur redevient Claude Code : ses nouveaux blocs portent son nom, pas les anciens.
+    view.agent = "claude";
+    applyEvent(view, { session_id: "s", parent: null, event: { type: "text_delta", text: "Me revoilà" } });
+    applyEvent(view, { session_id: "s", parent: null, event: { type: "error", message: "coupé" } });
+    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null, "claude", "claude"]);
+  });
+
+  it("commence un nouveau groupe de réponses quand le moteur a changé", () => {
+    const blocks: Block[] = [
+      { kind: "user", text: "Salut", attachments: [] },
+      { kind: "assistant", text: "Bonjour", reasoning: "", streaming: false, agent: "claude" },
+      { kind: "notice", message: "note", agent: "claude" },
+      { kind: "assistant", text: "Je reprends", reasoning: "", streaming: false },
+    ];
+    expect(groupBlocks(blocks).map((g) => [g.kind, g.agent, g.items.length])).toEqual([
+      ["user", null, 1],
+      ["agent", "claude", 2],
+      ["agent", null, 1],
+    ]);
+  });
+});
 
 describe("applyEvent", () => {
   it("assemble le texte reçu en morceaux dans un seul bloc", () => {

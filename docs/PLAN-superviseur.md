@@ -5,8 +5,10 @@ Spec du 8 décembre 2026, validée (voir « Décisions » en fin de document).
 **État (8 décembre 2026)** : étape 1 faite (serveur MCP, journal, recadrage, refus motivés, réglages,
 bandeau « Reprendre la main », marque du CLI dans la barre latérale, tests de bout en bout contre
 `mock_llm.rs`). Le superviseur et la reprise en main sont enregistrés avec la session. Reste à
-faire : l'essai avec un vrai Claude Code. Étapes 2 à 4 à venir. Remplace `PLAN-agents-externes.md`, dont on
-ne reprend que le lancement des CLI dans un terminal (son étape 1).
+faire : l'essai avec un vrai Claude Code. Étapes 2 à 5 à venir. `PLAN-agents-externes.md`, mis de côté le 8,
+est repris le 9 décembre : là, l'utilisateur choisit par conversation entre le modèle local et un CLI
+qui travaille lui-même. Les deux plans partagent le lancement des CLI (préréglages, terminal lié à la
+session).
 
 **L'idée.** Un agent en ligne de commande, Claude Code, Codex, Gemini CLI, OpenCode ou un autre,
 fait faire une tâche par Willy et son modèle local. Il lance la session, regarde ce que fait le
@@ -27,6 +29,7 @@ Il peut intervenir à tout moment.
 | 2 | Lancer le superviseur depuis Willy : le CLI dans un terminal, déjà branché sur Willy | M | 1 |
 | 3 | Les consignes du superviseur, réglées sur de vraies tâches | S | 1, 2 |
 | 4 | Option : supervision automatique par le CLI sans fenêtre (`claude -p`…) | M | 1, 3 |
+| 5 | Option : superviseur local, le modèle de Willy consulté aux moments clés | M | 1 |
 
 ## Comment le CLI parle à Willy : un serveur MCP
 
@@ -313,6 +316,96 @@ avec une clé d'API.
 
 ---
 
+## Étape 5 (option) : superviseur local, le modèle de Willy à la place du CLI
+
+Ajoutée le 9 décembre 2026. Faire tenir à Qwen4 (ou à un autre modèle local) le rôle de superviseur,
+sans abonnement ni quota.
+
+### Ce qu'on reprend de Claude, et ce qu'on ne reprend pas
+
+Claude superviseur apporte trois choses :
+
+- **un harnais** : Claude Code fait la boucle, parle MCP, relit le code et lance les tests ;
+- **un regard neuf** : son contexte est séparé de celui du modèle qui travaille ;
+- **le jugement** d'un gros modèle.
+
+Les deux premiers se reprennent. Le troisième non : Qwen4 35B-A3B n'a que 3B paramètres actifs. On ne
+copie donc pas la *forme* de la supervision par Claude (une boucle longue de `willy_wait`, où le
+contexte se remplit d'événements et où chaque décision est libre) : c'est exactement ce que réussit
+mal un petit modèle. On copie la *fonction* : des consultations courtes, sans état, à réponse imposée.
+**C'est Willy qui tient la boucle, pas le modèle.**
+
+### Consultations aux moments clés
+
+Mêmes moments que l'étape 4, chacun activable. Si l'étape 4 est faite d'abord, ses points d'appel
+servent aux deux ; sinon c'est celle-ci qui les crée.
+
+| Moment | Ce que reçoit le superviseur | Ce qu'il peut répondre |
+|--------|------------------------------|------------------------|
+| plan écrit | la demande, le plan | continuer, recadrer |
+| garde-fou déclenché (`loopguard.rs`) | la demande, les ~30 derniers événements condensés, l'avis du garde-fou | continuer, recadrer |
+| demande d'autorisation (commande shell) | la demande, la commande, le dossier | refuser avec raison, ou laisser passer à l'utilisateur |
+| avant la réponse finale | la demande, le diff, le résultat des vérifications (ci-dessous) | continuer, recadrer |
+
+Le superviseur local **ne peut pas autoriser** : son « continuer » sur une demande d'autorisation ne
+répond pas, la demande reste à l'utilisateur (et au CLI s'il y en a un). Un modèle à 3B paramètres
+actifs ne doit pas pouvoir lancer une commande shell à la place de quelqu'un ; un refus à tort, lui,
+ne coûte qu'un essai au modèle qui travaille.
+
+- Un seul appel par consultation, au rôle `Supervisor` (nouveau `RoleName`, facultatif comme
+  `Title` : vide = désactivé ; on peut y mettre un autre modèle que celui de la session).
+- Prompt de relecteur court et fixe, sans l'historique du modèle qui travaille : le regard neuf
+  vient de là. Température basse.
+- Sortie imposée par un schéma JSON (`response_format` / `json_schema` de llama.cpp, à ajouter au
+  client `llm/openai.rs` ; pour Ollama, `format`) :
+  `{"verdict": "continue" | "steer" | "deny", "message": "…"}`. Une réponse illisible vaut
+  « continuer » et s'affiche comme un avertissement : le superviseur local ne doit jamais bloquer
+  une session.
+- La réponse passe par les chemins de l'étape 1 : un recadrage par la file `steer`
+  (`runner::supervisor_message`), un refus par la raison transmise avec la réponse à la demande. Les
+  messages s'affichent « Superviseur · Qwen4 (local) ».
+- Avec `--parallel 2` sur llama.cpp, la consultation prend le second slot et n'évince pas le cache
+  du modèle qui travaille. Avec un seul slot, elle passe quand même, au prix d'un recalcul du
+  prompt de la session à l'étape suivante : à mesurer.
+- Compteur de consultations par session et plafond réglable, comme à l'étape 4 : ici ce n'est pas le
+  quota qui compte mais le temps de calcul.
+
+### Compenser le jugement par des vérifications
+
+Un petit modèle juge bien « les tests échouent et le diff touche un fichier hors sujet », mal « cette
+conception est-elle bonne ». Avant la consultation finale, Willy lance donc lui-même les commandes de
+vérification du projet (réglage par projet : compilation, tests ; vide = aucune) et joint leur sortie,
+coupée, à ce que reçoit le superviseur. Le superviseur n'a pas d'outils : il ne lit que ce qu'on lui
+donne.
+
+### Ce qui reste à Claude
+
+Les deux se combinent : le superviseur local aux moments clés, fréquents et gratuits, et un CLI
+(étapes 1 à 4) pour la vérification finale, rare. Une session peut avoir les deux : pour une demande
+d'autorisation, le refus du modèle local arrive en général le premier et l'emporte (décision 1) ;
+le CLI le voit dans `willy_wait` et peut relancer par un recadrage s'il n'est pas d'accord.
+
+### Essai rapide sans code
+
+Avant de coder, mesurer ce que vaut Qwen4 en superviseur « à la Claude » : un CLI ouvert compatible
+MCP (OpenCode, par exemple) configuré sur llama-server et branché sur le serveur MCP de Willy,
+avec les consignes de l'étape 3. On s'attend à un résultat médiocre (boucle longue), mais l'essai dit
+ce qui manque et sert de point de comparaison. Ne pas brancher Willy sur son propre serveur MCP tant
+que les jetons par session (étape 2) n'existent pas : une session pourrait se superviser elle-même.
+
+### Tests
+
+- Contre `mock_llm.rs` : à chaque moment, le faux superviseur répond `continue`, `steer` ou `deny` ;
+  le recadrage arrive dans l'appel suivant, la raison du refus dans le résultat de l'outil.
+- Réponse illisible ou délai dépassé : la session continue, avertissement affiché.
+- Plafond atteint : plus de consultation, avertissement affiché une fois.
+
+**Fini quand :** sur les trois tâches réelles de l'étape 3, le superviseur local relève au moins une
+vraie erreur (boucle, fichier hors sujet, test cassé) sans recadrage injustifié qui fasse dérailler
+la session, et le temps total ne dépasse pas de plus d'un tiers celui de la même tâche sans lui.
+
+---
+
 ## Sécurité
 
 - Le serveur n'écoute que sur `127.0.0.1`, exige un jeton et refuse les `Origin` externes. Le jeton
@@ -342,6 +435,9 @@ avec une clé d'API.
   la condensation et de l'étape 3.
 - **Windows** : lancer `npx` et des `.cmd` depuis un terminal, chemins avec `\`. La CI Windows le
   verra.
+- **Superviseur local trop zélé** (étape 5) : un petit modèle qui recadre à tort fait plus de dégâts
+  qu'il n'en évite, et il partage les angles morts du modèle qu'il relit. D'où la sortie imposée, le
+  prompt sans l'historique, les vérifications jointes et le critère « sans recadrage injustifié ».
 
 ## Décisions (8 décembre 2026)
 

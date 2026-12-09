@@ -1,30 +1,76 @@
 import type { CSSProperties } from "react";
-import type { ContextUsage, PermissionMode, Settings } from "../api";
+import type { AgentInfo, ContextUsage, PermissionMode, Settings } from "../api";
 import { MODES, formatTokens } from "../appHelpers";
+import { Terminal } from "./icons";
 
-/** Sous la zone de saisie : modèle, mode d'autorisation de la session, occupation du contexte. */
+/** Valeur du sélecteur de moteur pour un agent CLI (les autres valeurs sont des modèles locaux). */
+const AGENT = "agent:";
+
+/**
+ * Sous la zone de saisie : moteur de la conversation (un modèle local, ou un agent CLI sur
+ * l'abonnement), mode d'autorisation de la session, occupation du contexte. Le moteur se change
+ * aussi en cours de conversation, entre deux tours.
+ */
 export function ComposerFooter(p: {
   settings: Settings;
   models: string[];
   mode: PermissionMode;
   usage: ContextUsage | null | undefined;
+  /** Agents CLI qui peuvent prendre la conversation maintenant (hors celui qui la mène déjà). */
+  agents: AgentInfo[];
+  /** La conversation est menée par cet agent CLI. `onTerminal` : il a un terminal à ouvrir. */
+  agent?: { id: string; name: string; onTerminal?: () => void };
+  /** Un tour est en cours : le moteur ne change pas maintenant. */
+  running: boolean;
+  /** Choisir ce modèle local (et lui rendre la conversation si un agent CLI la menait). */
   onModel: (model: string) => void;
+  /** Confier la conversation à cet agent CLI. */
+  onAgent: (id: string) => void;
   onMode: (mode: PermissionMode) => void;
 }) {
   const { settings, models, mode, usage } = p;
+  const local = settings.roles.main.model;
+  const agents = p.agent ? [{ id: p.agent.id, name: p.agent.name }, ...p.agents.filter((a) => a.id !== p.agent!.id)] : p.agents;
   return (
     <>
       <select
-        title="Modèle"
-        className="btn btn-sm bg-transparent font-mono max-w-48 truncate"
-        value={settings.roles.main.model}
-        onChange={(e) => p.onModel(e.target.value)}
+        title="Moteur de la conversation : un modèle local, ou un agent CLI sur ton abonnement. Il se change entre deux tours."
+        aria-label="Moteur de la conversation"
+        className={`btn btn-sm bg-transparent max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
+        value={p.agent ? AGENT + p.agent.id : local}
+        disabled={p.running && !!p.agent}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v.startsWith(AGENT)) p.onAgent(v.slice(AGENT.length));
+          else p.onModel(v);
+        }}
       >
-        {!models.includes(settings.roles.main.model) && <option value={settings.roles.main.model}>{settings.roles.main.model}</option>}
-        {models.map((m) => (
-          <option key={m}>{m}</option>
-        ))}
+        <optgroup label="Modèle local">
+          {!models.includes(local) && <option value={local}>{local}</option>}
+          {models.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </optgroup>
+        {agents.length > 0 && (
+          <optgroup label="Agent CLI (abonnement)">
+            {agents.map((a) => (
+              <option key={a.id} value={AGENT + a.id}>
+                {a.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
+      {p.agent?.onTerminal && (
+        <button
+          className="btn btn-sm bg-transparent"
+          title={`Continuer cette conversation dans le terminal de ${p.agent.name}`}
+          disabled={p.running}
+          onClick={p.agent.onTerminal}
+        >
+          <Terminal /> Terminal
+        </button>
+      )}
       <span className="relative inline-flex">
         <select
           title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}

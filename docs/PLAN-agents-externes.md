@@ -1,6 +1,70 @@
 # Willy : agents externes (spec)
 
-Spec du 8 décembre 2026, **mise de côté** : le besoin réel est l'inverse, un agent CLI qui pilote le modèle local de Willy (voir `PLAN-superviseur.md`). Le lancement des CLI dans un terminal (étape 1 ci-dessous) y est repris pour lancer le superviseur ; le mode intégré par ACP est abandonné.
+Spec du 8 décembre 2026, mise de côté le jour même au profit de `PLAN-superviseur.md`, **reprise le
+9 décembre 2026** : on veut aussi pouvoir choisir, conversation par conversation, entre le modèle
+local (la boucle de Willy) et un agent CLI (Claude Code, Codex, Gemini CLI…) qui fait le travail
+lui-même, **sur l'abonnement de l'utilisateur, jamais par l'API**. Les deux plans se complètent :
+dans `PLAN-superviseur.md` le CLI dirige le modèle local, ici il travaille à sa place. Ce qui a
+changé le 9 décembre est dans « Le choix dans une conversation » ci-dessous ; le reste est la spec
+du 8, ajustée là où ce choix la modifie.
+
+**État (9 décembre 2026)** : étape 1 faite (`agents.rs`, `commands/agents.rs`, `AgentTerminal.tsx`),
+avec ces écarts par rapport au texte ci-dessous :
+
+- Claude Code reçoit l'id de la session Willy (`--session-id`, reprise par `--resume <id>`) au lieu
+  de `--continue` : deux sessions dans le même dossier ne se mélangent pas. Les autres CLI
+  reprennent la dernière conversation du dossier.
+- Le shell qui lance le CLI est de connexion **et interactif** (`-l -i -c`) : nvm et Homebrew posent
+  souvent le PATH dans le fichier des shells interactifs. Les clés d'API sont retirées dans ce shell,
+  après ses fichiers de démarrage, qui ont pu les exporter.
+- Le terminal de l'agent s'ouvre par `agent_open` et se retrouve par `agent_attach`, plutôt que par
+  un `term_open(agent: true)`.
+- Statut : une sortie qui suit une frappe de moins de 200 ms est son écho et ne compte pas comme du
+  travail ; un BEL qui termine une séquence OSC (titre de fenêtre) n'est pas une sonnerie.
+- Quand le CLI ne tourne pas, deux boutons : « Relancer » (reprise) et « Nouvelle conversation ».
+- Choisir un agent dans le menu d'une session déjà créée garde son dossier (isolée ou non) ; la
+  décision 1 s'applique aux sessions créées « Avec Claude Code ».
+- Pas encore fait : proposer par défaut le dernier moteur choisi. Pas vérifié sur cette machine :
+  les reprises de Codex (installation cassée ici), de Gemini CLI et d'OpenCode, et le shell fish.
+
+**Étape 2, Claude Code dans le fil : faite le 9 décembre 2026** (`agents/chat.rs`). Essayée avec le
+vrai Claude Code 2.1.202 sur un abonnement (trois messages courts) : une réponse avec réflexion au
+fil de l'eau, une écriture de fichier avec demande d'autorisation acceptée dans Willy, une reprise
+par `--resume`, et le refus « Not logged in » d'un CLI non connecté. Pas encore vue dans la fenêtre
+de Willy, et pas essayés pour de vrai : un refus d'autorisation, l'arrêt en cours de tour, un
+sous-agent. Ce qui est fait, et les écarts :
+
+- C'est l'affichage **par défaut** d'une session menée par Claude Code (décision 9) : le fil, le
+  champ de saisie, les cartes d'outils et les demandes d'autorisation de Willy. Le terminal de
+  l'étape 1 devient la seconde vue : bouton « Terminal » sous le champ de saisie, « Revenir au
+  chat » dans le terminal. Les deux partagent la même conversation (`--session-id` puis `--resume`
+  sur l'id de la session Willy). Ce qui s'est dit dans le terminal n'apparaît pas dans le fil.
+- Un processus par tour : `claude -p --input-format stream-json --output-format stream-json
+  --verbose --include-partial-messages`, lancé par le même shell de connexion que le terminal, clés
+  d'API retirées.
+- Autorisations : `--permission-prompt-tool stdio` au lieu d'un outil `willy_approve` sur le serveur
+  MCP. Le CLI écrit sa demande sur sa sortie (`control_request`, `can_use_tool`) et Willy répond sur
+  son entrée : rien à configurer, pas de serveur à joindre. Le mode de la session choisit celui du CLI : Manuel → `default`, Auto →
+  `acceptEdits`, Complet et Yolo → `bypassPermissions`.
+- Les outils de Claude Code sont renommés dans le vocabulaire de Willy (`Read` → `read_file`,
+  `Edit` → `edit_file`, `Bash` → `bash`, `TodoWrite` → le plan…) pour reprendre ses cartes ; les
+  autres s'affichent tels quels. `AskUserQuestion` est désactivé : il pose ses questions en texte.
+- Arrêter le tour envoie `interrupt`, puis tue le CLI s'il ne conclut pas en 3 s.
+- Si Willy et le CLI ne sont pas d'accord sur l'existence de la conversation, Willy réessaie une
+  fois dans l'autre sens (`--session-id` ↔ `--resume`).
+- Pas dans une session menée par un agent : `/compact`, `/plan`, modifier ou relancer le dernier
+  message, le superviseur. La jauge de contexte n'est pas alimentée.
+- Le CLI charge la configuration de l'utilisateur, serveurs MCP compris. Si Willy y est déclaré
+  comme serveur (`PLAN-superviseur.md`), ses outils `willy_*` sont retirés à l'agent que Willy
+  lance (`--disallowedTools AskUserQuestion,mcp__willy`) : il ne pilote pas Willy depuis Willy.
+  La règle vise le serveur nommé `willy`, le nom que donne la commande affichée dans les
+  réglages ; lue dans le binaire du CLI, pas essayée avec un serveur déclaré.
+- Dans ces sessions, le fil, les demandes d'autorisation, les bandeaux, le champ de saisie et les
+  notifications nomment l'agent (« Claude Code ») au lieu de Willy, avec sa pastille (`speaker.tsx`).
+- Le CLI donne aussi, non exploités : les tokens de chaque appel (`usage`, de quoi alimenter la
+  jauge), le coût du tour (`total_cost_usd`) et l'état des limites de l'abonnement
+  (`rate_limit_event`).
+- Reste à faire : Gemini par ACP, Codex par `codex exec --json`.
 
 Objectif : une session Willy peut être menée par un agent en ligne de commande (Claude Code, Codex,
 Gemini CLI, OpenCode…) au lieu de la boucle de Willy, comme dans Orca. On garde ce que Willy fait
@@ -12,9 +76,59 @@ tire le meilleur d'un modèle local.
 | # | Étape | Taille | Dépend de |
 |---|-------|--------|-----------|
 | 1 | Mode terminal : le CLI dans un terminal, dans le worktree de la session | M | — |
-| 2 | Mode intégré : Willy client ACP, l'agent s'affiche dans le fil de Willy | L | 1 (modèle de données, préréglages) |
+| 2 | Mode intégré : l'agent s'affiche dans le fil de Willy (sortie JSON du CLI, ou ACP) | L | 1 (modèle de données, préréglages) |
 | 3 | Une demande, plusieurs agents : comparer et garder le meilleur | M | 1 (2 en profite) |
 | 4 | Pistes : CLI sur le modèle local, étape de plan confiée à un agent externe | S à M | 1, 2 |
+| 5 | Changer de moteur en cours de conversation | M | 1, 2 |
+
+L'étape 1 partage son code avec l'étape 2 de `PLAN-superviseur.md` (préréglages, détection dans le
+PATH, shell de connexion, terminal lié à la session, tampon rejoué) : il est écrit une fois, par la
+première des deux qui est faite.
+
+## Le choix dans une conversation (9 décembre 2026)
+
+### Le moteur, propriété de la session
+
+- Chaque conversation a un **moteur** : `Local` (la boucle de Willy et le modèle de llama.cpp, comme
+  aujourd'hui, par défaut) ou un agent CLI détecté. Il est stocké dans `sessions.agent` (`NULL` =
+  local), voir « Modèle de données ».
+- Le sélecteur du pied du champ de saisie (`ComposerFooter.tsx`) devient un **sélecteur de moteur** :
+  les modèles locaux d'un côté (« Local · qwen4… »), les agents CLI détectés de l'autre
+  (« Claude Code », « Codex », « Gemini CLI »), dans le style d'Orca. Aujourd'hui ce sélecteur change
+  le modèle de toute l'app (`settings.roles.main.model`) : le choix du moteur, lui, est **par
+  session**. Le modèle local reste réglé pour toute l'app ; le rendre par session est hors de cette
+  spec.
+- Sur une nouvelle conversation, le moteur se choisit avant le premier message ; ⌘K propose aussi
+  « Nouvelle conversation avec Claude Code », etc. Le dernier moteur choisi est proposé par défaut.
+- Dans la barre latérale, une conversation porte la marque de son moteur (même marque que pour un
+  superviseur, sans l'œil de la supervision).
+
+### Abonnement, jamais l'API
+
+- Willy lance le CLI tel que l'utilisateur l'utilise dans son terminal, avec la connexion qu'il y a
+  faite (`claude` connecté à l'abonnement Claude, `codex` à ChatGPT, `gemini` au compte Google).
+  Willy ne demande, ne lit, ne stocke aucune clé de ces services.
+- **Willy retire de l'environnement du CLI** `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY` et `GOOGLE_API_KEY` : si l'une est définie dans le shell de
+  l'utilisateur, le CLI s'en servirait et facturerait à l'usage au lieu de l'abonnement. Une case
+  par agent, décochée par défaut, permet de les garder.
+- Si le CLI n'est pas connecté, le premier tour le dit : message « Connecte-toi d'abord » et bouton
+  qui ouvre le terminal de la session avec la commande de connexion du CLI (`claude /login`, etc.).
+- Chaque route du mode intégré (étape 2) est vérifiée sur ce point avant d'être activée : elle doit
+  passer par la connexion du CLI, pas par une clé.
+
+### Deux affichages
+
+- **Terminal** (étape 1, comme Orca) : le CLI tel quel, toute son interface. Le plus sûr pour
+  l'abonnement, rien à traduire. C'est par là qu'on commence.
+- **Intégré** (étape 2) : l'agent dans le fil de Willy, avec les mêmes cartes d'outils, le même plan
+  et les mêmes demandes d'autorisation qu'en local. Changer de moteur dans la même conversation
+  (étape 5) n'est vraiment confortable que dans ce mode.
+
+### Avec la supervision
+
+Une conversation au moteur local peut être supervisée par un CLI (`PLAN-superviseur.md`). Une
+conversation au moteur CLI n'a pas de superviseur : c'est déjà le CLI qui travaille.
 
 ## Ce qui existe déjà et qu'on réutilise
 
@@ -38,7 +152,11 @@ Deux colonnes de plus dans `sessions`, ajoutées par la boucle de migration de `
 | Colonne | Contenu |
 |---------|---------|
 | `agent` | id de l'agent externe ; `NULL` = la boucle de Willy |
-| `agent_session` | id de session côté agent (ACP `sessionId`), pour reprendre une conversation |
+| `agent_session` | id de session côté agent (ACP `sessionId`, `--resume` de Claude Code), pour reprendre une conversation |
+
+Avec l'étape 5, une conversation peut passer par plusieurs moteurs : `sessions.agent` est le moteur
+actuel, `agent_session` devient une petite table `agent_sessions` (session, agent, id côté agent), et
+chaque message enregistré gagne une colonne `agent` (`NULL` = local) pour afficher qui l'a écrit.
 
 Le mode (terminal ou intégré) est une propriété de l'agent, pas de la session : un agent configuré
 « ACP » s'ouvre toujours dans le fil, un agent « terminal » toujours dans le terminal.
@@ -141,14 +259,34 @@ des modifications, et la session se relance après un redémarrage de l'app.
 
 ---
 
-## Étape 2 : mode intégré (ACP)
+## Étape 2 : mode intégré
+
+### Deux routes (9 décembre 2026)
+
+- **Sortie JSON du CLI** : le CLI tourne sans fenêtre et écrit ses événements en JSON, une ligne par
+  événement. Willy les traduit en `AgentEvent`, comme le tableau de `mapping.rs` ci-dessous.
+  - Claude Code : `claude -p --input-format stream-json --output-format stream-json --verbose`,
+    reprise par `--resume <id>`. Les demandes d'autorisation passent par
+    `--permission-prompt-tool stdio` : le CLI les écrit sur sa sortie et lit la réponse sur son
+    entrée (prévu d'abord par un outil `willy_approve` du serveur MCP ; voir l'état en tête).
+  - Codex : `codex exec --json`, reprise par `codex exec resume` (à vérifier).
+  - Gemini CLI : `gemini -p --output-format stream-json` (à vérifier).
+  - Pas de Node, pas d'adaptateur tiers, et `claude -p` passe par la connexion du CLI.
+- **ACP** (spec du 8, ci-dessous) : un protocole commun à tous les agents, mais des adaptateurs npm
+  pour Claude Code et Codex (vérifier qu'ils passent par l'abonnement), natif pour Gemini.
+
+Décidé (décision 7) : la sortie JSON pour Claude Code d'abord (premier CLI de `PLAN-superviseur.md`, et le
+serveur MCP existe déjà), ACP pour Gemini. Les deux routes produisent les mêmes `AgentEvent` :
+l'interface ne fait pas la différence.
+
+### Route ACP
 
 Willy devient client de l'[Agent Client Protocol](https://agentclientprotocol.com) : JSON-RPC sur
 l'entrée et la sortie standard de l'agent. L'agent s'affiche alors dans le fil de Willy, avec les
 mêmes cartes d'outils, le même panneau de plan et les mêmes demandes d'autorisation que la boucle
 de Willy.
 
-### Cœur (Rust)
+#### Cœur (Rust)
 
 Nouveau module `src-tauri/src/acp/` :
 
@@ -190,7 +328,7 @@ Nouveau module `src-tauri/src/acp/` :
 - `terminal/*` (commandes lancées par l'agent) : exécutées comme l'outil `bash` de Willy, dans le
   dossier de la session, avec sortie récupérée.
 
-### Interface
+#### Interface
 
 - Même fil, même champ de saisie. Les pièces jointes sont envoyées en `resource_link`.
 - Le bouton Arrêter envoie `session/cancel`.
@@ -201,12 +339,12 @@ Nouveau module `src-tauri/src/acp/` :
 - Un agent qui demande une connexion (`authenticate`) : message « Connecte-toi d'abord dans le
   terminal » et un bouton qui ouvre le terminal de la session avec la commande de connexion du CLI.
 
-### Dépendance à Node
+#### Dépendance à Node
 
 Les adaptateurs de Claude Code et Codex sont des paquets npm : il faut Node (`npx`). Willy le
 détecte et, s'il manque, l'agent reste disponible en mode terminal seulement, avec une explication.
 
-### Tests
+#### Tests
 
 - Un faux agent ACP (`mock_acp.rs`, sur le modèle de `mock_llm.rs`) : il répond à `initialize`,
   envoie du texte, un appel d'outil avec diff, un plan, une demande d'autorisation, puis termine.
@@ -253,6 +391,79 @@ vue de comparaison les montre côte à côte, et « Garder celle-ci » fusionne 
 
 ---
 
+## Étape 5 : changer de moteur en cours de conversation
+
+Ajoutée le 9 décembre 2026. Exemple : le modèle local bloque sur un bug, on passe la même conversation
+à Claude Code, puis on revient au local pour la suite.
+
+- Le sélecteur de moteur reste actif dans une conversation commencée. Changer de moteur ne touche
+  pas aux fichiers : la session garde son dossier ou son worktree, le nouveau moteur repart de là.
+- **Ce que reçoit le nouveau moteur** : un CLI ne connaît pas l'historique de Willy, et le modèle
+  local ne connaît pas celui du CLI. Le premier message au nouveau moteur contient donc un résumé de
+  la conversation (`compact::summarize`, fait par le modèle local), les fichiers modifiés depuis le
+  début de la session, et la demande en cours.
+- **Retour vers le local** : en mode intégré, Willy a les messages du CLI et les résume comme les
+  siens. En mode terminal, il ne les voit pas : il ne transmet que les fichiers modifiés et le dernier
+  message de l'utilisateur, et le dit.
+- Dans le fil, un séparateur marque chaque changement : « Suite avec Claude Code », « Retour au
+  modèle local ». Chaque message garde la marque du moteur qui l'a écrit.
+- Pas de changement pendant un tour : on arrête d'abord le tour en cours.
+- Chaque moteur garde sa propre conversation (`agent_session` par moteur) : revenir à Claude Code
+  reprend sa conversation (`--resume`) avec, en plus, le résumé de ce qui s'est passé entre-temps.
+
+**État (9 décembre 2026) : les deux sens sont faits** pour un agent qui converse dans le fil
+(Claude Code). D'abord le sens agent CLI → modèle local :
+
+- Le sélecteur de moteur reste actif entre deux tours. Choisir un modèle local dans une
+  conversation menée par Claude Code la rend au modèle local (`set_session_agent(id, null)`).
+- Écart avec le texte ci-dessus : **pas de résumé dans ce sens**. Willy a déjà enregistré les
+  réponses et les appels d'outils du CLI dans son propre format ; le modèle local reçoit donc
+  l'historique tel quel (`Store::history` regroupe les morceaux d'une réponse du CLI en un seul
+  message), et le résumé automatique de Willy s'en charge s'il est trop long. Son premier message
+  après la bascule porte une consigne, non enregistrée : la conversation était menée par un autre
+  agent, n'utiliser que ses propres outils (`agent::handoff_note`).
+- Chaque message enregistré porte son auteur (`Message.agent`, absent pour le modèle local). Le fil
+  commence un nouveau groupe de réponses, avec le nom et la pastille de l'auteur, quand le moteur
+  change. Pas de séparateur « Suite avec… » : l'en-tête du groupe suffit.
+- Un agent qui n'a que son terminal ne peut prendre que ce qu'il connaît : une conversation vide,
+  ou une conversation dont il a échangé le dernier message. Sinon Willy refuse et dit pourquoi.
+- Le dernier échange avec un agent CLI ne se modifie pas et ne se relance pas, même une fois le
+  modèle local revenu : le CLI garde sa propre conversation.
+- Essayé avec un faux CLI puis un serveur de modèle simulé (forme de l'historique envoyé), et avec
+  un vrai modèle local, llama3.2 sur Ollama, qui reprend la conversation et répond juste. Pas
+  essayé sur llama.cpp avec le modèle de tous les jours, ni dans la fenêtre de Willy.
+
+Puis le sens **modèle local → agent CLI** (`agents/relay.rs`) :
+
+- Le CLI garde sa propre conversation et ne voit pas celle de Willy. Quand il prend ou reprend une
+  conversation qui a avancé sans lui, son prochain message commence par un compte rendu de ce
+  qu'il a manqué : les demandes de l'utilisateur, les réponses, une ligne par appel d'outil
+  (échecs signalés), les fichiers écrits ou modifiés, et le résumé de Willy s'il y en a un.
+  « Manqué » = tout ce qui suit le dernier message échangé avec lui.
+- Écart avec le texte ci-dessus : **le compte rendu est fabriqué sans modèle**, à partir des
+  messages enregistrés, au lieu d'un résumé fait par le modèle local. Il est immédiat, et la
+  bascule marche même quand le serveur local est arrêté (souvent la raison de basculer). Il est
+  borné à 24 000 caractères : au-delà, le début est omis. L'agent a le dossier pour le détail.
+- Le compte rendu n'est ni enregistré ni affiché ; une note dans le fil dit qu'il est parti, et
+  sur combien de messages. Au tour suivant l'agent sait tout : plus de compte rendu.
+- Avant la bascule, Willy demande confirmation quand la conversation a avancé sans l'agent : c'est
+  le moment où son contenu sort de la machine.
+- Essayé avec un faux CLI (le message qu'il reçoit, ce qui est enregistré, le tour suivant), puis
+  avec le vrai Claude Code (un message, modèle haiku) : sans lire aucun fichier, il a donné le mot
+  choisi par le modèle local et le fichier où il était noté, donc d'après le seul compte rendu.
+  Essai à relancer avec `cargo test real_claude_code_takes_over -- --ignored --nocapture`. Pas
+  essayé : une reprise après un vrai `--resume`, un long compte rendu coupé, la fenêtre de Willy.
+- À faire ensuite : proposer « continuer en local » quand le CLI signale la limite de
+  l'abonnement (`rate_limit_event`) ; la consigne de reprise pour `/plan` ; quitter un agent qui
+  n'a que son terminal ; `agent_started` par agent plutôt que par session, quand un second agent
+  conversera dans le fil.
+
+**Fini quand :** dans une même conversation sur Willy, le modèle local écrit un premier jet, Claude
+Code (mode intégré) le corrige en voyant le résumé et les fichiers, le modèle local termine, et le
+fil montre les trois parties avec leur moteur.
+
+---
+
 ## Sécurité
 
 - Un agent externe tourne avec les droits de l'utilisateur, comme ses CLI dans un terminal. Willy
@@ -277,8 +488,22 @@ vue de comparaison les montre côte à côte, et « Garder celle-ci » fusionne 
 ## Décisions (8 décembre 2026)
 
 1. Une session d'agent externe est **isolée par défaut** quand le projet est un dépôt git.
-2. Mode intégré : on commence par **Gemini** (ACP natif, sans Node), puis Claude Code, puis Codex.
+2. ~~Mode intégré : on commence par **Gemini** (ACP natif, sans Node), puis Claude Code, puis Codex.~~ Remplacée par la décision 7.
 3. **Node** est une dépendance optionnelle, seulement pour les adaptateurs ACP de Claude Code et
    Codex. Sans Node, ces agents restent disponibles en mode terminal.
 4. **Un seul mode par agent** (terminal ou intégré), pas de bascule dans la session. Pour avoir les
    deux, on déclare deux agents (par exemple « Claude Code » et « Claude Code (intégré) »).
+
+## Décisions (9 décembre 2026)
+
+5. Le moteur se choisit **par conversation**, dans le pied du champ de saisie ; local par défaut.
+6. **Jamais l'API** : les variables de clé des services sont retirées de l'environnement du CLI,
+   sauf case cochée pour cet agent.
+7. Ordre : **mode terminal** d'abord (étape 1), puis mode intégré **Claude Code par sa sortie JSON**,
+   ce qui remplace la décision 2 (Gemini par ACP d'abord), puis Gemini par ACP.
+8. **On peut changer de moteur dans une conversation** (étape 5) : ce n'est pas la même chose que la
+   décision 4, qui porte sur le mode d'affichage d'un agent, et qui reste.
+9. **Le chat d'abord** : ce qui était demandé, c'est Claude dans le fil de Willy sur l'abonnement,
+   comme le « Chat UI » d'Orca, pas son terminal. Un agent avec lequel Willy sait converser
+   s'affiche dans le fil ; son terminal reste à un clic, sur la même conversation. Cela remplace la
+   décision 4 (deux agents déclarés pour avoir les deux affichages).

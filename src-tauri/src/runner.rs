@@ -11,13 +11,44 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Prépare le contexte d'un tour d'agent et marque la session comme occupée.
+/// Prépare un tour du modèle local et marque la session comme occupée. Refusé dans une session
+/// menée par un agent CLI : ni résumé, ni plan, ni message du superviseur n'y ont de sens.
 pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
-    let root = state.store.session_root(session_id)?;
     let settings = state.store.settings()?;
+    if let Some(agent) = state.store.session(session_id)?.agent {
+        let name = settings.agent(&agent).map_or(agent.as_str(), |a| a.name.as_str());
+        bail!("Cette session est menée par {name}, pas par le modèle local.");
+    }
     if settings.endpoint(RoleName::Main).model.trim().is_empty() {
         bail!("Aucun modèle choisi : ouvre les réglages.");
     }
+    begin(state, session_id, settings)
+}
+
+/// Lance le tour d'un message de l'utilisateur : par le modèle local, ou par l'agent CLI qui
+/// mène la session, dans le même fil.
+pub fn send(state: &Arc<AppState>, session_id: &str, text: String, attachments: Vec<String>) -> Result<()> {
+    let Some(agent_id) = state.store.session(session_id)?.agent else {
+        let ctx = start(state, session_id)?;
+        spawn(ctx, |ctx| agent::run_turn(ctx, text, attachments));
+        return Ok(());
+    };
+    let settings = state.store.settings()?;
+    let agent = settings.agent(&agent_id).cloned().ok_or_else(|| anyhow::anyhow!("agent inconnu : {agent_id}"))?;
+    if agent.chat.is_empty() {
+        bail!("{} ne se pilote que dans son terminal.", agent.name);
+    }
+    if state.agent_runs.has(session_id) {
+        bail!("{} tourne dans son terminal pour cette session : ferme-le pour continuer ici.", agent.name);
+    }
+    let ctx = begin(state, session_id, settings)?;
+    tauri::async_runtime::spawn(crate::agents::chat::run_turn(ctx, agent, text, attachments));
+    Ok(())
+}
+
+/// Le contexte d'un tour, la session marquée comme occupée.
+fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings) -> Result<agent::Ctx> {
+    let root = state.store.session_root(session_id)?;
     let cancel = CancellationToken::new();
     // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
     let busy = state.session(session_id, |s| {
@@ -62,6 +93,10 @@ pub const DEFAULT_SUPERVISOR: &str = "le superviseur";
 /// attend dans la file de recadrage, glissé au modèle avant son étape suivante. Renvoie true
 /// si un tour a été lancé.
 pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String) -> Result<bool> {
+    // Une session menée par un agent CLI n'a pas de superviseur : rien à mettre en file.
+    if let Some(agent) = state.store.session(session_id)?.agent {
+        bail!("Cette session est menée par un agent CLI ({agent}), pas par le modèle local.");
+    }
     let queued = state.session(session_id, |s| {
         if s.running.is_some() {
             s.steer.push(text.clone());
@@ -125,4 +160,37 @@ pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: b
         }
     }
     state.store.session(&session.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    /// Une session menée par un agent CLI n'a pas de tour du modèle local : ni l'interface ni le
+    /// superviseur ne peuvent en lancer un.
+    #[test]
+    fn a_session_run_by_a_cli_agent_refuses_local_turns() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        store.save_settings(&test_settings()).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let local = store.create_session(&project.id).unwrap();
+        let cli = store.create_session(&project.id).unwrap();
+        store.set_agent(&cli.id, Some("claude"), Some("Claude Code")).unwrap();
+        let state = Arc::new(AppState::new(store, dir.clone()));
+        assert!(start(&state, &local.id).is_ok());
+        let err = format!("{:#}", start(&state, &cli.id).err().unwrap());
+        assert!(err.contains("menée par Claude Code"), "{err}");
+        assert!(!state.is_running(&cli.id));
+        assert!(supervisor_message(&state, &cli.id, "au travail".into()).is_err());
+        // Son CLI tourne dans le terminal : un message dans le fil arriverait à une seconde
+        // instance de la même conversation.
+        state.agent_runs.start(&cli.id, "t1");
+        let err = format!("{:#}", send(&state, &cli.id, "bonjour".into(), vec![]).err().unwrap());
+        assert!(err.contains("ferme-le pour continuer ici"), "{err}");
+        assert!(!state.is_running(&cli.id));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

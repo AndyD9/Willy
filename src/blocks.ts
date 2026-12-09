@@ -11,10 +11,13 @@ export interface PermissionAsk {
   resolved: boolean | null; // null = en attente
 }
 
+/** Qui a produit le bloc : un agent CLI (son id), ou le modèle local (null ou absent). */
+type Authored = { agent?: string | null };
+
 export type Block =
   | { kind: "user"; text: string; attachments: string[]; origin?: string }
-  | { kind: "assistant"; text: string; reasoning: string; streaming: boolean }
-  | {
+  | ({ kind: "assistant"; text: string; reasoning: string; streaming: boolean } & Authored)
+  | ({
       kind: "tool";
       id: string;
       name: string;
@@ -24,9 +27,9 @@ export type Block =
       status: "running" | "done" | "error";
       permission: PermissionAsk | null;
       children: Block[];
-    }
-  | { kind: "error"; message: string }
-  | { kind: "notice"; message: string }
+    } & Authored)
+  | ({ kind: "error"; message: string } & Authored)
+  | ({ kind: "notice"; message: string } & Authored)
   | { kind: "summary"; text: string; covered: number; pending: boolean };
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
@@ -58,6 +61,13 @@ export interface SessionView {
   activity: Activity | null;
   /** Agent CLI qui pilote la session, s'il y en a un. */
   supervision: Supervision | null;
+  /** Moteur actuel de la session (agent CLI, ou null pour le modèle local) : l'auteur des blocs à venir. */
+  agent: string | null;
+}
+
+/** Auteur d'un bloc de réponse (null : le modèle local, ou un bloc qui n'en a pas). */
+export function authorOf(block: Block): string | null {
+  return "agent" in block ? (block.agent ?? null) : null;
 }
 
 export function emptyView(): SessionView {
@@ -71,6 +81,7 @@ export function emptyView(): SessionView {
     lastCompaction: null,
     activity: null,
     supervision: null,
+    agent: null,
   };
 }
 
@@ -98,8 +109,8 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored({ messages, plan, running, usage, instructions, supervision }: SessionData): SessionView {
-  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, supervision };
+export function fromStored({ messages, plan, running, usage, instructions, supervision, agent }: SessionData): SessionView {
+  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, supervision, agent };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
@@ -107,8 +118,9 @@ export function fromStored({ messages, plan, running, usage, instructions, super
     } else if (m.role === "user") {
       if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin });
     } else if (m.role === "assistant") {
-      if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false });
-      for (const tc of m.tool_calls ?? []) list.push(newTool(tc.id, tc.name, tc.arguments));
+      const by = m.agent ? { agent: m.agent } : {};
+      if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false, ...by });
+      for (const tc of m.tool_calls ?? []) list.push({ ...newTool(tc.id, tc.name, tc.arguments), ...by });
     } else if (m.role === "tool" && m.tool_call_id) {
       const t = findTool(view.blocks, m.tool_call_id);
       if (t) {
@@ -180,9 +192,17 @@ function trackActivity(view: SessionView, env: EventEnvelope) {
 }
 
 export function applyEvent(view: SessionView, env: EventEnvelope) {
-  const ev = env.event;
   const list = target(view, env.parent);
   trackActivity(view, env);
+  const before = view.blocks.length;
+  applyTo(view, list, env);
+  // Les blocs apparus pendant ce tour sont de l'agent CLI qui mène la session en ce moment.
+  if (!view.agent) return;
+  for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.agent = view.agent;
+}
+
+function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
+  const ev = env.event;
   switch (ev.type) {
     case "turn_start":
       view.running = true;
@@ -313,4 +333,23 @@ export function lastUserBlock(blocks: Block[]) {
     if (b.kind === "user") return b;
   }
   return null;
+}
+
+export type BlockGroup = { kind: "user" | "agent" | "plain"; agent: string | null; items: { block: Block; key: string | number }[] };
+
+/**
+ * Regroupe les blocs consécutifs d'un même auteur (texte, outils, erreurs) sous un seul en-tête :
+ * un nouveau groupe commence quand le moteur de la conversation a changé.
+ */
+export function groupBlocks(blocks: Block[]): BlockGroup[] {
+  const groups: BlockGroup[] = [];
+  blocks.forEach((block, i) => {
+    const kind = block.kind === "user" ? "user" : block.kind === "summary" ? "plain" : "agent";
+    const key = block.kind === "tool" ? block.id : i;
+    const agent = authorOf(block);
+    const last = groups[groups.length - 1];
+    if (kind === "agent" && last?.kind === "agent" && last.agent === agent) last.items.push({ block, key });
+    else groups.push({ kind, agent, items: [{ block, key }] });
+  });
+  return groups;
 }

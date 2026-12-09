@@ -142,6 +142,41 @@ restent à toi. La session s'affiche en direct dans l'app, les messages du super
 tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
 Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
+## Choisir qui travaille : le modèle local ou un agent CLI
+
+Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Tant que la
+conversation n'a pas commencé, le menu sous la zone de saisie propose aussi les agents CLI installés
+(Claude Code, Codex, Gemini CLI, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude
+Code », etc., sur une copie isolée quand le projet est un dépôt git.
+
+L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
+Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
+un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
+
+**Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
+mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
+toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
+continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
+le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
+`/compact`, de `/plan` ni de modification du dernier message tant que Claude Code mène.
+
+**Changer de moteur en cours de conversation** : entre deux tours, choisis un modèle local dans le
+même menu et il reprend la conversation où Claude Code l'a laissée, avec tout ce qui a été lu et
+fait. Chaque réponse garde le nom et la pastille de celui qui l'a écrite.
+
+Dans l'autre sens, Claude Code peut prendre une conversation commencée ou continuée par le modèle
+local. Il garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message,
+Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils
+appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
+
+**Codex, Gemini CLI, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
+place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
+redémarrage, **Relancer** reprend leur conversation.
+
+Dans les deux cas, le diff se relit dans la fenêtre des modifications. Conception et suite :
+[docs/PLAN-agents-externes.md](docs/PLAN-agents-externes.md).
+
 ## Architecture
 
 ```
@@ -159,6 +194,10 @@ src-tauri/src/           Cœur en Rust
                          contexte, résumés) · prompt.rs (prompt système)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
+                         le terminal : statut (travaille, attend), sortie rejouée
+  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
+                         événements de Willy, ses demandes d'autorisation
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
@@ -170,10 +209,10 @@ src-tauri/src/           Cœur en Rust
   index/                 Index des documents : extract.rs (texte, PDF, DOCX, extraits) · embed.rs · sources.rs
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
-  terminal.rs            Terminal intégré (PTY)
+  terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets, sessions, messages, plan, réglages
-  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, supervise, mcp,
-                         index, terminal
+  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
+                         mcp, index, terminal
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle

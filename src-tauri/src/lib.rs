@@ -1,4 +1,5 @@
 mod agent;
+mod agents;
 mod clock;
 mod commands;
 mod compact;
@@ -78,6 +79,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { supervise::apply(&started).await });
             app.manage(state);
             app.manage(terminal::Terminals::default());
+            commands::agents::watch_status(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -116,6 +118,11 @@ pub fn run() {
             commands::index::remove_doc_source,
             commands::index::index_project,
             commands::index::search_docs,
+            commands::agents::list_agents,
+            commands::agents::agent_close,
+            commands::agents::set_session_agent,
+            commands::agents::agent_attach,
+            commands::agents::agent_open,
             commands::terminal::term_open,
             commands::terminal::term_write,
             commands::terminal::term_resize,

@@ -6,9 +6,7 @@ use serde::Serialize;
 
 #[tauri::command]
 pub(crate) fn send_message(state: S, session_id: String, text: String, attachments: Vec<String>) -> Result<(), String> {
-    let ctx = runner::start(&state, &session_id).map_err(e)?;
-    runner::spawn(ctx, |ctx| agent::run_turn(ctx, text, attachments));
-    Ok(())
+    runner::send(&state, &session_id, text, attachments).map_err(e)
 }
 
 #[derive(Serialize)]
@@ -23,6 +21,11 @@ pub(crate) struct Rewound {
 pub(crate) fn rewind_session(state: S, session_id: String, expected: String) -> Result<Option<Rewound>, String> {
     if state.is_running(&session_id) {
         return Err("Willy travaille encore dans cette session.".into());
+    }
+    // L'agent CLI garde sa propre conversation : Willy ne peut pas lui en retirer la fin, même
+    // une fois le modèle local revenu.
+    if state.store.last_message_agent(&session_id).map_err(e)?.is_some() {
+        return Err("Le dernier échange a eu lieu avec un agent CLI : il ne se rembobine pas.".into());
     }
     let m = state.store.rewind_last_user(&session_id, &expected).map_err(e)?;
     Ok(m.map(|m| Rewound { text: m.content, attachments: m.attachments }))

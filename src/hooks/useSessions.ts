@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, type Project, type Session } from "../api";
 import { emptyView, fromStored, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
+import { disposeAgentTerminal } from "../components/AgentTerminal";
 import { disposeTerminal } from "../components/TerminalPanel";
 
 interface Options {
@@ -84,15 +85,16 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     if (active?.project_id === p.id) setActive(null);
   }
 
-  async function newSession(projectId: string, isolated = false) {
+  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
+  async function newSession(projectId: string, isolated = false, agent: string | null = null) {
     let s: Session;
     try {
-      s = await api.createSession(projectId, isolated);
+      s = await api.createSession(projectId, isolated, agent);
     } catch (e) {
       showError("Impossible de créer la session", e);
       return;
     }
-    views.current.set(s.id, emptyView());
+    views.current.set(s.id, { ...emptyView(), agent: s.agent });
     await refreshSessions(projectId);
     onSwitch();
     setActive(s);
@@ -109,6 +111,7 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     });
     if (!ok) return;
     disposeTerminal(s.id);
+    disposeAgentTerminal(s.id);
     await api.deleteSession(s.id);
     views.current.delete(s.id);
     if (active?.id === s.id) setActive(null);

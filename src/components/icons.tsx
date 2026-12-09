@@ -103,6 +103,12 @@ export const Pencil = (p: P) => (
     <path d="M10.5 2.5l3 3L6 13H3v-3z" />
   </Svg>
 );
+/** Étincelle à huit branches : les réponses de Claude. */
+export const Spark = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2v3.5M8 10.5V14M2 8h3.5M10.5 8H14M3.8 3.8l2.4 2.4M9.8 9.8l2.4 2.4M3.8 12.2l2.4-2.4M9.8 6.2l2.4-2.4" />
+  </Svg>
+);
 export const Bot = (p: P) => (
   <Svg {...p}>
     <rect x="3" y="5" width="10" height="8" rx="2" />
