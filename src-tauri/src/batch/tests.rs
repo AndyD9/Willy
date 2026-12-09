@@ -1,7 +1,9 @@
 use super::*;
+#[cfg(unix)]
 use crate::mock_llm::{MockLlm, Reply};
 use crate::store::Store;
 use crate::worktree::git;
+#[cfg(unix)]
 use serde_json::Value;
 use std::path::Path;
 
@@ -37,6 +39,8 @@ impl Fixture {
         s
     }
 
+    /// Attend la fin des tours du lot (seul le test avec un faux CLI en lance).
+    #[cfg(unix)]
     async fn idle(&self, sessions: &[Session]) {
         for _ in 0..2000 {
             if sessions.iter().all(|s| !self.state.is_running(&s.id)) {

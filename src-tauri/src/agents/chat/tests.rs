@@ -1,8 +1,4 @@
 use super::*;
-use crate::state::{AppState, Decision};
-use crate::store::Store;
-use std::sync::{Arc, Mutex};
-use tokio_util::sync::CancellationToken;
 
 // ---------- traduction ----------
 
@@ -154,6 +150,10 @@ fn willys_modes_map_to_claude_codes() {
 #[cfg(unix)]
 mod process {
     use super::*;
+    use crate::state::{AppState, Decision};
+    use crate::store::Store;
+    use std::sync::{Arc, Mutex};
+    use tokio_util::sync::CancellationToken;
 
     /// Début commun des faux CLI : ils notent leurs arguments et ce qu'ils reçoivent, et tiennent
     /// compte, comme le vrai, de la conversation déjà ouverte ou non.

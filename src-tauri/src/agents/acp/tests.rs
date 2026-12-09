@@ -1,7 +1,4 @@
 use super::*;
-use crate::state::AppState;
-use crate::store::Store;
-use tokio_util::sync::CancellationToken;
 
 fn kind(event: &AgentEvent) -> String {
     match event {
@@ -112,6 +109,9 @@ fn the_plan_and_the_permission_options() {
 #[cfg(unix)]
 mod process {
     use super::*;
+    use crate::state::AppState;
+    use crate::store::Store;
+    use tokio_util::sync::CancellationToken;
 
     /// Un faux agent ACP en shell. Il note ce qu'il reçoit (`heard.log`) et chaque lancement
     /// (`starts.log`), se souvient des conversations ouvertes (`known`), et joue à chaque demande
