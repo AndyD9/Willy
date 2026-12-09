@@ -15,7 +15,7 @@ interface Props {
 
 /**
  * Fenêtre modale commune : fond assombri, Échap ou clic à côté pour fermer,
- * en-tête de 44 px avec la croix, pied facultatif.
+ * en-tête de 40 px avec la croix, pied facultatif.
  */
 export function Dialog({ title, icon, actions, size = "w-160 max-h-[88vh]", footer, onClose, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -43,10 +43,10 @@ export function Dialog({ title, icon, actions, size = "w-160 max-h-[88vh]", foot
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
-        className={`${size} flex flex-col rounded-lg bg-bg border border-line shadow-2xl overflow-hidden outline-none`}
+        className={`${size} flex flex-col bg-bg border border-line-strong shadow-2xl overflow-hidden outline-none`}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="h-11 shrink-0 flex items-center gap-2 pl-4 pr-2 border-b border-line">
+        <div className="h-10 shrink-0 flex items-center gap-2 pl-4 pr-1 border-b border-line">
           {icon && <span className="text-muted">{icon}</span>}
           <h2 className="text-sm font-medium tracking-tight min-w-0 truncate">{title}</h2>
           <div className="ml-auto flex items-center gap-1">

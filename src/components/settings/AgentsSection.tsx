@@ -26,7 +26,7 @@ export function AgentsSection({ settings: s, onChange }: { settings: Settings; o
         const custom = isCustomAgent(a);
         const info = found?.find((f) => f.id === a.id);
         return (
-          <div key={a.id} className="rounded-lg border border-line p-4 space-y-3">
+          <div key={a.id} className="border border-line p-4 space-y-3">
             <div className="flex items-center gap-2 h-7">
               {custom ? (
                 <input

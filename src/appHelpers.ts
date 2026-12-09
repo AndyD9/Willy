@@ -50,6 +50,15 @@ export function turnSummary(blocks: Block[]) {
 }
 
 /** Temps de travail d'une session : « 42 s », « 12 min », « 1 h 05 ». Vide sous la seconde. */
+/** Ancienneté courte d'une date (ms) : « à l'instant », « 12 min », « 3 h », « 2 j ». */
+export function ago(ms: number) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} j`;
+}
+
 export function formatWork(ms: number) {
   const s = Math.floor(ms / 1000);
   if (s < 1) return "";

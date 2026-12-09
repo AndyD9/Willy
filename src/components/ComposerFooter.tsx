@@ -41,7 +41,7 @@ export function ComposerFooter(p: {
       <select
         title="Moteur de la conversation : un modèle local, ou un agent CLI sur ton abonnement. Il se change entre deux tours."
         aria-label="Moteur de la conversation"
-        className={`btn btn-sm bg-transparent max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
+        className={`cell border-r bg-transparent max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
         value={p.agent ? AGENT + p.agent.id : local}
         disabled={(p.running && !!p.agent) || !!p.compare?.names}
         onChange={(e) => {
@@ -68,7 +68,7 @@ export function ComposerFooter(p: {
       </select>
       {p.compare && (
         <button
-          className={`btn btn-sm max-w-64 ${p.compare.names ? "btn-on" : "bg-transparent"}`}
+          className={`cell border-r max-w-64 ${p.compare.names ? "cell-on" : ""}`}
           aria-pressed={!!p.compare.names}
           title={
             p.compare.names
@@ -83,7 +83,7 @@ export function ComposerFooter(p: {
       )}
       {p.agent?.onTerminal && (
         <button
-          className="btn btn-sm bg-transparent"
+          className="cell border-r"
           title={`Continuer cette conversation dans le terminal de ${p.agent.name}`}
           disabled={p.running}
           onClick={p.agent.onTerminal}
@@ -91,16 +91,16 @@ export function ComposerFooter(p: {
           <Terminal /> Terminal
         </button>
       )}
-      <span className="relative inline-flex">
+      <span className="relative flex items-stretch">
         <select
           title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
           aria-label="Mode d'autorisation de la session"
-          className={`btn btn-sm bg-transparent ${
+          className={`cell border-r ${
             mode === "full"
-              ? "text-warn hover:text-warn border-warn/40"
+              ? "bg-transparent text-warn hover:text-warn"
               : mode === "yolo"
-                ? "text-yolo hover:text-yolo border-yolo/50 bg-yolo/10 font-medium"
-                : ""
+                ? "text-yolo hover:text-yolo bg-yolo/10 font-medium"
+                : "bg-transparent"
           }`}
           value={mode}
           onChange={(e) => p.onMode(e.target.value as PermissionMode)}
@@ -115,7 +115,7 @@ export function ComposerFooter(p: {
       </span>
       {usage && (
         <span
-          className={`ml-auto text-xs font-mono ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
+          className={`ml-auto flex items-center px-3 border-l border-line text-xs font-mono ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
           title="Tokens envoyés au modèle lors du dernier appel / taille du contexte"
         >
           {formatTokens(usage.prompt_tokens)} / {formatTokens(usage.context_window)}

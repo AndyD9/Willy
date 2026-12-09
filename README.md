@@ -20,11 +20,11 @@ ton abonnement, et repasser au modèle local en cours de route.
     <td><b>Modifications</b> : une session isolée travaille sur sa branche <code>willy/…</code> ; le diff se relit avant de fusionner.</td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/images/settings.png" width="70%" alt="Réglages : un serveur et un modèle par rôle, sous-agents en parallèle"><br><b>Un modèle par rôle</b> : agent principal, sous-agents, résumés, titres et embeddings, chacun sur son serveur.</td>
+    <td colspan="2" align="center"><img src="docs/images/settings.png" width="70%" alt="Page des réglages, section Modèles : le serveur de modèles et un modèle par rôle"><br><b>Un modèle par rôle</b> : agent principal, sous-agents, résumés, titres et embeddings, chacun sur son serveur.</td>
   </tr>
 </table>
 
-<sub>Captures faites avec des données de démo.</sub>
+<sub>Captures faites avec des données de démo (`scripts/captures.sh`, voir plus bas).</sub>
 
 ## Lancer
 
@@ -35,6 +35,11 @@ pnpm tauri dev
 
 Le mode développement a sa propre base (`willy-dev.db`, copiée de celle de l'app au premier
 lancement) : les essais ne touchent pas aux vraies sessions.
+
+Pour regarder l'interface sans Tauri, serveur de développement lancé :
+`http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
+données de démo. `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
+Chrome).
 
 Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
 
@@ -214,7 +219,8 @@ src/                     Interface React + Tailwind
   components/            Sidebar, Transcript, Composer (@, /compact), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
-                         CompareDialog (une demande sur plusieurs moteurs), Réglages, Welcome, UpdateCard,
+                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
+                         pleine, par sections), Welcome (accueil et session vide), UpdateCard,
                          ChangelogDialog
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)

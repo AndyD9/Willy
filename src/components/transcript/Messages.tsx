@@ -11,7 +11,7 @@ function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="text-xs text-faint">
-      <button className="flex items-center gap-1 h-6 rounded hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="flex items-center gap-1 h-6 hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Chevron open={open} />
         {streaming ? "Réflexion…" : "Réflexion"}
       </button>
@@ -31,7 +31,7 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
             <Spinner className="w-4 h-4" /> Résumé du contexte en cours…
           </span>
         ) : (
-          <button className="flex items-center gap-1 h-6 rounded hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button className="flex items-center gap-1 h-6 hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
             <Chevron open={open} />
             Contexte résumé{covered ? ` (${covered} messages)` : ""} : le modèle ne voit plus que ce résumé et la suite
           </button>
@@ -39,7 +39,7 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
         <div className="flex-1 border-t border-dashed border-line" />
       </div>
       {open && (
-        <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
+        <div className="md selectable mt-3 text-xs text-muted border border-line bg-panel px-3 py-2">
           <Markdown text={text} />
         </div>
       )}
@@ -52,22 +52,23 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
   switch (block.kind) {
     case "user":
       return (
-        <div className="group flex flex-col items-end gap-2">
-          <span className="flex items-center gap-3 h-6 text-xs font-medium text-muted">
+        <div className="group space-y-2">
+          <div className="flex items-center gap-3 h-6">
+            <span className="label">{block.origin ? `Superviseur · ${block.origin}` : "Toi"}</span>
+            <span className="flex-1 border-t border-line" />
             {last && !block.origin && actions.onEditLast && (
               <button
-                className="flex items-center gap-1 h-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
+                className="flex items-center gap-1 h-6 text-xs text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
                 title="Modifier ce message et relancer (↑ dans la zone de saisie vide)"
                 onClick={actions.onEditLast}
               >
                 <Pencil className="w-3 h-3" /> Modifier
               </button>
             )}
-            {block.origin ? `Superviseur · ${block.origin}` : "Toi"}
-          </span>
+          </div>
           <div
-            className={`max-w-[85%] rounded-lg border px-4 py-3 text-sm ${
-              block.origin ? "border-link/30 bg-link/10" : "border-accent/30 bg-accent/15"
+            className={`border px-4 py-3 text-sm ${
+              block.origin ? "border-line-strong bg-panel" : "border-line bg-raised"
             }`}
           >
             {block.attachments.length > 0 && (
@@ -75,7 +76,7 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
                 {block.attachments.map((p) => (
                   <span
                     key={p}
-                    className="inline-flex items-center gap-1 text-xs font-mono text-link bg-bg/40 rounded px-2 py-1"
+                    className="inline-flex items-center gap-1 text-xs font-mono text-fg border border-line bg-bg px-2 py-1"
                   >
                     {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
                     {p}
@@ -113,7 +114,7 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
     case "error":
       return (
-        <div className="flex items-start gap-3 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
+        <div className="flex items-start gap-3 border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
           <span className="flex-1 min-w-0 selectable">{block.message}</span>
           {last && actions.onRetry && (
             <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
@@ -123,7 +124,7 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
         </div>
       );
     case "notice":
-      return <div className="px-3 py-2 rounded-lg border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
+      return <div className="px-3 py-2 border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
   }
 }
 
@@ -136,7 +137,8 @@ export function AgentHeader({ agent }: { agent: string | null }) {
   return (
     <div className="flex items-center gap-2">
       <SpeakerBadge speaker={speaker} />
-      <span className="text-xs font-medium text-muted">{speaker.name}</span>
+      <span className="label">{speaker.name}</span>
+      <span className="flex-1 border-t border-line" />
     </div>
   );
 }

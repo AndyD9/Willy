@@ -46,7 +46,7 @@ export function McpSection({ projectId }: { projectId: string | null }) {
   return (
     <section className="space-y-3">
       <div className="flex items-center gap-2">
-        <h3 className="section-title">Serveurs MCP</h3>
+        <h3 className="label">Serveurs MCP</h3>
         {busy && <Spinner className="text-muted" />}
         {projectId && (
           <button className={`ml-auto ${button}`} onClick={() => load(true, data !== null && data.servers.length > 0)}>
@@ -82,9 +82,9 @@ export function McpSection({ projectId }: { projectId: string | null }) {
       )}
       <div className="space-y-1">
         {data?.servers.map((s) => (
-          <div key={s.name} className="rounded border border-line">
-            <button className="w-full flex items-center gap-2 h-8 px-3 text-xs rounded hover:bg-hover" onClick={() => setOpen(open === s.name ? null : s.name)}>
-              <span className={`size-2 rounded-full ${STATE_STYLE[s.state] ?? "bg-faint"}`} title={s.state} />
+          <div key={s.name} className="border border-line">
+            <button className="w-full flex items-center gap-2 h-8 px-3 text-xs hover:bg-hover" onClick={() => setOpen(open === s.name ? null : s.name)}>
+              <span className={`mark ${STATE_STYLE[s.state] ?? "bg-faint"}`} title={s.state} />
               <span className="text-fg">{s.name}</span>
               <span className="text-faint">{s.scope}</span>
               <span className="text-faint font-mono truncate min-w-0">{s.transport}</span>
@@ -101,7 +101,7 @@ export function McpSection({ projectId }: { projectId: string | null }) {
                   {s.source}
                 </div>
                 {s.log.length > 0 && (
-                  <pre className="max-h-40 overflow-auto rounded bg-panel border border-line p-2 font-mono text-xs text-faint whitespace-pre-wrap selectable">
+                  <pre className="max-h-40 overflow-auto bg-panel border border-line p-2 font-mono text-xs text-faint whitespace-pre-wrap selectable">
                     {s.log.slice(-50).join("\n")}
                   </pre>
                 )}

@@ -10,20 +10,20 @@ function StatusIcon({ status }: { status: TodoItem["status"] }) {
   if (status === "completed")
     return (
       <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true">
-        <circle cx="12" cy="12" r="11" fill="var(--color-ok-strong)" />
-        <path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--color-ok-ink)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="3" y="3" width="18" height="18" fill="var(--color-ok)" />
+        <path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="var(--color-bg)" strokeWidth="2.4" strokeLinecap="square" />
       </svg>
     );
   if (status === "in_progress")
     return (
       <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true">
-        <circle cx="12" cy="12" r="9.5" fill="none" stroke="var(--color-accent)" strokeWidth="3" />
-        <circle cx="12" cy="12" r="3.5" fill="var(--color-accent)" className="dot-pulse" />
+        <rect x="4" y="4" width="16" height="16" fill="none" stroke="var(--color-fg)" strokeWidth="2" />
+        <rect x="9" y="9" width="6" height="6" fill="var(--color-fg)" className="dot-pulse" />
       </svg>
     );
   return (
     <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.5" fill="none" stroke="var(--color-ring)" strokeWidth="2" />
+      <rect x="4" y="4" width="16" height="16" fill="none" stroke="var(--color-line-strong)" strokeWidth="2" />
     </svg>
   );
 }
@@ -71,8 +71,8 @@ export function PlanPanel({ items }: Props) {
   if (items.length === 0) return null;
   const current = items.find((i) => i.status === "in_progress");
   return (
-    <div className="rounded-lg border border-line bg-panel mb-2">
-      <button className="w-full flex items-center gap-2 px-3 h-8 text-xs rounded-lg" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div className="border border-line bg-panel mb-2">
+      <button className="w-full flex items-center gap-2 px-3 h-8 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ListCheck className="text-muted" />
         <span className="font-medium">Plan</span>
         <span className="font-mono text-faint">

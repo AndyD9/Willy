@@ -71,8 +71,8 @@ export function entryFor(key: string, onExit: (e: TermEntry) => void): TermEntry
     theme: {
       background: token("bg"),
       foreground: token("fg"),
-      cursor: token("accent"),
-      selectionBackground: token("accent") + "55",
+      cursor: token("fg"),
+      selectionBackground: token("fg") + "33",
       black: token("raised"),
       brightBlack: token("faint"),
     },

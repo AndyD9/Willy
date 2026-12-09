@@ -63,7 +63,7 @@ export function SessionBanners(p: {
       {perm?.permission && (
         <Banner tone="ask">
           <span className="flex-1 min-w-0 truncate">
-            {speaker.name} attend ton accord : <span className="text-link">{perm.permission.title}</span>
+            {speaker.name} attend ton accord : <span className="font-mono">{perm.permission.title}</span>
           </span>
           <button
             className="btn btn-sm btn-ghost"

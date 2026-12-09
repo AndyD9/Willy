@@ -65,7 +65,7 @@ function ServerCard({
   const info = probe?.info;
   const detected = info?.context_window != null;
   return (
-    <div className="rounded-lg border border-line p-4 space-y-3">
+    <div className="border border-line p-4 space-y-3">
       <div className="flex items-center gap-2">
         <input
           className="h-7 bg-transparent text-xs font-medium outline-none border-b border-transparent focus:border-line"
@@ -84,7 +84,7 @@ function ServerCard({
           return (
             <button
               key={p.label}
-              className={`btn ${active ? "border-accent text-link bg-accent/10 hover:bg-accent/10 hover:text-link" : ""}`}
+              className={`btn ${active ? "btn-on" : ""}`}
               onClick={() => {
                 const next = { ...server, provider: p.provider, base_url: p.url };
                 onChange({ provider: p.provider, base_url: p.url });

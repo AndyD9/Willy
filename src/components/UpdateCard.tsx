@@ -5,18 +5,18 @@ import { Cross, Spinner } from "./icons";
 export function UpdateCard({ state: up, onDismiss, onInstall }: { state: UpdateState; onDismiss: () => void; onInstall: () => void }) {
   if (!(up.kind === "available" || up.kind === "installing" || (up.kind === "error" && up.update))) return null;
   return (
-    <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 space-y-2 text-xs">
+    <div className="border-b border-line bg-raised p-3 space-y-2 text-xs">
       {up.kind === "installing" ? (
         <>
           <div className="flex items-center gap-2">
-            <Spinner className="text-link" />
+            <Spinner />
             <span className="truncate">
               {up.total && up.done >= up.total ? "Installation…" : `Téléchargement de Willy ${up.update.version}…`}
             </span>
           </div>
           {up.total ? (
-            <div className="h-1 rounded bg-hover overflow-hidden">
-              <div className="h-full bg-accent" style={{ width: `${Math.min(100, Math.round((up.done / up.total) * 100))}%` }} />
+            <div className="h-1 bg-hover overflow-hidden">
+              <div className="h-full bg-fg" style={{ width: `${Math.min(100, Math.round((up.done / up.total) * 100))}%` }} />
             </div>
           ) : null}
         </>
