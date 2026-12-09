@@ -103,6 +103,12 @@ export const Pencil = (p: P) => (
     <path d="M10.5 2.5l3 3L6 13H3v-3z" />
   </Svg>
 );
+/** Étincelle à huit branches : les réponses de Claude. */
+export const Spark = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2v3.5M8 10.5V14M2 8h3.5M10.5 8H14M3.8 3.8l2.4 2.4M9.8 9.8l2.4 2.4M3.8 12.2l2.4-2.4M9.8 6.2l2.4-2.4" />
+  </Svg>
+);
 export const Bot = (p: P) => (
   <Svg {...p}>
     <rect x="3" y="5" width="10" height="8" rx="2" />
@@ -136,6 +142,12 @@ export const Book = (p: P) => (
 export const Diff = (p: P) => (
   <Svg {...p}>
     <path d="M5 2.5v6M2 5.5h6M8 11.5h6M10.5 2.5l3 3-3 3" />
+  </Svg>
+);
+export const Columns = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.5" y="3" width="4.5" height="10" rx="1" />
+    <rect x="9" y="3" width="4.5" height="10" rx="1" />
   </Svg>
 );
 export const Refresh = (p: P) => (

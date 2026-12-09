@@ -17,7 +17,7 @@ import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { badgeCount, locateFile, sessionStatus, type Draft } from "./appHelpers";
+import { agentChats, agentName, badgeCount, batchOf, lastAuthor, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
@@ -25,6 +25,12 @@ import { UpdateCard } from "./components/UpdateCard";
 import { EmptySession, Welcome } from "./components/Welcome";
 import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel } from "./components/TerminalPanel";
+import { AgentTerminal } from "./components/AgentTerminal";
+import { useAgents } from "./hooks/useAgents";
+import { useCompare } from "./hooks/useCompare";
+import { CompareDialog } from "./components/CompareDialog";
+import { EnginesDialog } from "./components/EnginesDialog";
+import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
 import { useSessions } from "./hooks/useSessions";
@@ -49,7 +55,7 @@ import {
 
 export default function App() {
   const [showSettings, setShowSettings] = useState(false);
-  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | null>(null);
+  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
@@ -100,13 +106,19 @@ export default function App() {
     removeProject,
     newSession,
     deleteSession,
+    dropSession,
+    adoptBatch,
     renameSession,
   } = useSessions({ views, ask, showError, onSwitch: stopEditing });
+  const { agents, agentsRef, installed, status: agentStatus, loadAgents } = useAgents({ activeRef, setUnread });
+  /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
+  const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
   const { queued, sendTo, runCommand: runIn, rewindAndSend, cancelQueued } = useAgentEvents({
     views,
     rerender,
     sessionsRef,
+    agentsRef,
     activeRef,
     setUnread,
     refreshSessions,
@@ -114,11 +126,22 @@ export default function App() {
     showError,
   });
 
+  const compare = useCompare({
+    active,
+    ask,
+    showError,
+    engineName: (s) => (s.agent ? agentName(agents, s.agent) : "Willy"),
+    adoptBatch,
+    dropSession,
+    onMerged: () => active && refreshChanges(active.id),
+  });
+
   // Chargement initial : réglages et serveur, puis projets et sessions.
   useEffect(() => {
     (async () => {
       await loadSettings();
       await loadProjects();
+      loadAgents();
     })();
   }, []);
 
@@ -127,6 +150,7 @@ export default function App() {
     setSettings(s);
     setShowSettings(false);
     checkServer(s);
+    loadAgents();
   }
 
   function runCommand(command: string) {
@@ -136,6 +160,11 @@ export default function App() {
 
   async function send(text: string, attachments: string[]) {
     if (!active) return;
+    if (compare.engines) {
+      // Rien n'est parti : la demande revient dans la zone de saisie.
+      if (!(await compare.launch(text, attachments))) setDraft({ text, attachments, nonce: Date.now() });
+      return;
+    }
     if (editing) {
       stopEditing();
       await rewindAndSend(active.id, { text, attachments });
@@ -168,6 +197,43 @@ export default function App() {
     for (const p of projects) refreshSessions(p.id);
     // Le backend a déjà enregistré le mode dans les réglages (sauf Yolo, propre à la session).
     if (mode !== "yolo") setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
+  }
+
+  /**
+   * Change le moteur de la conversation ouverte, entre deux tours. Un agent CLI répond dans le fil
+   * s'il sait y converser, sinon son terminal remplace le fil ; le modèle local (null) reprend la
+   * conversation où elle en est. Renvoie false si le moteur n'a pas changé.
+   */
+  async function setAgent(agent: string | null) {
+    if (!active) return false;
+    const view = views.current.get(active.id);
+    if (agent && view && sharesHistory(view.blocks, agent)) {
+      const name = agentName(agents, agent);
+      const ok = await ask({
+        title: `Confier cette conversation à ${name} ?`,
+        message: `${name} n'a pas vu ce qui s'est passé ici sans lui. Avec ton prochain message, Willy lui enverra un compte rendu : tes demandes, les réponses et la liste des fichiers modifiés. Cela part chez son fournisseur, sur ton abonnement.`,
+        confirmLabel: `Confier à ${name}`,
+      });
+      if (!ok) return false;
+    }
+    try {
+      const s = await api.setSessionAgent(active.id, agent);
+      const v = views.current.get(s.id);
+      if (v) v.agent = s.agent;
+      setInTerminal(s.id, false);
+      setActive((cur) => (cur && cur.id === s.id ? s : cur));
+      refreshSessions(s.project_id);
+      return true;
+    } catch (e) {
+      showError("Impossible de changer de moteur", e);
+      return false;
+    }
+  }
+
+  /** Choisit un modèle local ; si un agent CLI menait la conversation, elle lui revient d'abord. */
+  async function setLocalModel(model: string) {
+    if (!settings || (active?.agent && !(await setAgent(null)))) return;
+    updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
   }
 
   async function reveal(path: string) {
@@ -222,6 +288,26 @@ export default function App() {
   }
 
   const view = active ? views.current.get(active.id) : undefined;
+  // Moteur de la session ouverte quand ce n'est pas le modèle local. Un agent qui converse dans
+  // le fil garde le fil ; son terminal ne s'affiche qu'à la demande.
+  const agent = active?.agent ? { name: agentName(agents, active.agent), chat: agentChats(agents, active.agent) } : null;
+  /** Le dernier échange a eu lieu avec un agent CLI (ou va avoir lieu avec lui). */
+  const byAgent = !!agent || (!!view && lastAuthor(view.blocks) !== null);
+  /** Qui parle dans le fil : le moteur du moment, et l'auteur de chaque réponse passée. */
+  const speakerOf = (id: string | null) => (id ? { name: agentName(agents, id), agent: id } : WILLY);
+  const speakers = { current: speakerOf(active?.agent ?? null), of: speakerOf };
+  /** Les sessions lancées avec celle-ci sur la même demande (vide hors comparaison). */
+  const batch = active ? batchOf(sessions, active) : [];
+  /** Agents CLI installés à qui Willy sait envoyer une demande tout seul. */
+  const chatAgents = installed.filter((a) => a.chat);
+  const agentInTerminal = !!active && !!agent && (!agent.chat || inTerminal.has(active.id));
+  const setInTerminal = (id: string, on: boolean) =>
+    setInTerminalIds((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   useShortcuts({
     blocked: !!(dialog || showSettings || confirmNode || renaming),
     palette,
@@ -236,7 +322,7 @@ export default function App() {
 
   const { scroller, awayFromBottom, onScroll, scrollToBottom } = useStickToBottom(active?.id);
 
-  const { running, waiting } = sessionStatus(views.current);
+  const { running, waiting } = sessionStatus(views.current, agentStatus);
   const badge = badgeCount(waiting, unread);
   useEffect(() => {
     getCurrentWindow()
@@ -246,6 +332,13 @@ export default function App() {
 
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
   const pending = view ? pendingPermission(view.blocks) : null;
+  // Comparer se décide avant la première demande, dans un dépôt git (une branche par moteur),
+  // quand il y a au moins deux moteurs à qui Willy sait l'envoyer.
+  const canCompare =
+    !!project?.is_git &&
+    !!view &&
+    view.blocks.length === 0 &&
+    chatAgents.length + (settings?.roles.main.model ? 1 : 0) >= 2;
   const queuedMsg = active ? queued.current.get(active.id) : undefined;
 
   const paletteActions: PaletteAction[] = [];
@@ -255,6 +348,14 @@ export default function App() {
     if (here.is_git)
       paletteActions.push({ id: "new-iso", label: `Nouvelle session isolée dans ${here.name}`, icon: <Branch />, run: () => newSession(here.id, true) });
   }
+  if (here)
+    for (const a of installed)
+      paletteActions.push({
+        id: `new-agent-${a.id}`,
+        label: `Nouvelle session avec ${a.name} dans ${here.name}`,
+        icon: <TermIcon />,
+        run: () => newSession(here.id, here.is_git, a.id),
+      });
   for (const p of projects)
     if (p.id !== here?.id)
       paletteActions.push({ id: `new-${p.id}`, label: `Nouvelle session dans ${p.name}`, icon: <Plus />, run: () => newSession(p.id) });
@@ -266,7 +367,7 @@ export default function App() {
       { id: "rename", label: "Renommer la session", icon: <Pencil />, run: () => setRenaming(active.id) },
       { id: "docs", label: "Index des documents", icon: <Book />, run: () => setDialog("docs") },
     );
-    if (!view?.running) paletteActions.push({ id: "compact", label: "Résumer le contexte maintenant", icon: <ListCheck />, run: () => runCommand("/compact") });
+    if (!view?.running && !active.agent) paletteActions.push({ id: "compact", label: "Résumer le contexte maintenant", icon: <ListCheck />, run: () => runCommand("/compact") });
   }
   paletteActions.push({ id: "settings", label: "Réglages", icon: <Gear />, hint: `${MOD},`, run: () => setShowSettings(true) });
   paletteActions.push({
@@ -292,6 +393,7 @@ export default function App() {
         running={running}
         waiting={waiting}
         unread={unread}
+        agents={agents}
         onAddProject={addProject}
         onRemoveProject={removeProject}
         onNewSession={newSession}
@@ -310,6 +412,7 @@ export default function App() {
       />
 
       <main className="flex-1 min-w-0 flex flex-col bg-bg">
+        <SpeakerProvider value={speakers}>
         <header data-tauri-drag-region className="h-11 shrink-0 flex items-center gap-3 pl-4 pr-2 border-b border-line">
           {active && project && (
             <SessionHeader
@@ -317,6 +420,8 @@ export default function App() {
               project={project}
               changes={changes}
               showTerminal={showTerminal}
+              compared={batch.length}
+              onCompare={() => setDialog("compare")}
               onOpenChanges={() => setDialog("changes")}
               onOpenDocs={() => setDialog("docs")}
               onToggleTerminal={() => setShowTerminal(!showTerminal)}
@@ -326,6 +431,21 @@ export default function App() {
 
         {active && view && project ? (
           <>
+            {agent && agents.length === 0 ? (
+              // Les agents ne sont pas encore lus : on ne sait pas s'il faut le fil ou le terminal.
+              <div className="flex-1" />
+            ) : agent && agentInTerminal ? (
+              <AgentTerminal
+                session={active}
+                name={agent.name}
+                status={agentStatus[active.id]}
+                onStarted={() => {
+                  refreshSessions(active.project_id);
+                  refreshChanges(active.id);
+                }}
+                onBackToChat={agent.chat ? () => setInTerminal(active.id, false) : undefined}
+              />
+            ) : (
             <div className="flex-1 min-h-0 flex">
             <div className="flex-1 min-w-0 flex flex-col">
             <div className="relative flex-1 min-h-0 flex flex-col">
@@ -349,8 +469,9 @@ export default function App() {
                   <TranscriptActionsProvider
                     value={{
                       onOpenFile: openFile,
-                      onEditLast: view.running ? undefined : editLast,
-                      onRetry: view.running ? undefined : () => rewindAndSend(active.id),
+                      // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
+                      onEditLast: view.running || byAgent ? undefined : editLast,
+                      onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                     }}
                   >
                     <BlockList blocks={view.blocks} />
@@ -373,7 +494,7 @@ export default function App() {
                   onSetSupervision={(on) =>
                     api.setSupervision(active.id, on).catch((e) => showError("Impossible de changer la supervision", e))
                   }
-                  serverDown={!!settings && !serverOk}
+                  serverDown={!!settings && !serverOk && !agent}
                   checking={checking}
                   onRetryServer={() => checkServer()}
                   onOpenSettings={() => setShowSettings(true)}
@@ -387,11 +508,12 @@ export default function App() {
                   sessionId={active.id}
                   projectPath={project.path}
                   running={view.running}
-                  disabled={noModel}
+                  disabled={agent ? null : noModel}
                   onSend={send}
                   onStop={() => api.cancelTurn(active.id)}
                   onCommand={runCommand}
-                  onEditLast={editLast}
+                  localCommands={!agent}
+                  onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
                   editing={editing}
                   onCancelEdit={stopEditing}
@@ -401,8 +523,25 @@ export default function App() {
                         settings={settings}
                         models={models}
                         mode={mode}
-                        usage={view.usage}
-                        onModel={(model) => updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } })}
+                        // La jauge mesure le contexte du modèle local, pas celui d'un agent CLI.
+                        usage={agent ? null : view.usage}
+                        agents={view.running ? [] : takeOverAgents(view.blocks, installed)}
+                        agent={
+                          active.agent && agent
+                            ? { id: active.agent, name: agent.name, onTerminal: () => setInTerminal(active.id, true) }
+                            : undefined
+                        }
+                        running={view.running}
+                        compare={
+                          canCompare
+                            ? {
+                                names: compare.engines && compare.engines.map((e) => speakerOf(e).name),
+                                onOpen: () => setDialog("engines"),
+                              }
+                            : undefined
+                        }
+                        onAgent={setAgent}
+                        onModel={setLocalModel}
                         onMode={setMode}
                       />
                     )
@@ -418,6 +557,7 @@ export default function App() {
                 project={project}
                 model={settings.roles.main.model}
                 serverName={server?.name ?? ""}
+                agent={agent?.name}
                 onOpenSettings={() => setShowSettings(true)}
                 onOpenChanges={() => setDialog("changes")}
                 onOpenFile={openFile}
@@ -426,6 +566,7 @@ export default function App() {
               />
             )}
             </div>
+            )}
             {showTerminal && (
               <TerminalPanel
                 sessionId={active.id}
@@ -444,6 +585,7 @@ export default function App() {
             onNewSession={(id) => newSession(id)}
           />
         )}
+        </SpeakerProvider>
       </main>
 
       {dialog === "changes" && active && (
@@ -459,6 +601,42 @@ export default function App() {
       )}
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "engines" && settings && (
+        <EnginesDialog
+          localModel={settings.roles.main.model}
+          agents={chatAgents}
+          chosen={compare.engines}
+          onChoose={(engines) => {
+            compare.setEngines(engines);
+            setDialog(null);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "compare" && active && batch.length > 1 && (
+        <CompareDialog
+          sessions={batch}
+          activeId={active.id}
+          running={running}
+          waiting={waiting}
+          speakerOf={speakerOf}
+          onOpen={(s) => {
+            setDialog(null);
+            selectSession(s);
+          }}
+          onDiff={async (s) => {
+            await selectSession(s);
+            setDialog("changes");
+          }}
+          onKeep={async (s) => {
+            if (!(await compare.keep(s))) return;
+            // Les autres sessions ont pu être supprimées, celle qui était ouverte comprise.
+            setDialog(null);
+            selectSession(s);
+          }}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog === "changelog" && <ChangelogDialog version={updater.version} onClose={() => setDialog(null)} />}
       {confirmNode}

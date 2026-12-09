@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import type { Project, Session } from "../api";
-import { formatWork } from "../appHelpers";
-import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Trash } from "./icons";
+import type { AgentInfo, Project, Session } from "../api";
+import { agentChats, agentName, formatWork } from "../appHelpers";
+import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Spinner, Terminal, Trash } from "./icons";
+import { AgentIcon } from "../speaker";
 
 /** État du serveur de modèles, affiché en bas de la barre latérale. */
 export interface ServerStatus {
@@ -21,9 +22,12 @@ interface Props {
   waiting: Set<string>;
   /** Sessions qui ont fini un tour que tu n'as pas encore vu. */
   unread: Set<string>;
+  /** Agents CLI des réglages ; ceux qui sont installés sont proposés pour une nouvelle session. */
+  agents: AgentInfo[];
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
-  onNewSession: (projectId: string, isolated: boolean) => void;
+  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
+  onNewSession: (projectId: string, isolated: boolean, agent?: string) => void;
   onSelectSession: (s: Session) => void;
   onDeleteSession: (s: Session) => void;
   /** Session dont le titre est en cours de modification. */
@@ -98,6 +102,7 @@ export function Sidebar(p: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<string | null>(null);
   const [projMenu, setProjMenu] = useState<string | null>(null);
+  const installed = p.agents.filter((a) => a.found);
 
   // Échap ferme les menus ouverts.
   const menuOpen = menu != null || projMenu != null;
@@ -199,10 +204,14 @@ export function Sidebar(p: Props) {
                   <button
                     title="Nouvelle session"
                     aria-label={`Nouvelle session dans ${proj.name}`}
-                    aria-haspopup={proj.is_git ? "menu" : undefined}
-                    aria-expanded={proj.is_git ? menu === proj.id : undefined}
+                    aria-haspopup={proj.is_git || installed.length > 0 ? "menu" : undefined}
+                    aria-expanded={proj.is_git || installed.length > 0 ? menu === proj.id : undefined}
                     className="btn-icon btn-icon-sm"
-                    onClick={() => (proj.is_git ? setMenu(menu === proj.id ? null : proj.id) : p.onNewSession(proj.id, false))}
+                    onClick={() =>
+                      proj.is_git || installed.length > 0
+                        ? setMenu(menu === proj.id ? null : proj.id)
+                        : p.onNewSession(proj.id, false)
+                    }
                   >
                     <Plus />
                   </button>
@@ -223,21 +232,42 @@ export function Sidebar(p: Props) {
                           </div>
                           <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
                         </button>
-                        <button
-                          role="menuitem"
-                          className="w-full text-left px-3 py-2 rounded hover:bg-hover"
-                          onClick={() => {
-                            setMenu(null);
-                            p.onNewSession(proj.id, true);
-                          }}
-                        >
-                          <div className="flex items-center gap-2 text-xs">
-                            <Branch /> Isolée (worktree git)
-                          </div>
-                          <div className="text-xs text-faint mt-1 pl-6">
-                            Copie séparée sur sa propre branche, sans toucher à ton dossier.
-                          </div>
-                        </button>
+                        {proj.is_git && (
+                          <button
+                            role="menuitem"
+                            className="w-full text-left px-3 py-2 rounded hover:bg-hover"
+                            onClick={() => {
+                              setMenu(null);
+                              p.onNewSession(proj.id, true);
+                            }}
+                          >
+                            <div className="flex items-center gap-2 text-xs">
+                              <Branch /> Isolée (worktree git)
+                            </div>
+                            <div className="text-xs text-faint mt-1 pl-6">
+                              Copie séparée sur sa propre branche, sans toucher à ton dossier.
+                            </div>
+                          </button>
+                        )}
+                        {installed.length > 0 && <div className="my-1 border-t border-line" />}
+                        {installed.map((a) => (
+                          <button
+                            key={a.id}
+                            role="menuitem"
+                            className="w-full flex items-center gap-2 h-8 px-3 rounded text-xs text-left hover:bg-hover"
+                            title={
+                              proj.is_git
+                                ? `${a.name} ${a.chat ? "répond dans le fil" : "travaille dans son terminal"}, sur une copie isolée, avec ton abonnement`
+                                : `${a.name} ${a.chat ? "répond dans le fil" : "travaille dans son terminal"}, avec ton abonnement`
+                            }
+                            onClick={() => {
+                              setMenu(null);
+                              p.onNewSession(proj.id, proj.is_git, a.id);
+                            }}
+                          >
+                            <Terminal /> Avec {a.name}
+                          </button>
+                        ))}
                       </div>
                     </>
                   )}
@@ -254,8 +284,11 @@ export function Sidebar(p: Props) {
                       list.some((x) => period(x.updated_at) !== label) &&
                       (i === 0 || period(list[i - 1].updated_at) !== label);
                     const isRunning = p.running.has(s.id);
-                    const isWaiting = p.waiting.has(s.id);
                     const isUnread = !active && p.unread.has(s.id);
+                    // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
+                    // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
+                    const inChat = agentChats(p.agents, s.agent);
+                    const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent && !inChat);
                     return (
                       <Fragment key={s.id}>
                       {showLabel && (
@@ -289,6 +322,14 @@ export function Sidebar(p: Props) {
                         ) : isUnread ? (
                           <span className="w-4 flex justify-center" title="Terminé, pas encore vu">
                             <span className="size-2 rounded-full bg-accent" />
+                          </span>
+                        ) : s.agent ? (
+                          <span title={`Menée par ${agentName(p.agents, s.agent)}${s.branch ? ` · branche ${s.branch}` : ""}`}>
+                            {inChat ? (
+                              <AgentIcon agent={s.agent} tinted />
+                            ) : (
+                              <Terminal className="text-link" />
+                            )}
                           </span>
                         ) : s.branch ? (
                           <span title={`Session isolée : branche ${s.branch}`}>

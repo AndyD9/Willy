@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
+import { useSpeaker } from "../speaker";
 
 interface Props {
   sessionId: string;
@@ -12,6 +13,8 @@ interface Props {
   onSend: (text: string, attachments: string[]) => void;
   onStop: () => void;
   onCommand: (command: string) => void;
+  /** Les commandes de Willy (/compact, /plan) n'existent qu'avec le modèle local. */
+  localCommands?: boolean;
   /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
   onEditLast?: () => void;
   /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
@@ -44,6 +47,7 @@ export function Composer({
   onSend,
   onStop,
   onCommand,
+  localCommands = true,
   onEditLast,
   draft,
   editing,
@@ -132,10 +136,13 @@ export function Composer({
     addAttachments([path]);
   }
 
+  const commands = localCommands ? COMMANDS : [];
+  const speaker = useSpeaker();
+
   function send() {
     const t = text.trim();
     if (!t || disabled) return;
-    const cmd = COMMANDS.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
+    const cmd = commands.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
     if (cmd) {
       // Les commandes ne se mettent pas en file : elles attendent la fin du tour.
       if (running) return;
@@ -197,7 +204,7 @@ export function Composer({
     addAttachments(list.map((p) => relative(projectPath, p)));
   }
 
-  const commandHints = text.startsWith("/") && !text.includes(" ") ? COMMANDS.filter((c) => c.name.startsWith(text)) : [];
+  const commandHints = text.startsWith("/") && !text.includes(" ") ? commands.filter((c) => c.name.startsWith(text)) : [];
 
   return (
     <div className="relative">
@@ -278,13 +285,13 @@ export function Composer({
           placeholder={
             disabled ??
             (running
-              ? "Willy travaille… Entrée met ton message en file, il partira à la fin du tour"
-              : "Demande quelque chose à Willy… (@ pour joindre, / pour les commandes, ↑ pour modifier)")
+              ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
+              : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes, ↑ pour modifier" : "@ pour joindre"})`)
           }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}
-          aria-label="Message à Willy"
+          aria-label={`Message à ${speaker.name}`}
           className="w-full resize-none bg-transparent outline-none px-4 pt-3 pb-1 text-sm placeholder:text-faint"
         />
         <div className="flex items-center gap-2 pl-2 pr-2 pb-2">

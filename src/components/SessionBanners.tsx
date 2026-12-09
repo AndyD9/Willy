@@ -5,6 +5,7 @@ import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { PermissionButtons } from "./transcript/Permission";
+import { useSpeaker } from "../speaker";
 
 /**
  * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI,
@@ -23,6 +24,7 @@ export function SessionBanners(p: {
   editing: boolean;
 }) {
   const perm = p.pending;
+  const speaker = useSpeaker();
   return (
     <>
       {p.serverDown && (
@@ -61,7 +63,7 @@ export function SessionBanners(p: {
       {perm?.permission && (
         <Banner tone="ask">
           <span className="flex-1 min-w-0 truncate">
-            Willy attend ton accord : <span className="text-link">{perm.permission.title}</span>
+            {speaker.name} attend ton accord : <span className="text-link">{perm.permission.title}</span>
           </span>
           <button
             className="btn btn-sm btn-ghost"

@@ -5,6 +5,7 @@ use crate::state::AppState;
 use std::sync::Arc;
 use tauri::State;
 
+pub(crate) mod agents;
 pub(crate) mod index;
 pub(crate) mod mcp;
 pub(crate) mod projects;

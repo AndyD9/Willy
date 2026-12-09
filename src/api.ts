@@ -37,7 +37,39 @@ export interface Settings {
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
   supervise_enabled: boolean;
   supervise_port: number;
+  /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
+  agents: ExternalAgent[];
 }
+
+/** Un agent en ligne de commande qui peut mener une session dans un terminal, à la place du modèle local. */
+export interface ExternalAgent {
+  id: string;
+  name: string;
+  /** Programme lancé, tel qu'on le tape dans un terminal. */
+  command: string;
+  /** Arguments d'une nouvelle conversation ; `{session}` = id de la session Willy. */
+  args: string[];
+  /** Arguments pour reprendre la conversation de la session. */
+  resume_args: string[];
+  /** Laisser au CLI les clés d'API de l'environnement (sinon Willy les retire : abonnement, pas API). */
+  keep_api_keys: boolean;
+  /** Protocole de conversation dans le fil ("claude", "acp"), fixé par Willy ; vide = terminal seulement. */
+  chat: string;
+  /** Arguments qui lancent le CLI dans ce protocole, fixés par Willy. */
+  chat_args: string[];
+}
+
+/** Un agent des réglages, et s'il est installé sur cette machine. */
+export interface AgentInfo {
+  id: string;
+  name: string;
+  found: boolean;
+  /** Willy sait converser avec lui dans le fil ; sinon il n'a que son terminal. */
+  chat: boolean;
+}
+
+/** Ce que fait le CLI d'une session, deviné d'après sa sortie. */
+export type AgentStatus = "working" | "waiting" | "exited";
 
 /** Le serveur d'un rôle (vide = celui de l'agent principal). */
 export function serverOf(s: Settings, role: RoleName): Server {
@@ -104,6 +136,25 @@ export interface Session {
   supervision_off: boolean;
   /** Temps de travail de l'agent (durée des tours, sans l'attente des autorisations), en ms. */
   work_ms: number;
+  /** Agent CLI qui mène la session dans un terminal ; null = le modèle local. */
+  agent: string | null;
+  /** Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation. */
+  agent_started: boolean;
+  /** Lot de la session : les sessions lancées ensemble sur la même demande portent le même. */
+  batch: string | null;
+}
+
+/** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
+export type Engine = string | null;
+
+/** Ce que « Garder celle-ci » a fait. */
+export interface Kept {
+  /** Branche de la session, fusionnée… */
+  branch: string;
+  /** …dans cette branche du projet. */
+  into: string;
+  /** Les autres sessions de la comparaison. */
+  others: Session[];
 }
 
 export interface ToolCall {
@@ -123,6 +174,8 @@ export interface Message {
   is_summary?: boolean;
   /** Message du superviseur (nom de l'agent CLI). */
   origin?: string;
+  /** Agent CLI qui menait la session à ce moment-là ; absent pour le modèle local. */
+  agent?: string;
 }
 
 export interface StoredMessage {
@@ -143,6 +196,8 @@ export interface SessionData {
   instructions: string | null;
   usage: ContextUsage | null;
   supervision: Supervision | null;
+  /** Moteur actuel de la session : un agent CLI, ou le modèle local (null). */
+  agent: string | null;
 }
 
 /** Agent CLI qui pilote une session ; `active` = false quand l'utilisateur a repris la main. */
@@ -250,7 +305,23 @@ export const api = {
   addProject: (path: string) => invoke<Project>("add_project", { path }),
   removeProject: (id: string) => invoke<void>("remove_project", { id }),
   listSessions: (projectId: string) => invoke<Session[]>("list_sessions", { projectId }),
-  createSession: (projectId: string, isolated: boolean) => invoke<Session>("create_session", { projectId, isolated }),
+  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
+  createSession: (projectId: string, isolated: boolean, agent: string | null = null) =>
+    invoke<Session>("create_session", { projectId, isolated, agent }),
+  listAgents: () => invoke<AgentInfo[]>("list_agents"),
+  /**
+   * Change le moteur d'une session : un agent CLI (conversation vide, ou dont il a échangé le
+   * dernier message), ou le modèle local (null), qui reprend la conversation où elle en est.
+   */
+  setSessionAgent: (id: string, agent: string | null) => invoke<Session>("set_session_agent", { id, agent }),
+  /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */
+  agentAttach: (sessionId: string) =>
+    invoke<{ id: string; replay: string; status: AgentStatus } | null>("agent_attach", { sessionId }),
+  /** Lance le CLI de la session (`resume` : reprendre sa conversation) et renvoie l'id de son terminal. */
+  agentOpen: (sessionId: string, cols: number, rows: number, resume: boolean) =>
+    invoke<string>("agent_open", { sessionId, cols, rows, resume }),
+  /** Arrête le CLI qui tourne dans le terminal de la session. */
+  agentClose: (sessionId: string) => invoke<void>("agent_close", { sessionId }),
   compactSession: (sessionId: string) => invoke<void>("compact_session", { sessionId }),
   planTask: (sessionId: string, text: string) => invoke<void>("plan_task", { sessionId, text }),
   skipStep: (sessionId: string, index: number) => invoke<void>("skip_step", { sessionId, index }),
@@ -258,6 +329,11 @@ export const api = {
   mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
   sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
+  /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
+  launchBatch: (projectId: string, engines: Engine[], text: string, attachments: string[]) =>
+    invoke<Session[]>("launch_batch", { projectId, engines, text, attachments }),
+  /** Fusionne la branche d'une session isolée dans la branche courante du projet. */
+  keepSession: (id: string) => invoke<Kept>("keep_session", { id }),
   sessionDiff: (id: string) => invoke<string>("session_diff", { id }),
   indexStatus: (projectId: string) => invoke<IndexStatus>("index_status", { projectId }),
   indexRunning: (projectId: string) => invoke<boolean>("index_running", { projectId }),

@@ -28,6 +28,7 @@ pub(crate) use dispatch::{run_tool, sub_slots};
 pub use prompt::instructions_file;
 pub(crate) use step_loop::agent_loop;
 use context::*;
+pub(crate) use dispatch::{ask_permission, permission_mode};
 use dispatch::*;
 use prompt::*;
 
@@ -119,12 +120,27 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
         tokio::spawn(name_session(ctx.clone(), text.clone()));
     }
     let mut history = ctx.state.store.history(&ctx.session_id)?;
-    if permission_mode(ctx) == "yolo"
-        && let Some(last) = history.last_mut()
-    {
-        last.content.push_str(AUTONOMOUS_NOTE);
+    let handoff = handoff_note(&ctx.settings, &history);
+    if let Some(last) = history.last_mut() {
+        if permission_mode(ctx) == "yolo" {
+            last.content.push_str(AUTONOMOUS_NOTE);
+        }
+        last.content.push_str(&handoff.unwrap_or_default());
     }
     main_turn(ctx, &mut history, &text).await
+}
+
+/// Consigne ajoutée (sans être enregistrée) au premier message que le modèle local reçoit après
+/// un agent CLI : la conversation qui précède n'est pas la sienne, ni ses outils.
+pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<String> {
+    // Le dernier message est celui qui vient d'arriver ; celui d'avant dit qui menait jusque-là.
+    let before = history.iter().rev().nth(1)?.agent.as_deref()?;
+    let name = settings.agent(before).map_or(before, |a| a.name.as_str());
+    Some(format!(
+        "\n\n[Willy] Until now this conversation was handled by another agent ({name}), with its own tools. You take \
+         over from here. Use only the tools you have been given, even if earlier messages call others, and read a \
+         file before you edit it."
+    ))
 }
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.

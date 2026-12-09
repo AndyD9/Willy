@@ -1,5 +1,5 @@
 // Logique pure des réglages : rôles, serveur de chaque rôle, alertes, retrait d'un serveur.
-import type { RoleName, ServerInfo, Settings } from "../../api";
+import type { ExternalAgent, RoleName, ServerInfo, Settings } from "../../api";
 
 export const ROLES: { name: RoleName; label: string; hint: string; empty: string | null }[] = [
   { name: "main", label: "Agent principal", hint: "Converse avec toi et pilote le travail.", empty: null },
@@ -107,4 +107,36 @@ export function withoutServer(cur: Settings, id: string): Settings {
     if (roles[r].server === id) roles[r] = { ...roles[r], server: r === "main" ? servers[0].id : "" };
   }
   return { ...cur, servers, roles };
+}
+
+/** Préfixe de l'id d'un agent CLI ajouté à la main (les préréglages ont l'id de leur programme). */
+const CUSTOM_AGENT = "custom-";
+
+export function isCustomAgent(a: ExternalAgent) {
+  return a.id.startsWith(CUSTOM_AGENT);
+}
+
+/** Un agent CLI vide, à remplir, avec un id qui n'est pas dans `taken`. */
+export function customAgent(taken: string[]): ExternalAgent {
+  let n = taken.length + 1;
+  while (taken.includes(`${CUSTOM_AGENT}${n}`)) n++;
+  return { id: `${CUSTOM_AGENT}${n}`, name: "", command: "", args: [], resume_args: [], keep_api_keys: false, chat: "", chat_args: [] };
+}
+
+/** « aider --model sonnet » → programme et arguments (séparés par des espaces, sans guillemets). */
+export function parseCommandLine(line: string): { command: string; args: string[] } {
+  const [command = "", ...args] = line.trim().split(/\s+/).filter(Boolean);
+  return { command, args };
+}
+
+export function commandLine(command: string, args: string[]) {
+  return [command, ...args].join(" ");
+}
+
+/** À l'enregistrement : un agent sans commande ne peut rien lancer ; sans nom, il prend celui de sa commande. */
+export function withoutEmptyAgents(s: Settings): Settings {
+  const agents = s.agents
+    .filter((a) => a.command.trim())
+    .map((a) => (a.name.trim() ? a : { ...a, name: a.command }));
+  return { ...s, agents };
 }

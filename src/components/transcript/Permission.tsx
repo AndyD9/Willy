@@ -2,6 +2,7 @@ import { api } from "../../api";
 import type { ToolBlock } from "../../blocks";
 import { Kbd, MOD } from "../Kbd";
 import { TOOL_LABELS } from "./tools";
+import { useSpeaker } from "../../speaker";
 
 /** Affiche un diff simple : lignes « - » en rouge, « + » en vert. */
 export function DiffView({ text }: { text: string }) {
@@ -27,11 +28,12 @@ export function DiffView({ text }: { text: string }) {
 
 export function PermissionPrompt({ tool }: { tool: ToolBlock }) {
   const p = tool.permission!;
+  const speaker = useSpeaker();
   const isDiff = tool.name === "edit_file";
   return (
     <div id={`perm-${p.requestId}`} className="mt-2 rounded-lg border border-ask-line bg-ask p-4">
       <div className="text-sm font-medium mb-3">
-        Willy demande l'autorisation : <span className="text-link">{p.title}</span>
+        {speaker.name} demande l'autorisation : <span className="text-link">{p.title}</span>
       </div>
       {p.detail && (
         <div className="max-h-64 overflow-auto rounded bg-ask-code border border-ask-code-line px-3 py-2 mb-4">

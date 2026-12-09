@@ -3,10 +3,21 @@ import { api, type Role, type RoleName, type Server, type Settings } from "../ap
 import { Dialog } from "./Dialog";
 import { McpSection } from "./McpSection";
 import { ParallelSection, UsefulContextSection } from "./settings/AgentSections";
+import { AgentsSection } from "./settings/AgentsSection";
 import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
 import { SuperviseSection } from "./settings/SuperviseSection";
-import { detectedContext, mainServerId, modelOn, modelWarnings, roleServer, takeDetected, withoutServer, type Probe } from "./settings/logic";
+import {
+  detectedContext,
+  mainServerId,
+  modelOn,
+  modelWarnings,
+  roleServer,
+  takeDetected,
+  withoutEmptyAgents,
+  withoutServer,
+  type Probe,
+} from "./settings/logic";
 
 interface Props {
   settings: Settings;
@@ -87,7 +98,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           <button className="btn btn-ghost" onClick={onClose}>
             Annuler
           </button>
-          <button className="btn btn-primary" onClick={() => onSave(s)}>
+          <button className="btn btn-primary" onClick={() => onSave(withoutEmptyAgents(s))}>
             Enregistrer
           </button>
         </>
@@ -113,6 +124,7 @@ export function SettingsDialog({ settings, projectId, onSave, onClose }: Props) 
           <UsefulContextSection value={s.useful_context} onChange={patch} />
           <ParallelSection settings={s} subServer={serverFor("subagent")} onChange={patch} />
           <McpSection projectId={projectId} />
+          <AgentsSection settings={s} onChange={patch} />
           <SuperviseSection settings={s} onChange={patch} />
         </div>
     </Dialog>

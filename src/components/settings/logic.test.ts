@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { Role, RoleName, Server, Settings } from "../../api";
-import { mainServerId, modelWarnings, roleServer, withoutServer, type Probe, detectedContext, modelOn, takeDetected } from "./logic";
+import {
+  commandLine,
+  customAgent,
+  detectedContext,
+  isCustomAgent,
+  mainServerId,
+  modelOn,
+  modelWarnings,
+  parseCommandLine,
+  roleServer,
+  takeDetected,
+  withoutEmptyAgents,
+  withoutServer,
+  type Probe,
+} from "./logic";
 
 const server = (id: string, provider: Server["provider"] = "openai"): Server => ({
   id,
@@ -32,6 +46,7 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     pin_slots: false,
     auto_split: false,
     useful_context: 0,
+    agents: [],
   };
 }
 
@@ -127,5 +142,29 @@ describe("valeurs lues pendant que les réglages sont ouverts", () => {
     expect(s.servers[0]).toMatchObject({ name: "Renommé", context_window: 32768, slots: 3 });
     expect(s.roles.main.model).toBe("nouveau");
     expect(s.roles.subagent.context_window).toBe(4096);
+  });
+});
+
+describe("agents CLI ajoutés à la main", () => {
+  it("découpe une ligne de commande en programme et arguments", () => {
+    expect(parseCommandLine("  aider   --model  sonnet ")).toEqual({ command: "aider", args: ["--model", "sonnet"] });
+    expect(parseCommandLine("")).toEqual({ command: "", args: [] });
+    expect(commandLine("aider", ["--model", "sonnet"])).toBe("aider --model sonnet");
+    expect(commandLine("aider", [])).toBe("aider");
+  });
+
+  it("distingue un agent ajouté à la main d'un préréglage", () => {
+    const a = customAgent(["custom-1"]);
+    expect(isCustomAgent(a)).toBe(true);
+    expect(a.id).not.toBe("custom-1");
+    expect(a.keep_api_keys).toBe(false);
+    expect(isCustomAgent({ ...a, id: "claude" })).toBe(false);
+  });
+
+  it("n'enregistre pas un agent sans commande, et nomme celui qui n'a pas de nom", () => {
+    const empty = customAgent([]);
+    const unnamed = { ...customAgent([empty.id]), command: "aider" };
+    const kept = withoutEmptyAgents({ ...settings([server("a")], {}), agents: [empty, unnamed] }).agents;
+    expect(kept.map((a) => [a.id, a.name])).toEqual([[unnamed.id, "aider"]]);
   });
 });

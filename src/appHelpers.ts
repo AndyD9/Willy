@@ -1,7 +1,7 @@
 // Petites fonctions et constantes de l'écran principal.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { FileChange, PermissionMode, Session } from "./api";
-import { hasPendingPermission, type Block, type SessionView } from "./blocks";
+import type { AgentInfo, AgentStatus, Changes, FileChange, PermissionMode, Session } from "./api";
+import { authorOf, hasPendingPermission, type Block, type SessionView } from "./blocks";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
@@ -70,13 +70,21 @@ export function queueDraft(cur: Draft | undefined, text: string, attachments: st
     : { text, attachments };
 }
 
+function findSession(sessions: Record<string, Session[]>, sessionId: string) {
+  return Object.values(sessions)
+    .flat()
+    .find((s) => s.id === sessionId);
+}
+
 /** Titre d'une session, pour les notifications. */
 export function sessionTitle(sessions: Record<string, Session[]>, sessionId: string) {
-  return (
-    Object.values(sessions)
-      .flat()
-      .find((s) => s.id === sessionId)?.title ?? "Willy"
-  );
+  return findSession(sessions, sessionId)?.title ?? "Willy";
+}
+
+/** Qui répond dans une session, pour les notifications : Willy, ou l'agent CLI qui la mène. */
+export function speakerName(sessions: Record<string, Session[]>, agents: AgentInfo[], sessionId: string) {
+  const agent = findSession(sessions, sessionId)?.agent;
+  return agent ? agentName(agents, agent) : "Willy";
 }
 
 /** Projets dont la liste contient la session. */
@@ -111,15 +119,68 @@ export function locateFile(
   return { reveal: win ? shown.replace(/\//g, "\\") : shown };
 }
 
-/** Sessions qui travaillent, et celles qui attendent ton accord. */
-export function sessionStatus(views: Map<string, SessionView>) {
+/**
+ * Sessions qui travaillent, et celles qui attendent ton accord. Une session menée par un agent CLI
+ * travaille tant que son CLI écrit ; quand il attend, c'est la marque « non lue » qui le signale.
+ */
+export function sessionStatus(views: Map<string, SessionView>, agents: Record<string, AgentStatus> = {}) {
   const running = new Set<string>();
   const waiting = new Set<string>();
   for (const [id, v] of views) {
     if (v.running) running.add(id);
     if (hasPendingPermission(v.blocks)) waiting.add(id);
   }
+  for (const [id, status] of Object.entries(agents)) if (status === "working") running.add(id);
   return { running, waiting };
+}
+
+/** Les sessions lancées ensemble sur la même demande que `session`, elle comprise, de la plus ancienne à la plus récente. */
+export function batchOf(sessions: Record<string, Session[]>, session: Session): Session[] {
+  if (!session.batch) return [];
+  return (sessions[session.project_id] ?? [])
+    .filter((s) => s.batch === session.batch)
+    .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
+}
+
+/** Fichiers touchés, lignes ajoutées et retirées. */
+export function changeTotals(changes: Changes | null | undefined) {
+  const files = changes?.files ?? [];
+  return { files: files.length, added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) };
+}
+
+/** L'agent converse-t-il dans le fil de Willy (sinon : dans son terminal seulement) ? */
+export function agentChats(agents: AgentInfo[], id: string | null) {
+  return !!id && !!agents.find((a) => a.id === id)?.chat;
+}
+
+/**
+ * Agents CLI qui peuvent prendre la conversation maintenant : tous tant qu'elle est vide ; ensuite
+ * ceux qui conversent dans le fil (Willy leur raconte ce qu'ils ont manqué), et celui qui a donné
+ * la dernière réponse (il n'a rien manqué).
+ */
+export function takeOverAgents(blocks: Block[], installed: AgentInfo[]) {
+  if (blocks.length === 0) return installed;
+  const author = lastAuthor(blocks);
+  return installed.filter((a) => a.chat || a.id === author);
+}
+
+/**
+ * Confier la conversation à cet agent CLI lui en envoie-t-il une partie qu'il n'a pas vue ? Oui dès
+ * qu'elle a avancé sans lui : c'est ce qui sort de la machine, à confirmer avant.
+ */
+export function sharesHistory(blocks: Block[], agent: string) {
+  return blocks.length > 0 && lastAuthor(blocks) !== agent;
+}
+
+/** Agent CLI qui a donné la dernière réponse du fil (null : le modèle local, ou personne encore). */
+export function lastAuthor(blocks: Block[]) {
+  const last = [...blocks].reverse().find((b) => b.kind !== "user" && b.kind !== "summary");
+  return last ? authorOf(last) : null;
+}
+
+/** Nom affiché d'un agent CLI (son id s'il a disparu des réglages). */
+export function agentName(agents: AgentInfo[], id: string) {
+  return agents.find((a) => a.id === id)?.name ?? id;
 }
 
 /** Badge du Dock : sessions qui attendent ton accord, plus celles qui ont fini sans être vues. */

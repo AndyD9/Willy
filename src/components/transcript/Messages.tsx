@@ -5,6 +5,7 @@ import { Chevron, FileIcon, Folder, Pencil, Refresh, Spinner } from "../icons";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
 import { ToolCard } from "./ToolCard";
+import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
 function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   const [open, setOpen] = useState(false);
@@ -126,14 +127,16 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
   }
 }
 
-/** En-tête d'une réponse de Willy, pour la distinguer des messages de l'utilisateur. */
-export function AgentHeader() {
+/**
+ * En-tête des réponses d'un même auteur (Willy, ou l'agent CLI `agent`), pour les distinguer des
+ * messages de l'utilisateur et les unes des autres quand le moteur a changé.
+ */
+export function AgentHeader({ agent }: { agent: string | null }) {
+  const speaker = useSpeakerOf(agent);
   return (
     <div className="flex items-center gap-2">
-      <span className="size-6 rounded bg-fg text-bg flex items-center justify-center font-mono text-xs font-medium" aria-hidden="true">
-        W
-      </span>
-      <span className="text-xs font-medium text-muted">Willy</span>
+      <SpeakerBadge speaker={speaker} />
+      <span className="text-xs font-medium text-muted">{speaker.name}</span>
     </div>
   );
 }

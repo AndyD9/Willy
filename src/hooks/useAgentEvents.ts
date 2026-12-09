@@ -1,13 +1,14 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, type EventEnvelope, type Session } from "../api";
-import { applyEvent, fromStored, lastUserBlock, type SessionView } from "../blocks";
-import { notify, projectsOf, queueDraft, sessionTitle, turnSummary, type Draft } from "../appHelpers";
+import { api, type AgentInfo, type EventEnvelope, type Session } from "../api";
+import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView } from "../blocks";
+import { notify, projectsOf, queueDraft, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
 
 interface Options {
   views: RefObject<Map<string, SessionView>>;
   rerender: () => void;
   sessionsRef: RefObject<Record<string, Session[]>>;
+  agentsRef: RefObject<AgentInfo[]>;
   activeRef: RefObject<Session | null>;
   setUnread: Dispatch<SetStateAction<Set<string>>>;
   refreshSessions: (projectId: string) => Promise<void>;
@@ -24,6 +25,7 @@ export function useAgentEvents({
   views,
   rerender,
   sessionsRef,
+  agentsRef,
   activeRef,
   setUnread,
   refreshSessions,
@@ -42,16 +44,14 @@ export function useAgentEvents({
       rerender();
       return;
     }
-    view.blocks.push({ kind: "user", text, attachments });
-    view.running = true;
-    view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
+    startTurn(view, text, attachments);
     rerender();
     try {
       await api.sendMessage(sessionId, text, attachments);
     } catch (e) {
       view.running = false;
       view.activity = null;
-      view.blocks.push({ kind: "error", message: String(e) });
+      view.blocks.push({ kind: "error", message: String(e), agent: view.agent });
       rerender();
     }
   }
@@ -67,8 +67,9 @@ export function useAgentEvents({
       rerender();
       const ev = payload.event;
       const title = () => sessionTitle(sessionsRef.current, payload.session_id);
+      const who = () => speakerName(sessionsRef.current, agentsRef.current, payload.session_id);
       if (ev.type === "permission_request" && !document.hasFocus()) {
-        notify("Willy attend ton accord", `${title()} : ${ev.title}`);
+        notify(`${who()} attend ton accord`, `${title()} : ${ev.title}`);
       }
       if (ev.type === "turn_end") {
         const next = queued.current.get(payload.session_id);
@@ -76,7 +77,7 @@ export function useAgentEvents({
           queued.current.delete(payload.session_id);
           sendToRef.current(payload.session_id, next.text, next.attachments);
         } else {
-          if (!document.hasFocus()) notify(`Willy a terminé · ${title()}`, turnSummary(view.blocks));
+          if (!document.hasFocus()) notify(`${who()} a terminé · ${title()}`, turnSummary(view.blocks));
           if (!document.hasFocus() || activeRef.current?.id !== payload.session_id)
             setUnread((u) => new Set(u).add(payload.session_id));
         }
@@ -92,7 +93,7 @@ export function useAgentEvents({
     return () => {
       un.then((f) => f());
     };
-  }, [views, rerender, sessionsRef, activeRef, setUnread, refreshSessions, refreshChanges]);
+  }, [views, rerender, sessionsRef, agentsRef, activeRef, setUnread, refreshSessions, refreshChanges]);
 
   // Le superviseur agit sans passer par l'interface : session créée ou mode changé (liste des
   // sessions du projet à relire), retour en arrière (fil à relire).

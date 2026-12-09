@@ -1,105 +1,29 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
+import { bind, dispose, entryFor, mount, stop, type TermEntry } from "../terminals";
 import { Cross, Refresh, Terminal as TermIcon } from "./icons";
 
-// Un terminal par session, conservé quand on change de session ou qu'on masque le panneau.
-interface Entry {
-  term: Terminal;
-  fit: FitAddon;
-  el: HTMLDivElement;
-  id: string | null;
-  opened: boolean;
-  starting: boolean;
+/** Le shell de la session, conservé quand on change de session ou qu'on masque le panneau. */
+function shellFor(sessionId: string) {
+  return entryFor(`shell:${sessionId}`, (e) =>
+    e.term.write("\r\n\x1b[2m[terminal fermé — clique sur ↻ pour en relancer un]\x1b[0m\r\n"),
+  );
 }
 
-const entries = new Map<string, Entry>();
-const byId = new Map<string, Entry>();
-
-function decode(b64: string) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-listen<{ id: string; data: string }>("term", ({ payload }) => {
-  byId.get(payload.id)?.term.write(decode(payload.data));
-});
-listen<string>("term-exit", ({ payload }) => {
-  const e = byId.get(payload);
-  if (!e) return;
-  e.term.write("\r\n\x1b[2m[terminal fermé — clique sur ↻ pour en relancer un]\x1b[0m\r\n");
-  byId.delete(payload);
-  e.id = null;
-});
-
-/** Couleur du thème (index.css), pour que le terminal suive les mêmes tokens. */
-const token = (name: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
-
-function entryFor(sessionId: string): Entry {
-  let e = entries.get(sessionId);
-  if (e) return e;
-  const term = new Terminal({
-    fontFamily: '"Geist Mono Variable", "SF Mono", Menlo, monospace',
-    fontSize: 12,
-    lineHeight: 4 / 3, // 16px : reste sur la grille de 4px
-    cursorBlink: true,
-    allowProposedApi: true,
-    scrollback: 5000,
-    theme: {
-      background: token("bg"),
-      foreground: token("fg"),
-      cursor: token("accent"),
-      selectionBackground: token("accent") + "55",
-      black: token("raised"),
-      brightBlack: token("faint"),
-    },
-  });
-  const fit = new FitAddon();
-  term.loadAddon(fit);
-  const el = document.createElement("div");
-  el.style.height = "100%";
-  el.style.width = "100%";
-  e = { term, fit, el, id: null, opened: false, starting: false };
-  const entry = e;
-  term.onData((d) => {
-    if (entry.id) api.termWrite(entry.id, d);
-  });
-  term.onResize(({ cols, rows }) => {
-    if (entry.id) api.termResize(entry.id, cols, rows);
-  });
-  entries.set(sessionId, e);
-  return e;
-}
-
-async function start(sessionId: string, e: Entry) {
+async function start(sessionId: string, e: TermEntry) {
   if (e.id || e.starting) return;
   e.starting = true;
   try {
-    const id = await api.termOpen(sessionId, e.term.cols, e.term.rows);
-    e.id = id;
-    byId.set(id, e);
+    bind(e, await api.termOpen(sessionId, e.term.cols, e.term.rows));
   } catch (err) {
     e.term.write(`\r\n\x1b[31mImpossible d'ouvrir le terminal : ${String(err)}\x1b[0m\r\n`);
   }
   e.starting = false;
 }
 
-/** Ferme le terminal d'une session supprimée. */
+/** Ferme le shell d'une session supprimée. */
 export function disposeTerminal(sessionId: string) {
-  const e = entries.get(sessionId);
-  if (!e) return;
-  if (e.id) {
-    api.termClose(e.id);
-    byId.delete(e.id);
-  }
-  e.term.dispose();
-  entries.delete(sessionId);
+  dispose(`shell:${sessionId}`);
 }
 
 interface Props {
@@ -114,29 +38,10 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const container = box.current!;
-    const e = entryFor(sessionId);
-    container.appendChild(e.el);
-    if (!e.opened) {
-      e.term.open(e.el);
-      e.opened = true;
-    }
-    const doFit = () => {
-      try {
-        e.fit.fit();
-      } catch {
-        /* panneau pas encore mesuré */
-      }
-    };
-    doFit();
+    const e = shellFor(sessionId);
+    const unmount = mount(e, box.current!);
     start(sessionId, e);
-    e.term.focus();
-    const ro = new ResizeObserver(doFit);
-    ro.observe(container);
-    return () => {
-      ro.disconnect();
-      if (e.el.parentNode === container) container.removeChild(e.el);
-    };
+    return unmount;
   }, [sessionId]);
 
   function dragStart(ev: ReactMouseEvent) {
@@ -164,12 +69,8 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
           title="Relancer le terminal"
           aria-label="Relancer le terminal"
           onClick={() => {
-            const e = entryFor(sessionId);
-            if (e.id) {
-              api.termClose(e.id);
-              byId.delete(e.id);
-              e.id = null;
-            }
+            const e = shellFor(sessionId);
+            stop(e);
             e.term.reset();
             start(sessionId, e);
           }}
