@@ -21,6 +21,7 @@ pub const API_KEY_VARS: [&str; 5] =
 /// Dans les arguments d'un agent : remplacé par l'id de la session Willy.
 const SESSION: &str = "{session}";
 
+pub mod acp;
 pub mod chat;
 pub mod relay;
 
@@ -34,6 +35,7 @@ fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> External
         resume_args: list(resume_args),
         keep_api_keys: false,
         chat: String::new(),
+        chat_args: vec![],
     }
 }
 
@@ -47,7 +49,11 @@ pub fn presets() -> Vec<ExternalAgent> {
             ..preset("claude", "Claude Code", &["--session-id", SESSION], &["--resume", SESSION])
         },
         preset("codex", "Codex", &[], &["resume", "--last"]),
-        preset("gemini", "Gemini CLI", &[], &["--resume", "latest"]),
+        ExternalAgent {
+            chat: acp::ACP.into(),
+            chat_args: vec!["--acp".into()],
+            ..preset("gemini", "Gemini CLI", &[], &["--resume", "latest"])
+        },
         preset("opencode", "OpenCode", &[], &["--continue"]),
     ]
 }
@@ -127,16 +133,43 @@ pub fn program(agent: &ExternalAgent, session_id: &str, resume: bool) -> Result<
 }
 
 pub fn program_with(agent: &ExternalAgent, session_id: &str, resume: bool, before: &[&str]) -> Result<Program> {
+    let own = if resume { &agent.resume_args } else { &agent.args };
+    let args = before.iter().map(|a| a.to_string()).chain(own.iter().cloned());
+    launch(agent, args.map(|a| a.replace(SESSION, session_id)).collect())
+}
+
+/// Le programme de l'agent lancé pour converser dans le fil par ACP (`acp.rs`).
+pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
+    launch(agent, agent.chat_args.clone())
+}
+
+/// Un tour dans le fil de la session, par le protocole de l'agent.
+pub async fn chat_turn(ctx: crate::agent::Ctx, agent: ExternalAgent, text: String, attachments: Vec<String>) {
+    match agent.chat.as_str() {
+        acp::ACP => acp::run_turn(ctx, agent, text, attachments).await,
+        _ => chat::run_turn(ctx, agent, text, attachments).await,
+    }
+}
+
+/// Un chemin donné par un agent CLI (absolu, le plus souvent), relatif au dossier de la session
+/// quand il s'y trouve. `roots` : ce dossier tel que Willy le connaît et tel que le système le résout.
+pub(crate) fn relative_to(roots: &[PathBuf], raw: &str) -> String {
+    match roots.iter().find_map(|root| Path::new(raw).strip_prefix(root).ok()) {
+        Some(rel) if rel.as_os_str().is_empty() => ".".to_string(),
+        Some(rel) => rel.to_string_lossy().to_string(),
+        None => raw.to_string(),
+    }
+}
+
+fn launch(agent: &ExternalAgent, args: Vec<String>) -> Result<Program> {
     let found = find(&agent.command).ok_or_else(|| {
         anyhow!("{} est introuvable : le programme « {} » n'est pas dans ton PATH.", agent.name, agent.command)
     })?;
-    let own = if resume { &agent.resume_args } else { &agent.args };
-    let args = before.iter().map(|a| a.to_string()).chain(own.iter().cloned());
     Ok(Program {
         // Sous Windows, le chemin complet (un `.cmd` ne se lance pas par son nom seul). Ailleurs,
         // le nom tel quel : c'est le shell de connexion qui le trouve.
         program: if cfg!(windows) { found.to_string_lossy().to_string() } else { agent.command.clone() },
-        args: args.map(|a| a.replace(SESSION, session_id)).collect(),
+        args,
         unset: if agent.keep_api_keys { vec![] } else { API_KEY_VARS.iter().map(|k| k.to_string()).collect() },
     })
 }

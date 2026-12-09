@@ -82,6 +82,8 @@ pub struct AppState {
     pub supervise: crate::supervise::Service,
     /// CLI des agents en route dans un terminal, un par session.
     pub agent_runs: crate::agents::Runs,
+    /// Agents CLI ouverts par ACP, un processus par session (voir `agents/acp.rs`).
+    pub acp: crate::agents::acp::Connections,
 }
 
 impl AppState {
@@ -99,6 +101,7 @@ impl AppState {
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
             agent_runs: crate::agents::Runs::default(),
+            acp: Default::default(),
         }
     }
 

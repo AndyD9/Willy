@@ -100,6 +100,12 @@ pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
     Some(Relay { text, messages: missed.len() })
 }
 
+/// Le compte rendu de toute la conversation, pour un agent qui n'en a aucun souvenir.
+pub fn whole(history: &[Message]) -> Option<Relay> {
+    // Un id qu'aucun message ne porte : rien n'est tenu pour connu.
+    relay(history, "\0", false)
+}
+
 /// Un appel d'outil en une ligne : son nom, ce sur quoi il porte, et s'il a échoué.
 fn tool_line(name: &str, args: &Value, ok: bool) -> String {
     let about = ["path", "command", "pattern", "query", "description"]

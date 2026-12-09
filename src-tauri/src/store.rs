@@ -335,7 +335,10 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     }
 
     pub fn delete_session(&self, id: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE id=?1", [id])?;
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM sessions WHERE id=?1", [id])?;
+        // Les conversations que des agents CLI tenaient pour cette session (`agents/acp.rs`).
+        c.execute("DELETE FROM kv WHERE key LIKE ?1", [format!("agent_session:{id}:%")])?;
         Ok(())
     }
 

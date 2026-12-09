@@ -59,6 +59,11 @@ pub(crate) fn set_session_agent(state: S, id: String, agent: Option<String>) -> 
     if state.agent_runs.has(&id) {
         return Err("L'agent de cette session tourne dans son terminal : ferme-le avant de changer de moteur.".into());
     }
+    // L'agent resté ouvert pour l'ancien moteur (`agents/acp.rs`) s'arrête : il rechargera sa
+    // conversation si on revient à lui.
+    if session.agent != agent {
+        state.acp.close(&id);
+    }
     let Some(target) = target else {
         // Vers le modèle local : il reprend la conversation telle que Willy l'a enregistrée.
         state.store.set_agent(&id, None, None).map_err(e)?;

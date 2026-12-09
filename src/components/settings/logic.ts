@@ -120,7 +120,7 @@ export function isCustomAgent(a: ExternalAgent) {
 export function customAgent(taken: string[]): ExternalAgent {
   let n = taken.length + 1;
   while (taken.includes(`${CUSTOM_AGENT}${n}`)) n++;
-  return { id: `${CUSTOM_AGENT}${n}`, name: "", command: "", args: [], resume_args: [], keep_api_keys: false, chat: "" };
+  return { id: `${CUSTOM_AGENT}${n}`, name: "", command: "", args: [], resume_args: [], keep_api_keys: false, chat: "", chat_args: [] };
 }
 
 /** « aider --model sonnet » → programme et arguments (séparés par des espaces, sans guillemets). */

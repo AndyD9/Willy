@@ -177,7 +177,12 @@ ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le
 choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
 et propose de supprimer les autres.
 
-**Codex, Gemini CLI, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
+**Gemini CLI** répond lui aussi dans le fil, par l'Agent Client Protocol (`gemini --acp`) : mêmes
+cartes, mêmes demandes d'autorisation, mêmes bascules et comparaisons que Claude Code. Son premier
+message met une dizaine de secondes à partir, le temps que le CLI démarre ; Willy le garde ensuite
+ouvert pour la session.
+
+**Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
 place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation.
 
@@ -205,6 +210,8 @@ src-tauri/src/           Cœur en Rust
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
                          événements de Willy, ses demandes d'autorisation
+  agents/acp.rs          Gemini CLI dans le fil : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
+                         la sortie du CLI), un processus gardé ouvert par session
   agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
   batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)

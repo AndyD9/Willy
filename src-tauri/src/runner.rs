@@ -42,7 +42,7 @@ pub fn send(state: &Arc<AppState>, session_id: &str, text: String, attachments: 
         bail!("{} tourne dans son terminal pour cette session : ferme-le pour continuer ici.", agent.name);
     }
     let ctx = begin(state, session_id, settings)?;
-    tauri::async_runtime::spawn(crate::agents::chat::run_turn(ctx, agent, text, attachments));
+    tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, text, attachments));
     Ok(())
 }
 

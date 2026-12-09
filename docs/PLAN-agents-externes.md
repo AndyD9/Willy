@@ -61,6 +61,39 @@ sous-agent. Ce qui est fait, et les écarts :
   réglages ; lue dans le binaire du CLI, pas essayée avec un serveur déclaré.
 - Dans ces sessions, le fil, les demandes d'autorisation, les bandeaux, le champ de saisie et les
   notifications nomment l'agent (« Claude Code ») au lieu de Willy, avec sa pastille (`speaker.tsx`).
+- **Gemini CLI dans le fil, par ACP : fait le 9 décembre 2026** (`agents/acp.rs`), sur la route
+  ACP décrite plus bas, avec ces choix et ces écarts :
+  - Poignée de main relevée sur le vrai Gemini CLI 0.33.1, sans lui envoyer de message :
+    `initialize` (version 1, `loadSession`), `session/new` (id, modes `default` / `autoEdit` /
+    `yolo` / `plan`, modèles), erreurs de `session/load` et `session/set_mode`. Il est natif
+    (`gemini --acp`) : pas de Node à détecter, pas d'adaptateur.
+  - Il met environ 9 s à répondre à `initialize` : **un processus par session, gardé ouvert**
+    d'un tour à l'autre (`AppState.acp`), fermé avec la session. Après un redémarrage de Willy,
+    `session/load` recharge sa conversation (ce qu'il rejoue est ignoré) ; s'il l'a perdue,
+    `session/new` et le compte rendu de toute la conversation (`relay::whole`). L'id de sa
+    conversation est gardé par session et par agent (`kv`, clé `agent_session:…`).
+  - Écart : écrit à la main (JSON-RPC, une ligne par message) plutôt qu'avec la crate
+    `agent-client-protocol`. Et **Willy n'annonce aucune capacité de client** (ni `fs/*` ni
+    `terminal/*`) : l'agent lit, écrit et lance ses commandes lui-même dans le dossier de la
+    session, et demande l'accord par `session/request_permission`. Les écritures ne passent donc
+    pas par le code de Willy et ne sont pas bornées au dossier par Willy.
+  - Modes : Manuel → `default`, Auto → `autoEdit`, Complet et Yolo → `yolo` (`session/set_mode`,
+    si l'agent propose ce mode). Réponse à une demande : `allow_once` ou `reject_once`, à défaut
+    l'option la plus proche dans le même sens ; « toujours » est retenu par Willy, pas par l'agent.
+  - Outils nommés d'après leur genre ACP (`read` → `read_file`, `edit` avec diff → `edit_file`
+    ou `write_file`, `execute` → `bash`, `search` → `grep`…), chemins relatifs au dossier.
+  - Arrêt : `session/cancel`, puis le processus est tué s'il ne conclut pas en 5 s. Un outil
+    resté sans résultat en reçoit un (« interrompu »), pour que l'historique reste lisible par
+    un autre moteur.
+  - Essayé avec un faux agent ACP en shell : un tour complet, le processus réutilisé, le
+    rechargement, la conversation perdue, une autorisation acceptée puis refusée, l'arrêt, un
+    agent qui meurt. **Pas essayé avec le vrai Gemini au-delà de la poignée de main** : la forme
+    réelle de ses appels d'outils et de ses demandes d'autorisation reste à vérifier
+    (`cargo test real_gemini -- --ignored --nocapture`, un message sur le compte Google).
+  - Pas fait : le menu des modèles de l'agent, les pièces jointes en `resource_link` (elles
+    partent en chemins dans le texte), retirer à Gemini les outils `willy_*` si Willy est
+    déclaré chez lui comme serveur MCP, le terminal de Gemini qui partage la conversation du fil
+    (non vérifié), OpenCode (`opencode acp`).
 - Le CLI donne aussi, non exploités : les tokens de chaque appel (`usage`, de quoi alimenter la
   jauge), le coût du tour (`total_cost_usd`) et l'état des limites de l'abonnement
   (`rate_limit_event`).
@@ -394,7 +427,7 @@ Claude Code), dans `batch.rs`, `useCompare.ts`, `EnginesDialog.tsx`, `CompareDia
   ensuite de supprimer les autres sessions du lot (leurs branches restent).
 - **Notifications** : celles des tours existaient déjà (fin de tour, demande d'accord) et valent
   pour chaque session du lot. Les hooks des CLI ne sont pas branchés.
-- Écarts : les agents qui n'ont que leur terminal (Codex, Gemini CLI, OpenCode) ne peuvent pas
+- Écarts : les agents qui n'ont que leur terminal (Codex, OpenCode) ne peuvent pas
   faire partie d'un lot, puisque Willy ne sait pas leur envoyer la demande tout seul : le « fini
   quand » avec Codex attend son mode intégré (étape 2). Les sessions d'un lot ne sont pas
   regroupées dans la barre latérale.
@@ -411,6 +444,11 @@ Claude Code), dans `batch.rs`, `useCompare.ts`, `EnginesDialog.tsx`, `CompareDia
   Code (`ANTHROPIC_BASE_URL`), il faut d'abord vérifier que llama.cpp sert l'API Anthropic avec les
   appels d'outils. Attention : la clé de llama-server devrait alors être passée à l'agent ; à faire
   seulement sur demande explicite dans le préréglage.
+  **Écartée le 9 décembre 2026** : un moteur « Claude Code (modèle local) » a été écrit puis
+  retiré à la demande de l'utilisateur, avant d'être fini. Ce qui a été relevé au passage :
+  llama.cpp (build 12359) et Ollama 0.40 répondent sur `/v1/messages` à une demande de texte, et
+  Claude Code 2.1.202 lancé avec `ANTHROPIC_BASE_URL` et `ANTHROPIC_AUTH_TOKEN` répond par Ollama.
+  Les appels d'outils par cette voie n'ont pas été vérifiés.
 - **Étape de plan confiée à un agent externe** : l'orchestrateur (`orchestrator.rs`) pourrait
   exécuter une étape avec un agent ACP au lieu d'un sous-agent local. Utile pour une étape que le
   modèle local rate.

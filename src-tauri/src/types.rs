@@ -76,8 +76,12 @@ pub struct ExternalAgent {
     /// pour que le CLI passe par l'abonnement de l'utilisateur et pas par l'API.
     pub keep_api_keys: bool,
     /// Protocole par lequel Willy converse avec le CLI sans terminal, dans le fil de la session :
-    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`). Vide = terminal seulement.
+    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`) ou "acp" (Agent Client
+    /// Protocol, voir `agents/acp.rs`). Vide = terminal seulement.
     pub chat: String,
+    /// Arguments qui lancent le CLI dans ce protocole, quand ce ne sont pas ceux du terminal
+    /// (`--acp` pour Gemini CLI).
+    pub chat_args: Vec<String>,
 }
 
 /// Port par défaut du serveur MCP de supervision.
@@ -176,7 +180,10 @@ impl Settings {
             for preset in crate::agents::presets() {
                 match s.agents.iter_mut().find(|a| a.id == preset.id) {
                     // Le protocole de chat tient au programme, pas à un choix de l'utilisateur.
-                    Some(saved) => saved.chat = preset.chat,
+                    Some(saved) => {
+                        saved.chat = preset.chat;
+                        saved.chat_args = preset.chat_args;
+                    }
                     None => s.agents.push(preset),
                 }
             }

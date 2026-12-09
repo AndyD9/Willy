@@ -81,7 +81,7 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<S
 }
 
 /// Le message tel que le CLI le reçoit : les pièces jointes sont des chemins qu'il lit lui-même.
-fn prompt_text(text: &str, attachments: &[String]) -> String {
+pub(super) fn prompt_text(text: &str, attachments: &[String]) -> String {
     if attachments.is_empty() {
         return text.to_string();
     }
@@ -358,16 +358,8 @@ fn result_text(content: &Value) -> String {
 /// carte (lecture, modification avec diff, commande…). Les autres gardent leur nom et leurs
 /// arguments.
 fn translate_tool(roots: &[PathBuf], name: &str, input: &Value) -> (String, Value) {
-    let path = |key: &str| {
-        let raw = input[key].as_str().unwrap_or_default();
-        // Claude Code donne des chemins absolus : relatifs au dossier de la session quand ils y sont.
-        let inside = roots.iter().find_map(|root| Path::new(raw).strip_prefix(root).ok());
-        match inside {
-            Some(rel) if rel.as_os_str().is_empty() => ".".to_string(),
-            Some(rel) => rel.to_string_lossy().to_string(),
-            None => raw.to_string(),
-        }
-    };
+    // Claude Code donne des chemins absolus : relatifs au dossier de la session quand ils y sont.
+    let path = |key: &str| super::relative_to(roots, input[key].as_str().unwrap_or_default());
     let (name, args) = match name {
         "Read" => ("read_file", json!({ "path": path("file_path"), "offset": input["offset"], "limit": input["limit"] })),
         "Write" => ("write_file", json!({ "path": path("file_path"), "content": input["content"] })),
@@ -461,7 +453,7 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, resume: bool) -> Result<Comma
 
 /// Lit la sortie d'erreur au fur et à mesure (un sous-processus du CLI peut la garder ouverte
 /// après lui) et en garde le début.
-fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
+pub(super) fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
     let kept: Arc<Mutex<Vec<u8>>> = Arc::default();
     let sink = kept.clone();
     let reading = tokio::spawn(async move {

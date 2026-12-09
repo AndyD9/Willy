@@ -19,7 +19,7 @@ export function AgentsSection({ settings: s, onChange }: { settings: Settings; o
 
   return (
     <section className="space-y-3">
-      <SectionTitle hint="Dans une conversation, tu choisis qui travaille : le modèle local, ou un de ces agents (Claude Code répond dans le fil, les autres dans leur terminal). L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API : Willy ne lui demande aucune clé.">
+      <SectionTitle hint="Dans une conversation, tu choisis qui travaille : le modèle local, ou un de ces agents (Claude Code et Gemini CLI répondent dans le fil, les autres dans leur terminal). L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API : Willy ne lui demande aucune clé.">
         Agents CLI
       </SectionTitle>
       {s.agents.map((a) => {

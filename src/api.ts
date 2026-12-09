@@ -53,8 +53,10 @@ export interface ExternalAgent {
   resume_args: string[];
   /** Laisser au CLI les clés d'API de l'environnement (sinon Willy les retire : abonnement, pas API). */
   keep_api_keys: boolean;
-  /** Protocole de conversation dans le fil ("claude"), fixé par Willy ; vide = terminal seulement. */
+  /** Protocole de conversation dans le fil ("claude", "acp"), fixé par Willy ; vide = terminal seulement. */
   chat: string;
+  /** Arguments qui lancent le CLI dans ce protocole, fixés par Willy. */
+  chat_args: string[];
 }
 
 /** Un agent des réglages, et s'il est installé sur cette machine. */
