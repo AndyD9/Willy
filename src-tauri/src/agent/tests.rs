@@ -482,6 +482,7 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
         settings,
         cancel: CancellationToken::new(),
     };
+    let begun = std::time::Instant::now();
     let turn = tokio::spawn(run_turn(ctx, "Lance true.".into(), vec![]));
     // L'utilisateur met 400 ms à répondre.
     let tx = loop {
@@ -494,7 +495,10 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     tx.send(Decision::from_user("allow".into())).unwrap();
     turn.await.unwrap();
+    // Le tour tient dans `total` et l'attente dure au moins 400 ms : sans dépendre de la vitesse
+    // de la machine, au plus `total - 400` ms de travail (1 ms d'arrondi).
+    let total = begun.elapsed().as_millis() as i64;
     let work = state.store.session(&session.id).unwrap().work_ms;
-    assert!(work < 300, "l'attente de la réponse est retirée : {work} ms comptés");
+    assert!(work <= total - 400 + 1, "l'attente de la réponse est retirée : {work} ms comptés sur {total}");
     std::fs::remove_dir_all(&dir).ok();
 }
