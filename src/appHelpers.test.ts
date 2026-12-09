@@ -3,6 +3,8 @@ import type { Session } from "./api";
 import {
   agentChats, agentName,
   badgeCount,
+  batchOf,
+  changeTotals,
   formatTokens,
   formatWork,
   hostOf,
@@ -87,6 +89,7 @@ const session = (id: string, project_id: string, title = id): Session => ({
   work_ms: 0,
   agent: null,
   agent_started: false,
+  batch: null,
 });
 
 describe("sessionTitle et projectsOf", () => {
@@ -203,6 +206,19 @@ describe("sessionStatus et badgeCount", () => {
     const afterLocal = [user, reply("claude"), user, reply()];
     expect(takeOverAgents(afterLocal, [claude, codex])).toEqual([claude]);
     expect(takeOverAgents([user, reply("codex")], [claude, codex])).toEqual([claude, codex]);
+  });
+
+  it("retrouve les sessions lancées ensemble sur la même demande", () => {
+    const s = (id: string, batch: string | null, created_at: number) => ({ id, project_id: "p", batch, created_at }) as Session;
+    const sessions = { p: [s("c", "lot", 3), s("x", null, 2), s("a", "lot", 1), s("y", "autre", 0)] };
+    expect(batchOf(sessions, sessions.p[0]).map((x) => x.id)).toEqual(["a", "c"]);
+    expect(batchOf(sessions, sessions.p[1])).toEqual([]);
+  });
+
+  it("additionne les modifications d'une session", () => {
+    const file = (added: number, removed: number) => ({ path: "f", status: "M", added, removed });
+    expect(changeTotals({ branch: "b", base: "x", commits: 0, files: [file(3, 1), file(2, 0)] })).toEqual({ files: 2, added: 5, removed: 1 });
+    expect(changeTotals(null)).toEqual({ files: 0, added: 0, removed: 0 });
   });
 
   it("prévient avant d'envoyer à un agent CLI une conversation qui a avancé sans lui", () => {

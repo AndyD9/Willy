@@ -1,5 +1,6 @@
 mod agent;
 mod agents;
+mod batch;
 mod clock;
 mod commands;
 mod compact;
@@ -97,6 +98,8 @@ pub fn run() {
             commands::sessions::set_session_mode,
             commands::sessions::session_changes,
             commands::sessions::session_diff,
+            commands::sessions::launch_batch,
+            commands::sessions::keep_session,
             commands::sessions::get_session_data,
             commands::sessions::search_files,
             commands::turns::send_message,

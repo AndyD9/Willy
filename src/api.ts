@@ -138,6 +138,21 @@ export interface Session {
   agent: string | null;
   /** Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation. */
   agent_started: boolean;
+  /** Lot de la session : les sessions lancées ensemble sur la même demande portent le même. */
+  batch: string | null;
+}
+
+/** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
+export type Engine = string | null;
+
+/** Ce que « Garder celle-ci » a fait. */
+export interface Kept {
+  /** Branche de la session, fusionnée… */
+  branch: string;
+  /** …dans cette branche du projet. */
+  into: string;
+  /** Les autres sessions de la comparaison. */
+  others: Session[];
 }
 
 export interface ToolCall {
@@ -312,6 +327,11 @@ export const api = {
   mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
   sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
+  /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
+  launchBatch: (projectId: string, engines: Engine[], text: string, attachments: string[]) =>
+    invoke<Session[]>("launch_batch", { projectId, engines, text, attachments }),
+  /** Fusionne la branche d'une session isolée dans la branche courante du projet. */
+  keepSession: (id: string) => invoke<Kept>("keep_session", { id }),
   sessionDiff: (id: string) => invoke<string>("session_diff", { id }),
   indexStatus: (projectId: string) => invoke<IndexStatus>("index_status", { projectId }),
   indexRunning: (projectId: string) => invoke<boolean>("index_running", { projectId }),

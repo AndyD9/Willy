@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { AgentInfo, ContextUsage, PermissionMode, Settings } from "../api";
 import { MODES, formatTokens } from "../appHelpers";
-import { Terminal } from "./icons";
+import { Columns, Terminal } from "./icons";
 
 /** Valeur du sélecteur de moteur pour un agent CLI (les autres valeurs sont des modèles locaux). */
 const AGENT = "agent:";
@@ -22,6 +22,11 @@ export function ComposerFooter(p: {
   agent?: { id: string; name: string; onTerminal?: () => void };
   /** Un tour est en cours : le moteur ne change pas maintenant. */
   running: boolean;
+  /**
+   * La demande peut partir sur plusieurs moteurs à la fois (session encore vide, dépôt git).
+   * `names` : les moteurs déjà choisis pour la prochaine demande.
+   */
+  compare?: { names: string[] | null; onOpen: () => void };
   /** Choisir ce modèle local (et lui rendre la conversation si un agent CLI la menait). */
   onModel: (model: string) => void;
   /** Confier la conversation à cet agent CLI. */
@@ -38,7 +43,7 @@ export function ComposerFooter(p: {
         aria-label="Moteur de la conversation"
         className={`btn btn-sm bg-transparent max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
         value={p.agent ? AGENT + p.agent.id : local}
-        disabled={p.running && !!p.agent}
+        disabled={(p.running && !!p.agent) || !!p.compare?.names}
         onChange={(e) => {
           const v = e.target.value;
           if (v.startsWith(AGENT)) p.onAgent(v.slice(AGENT.length));
@@ -61,6 +66,21 @@ export function ComposerFooter(p: {
           </optgroup>
         )}
       </select>
+      {p.compare && (
+        <button
+          className={`btn btn-sm max-w-64 ${p.compare.names ? "btn-on" : "bg-transparent"}`}
+          aria-pressed={!!p.compare.names}
+          title={
+            p.compare.names
+              ? "Ta prochaine demande part chez chacun de ces moteurs, dans une session isolée par moteur"
+              : "Lancer la même demande sur plusieurs moteurs, puis garder le meilleur travail"
+          }
+          onClick={p.compare.onOpen}
+        >
+          <Columns />
+          <span className="truncate">{p.compare.names ? p.compare.names.join(" + ") : "Comparer"}</span>
+        </button>
+      )}
       {p.agent?.onTerminal && (
         <button
           className="btn btn-sm bg-transparent"

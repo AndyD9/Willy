@@ -17,7 +17,7 @@ import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { agentChats, agentName, badgeCount, lastAuthor, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
+import { agentChats, agentName, badgeCount, batchOf, lastAuthor, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
@@ -27,6 +27,9 @@ import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { AgentTerminal } from "./components/AgentTerminal";
 import { useAgents } from "./hooks/useAgents";
+import { useCompare } from "./hooks/useCompare";
+import { CompareDialog } from "./components/CompareDialog";
+import { EnginesDialog } from "./components/EnginesDialog";
 import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
@@ -52,7 +55,7 @@ import {
 
 export default function App() {
   const [showSettings, setShowSettings] = useState(false);
-  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | null>(null);
+  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
@@ -103,6 +106,8 @@ export default function App() {
     removeProject,
     newSession,
     deleteSession,
+    dropSession,
+    adoptBatch,
     renameSession,
   } = useSessions({ views, ask, showError, onSwitch: stopEditing });
   const { agents, agentsRef, installed, status: agentStatus, loadAgents } = useAgents({ activeRef, setUnread });
@@ -119,6 +124,16 @@ export default function App() {
     refreshSessions,
     refreshChanges,
     showError,
+  });
+
+  const compare = useCompare({
+    active,
+    ask,
+    showError,
+    engineName: (s) => (s.agent ? agentName(agents, s.agent) : "Willy"),
+    adoptBatch,
+    dropSession,
+    onMerged: () => active && refreshChanges(active.id),
   });
 
   // Chargement initial : réglages et serveur, puis projets et sessions.
@@ -145,6 +160,11 @@ export default function App() {
 
   async function send(text: string, attachments: string[]) {
     if (!active) return;
+    if (compare.engines) {
+      // Rien n'est parti : la demande revient dans la zone de saisie.
+      if (!(await compare.launch(text, attachments))) setDraft({ text, attachments, nonce: Date.now() });
+      return;
+    }
     if (editing) {
       stopEditing();
       await rewindAndSend(active.id, { text, attachments });
@@ -276,6 +296,10 @@ export default function App() {
   /** Qui parle dans le fil : le moteur du moment, et l'auteur de chaque réponse passée. */
   const speakerOf = (id: string | null) => (id ? { name: agentName(agents, id), agent: id } : WILLY);
   const speakers = { current: speakerOf(active?.agent ?? null), of: speakerOf };
+  /** Les sessions lancées avec celle-ci sur la même demande (vide hors comparaison). */
+  const batch = active ? batchOf(sessions, active) : [];
+  /** Agents CLI installés à qui Willy sait envoyer une demande tout seul. */
+  const chatAgents = installed.filter((a) => a.chat);
   const agentInTerminal = !!active && !!agent && (!agent.chat || inTerminal.has(active.id));
   const setInTerminal = (id: string, on: boolean) =>
     setInTerminalIds((cur) => {
@@ -308,6 +332,13 @@ export default function App() {
 
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
   const pending = view ? pendingPermission(view.blocks) : null;
+  // Comparer se décide avant la première demande, dans un dépôt git (une branche par moteur),
+  // quand il y a au moins deux moteurs à qui Willy sait l'envoyer.
+  const canCompare =
+    !!project?.is_git &&
+    !!view &&
+    view.blocks.length === 0 &&
+    chatAgents.length + (settings?.roles.main.model ? 1 : 0) >= 2;
   const queuedMsg = active ? queued.current.get(active.id) : undefined;
 
   const paletteActions: PaletteAction[] = [];
@@ -389,6 +420,8 @@ export default function App() {
               project={project}
               changes={changes}
               showTerminal={showTerminal}
+              compared={batch.length}
+              onCompare={() => setDialog("compare")}
               onOpenChanges={() => setDialog("changes")}
               onOpenDocs={() => setDialog("docs")}
               onToggleTerminal={() => setShowTerminal(!showTerminal)}
@@ -499,6 +532,14 @@ export default function App() {
                             : undefined
                         }
                         running={view.running}
+                        compare={
+                          canCompare
+                            ? {
+                                names: compare.engines && compare.engines.map((e) => speakerOf(e).name),
+                                onOpen: () => setDialog("engines"),
+                              }
+                            : undefined
+                        }
                         onAgent={setAgent}
                         onModel={setLocalModel}
                         onMode={setMode}
@@ -560,6 +601,42 @@ export default function App() {
       )}
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "engines" && settings && (
+        <EnginesDialog
+          localModel={settings.roles.main.model}
+          agents={chatAgents}
+          chosen={compare.engines}
+          onChoose={(engines) => {
+            compare.setEngines(engines);
+            setDialog(null);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "compare" && active && batch.length > 1 && (
+        <CompareDialog
+          sessions={batch}
+          activeId={active.id}
+          running={running}
+          waiting={waiting}
+          speakerOf={speakerOf}
+          onOpen={(s) => {
+            setDialog(null);
+            selectSession(s);
+          }}
+          onDiff={async (s) => {
+            await selectSession(s);
+            setDialog("changes");
+          }}
+          onKeep={async (s) => {
+            if (!(await compare.keep(s))) return;
+            // Les autres sessions ont pu être supprimées, celle qui était ouverte comprise.
+            setDialog(null);
+            selectSession(s);
+          }}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog === "changelog" && <ChangelogDialog version={updater.version} onClose={() => setDialog(null)} />}
       {confirmNode}

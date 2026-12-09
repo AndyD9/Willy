@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type AgentInfo, type EventEnvelope, type Session } from "../api";
-import { applyEvent, fromStored, lastUserBlock, type SessionView } from "../blocks";
+import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView } from "../blocks";
 import { notify, projectsOf, queueDraft, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
 
 interface Options {
@@ -44,9 +44,7 @@ export function useAgentEvents({
       rerender();
       return;
     }
-    view.blocks.push({ kind: "user", text, attachments });
-    view.running = true;
-    view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
+    startTurn(view, text, attachments);
     rerender();
     try {
       await api.sendMessage(sessionId, text, attachments);

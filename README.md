@@ -170,6 +170,13 @@ local. Il garde sa propre conversation et ne voit pas celle de Willy : avec ton 
 Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils
 appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
 
+**Comparer plusieurs moteurs** : dans une session encore vide d'un projet git, « Comparer » (sous la
+zone de saisie) envoie ta prochaine demande en même temps au modèle local et à Claude Code, chacun
+dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
+ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le travail de la session
+choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
+et propose de supprimer les autres.
+
 **Codex, Gemini CLI, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
 place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation.
@@ -198,6 +205,9 @@ src-tauri/src/           Cœur en Rust
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
                          événements de Willy, ses demandes d'autorisation
+  agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
+  batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
+                         (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
@@ -208,7 +218,7 @@ src-tauri/src/           Cœur en Rust
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
   index/                 Index des documents : extract.rs (texte, PDF, DOCX, extraits) · embed.rs · sources.rs
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
-  worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications et diff
+  worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets, sessions, messages, plan, réglages
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,

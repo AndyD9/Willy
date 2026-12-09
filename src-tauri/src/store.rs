@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -156,7 +156,7 @@ impl Store {
 
     /// Colonnes lues par `row_session`, dans l'ordre.
     const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
-        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started";
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch";
 
     /// Un agent CLI donne sa réponse par morceaux, enregistrés un par un : un texte, puis chaque appel
 /// d'outil. Pour le modèle local qui reprend la conversation, ils redeviennent un seul message
@@ -198,6 +198,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             work_ms: r.get(11)?,
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
+            batch: r.get(14)?,
         })
     }
 
@@ -236,6 +237,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             work_ms: 0,
             agent: None,
             agent_started: false,
+            batch: None,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
@@ -285,6 +287,23 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     }
 
     /// Le CLI de la session a été lancé : la prochaine fois, on reprend sa conversation.
+    /// Range la session dans un lot (voir `batch.rs`).
+    pub fn set_batch(&self, id: &str, batch: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET batch=?2 WHERE id=?1", params![id, batch])?;
+        Ok(())
+    }
+
+    /// Les sessions d'un lot, dans l'ordre de leur création.
+    pub fn batch_sessions(&self, batch: &str) -> Result<Vec<Session>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!(
+            "SELECT {} FROM sessions WHERE batch=?1 ORDER BY created_at, rowid",
+            Self::SESSION_COLS
+        ))?;
+        let rows = st.query_map([batch], Self::row_session)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn set_agent_started(&self, id: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute("UPDATE sessions SET agent_started='1', updated_at=?2 WHERE id=?1", params![id, now()])?;

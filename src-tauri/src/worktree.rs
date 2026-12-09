@@ -76,6 +76,36 @@ pub fn remove(repo: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Commite tout le travail en cours du dossier, fichiers nouveaux compris, s'il y en a.
+pub fn commit_all(dir: &Path, message: &str) -> Result<()> {
+    git(dir, &["add", "-A"])?;
+    if !git(dir, &["status", "--porcelain"])?.trim().is_empty() {
+        git(dir, &["commit", "-q", "-m", message])?;
+    }
+    Ok(())
+}
+
+/// Fusionne `branch` dans la branche courante de `repo`, par un commit de fusion. Renvoie le nom
+/// de la branche courante. En cas de conflit la fusion est annulée : le dépôt reste comme il était.
+pub fn merge(repo: &Path, branch: &str, message: &str) -> Result<String> {
+    let into = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+    if git(repo, &["rev-list", "--count", &format!("HEAD..{branch}")])?.trim() == "0" {
+        bail!("La branche {branch} n'apporte rien : il n'y a rien à fusionner.");
+    }
+    let out = run_git(repo, &["merge", "--no-ff", "-m", message, branch])?;
+    if out.status.success() {
+        return Ok(into);
+    }
+    // Une fusion commencée (conflit) est annulée ; sinon git a refusé avant de toucher au dépôt.
+    if run_git(repo, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?.status.success() {
+        git(repo, &["merge", "--abort"])?;
+        bail!(
+            "Conflit entre {branch} et {into} : la fusion est annulée, rien n'a changé. Pour la faire à la main, dans le dossier du projet : git merge {branch}"
+        );
+    }
+    bail!("git a refusé de fusionner {branch} dans {into} : {}", String::from_utf8_lossy(&out.stderr).trim());
+}
+
 #[derive(Serialize)]
 pub struct FileChange {
     pub path: String,

@@ -1,6 +1,6 @@
 // Petites fonctions et constantes de l'écran principal.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { AgentInfo, AgentStatus, FileChange, PermissionMode, Session } from "./api";
+import type { AgentInfo, AgentStatus, Changes, FileChange, PermissionMode, Session } from "./api";
 import { authorOf, hasPendingPermission, type Block, type SessionView } from "./blocks";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
@@ -132,6 +132,20 @@ export function sessionStatus(views: Map<string, SessionView>, agents: Record<st
   }
   for (const [id, status] of Object.entries(agents)) if (status === "working") running.add(id);
   return { running, waiting };
+}
+
+/** Les sessions lancées ensemble sur la même demande que `session`, elle comprise, de la plus ancienne à la plus récente. */
+export function batchOf(sessions: Record<string, Session[]>, session: Session): Session[] {
+  if (!session.batch) return [];
+  return (sessions[session.project_id] ?? [])
+    .filter((s) => s.batch === session.batch)
+    .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
+}
+
+/** Fichiers touchés, lignes ajoutées et retirées. */
+export function changeTotals(changes: Changes | null | undefined) {
+  const files = changes?.files ?? [];
+  return { files: files.length, added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) };
 }
 
 /** L'agent converse-t-il dans le fil de Willy (sinon : dans son terminal seulement) ? */

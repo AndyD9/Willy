@@ -31,6 +31,25 @@ pub(crate) async fn create_session(
     super::agents::assign(&state, &session, &agent)
 }
 
+/// Lance la même demande sur plusieurs moteurs (null = le modèle local), une session isolée par
+/// moteur : voir `batch.rs`.
+#[tauri::command]
+pub(crate) async fn launch_batch(
+    state: S<'_>,
+    project_id: String,
+    engines: Vec<Option<String>>,
+    text: String,
+    attachments: Vec<String>,
+) -> Result<Vec<Session>, String> {
+    crate::batch::launch(&state, &project_id, engines, text, attachments).await.map_err(e)
+}
+
+/// Garde le travail d'une session isolée : fusionne sa branche dans la branche courante du projet.
+#[tauri::command]
+pub(crate) async fn keep_session(state: S<'_>, id: String) -> Result<crate::batch::Kept, String> {
+    crate::batch::keep(&state, &id).await.map_err(e)
+}
+
 #[tauri::command]
 pub(crate) async fn delete_session(
     state: S<'_>,

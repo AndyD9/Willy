@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type Project, type Session } from "../api";
-import { emptyView, fromStored, type SessionView } from "../blocks";
+import { emptyView, fromStored, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 import { disposeAgentTerminal } from "../components/AgentTerminal";
 import { disposeTerminal } from "../components/TerminalPanel";
@@ -110,12 +110,33 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
       danger: true,
     });
     if (!ok) return;
+    await dropSession(s);
+  }
+
+  /** Supprime la session sans poser de question. */
+  async function dropSession(s: Session) {
     disposeTerminal(s.id);
     disposeAgentTerminal(s.id);
     await api.deleteSession(s.id);
     views.current.delete(s.id);
-    if (active?.id === s.id) setActive(null);
+    if (activeRef.current?.id === s.id) setActive(null);
     await refreshSessions(s.project_id);
+  }
+
+  /**
+   * Une demande vient de partir sur plusieurs moteurs (`batch`, une session chacun) depuis la
+   * session vide `replaced` : celle-ci disparaît, et la première du lot s'ouvre. Chaque fil
+   * commence comme après un envoi ordinaire : la demande, et le tour en cours.
+   */
+  async function adoptBatch(batch: Session[], replaced: Session, first: { text: string; attachments: string[] }) {
+    for (const s of batch) {
+      const view = { ...emptyView(), agent: s.agent };
+      startTurn(view, first.text, first.attachments);
+      views.current.set(s.id, view);
+    }
+    await dropSession(replaced);
+    onSwitch();
+    setActive(batch[0]);
   }
 
   async function renameSession(s: Session, title: string | null) {
@@ -148,6 +169,8 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     removeProject,
     newSession,
     deleteSession,
+    dropSession,
+    adoptBatch,
     renameSession,
   };
 }

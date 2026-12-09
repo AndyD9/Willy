@@ -376,6 +376,32 @@ session se rouvre après un redémarrage avec son historique.
 **Fini quand :** une même demande lancée sur Willy, Claude Code et Codex donne trois sessions, la
 vue de comparaison les montre côte à côte, et « Garder celle-ci » fusionne la branche choisie.
 
+**État (9 décembre 2026) : fait pour les moteurs qui conversent dans le fil** (le modèle local et
+Claude Code), dans `batch.rs`, `useCompare.ts`, `EnginesDialog.tsx`, `CompareDialog.tsx`.
+
+- **Lancer** : dans une session encore vide d'un projet git, le bouton « Comparer » sous la zone de
+  saisie ouvre le choix des moteurs. La demande suivante part chez chacun (`launch_batch`) : une
+  session isolée par moteur, même `sessions.batch`. La session vide d'où elle est partie disparaît,
+  la première du lot s'ouvre. Un lot refusé (moteur inconnu, pas de dépôt git, agent en terminal
+  seul) ne crée rien.
+- **Comparer** : le bouton « Comparer N moteurs » de l'en-tête d'une session du lot ouvre la vue :
+  par moteur, son état (au travail, attend ton accord, a terminé), les fichiers et lignes modifiés,
+  le temps de travail, sa branche ; « Ouvrir », « Diff », « Garder ».
+- **Garder** (`keep_session`) : après confirmation, le travail en cours de la session est commité
+  sur sa branche (`git add -A`, message = titre de la session), puis la branche est fusionnée dans
+  la branche courante du projet (`git merge --no-ff`). En cas de conflit la fusion est annulée
+  (`git merge --abort`) et le message donne la commande pour la faire à la main. Willy propose
+  ensuite de supprimer les autres sessions du lot (leurs branches restent).
+- **Notifications** : celles des tours existaient déjà (fin de tour, demande d'accord) et valent
+  pour chaque session du lot. Les hooks des CLI ne sont pas branchés.
+- Écarts : les agents qui n'ont que leur terminal (Codex, Gemini CLI, OpenCode) ne peuvent pas
+  faire partie d'un lot, puisque Willy ne sait pas leur envoyer la demande tout seul : le « fini
+  quand » avec Codex attend son mode intégré (étape 2). Les sessions d'un lot ne sont pas
+  regroupées dans la barre latérale.
+- Essayé par les tests : un lot modèle local (serveur simulé) + faux CLI, chacun dans son
+  worktree ; la fusion, le conflit, les refus. Pas essayé : un lot avec le vrai Claude Code, ni
+  la fenêtre de Willy (choix des moteurs, vue de comparaison).
+
 ---
 
 ## Étape 4 : pistes

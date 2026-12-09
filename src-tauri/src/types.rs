@@ -465,6 +465,9 @@ pub struct Session {
     pub agent: Option<String>,
     /// Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation.
     pub agent_started: bool,
+    /// Lot de la session : les sessions lancées ensemble sur la même demande, une par moteur,
+    /// portent le même (voir `batch.rs`).
+    pub batch: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -335,6 +335,13 @@ export function lastUserBlock(blocks: Block[]) {
   return null;
 }
 
+/** Un message de l'utilisateur vient de partir : il s'affiche, et le tour commence. */
+export function startTurn(view: SessionView, text: string, attachments: string[]) {
+  view.blocks.push({ kind: "user", text, attachments });
+  view.running = true;
+  view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
+}
+
 export type BlockGroup = { kind: "user" | "agent" | "plain"; agent: string | null; items: { block: Block; key: string | number }[] };
 
 /**
