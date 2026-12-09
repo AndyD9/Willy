@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Willy — aperçu avec données de démo</title>
+    <!--
+      L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
+      données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
+      changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings (rien : l'accueil).
+    -->
+    <script>
+      // Chrome sans fenêtre, en temps virtuel, ne sert pas requestAnimationFrame : l'interface, qui
+      // se redessine par image après un évènement, resterait figée.
+      window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+      window.cancelAnimationFrame = (id) => clearTimeout(id);
+      const now = Date.now();
+      const MIN = 60e3, DAY = 86400e3;
+      const sess = (id, project_id, title, ago, extra = {}) => ({
+        id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, ...extra,
+      });
+      const sessions = {
+        meteo: [
+          sess("cache", "meteo", "Cache des prévisions", 2 * MIN, { branch: "willy/cache-previsions", worktree: "/Users/demo/.willy/worktrees/cache", base: "a41c9e2", work_ms: 194000 }),
+          sess("arrondi", "meteo", "Arrondi des températures", DAY + 2 * MIN),
+          sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
+        ],
+        notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
+      };
+      const m = (message, parent = null) => ({ parent, message });
+      const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
+      const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
+      const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
+      const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
+      const data = {
+        cache: {
+          messages: [
+            m({ role: "user", content: "Ajoute un cache aux appels de l'API de prévisions : 10 minutes par ville, sur disque. Et écris les tests." }),
+            m({ role: "assistant", content: "Je regarde d'abord comment le client appelle l'API.", tool_calls: [
+              call("r1", "read_file", { path: "src/meteo/client.py" }), call("r2", "read_file", { path: "tests/test_client.py" }),
+              call("r3", "grep", { pattern: "fetch_forecast", path: "src" }), call("r4", "list_dir", { path: "src/meteo" }),
+              call("k1", "task", { description: "Repérer les autres appels réseau", prompt: "Liste les fonctions de src/meteo qui appellent le réseau." }),
+            ] }),
+            ok("r1"), ok("r2"), ok("r3"), ok("r4"),
+            m({ role: "assistant", content: "", tool_calls: [call("k1a", "grep", { pattern: "requests\\.", path: "src/meteo" }), call("k1b", "read_file", { path: "src/meteo/alerts.py" })] }, "k1"),
+            m({ role: "tool", tool_call_id: "k1a", content: "2 résultats" }, "k1"), m({ role: "tool", tool_call_id: "k1b", content: "…" }, "k1"),
+            ok("k1", "Deux appels réseau : `fetch_forecast` (client.py) et `fetch_alerts` (alerts.py)."),
+            m({ role: "assistant", content: "Le cache se place dans `client.py`, autour de `fetch_forecast`. Plan :", tool_calls: [
+              call("p1", "todo_write", { todos: todos.map((content) => ({ content, status: "pending" })) }),
+              call("w1", "write_file", { path: "src/meteo/cache.py", content: "…" }),
+              call("e1", "edit_file", { path: "src/meteo/client.py", old_string: "def fetch_forecast(city):", new_string: "@disk_cache(ttl=600)\ndef fetch_forecast(city):" }),
+              call("w2", "write_file", { path: "tests/test_cache.py", content: "…" }),
+              call("b1", "bash", { command: "uv run pytest -q" }),
+            ] }),
+            ok("p1"), ok("w1"), ok("e1"), ok("w2"), ok("b1", "14 passed in 0.42s"),
+            m({ role: "assistant", content: "C'est fait. Le cache est en place et les tests passent (14/14).\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
+          ],
+          plan: todos.map((content) => ({ content, status: "completed" })),
+          running: false, instructions: "AGENTS.md", usage: usage(12600, 2900), supervision: null, agent: null,
+        },
+        export: {
+          messages: [
+            m({ role: "user", content: "Ajoute une option --semaine à `meteo export` : une ligne par semaine avec le min, le max et la moyenne." }),
+            m({ role: "assistant", content: "Je lis le module d'export et ses tests.", tool_calls: [
+              call("x1", "read_file", { path: "src/meteo/export.py" }), call("x2", "read_file", { path: "tests/test_export.py" }), call("x3", "grep", { pattern: "writerows", path: "src" }),
+            ] }),
+            ok("x1"), ok("x2"), ok("x3"),
+            m({ role: "assistant", content: "Les relevés sont déjà triés par date : il suffit de les regrouper par semaine ISO avant d'écrire le CSV. J'ajoute l'agrégation dans `export.py`.", tool_calls: [
+              call("x4", "edit_file", { path: "src/meteo/export.py", old_string: "", new_string: "" }),
+            ] }),
+          ],
+          plan: [], running: true, instructions: "AGENTS.md", usage: usage(3400, 2900), supervision: null, agent: null,
+        },
+      };
+      const empty = { messages: [], plan: [], running: false, instructions: "AGENTS.md", usage: null, supervision: null, agent: null };
+      const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
+      const diff = [
+        ...added("src/meteo/cache.py", [
+          "import functools, json, time", "from pathlib import Path", "", 'CACHE_DIR = Path.home() / ".cache" / "meteo-cli"', "", "",
+          "def disk_cache(ttl: int):", '    """Met en cache le résultat sur disque, par argument, pendant `ttl` secondes."""', "    def wrap(fn):", "        @functools.wraps(fn)",
+          "        def inner(key: str):", '            path = CACHE_DIR / f"{fn.__name__}-{key.lower()}.json"', "            try:", "                if time.time() - path.stat().st_mtime < ttl:",
+          "                    return json.loads(path.read_text())", "            except (OSError, ValueError):", "                pass", "            value = fn(key)",
+          "            path.parent.mkdir(parents=True, exist_ok=True)", "            path.write_text(json.dumps(value))", "            return value", "        return inner", "    return wrap",
+        ]),
+        "diff --git a/src/meteo/client.py b/src/meteo/client.py", "--- a/src/meteo/client.py", "+++ b/src/meteo/client.py", "@@ -1,6 +1,9 @@",
+        " import requests", "+", "+from .cache import disk_cache", " ", "+@disk_cache(ttl=600)", " def fetch_forecast(city):",
+        ...added("tests/test_cache.py", ["import time", "", "from meteo.cache import disk_cache"]),
+      ].join("\n");
+      const role = (model) => ({ server: "srv", model, thinking: "", temperature: null, max_tokens: null });
+      let settings = {
+        servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
+        roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
+        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, useful_context: 0,
+        supervise_enabled: false, supervise_port: 0, agents: [],
+      };
+      const handlers = {};
+      const table = {
+        get_settings: () => settings,
+        save_settings: (a) => { settings = a.settings; return null; },
+        list_models: () => ["qwen3-coder-30b-a3b", "qwen3-4b"],
+        server_info: () => ({ context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp" }),
+        list_projects: () => [
+          { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: true },
+          { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
+        ],
+        list_sessions: (a) => sessions[a.projectId] ?? [],
+        list_agents: () => [],
+        get_session_data: (a) => data[a.id] ?? empty,
+        session_changes: (a) => (a.id === "cache" ? { branch: "willy/cache-previsions", base: "a41c9e2", commits: 0, files: [
+          { path: "src/meteo/cache.py", status: "A", added: 23, removed: 0 }, { path: "src/meteo/client.py", status: "M", added: 3, removed: 0 }, { path: "tests/test_cache.py", status: "A", added: 54, removed: 0 },
+        ] } : null),
+        session_diff: () => diff,
+        search_files: () => [],
+        mcp_status: () => ({ servers: [], errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json" }),
+        mcp_config_file: () => "~/.willy/mcp.json",
+        supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
+        "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
+        "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },
+        "plugin:app|version": () => "0.2.3",
+      };
+      let callbacks = 0;
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+        transformCallback(fn) { const id = ++callbacks; window["_" + id] = fn; return id; },
+        unregisterCallback() {},
+        convertFileSrc: (p) => p,
+        invoke: async (cmd, args) => (table[cmd] ? table[cmd](args ?? {}) : null),
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+      // --- Scènes : quelques clics et évènements, comme le ferait l'utilisateur et le backend.
+      const emit = (session_id, event) => (handlers.agent ?? []).forEach((id) => window["_" + id]({ event: "agent", id, payload: { session_id, parent: null, event } }));
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      /** Clique le plus petit élément dont le texte contient `text`. */
+      async function click(text) {
+        for (let i = 0; i < 50; i++) {
+          const hits = [...document.querySelectorAll("button, [role=button]")].filter((e) => e.textContent.includes(text));
+          const el = hits.sort((a, b) => a.textContent.length - b.textContent.length)[0];
+          if (el) { el.click(); await wait(300); return; }
+          await wait(100);
+        }
+        throw new Error(`introuvable : ${text}`);
+      }
+      const scenes = {
+        session: () => click("Cache des prévisions"),
+        changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
+        settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        permission: async () => {
+          await click("Export CSV par semaine");
+          // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à
+          // ce que la demande s'affiche.
+          for (let i = 0; i < 50 && !document.querySelector("[id^=perm-]"); i++) {
+            emit("export", { type: "stats", stats: { prompt_tokens: 9400, cached_tokens: 8930, prompt_ms: 300, gen_tokens: 412, gen_ms: 7500 } });
+            emit("export", { type: "permission_request", request_id: "demo", tool: "edit_file", title: "Modifier src/meteo/export.py", detail: [
+              "- def export(rows, out):", "-     writer = csv.writer(out)", "-     writer.writerows(rows)",
+              "+ def export(rows, out, weekly=False):", "+     writer = csv.writer(out)", "+     if weekly:",
+              "+         rows = aggregate_by_week(rows)  # min, max, moyenne", "+     writer.writerows(rows)",
+            ].join("\n") });
+            await wait(200);
+          }
+        },
+      };
+      window.addEventListener("load", async () => {
+        const scene = scenes[location.hash.slice(1)];
+        if (scene) await scene();
+        document.title = "prêt";
+      });
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
