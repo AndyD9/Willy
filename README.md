@@ -242,6 +242,7 @@ src-tauri/src/           Cœur en Rust
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
                          et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
+  secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
@@ -323,8 +324,9 @@ Points propres aux modèles locaux :
 - **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
   Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
   projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
-  le jeton va dans le trousseau du système (dans `~/.willy/mcp-auth.json` s'il n'y en a pas, et en
-  développement) et se renouvelle seul. Pour un service qui n'enregistre pas ses clients tout seul, crée
+  le jeton va dans le trousseau du système (dans `~/.willy/secrets.json` s'il n'y en a pas, et en
+  développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
+  y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Pour un service qui n'enregistre pas ses clients tout seul, crée
   une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration

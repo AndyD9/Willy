@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type McpOverview, type McpServerConfig, type McpServerStatus } from "../../api";
+import { api, type McpOverview, type McpSecrets, type McpServerConfig, type McpServerStatus } from "../../api";
 import { useConfirm } from "../Confirm";
 import { Chevron, Plus, Refresh, Spinner, Trash } from "../icons";
 import { CATALOG, customServer, isUrl, type CustomForm } from "./connectors";
@@ -63,9 +63,9 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
     }
   }
 
-  async function add(name: string, server: McpServerConfig) {
+  async function add(name: string, server: McpServerConfig, secrets: McpSecrets = {}) {
     if (!projectId) return;
-    if (await run(() => api.mcpAdd(projectId, global, name, server))) {
+    if (await run(() => api.mcpAdd(projectId, global, name, server, secrets))) {
       setCustom(null);
       setOpen(name);
     }
@@ -75,7 +75,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
     if (!custom) return;
     const r = customServer(custom);
     if ("error" in r) setError(r.error);
-    else add(custom.name.trim(), r.server);
+    else add(custom.name.trim(), r.server, r.secrets);
   }
 
   async function connect(name: string) {
@@ -244,7 +244,8 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                     onChange={(e) => setCustom({ ...custom, token: e.target.value })}
                   />
                   <span className="block mt-1 text-xs text-faint leading-5">
-                    Écrit en clair dans le fichier de configuration, dans l'en-tête Authorization.
+                    Envoyé dans l'en-tête Authorization. Gardé dans le trousseau de ce poste : le fichier de
+                    configuration n'en contient qu'une référence.
                   </span>
                 </label>
               )}
@@ -271,8 +272,8 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                   </div>
                   <p className="text-xs text-faint leading-5">
                     Seulement si le service te fait créer une application OAuth toi-même : déclare-lui l'adresse de
-                    retour <span className="font-mono selectable">{data?.oauth_callback}</span>. Le secret est écrit en
-                    clair dans le fichier de configuration.
+                    retour <span className="font-mono selectable">{data?.oauth_callback}</span>. Le secret va dans le
+                    trousseau de ce poste, pas dans le fichier de configuration.
                   </p>
                 </div>
               )}
@@ -299,7 +300,8 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
             <>
               Même format que Claude Code (<span className="font-mono">mcpServers</span>) : variables d'environnement,
               en-têtes et arguments se règlent dans le fichier. <span className="font-mono">{"${VAR}"}</span> y est
-              remplacé par la variable d'environnement.
+              remplacé par la variable d'environnement, et <span className="font-mono">{"${secret:…}"}</span> par
+              un secret gardé dans le trousseau.
             </>
           }
         >

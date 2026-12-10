@@ -1,0 +1,249 @@
+//! Rangement des secrets de Willy : connexions OAuth des connecteurs, jetons et secrets de
+//! client saisis dans les réglages.
+//!
+//! Ils vont dans le trousseau du système (Trousseau de macOS, Gestionnaire d'identifiants de
+//! Windows, Secret Service sous Linux), une entrée par secret. Sans trousseau utilisable, et en
+//! développement (un binaire recompilé n'a plus accès aux entrées du précédent sans redemander),
+//! ils vont dans `~/.willy/secrets.json`, lisible par l'utilisateur seul ; ce qui s'y trouve
+//! rejoint le trousseau dès qu'il l'accepte.
+
+use anyhow::{bail, Context as _, Result};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+/// Nom sous lequel les secrets apparaissent dans le trousseau du système.
+const SERVICE: &str = "Willy";
+
+/// Un trousseau : le vrai, ou celui des tests.
+pub trait Vault: Send + Sync {
+    fn get(&self, key: &str) -> Option<String>;
+    /// Faux si le trousseau n'a pas pris le secret (absent, verrouillé, refusé).
+    fn set(&self, key: &str, value: &str) -> bool;
+    /// Retirer un secret absent n'est pas une erreur.
+    fn delete(&self, key: &str) -> Result<()>;
+}
+
+/// Le trousseau du système.
+pub struct Keychain;
+
+impl Keychain {
+    fn entry(key: &str) -> Option<keyring::Entry> {
+        keyring::Entry::new(SERVICE, key).ok()
+    }
+}
+
+impl Vault for Keychain {
+    fn get(&self, key: &str) -> Option<String> {
+        Self::entry(key)?.get_password().ok()
+    }
+
+    fn set(&self, key: &str, value: &str) -> bool {
+        Self::entry(key).is_some_and(|e| e.set_password(value).is_ok())
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        match Self::entry(key).map(|e| e.delete_credential()) {
+            Some(Err(keyring::Error::NoEntry)) | Some(Ok(())) | None => Ok(()),
+            Some(Err(e)) => bail!("impossible de retirer le secret du trousseau : {e}"),
+        }
+    }
+}
+
+pub struct SecretStore {
+    vault: Option<Box<dyn Vault>>,
+    /// Fichier de repli.
+    path: PathBuf,
+}
+
+/// Le rangement de l'application.
+pub fn store() -> Arc<SecretStore> {
+    static STORE: OnceLock<Arc<SecretStore>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let path = crate::tools::willy_dir().join("secrets.json");
+            let vault: Option<Box<dyn Vault>> = if cfg!(debug_assertions) { None } else { Some(Box::new(Keychain)) };
+            Arc::new(SecretStore { vault, path })
+        })
+        .clone()
+}
+
+impl SecretStore {
+    /// Secrets rangés dans un fichier, sans trousseau.
+    #[cfg(test)]
+    pub fn file(path: PathBuf) -> Self {
+        SecretStore { vault: None, path }
+    }
+
+    #[cfg(test)]
+    pub fn with_vault(vault: impl Vault + 'static, path: PathBuf) -> Self {
+        SecretStore { vault: Some(Box::new(vault)), path }
+    }
+
+    fn read_file(&self) -> HashMap<String, String> {
+        std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Écrit le fichier de repli ; vide, il est supprimé.
+    fn write_file(&self, all: &HashMap<String, String>) -> Result<()> {
+        if all.is_empty() {
+            return match std::fs::remove_file(&self.path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            };
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = options.open(&self.path).with_context(|| format!("impossible d'écrire {}", self.path.display()))?;
+        file.write_all(serde_json::to_string_pretty(all)?.as_bytes())?;
+        Ok(())
+    }
+
+    fn remove_from_file(&self, key: &str) -> Result<()> {
+        let mut all = self.read_file();
+        if all.remove(key).is_some() {
+            self.write_file(&all)?;
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, key: &str) -> Option<String> {
+        if let Some(value) = self.vault.as_ref().and_then(|v| v.get(key)) {
+            return Some(value);
+        }
+        let value = self.read_file().remove(key)?;
+        // Resté dans le fichier faute de trousseau à l'époque : il y passe dès que possible.
+        if self.vault.as_ref().is_some_and(|v| v.set(key, &value)) {
+            let _ = self.remove_from_file(key);
+        }
+        Some(value)
+    }
+
+    pub fn put(&self, key: &str, value: &str) -> Result<()> {
+        if self.vault.as_ref().is_some_and(|v| v.set(key, value)) {
+            return self.remove_from_file(key);
+        }
+        let mut all = self.read_file();
+        all.insert(key.to_string(), value.to_string());
+        self.write_file(&all)
+    }
+
+    pub fn remove(&self, key: &str) -> Result<()> {
+        if let Some(v) = &self.vault {
+            v.delete(key)?;
+        }
+        self.remove_from_file(key)
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Trousseau en mémoire, qu'on peut verrouiller (`locked` : il refuse tout, comme un
+    /// trousseau absent ou dont l'accès est refusé).
+    #[derive(Clone, Default)]
+    pub struct MemoryVault {
+        pub items: Arc<Mutex<HashMap<String, String>>>,
+        pub locked: Arc<Mutex<bool>>,
+    }
+
+    impl Vault for MemoryVault {
+        fn get(&self, key: &str) -> Option<String> {
+            if *self.locked.lock().unwrap() {
+                return None;
+            }
+            self.items.lock().unwrap().get(key).cloned()
+        }
+
+        fn set(&self, key: &str, value: &str) -> bool {
+            if *self.locked.lock().unwrap() {
+                return false;
+            }
+            self.items.lock().unwrap().insert(key.into(), value.into());
+            true
+        }
+
+        fn delete(&self, key: &str) -> Result<()> {
+            self.items.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    fn temp_file() -> PathBuf {
+        std::env::temp_dir().join(format!("willy-secrets-{}.json", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn secrets_live_in_the_vault_and_never_touch_the_file() {
+        let (vault, path) = (MemoryVault::default(), temp_file());
+        let store = SecretStore::with_vault(vault.clone(), path.clone());
+        store.put("a", "secret-a").unwrap();
+        assert_eq!(store.get("a").as_deref(), Some("secret-a"));
+        assert_eq!(vault.items.lock().unwrap()["a"], "secret-a");
+        assert!(!path.exists(), "un secret rangé dans le trousseau n'est pas écrit sur le disque");
+        store.remove("a").unwrap();
+        assert_eq!(store.get("a"), None);
+        assert!(vault.items.lock().unwrap().is_empty());
+        store.remove("a").unwrap();
+    }
+
+    #[test]
+    fn a_locked_vault_falls_back_to_a_private_file_then_takes_the_secrets_back() {
+        let (vault, path) = (MemoryVault::default(), temp_file());
+        let store = SecretStore::with_vault(vault.clone(), path.clone());
+        *vault.locked.lock().unwrap() = true;
+        store.put("a", "secret-a").unwrap();
+        store.put("b", "secret-b").unwrap();
+        assert_eq!(store.get("a").as_deref(), Some("secret-a"));
+        assert!(vault.items.lock().unwrap().is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // Le trousseau revient : chaque secret lu y passe, et le fichier se vide puis disparaît.
+        *vault.locked.lock().unwrap() = false;
+        assert_eq!(store.get("a").as_deref(), Some("secret-a"));
+        assert_eq!(vault.items.lock().unwrap()["a"], "secret-a");
+        assert!(path.exists() && !std::fs::read_to_string(&path).unwrap().contains("secret-a"));
+        // Une nouvelle valeur remplace celle du fichier au lieu de la laisser traîner.
+        store.put("b", "secret-b2").unwrap();
+        assert!(!path.exists());
+        assert_eq!(store.get("b").as_deref(), Some("secret-b2"));
+    }
+
+    #[test]
+    fn without_a_vault_everything_stays_in_the_file() {
+        let path = temp_file();
+        let store = SecretStore::file(path.clone());
+        store.put("a", "secret-a").unwrap();
+        assert_eq!(SecretStore::file(path.clone()).get("a").as_deref(), Some("secret-a"));
+        store.remove("a").unwrap();
+        assert!(!path.exists(), "le fichier vide est supprimé");
+    }
+
+    /// Le vrai trousseau du système, avec une entrée de test retirée ensuite :
+    /// `cargo test real_keychain -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_keychain_round_trip() {
+        let key = format!("test:{}", uuid::Uuid::new_v4());
+        assert_eq!(Keychain.get(&key), None);
+        assert!(Keychain.set(&key, "valeur"));
+        assert_eq!(Keychain.get(&key).as_deref(), Some("valeur"));
+        Keychain.delete(&key).unwrap();
+        Keychain.delete(&key).unwrap();
+        assert_eq!(Keychain.get(&key), None);
+    }
+}

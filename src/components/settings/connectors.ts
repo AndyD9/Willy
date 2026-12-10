@@ -1,5 +1,5 @@
 // Connecteurs proposés d'un clic, et lecture du formulaire « Autre ».
-import type { McpServerConfig } from "../../api";
+import type { McpSecrets, McpServerConfig } from "../../api";
 import { parseCommandLine } from "./logic";
 
 export interface CatalogEntry {
@@ -60,18 +60,18 @@ export const isUrl = (target: string) => /^https?:\/\//i.test(target.trim());
 /** Le nom se limite à ce qu'un nom d'outil accepte. */
 export const validName = (name: string) => /^[A-Za-z0-9_-]+$/.test(name);
 
-/** La configuration à écrire, ou ce qui manque au formulaire. */
-export function customServer(form: CustomForm): { server: McpServerConfig } | { error: string } {
+/** La configuration à écrire et les secrets à ranger à part, ou ce qui manque au formulaire. */
+export function customServer(form: CustomForm): { server: McpServerConfig; secrets: McpSecrets } | { error: string } {
   const target = form.target.trim();
   if (!validName(form.name.trim())) return { error: "Nom : lettres, chiffres, tirets et tirets bas seulement." };
   if (!target) return { error: "Indique l'adresse du serveur, ou la commande qui le lance." };
   if (isUrl(target)) {
     const [token, clientId, clientSecret] = [form.token.trim(), form.clientId.trim(), form.clientSecret.trim()];
     if (token && clientId) return { error: "Un jeton d'accès ou un client OAuth, pas les deux." };
-    if (token) return { server: { type: "http", url: target, headers: { Authorization: `Bearer ${token}` } } };
-    if (clientId) return { server: { type: "http", url: target, oauth: clientSecret ? { clientId, clientSecret } : { clientId } } };
-    return { server: remote(target) };
+    if (token) return { server: remote(target), secrets: { token } };
+    if (clientId) return { server: { type: "http", url: target, oauth: { clientId } }, secrets: clientSecret ? { clientSecret } : {} };
+    return { server: remote(target), secrets: {} };
   }
   const { command, args } = parseCommandLine(target);
-  return { server: args.length ? { command, args } : { command } };
+  return { server: args.length ? { command, args } : { command }, secrets: {} };
 }

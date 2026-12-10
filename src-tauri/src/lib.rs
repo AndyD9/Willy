@@ -11,6 +11,7 @@ mod loopguard;
 mod mcp;
 mod orchestrator;
 mod runner;
+mod secrets;
 mod skills;
 #[cfg(test)]
 mod mock_llm;

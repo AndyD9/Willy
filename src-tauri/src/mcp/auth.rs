@@ -2,11 +2,8 @@
 //! le serveur répond 401, annonce son serveur d'autorisation, Willy s'y enregistre comme client
 //! public, ouvre le navigateur, et reçoit le code sur une adresse locale (PKCE).
 //!
-//! Les jetons sont rangés dans le trousseau du système (Trousseau de macOS, Gestionnaire
-//! d'identifiants de Windows, Secret Service sous Linux), une entrée par adresse de serveur, et
-//! renouvelés avant leur expiration. Sans trousseau utilisable, et en développement (un binaire
-//! recompilé n'a plus accès aux entrées du précédent sans redemander), ils vont dans
-//! `~/.willy/mcp-auth.json`, lisible par l'utilisateur seul.
+//! Les jetons sont gardés dans le rangement des secrets (`secrets.rs` : le trousseau du système),
+//! une entrée par adresse de serveur, et renouvelés avant leur expiration.
 
 use super::*;
 use base64::Engine;
@@ -64,98 +61,35 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Nom sous lequel les connexions apparaissent dans le trousseau du système.
-const KEYCHAIN_SERVICE: &str = "Willy MCP";
-
-/// Les connexions enregistrées, par adresse de serveur.
+/// Les connexions enregistrées, par adresse de serveur, dans le rangement des secrets.
 pub struct AuthStore {
-    /// Fichier des connexions : le seul rangement sans trousseau, et là où les versions d'avant
-    /// le trousseau les gardaient (elles en sont déplacées à la première lecture).
-    path: PathBuf,
-    keychain: bool,
+    secrets: Arc<crate::secrets::SecretStore>,
     /// Un seul renouvellement à la fois : un jeton de renouvellement ne sert souvent qu'une fois.
     refreshing: tokio::sync::Mutex<()>,
 }
 
 impl Default for AuthStore {
     fn default() -> Self {
-        AuthStore { keychain: !cfg!(debug_assertions), ..Self::at(crate::tools::willy_dir().join("mcp-auth.json")) }
+        Self::in_store(crate::secrets::store())
     }
 }
 
-fn keychain_entry(url: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, url).ok()
+/// Clé d'une connexion dans le rangement des secrets.
+fn secret_key(url: &str) -> String {
+    format!("mcp-auth:{url}")
 }
 
 impl AuthStore {
-    /// Connexions rangées dans un fichier, sans trousseau.
-    pub fn at(path: PathBuf) -> Self {
-        AuthStore { path, keychain: false, refreshing: Default::default() }
-    }
-
-    fn read_file(&self) -> HashMap<String, Grant> {
-        std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
-    }
-
-    /// Écrit le fichier des connexions ; vide, il est supprimé.
-    fn write_file(&self, all: &HashMap<String, Grant>) -> Result<()> {
-        if all.is_empty() {
-            return match std::fs::remove_file(&self.path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-                _ => Ok(()),
-            };
-        }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        use std::io::Write;
-        let mut file = options.open(&self.path).with_context(|| format!("impossible d'écrire {}", self.path.display()))?;
-        file.write_all(serde_json::to_string_pretty(all)?.as_bytes())?;
-        Ok(())
-    }
-
-    fn remove_from_file(&self, url: &str) -> Result<()> {
-        let mut all = self.read_file();
-        if all.remove(url).is_some() {
-            self.write_file(&all)?;
-        }
-        Ok(())
+    pub fn in_store(secrets: Arc<crate::secrets::SecretStore>) -> Self {
+        AuthStore { secrets, refreshing: Default::default() }
     }
 
     fn get(&self, url: &str) -> Option<Grant> {
-        if self.keychain
-            && let Some(grant) = keychain_entry(url).and_then(|e| e.get_password().ok()).and_then(|json| serde_json::from_str(&json).ok())
-        {
-            return Some(grant);
-        }
-        let grant = self.read_file().remove(url)?;
-        // Une connexion restée dans le fichier (version précédente, trousseau alors indisponible)
-        // rejoint le trousseau dès qu'il l'accepte.
-        if self.keychain && self.put_in_keychain(url, &grant) {
-            let _ = self.remove_from_file(url);
-        }
-        Some(grant)
-    }
-
-    fn put_in_keychain(&self, url: &str, grant: &Grant) -> bool {
-        let Ok(json) = serde_json::to_string(grant) else { return false };
-        keychain_entry(url).is_some_and(|e| e.set_password(&json).is_ok())
+        serde_json::from_str(&self.secrets.get(&secret_key(url))?).ok()
     }
 
     fn put(&self, url: &str, grant: Grant) -> Result<()> {
-        if self.keychain && self.put_in_keychain(url, &grant) {
-            return self.remove_from_file(url);
-        }
-        let mut all = self.read_file();
-        all.insert(url.to_string(), grant);
-        self.write_file(&all)
+        self.secrets.put(&secret_key(url), &serde_json::to_string(&grant)?)
     }
 
     pub fn has(&self, url: &str) -> bool {
@@ -164,15 +98,7 @@ impl AuthStore {
 
     /// Oublie la connexion à un serveur.
     pub fn remove(&self, url: &str) -> Result<()> {
-        if self.keychain
-            && let Some(entry) = keychain_entry(url)
-        {
-            match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
-                Err(e) => bail!("impossible de retirer la connexion du trousseau : {e}"),
-            }
-        }
-        self.remove_from_file(url)
+        self.secrets.remove(&secret_key(url))
     }
 
     /// Le jeton à envoyer à ce serveur, renouvelé s'il arrive à expiration (ou si `force` : le
@@ -473,29 +399,5 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
         if let Some(r) = outcome {
             return r;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Écrit dans le vrai trousseau du système, puis nettoie : `cargo test keychain -- --ignored`.
-    #[test]
-    #[ignore]
-    fn keychain_keeps_a_grant_and_takes_over_the_old_file() {
-        let path = std::env::temp_dir().join(format!("willy-auth-{}.json", uuid::Uuid::new_v4()));
-        let url = format!("https://test.invalid/{}", uuid::Uuid::new_v4());
-        let grant = Grant { client_id: "client".into(), token_endpoint: "https://test.invalid/token".into(), access_token: "jeton".into(), ..Default::default() };
-        // Une connexion laissée dans le fichier par une version sans trousseau…
-        AuthStore::at(path.clone()).put(&url, grant.clone()).unwrap();
-        assert!(path.exists());
-        // … passe dans le trousseau à la première lecture, et le fichier disparaît.
-        let store = AuthStore { keychain: true, ..AuthStore::at(path.clone()) };
-        assert_eq!(store.get(&url), Some(grant.clone()));
-        assert!(!path.exists(), "le jeton est resté dans le fichier");
-        assert_eq!(store.get(&url), Some(grant));
-        store.remove(&url).unwrap();
-        assert_eq!(store.get(&url), None);
     }
 }

@@ -66,6 +66,7 @@ fn project_root(state: &AppState, project_id: &str) -> Result<PathBuf, String> {
 }
 
 /// Ajoute un connecteur au fichier global, ou au `.mcp.json` du projet (`global` faux), puis le lance.
+/// `token` (jeton d'accès) et `client_secret` (client OAuth) vont dans le trousseau, pas dans le fichier.
 #[tauri::command]
 pub(crate) async fn mcp_add(
     state: S<'_>,
@@ -73,10 +74,12 @@ pub(crate) async fn mcp_add(
     global: bool,
     name: String,
     server: serde_json::Value,
+    token: Option<String>,
+    client_secret: Option<String>,
 ) -> Result<McpOverview, String> {
     let root = project_root(&state, &project_id)?;
     let path = if global { mcp::global_config_path() } else { root.join(".mcp.json") };
-    mcp::add_server(&path, &name, &server).map_err(e)?;
+    mcp::add_server_with_secrets(&path, &name, &server, token.as_deref(), client_secret.as_deref()).map_err(e)?;
     state.mcp.tools_for(&root).await;
     Ok(mcp_overview(&state, &root).await)
 }

@@ -30,10 +30,10 @@ pub(super) fn key(root: &Path, name: &str) -> String {
 }
 
 impl Manager {
-    /// Avec les connexions OAuth rangées ailleurs que dans `~/.willy` (tests).
+    /// Avec les connexions OAuth dans un rangement de secrets à part (tests).
     #[cfg(test)]
-    pub(super) fn with_auth(path: PathBuf) -> Self {
-        Manager { auth: Arc::new(AuthStore::at(path)), ..Default::default() }
+    pub(super) fn with_secrets(secrets: crate::secrets::SecretStore) -> Self {
+        Manager { auth: Arc::new(AuthStore::in_store(Arc::new(secrets))), ..Default::default() }
     }
 
     /// Lance les serveurs configurés pour ce projet (s'ils ne tournent pas déjà) et renvoie
@@ -232,7 +232,12 @@ impl Manager {
     pub async fn remove(&self, root: &Path, name: &str) -> Result<()> {
         let (servers, _) = configured(root);
         let server = servers.into_iter().find(|s| s.name == name).ok_or_else(|| anyhow!("pas de connecteur « {name} » pour ce projet"))?;
+        // Les secrets que sa configuration désigne partent avec lui.
+        let secrets = secret_refs(&server.source, name);
         remove_server(&server.source, name)?;
+        for id in secrets {
+            crate::secrets::store().remove(&secret_key(&id))?;
+        }
         if let ServerConfig::Http { url, .. } = &server.config {
             self.auth.remove(url)?;
         }

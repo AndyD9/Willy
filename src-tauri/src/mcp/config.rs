@@ -31,8 +31,14 @@ pub struct ConfiguredServer {
 
 // ---------------- configuration ----------------
 
+/// Clé, dans le rangement des secrets, d'un secret désigné par `${secret:id}`.
+pub(super) fn secret_key(id: &str) -> String {
+    format!("mcp-secret:{id}")
+}
+
 pub(super) fn expand(s: &str) -> String {
-    // ${VAR} et ${VAR:-défaut}, comme Claude Code.
+    // ${VAR} et ${VAR:-défaut}, comme Claude Code ; ${secret:id} désigne un secret que Willy
+    // garde hors du fichier (jeton ou secret de client saisi dans les réglages).
     let mut out = String::new();
     let mut rest = s;
     while let Some(i) = rest.find("${") {
@@ -42,8 +48,12 @@ pub(super) fn expand(s: &str) -> String {
             return out;
         };
         let inner = &rest[i + 2..i + j];
-        let (var, default) = inner.split_once(":-").unwrap_or((inner, ""));
-        out.push_str(&std::env::var(var).unwrap_or_else(|_| default.to_string()));
+        if let Some(id) = inner.strip_prefix("secret:") {
+            out.push_str(&crate::secrets::store().get(&secret_key(id)).unwrap_or_default());
+        } else {
+            let (var, default) = inner.split_once(":-").unwrap_or((inner, ""));
+            out.push_str(&std::env::var(var).unwrap_or_else(|_| default.to_string()));
+        }
         rest = &rest[i + j + 1..];
     }
     out.push_str(rest);
@@ -146,6 +156,44 @@ pub fn add_server(path: &Path, name: &str, server: &Value) -> Result<()> {
     }
     v["mcpServers"][name] = server.clone();
     write_config(path, &v)
+}
+
+/// Ajoute un serveur dont le jeton d'accès ou le secret de client OAuth viennent d'être saisis :
+/// ils vont dans le rangement des secrets, et le fichier n'en garde qu'une référence
+/// (`${secret:id}`). Rien n'est gardé si l'ajout échoue.
+pub fn add_server_with_secrets(path: &Path, name: &str, server: &Value, token: Option<&str>, client_secret: Option<&str>) -> Result<()> {
+    let mut server = server.clone();
+    let secrets = crate::secrets::store();
+    let mut kept = Vec::new();
+    let mut keep = |value: &str| -> Result<String> {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        secrets.put(&secret_key(&id), value)?;
+        kept.push(id.clone());
+        Ok(format!("${{secret:{id}}}"))
+    };
+    let filled = (|| -> Result<()> {
+        if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            server["headers"]["Authorization"] = json!(format!("Bearer {}", keep(token)?));
+        }
+        if let Some(secret) = client_secret.map(str::trim).filter(|s| !s.is_empty()) {
+            server["oauth"]["clientSecret"] = json!(keep(secret)?);
+        }
+        Ok(())
+    })();
+    let added = filled.and_then(|()| add_server(path, name, &server));
+    if added.is_err() {
+        for id in kept {
+            let _ = secrets.remove(&secret_key(&id));
+        }
+    }
+    added
+}
+
+/// Les secrets (`${secret:id}`) que désigne la configuration d'un serveur, telle qu'elle est écrite.
+pub(super) fn secret_refs(path: &Path, name: &str) -> Vec<String> {
+    let Ok(v) = read_for_edit(path) else { return Vec::new() };
+    let text = v["mcpServers"][name].to_string();
+    text.split("${secret:").skip(1).filter_map(|rest| rest.split_once('}').map(|(id, _)| id.to_string())).collect()
 }
 
 /// Retire un serveur d'un fichier de configuration.

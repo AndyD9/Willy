@@ -157,6 +157,40 @@ fn servers_are_added_to_and_removed_from_a_config_file() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Un jeton ou un secret de client saisi dans les réglages n'est pas écrit dans la configuration :
+/// elle n'en garde qu'une référence, lue dans le rangement des secrets.
+#[tokio::test]
+async fn a_typed_token_or_client_secret_stays_out_of_the_config_file() {
+    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    let path = root.join(".mcp.json");
+    add_server_with_secrets(&path, "github", &json!({"type": "http", "url": "https://x/mcp"}), Some(" ghp_jeton "), None).unwrap();
+    let client = json!({"type": "http", "url": "https://y/mcp", "oauth": {"clientId": "app-1"}});
+    add_server_with_secrets(&path, "crm", &client, None, Some("secret-du-client")).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("ghp_jeton") && !text.contains("secret-du-client"), "{text}");
+    assert!(text.contains("Bearer ${secret:"), "{text}");
+
+    // À la lecture, les références sont remplacées par les secrets.
+    let (servers, errors) = configured(&root);
+    assert!(errors.is_empty(), "{errors:?}");
+    let find = |name: &str| servers.iter().find(|s| s.name == name).unwrap().config.clone();
+    let ServerConfig::Http { headers, .. } = find("github") else { panic!() };
+    assert_eq!(headers["Authorization"], "Bearer ghp_jeton");
+    let ServerConfig::Http { oauth: Some(oauth), .. } = find("crm") else { panic!() };
+    assert_eq!(oauth.client_secret.as_deref(), Some("secret-du-client"));
+
+    // Un ajout refusé ne laisse pas de secret derrière lui, et un connecteur retiré emporte les siens.
+    let refs = secret_refs(&path, "github");
+    assert_eq!(refs.len(), 1);
+    let secrets = crate::secrets::store();
+    assert!(add_server_with_secrets(&path, "github", &json!({"url": "https://x"}), Some("autre-jeton"), None).is_err());
+    assert!(!std::fs::read_to_string(crate::tools::willy_dir().join("secrets.json")).unwrap().contains("autre-jeton"));
+    Manager::default().remove(&root, "github").await.unwrap();
+    assert_eq!(secrets.get(&secret_key(&refs[0])), None);
+    assert!(secrets.get(&secret_key(&secret_refs(&path, "crm")[0])).is_some());
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Les tests ne lisent ni n'écrivent le vrai `~/.willy` de la machine.
 #[test]
 fn tests_get_their_own_willy_folder() {
@@ -322,7 +356,7 @@ mod oauth {
         let (base, fake) = start(true).await;
         let url = format!("{base}/mcp");
         let root = project(json!({"url": url}));
-        let m = Manager::with_auth(root.join("mcp-auth.json"));
+        let m = Manager::with_secrets(crate::secrets::SecretStore::file(root.join("secrets.json")));
         m.tools_for(&root).await;
         let err = m.login(&root, "web", |_| panic!("le navigateur ne doit pas s'ouvrir")).await.unwrap_err().to_string();
         assert!(err.contains("clientId") && err.contains("/callback"), "{err}");
@@ -345,8 +379,10 @@ mod oauth {
     async fn remote_server_asks_for_a_login_then_keeps_its_token_fresh() {
         let (base, fake) = start(false).await;
         let root = project(json!({"url": format!("{base}/mcp")}));
-        let auth_file = root.join("mcp-auth.json");
-        let m = Manager::with_auth(auth_file.clone());
+        // Les connexions vont dans un trousseau (ici en mémoire), jamais sur le disque.
+        let vault = crate::secrets::tests::MemoryVault::default();
+        let auth_file = root.join("secrets.json");
+        let m = Manager::with_secrets(crate::secrets::SecretStore::with_vault(vault.clone(), auth_file.clone()));
         let web = |status: Vec<ServerStatus>| status.into_iter().find(|s| s.name == "web").unwrap();
 
         // Sans connexion : le serveur est signalé « à connecter », pas en panne.
@@ -380,11 +416,8 @@ mod oauth {
             }
         };
         m.login(&root, "web", browser).await.unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&auth_file).unwrap().permissions().mode() & 0o777, 0o600);
-        }
+        assert!(vault.items.lock().unwrap().keys().any(|k| k == &format!("mcp-auth:{base}/mcp")));
+        assert!(!auth_file.exists(), "le jeton a été écrit sur le disque");
         let (tools, errors) = m.tools_for(&root).await;
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-1");
@@ -401,7 +434,7 @@ mod oauth {
         assert!(err.downcast_ref::<AuthRequired>().is_some(), "{err:#}");
 
         m.logout(&root, "web").await.unwrap();
-        assert!(!auth_file.exists(), "le fichier des connexions, vide, est supprimé");
+        assert!(vault.items.lock().unwrap().is_empty(), "la connexion est restée dans le trousseau");
         m.tools_for(&root).await;
         let s = web(m.status(&root).await.0);
         assert_eq!((s.state.as_str(), s.signed_in), ("à connecter", false));

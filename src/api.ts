@@ -99,9 +99,17 @@ export type McpServerConfig =
       url: string;
       headers?: Record<string, string>;
       /** Client OAuth créé à la main chez le service, s'il n'enregistre pas ses clients tout seul. */
-      oauth?: { clientId: string; clientSecret?: string; callbackPort?: number };
+      oauth?: { clientId: string; callbackPort?: number };
     }
   | { command: string; args?: string[] };
+
+/** Secrets saisis avec un connecteur : rangés dans le trousseau, jamais dans le fichier de configuration. */
+export interface McpSecrets {
+  /** Jeton d'accès, envoyé dans l'en-tête Authorization. */
+  token?: string;
+  /** Secret du client OAuth créé à la main. */
+  clientSecret?: string;
+}
 
 /** Des instructions prêtes à l'emploi (un dossier avec un `SKILL.md`) que le modèle charge à la demande. */
 export interface Skill {
@@ -362,8 +370,8 @@ export const api = {
   mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
   /** Ajoute un connecteur : pour tous les projets (`global`), ou dans le `.mcp.json` de celui-ci. */
-  mcpAdd: (projectId: string, global: boolean, name: string, server: McpServerConfig) =>
-    invoke<McpOverview>("mcp_add", { projectId, global, name, server }),
+  mcpAdd: (projectId: string, global: boolean, name: string, server: McpServerConfig, secrets: McpSecrets = {}) =>
+    invoke<McpOverview>("mcp_add", { projectId, global, name, server, ...secrets }),
   mcpRemove: (projectId: string, name: string) => invoke<McpOverview>("mcp_remove", { projectId, name }),
   /** Ouvre le navigateur et attend que la connexion aboutisse, soit refusée ou annulée. */
   mcpLogin: (projectId: string, name: string) => invoke<McpOverview>("mcp_login", { projectId, name }),
