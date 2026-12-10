@@ -33,3 +33,23 @@ export function splitTurn<T extends { block: Block }>(items: T[]): { steps: T[];
   if (steps.filter((i) => i.block.kind === "tool").length < 2) return { steps: [], shown: items };
   return { steps, shown: items.slice(cut) };
 }
+
+/**
+ * Rattache une réflexion sans texte à l'outil qui la suit, au lieu de lui laisser sa ligne : le bloc
+ * disparaît et l'outil porte la réflexion. Une réflexion en cours, ou que rien ne suit, reste un bloc.
+ */
+export function attachReasoning<T extends { block: Block }>(items: T[]): (T & { reasoning?: string })[] {
+  const out: (T & { reasoning?: string })[] = [];
+  let carried: string[] = [];
+  items.forEach((item, i) => {
+    const b = item.block;
+    const alone = b.kind === "assistant" && !b.streaming && !b.text.trim() && b.reasoning.trim();
+    if (alone && items[i + 1]?.block.kind === "tool") {
+      carried.push(b.reasoning.trim());
+      return;
+    }
+    out.push(carried.length ? { ...item, reasoning: carried.join("\n\n") } : item);
+    carried = [];
+  });
+  return out;
+}

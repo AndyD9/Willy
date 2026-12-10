@@ -301,7 +301,8 @@ Points propres aux modèles locaux :
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
   dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
   sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
-  reste visible. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
+  reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
+  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
 - **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée

@@ -4,12 +4,13 @@
 import { groupBlocks, type Block, type ToolBlock } from "../blocks";
 import { ListCheck } from "./icons";
 import { AgentHeader, BlockView } from "./transcript/Messages";
-import { splitTurn } from "./transcript/steps";
+import { attachReasoning, splitTurn } from "./transcript/steps";
 import { Fold, ReadGroup } from "./transcript/ToolCard";
 import { ToolImages } from "./transcript/ToolImages";
 import { READ_TOOLS } from "./transcript/tools";
 
-export type Item = { block: Block; key: string | number };
+/** `reasoning` : réflexion sans texte qui précédait ce bloc (un outil), rattachée à lui. */
+export type Item = { block: Block; key: string | number; reasoning?: string };
 type Row = { kind: "one"; item: Item } | { kind: "reads"; items: Item[] };
 
 function clusterReads(items: Item[]): Row[] {
@@ -20,7 +21,7 @@ function clusterReads(items: Item[]): Row[] {
     else for (const item of buf) rows.push({ kind: "one", item });
     buf = [];
   };
-  for (const item of items) {
+  for (const item of attachReasoning(items)) {
     const b = item.block;
     if (b.kind === "tool" && READ_TOOLS.has(b.name) && b.permission?.resolved !== null) buf.push(item);
     else {
@@ -39,7 +40,7 @@ function Rows({ items, isLast }: { items: Item[]; isLast?: (b: Block) => boolean
         r.kind === "reads" ? (
           <ReadGroup key={r.items[0].key} items={r.items} />
         ) : (
-          <BlockView key={r.item.key} block={r.item.block} last={isLast?.(r.item.block)} />
+          <BlockView key={r.item.key} block={r.item.block} last={isLast?.(r.item.block)} reasoning={r.item.reasoning} />
         ),
       )}
     </>

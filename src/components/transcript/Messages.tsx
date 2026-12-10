@@ -2,20 +2,35 @@
 import { useContext, useState } from "react";
 import type { Block } from "../../blocks";
 import { Chevron, FileIcon, Folder, Pencil, Refresh, Spinner } from "../icons";
+import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
 import { ToolCard } from "./ToolCard";
 import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
-function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
-  const [open, setOpen] = useState(false);
+/** Réponse de l'agent : sa réflexion s'ouvre par un petit bouton à droite du texte, sans ligne à elle. */
+function AssistantText({ text, reasoning, streaming }: { text: string; reasoning: string; streaming: boolean }) {
+  const [thinking, setThinking] = useState(false);
   return (
-    <div className="text-xs text-faint">
-      <button className="flex items-center gap-1 h-6 hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Chevron open={open} />
-        {streaming ? "Réflexion…" : "Réflexion"}
-      </button>
-      {open && <div className="mt-1 ml-2 pl-3 border-l border-line whitespace-pre-wrap selectable">{text}</div>}
+    <div className="group/msg">
+      {thinking && (
+        <div className="mb-2">
+          <ReasoningText text={reasoning} />
+        </div>
+      )}
+      <div className="flex items-start gap-2">
+        <div className="md selectable flex-1 min-w-0">
+          <Markdown text={text} />
+        </div>
+        {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
+      </div>
+      {!streaming && (
+        <CopyButton
+          get={() => text}
+          label="Copier"
+          className="mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100"
+        />
+      )}
     </div>
   );
 }
@@ -47,7 +62,8 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
   );
 }
 
-export function BlockView({ block, last }: { block: Block; last?: boolean }) {
+/** `reasoning` : réflexion qui précédait un outil, rattachée à sa carte. */
+export function BlockView({ block, last, reasoning }: { block: Block; last?: boolean; reasoning?: string }) {
   const actions = useContext(Actions);
   switch (block.kind) {
     case "user":
@@ -90,26 +106,14 @@ export function BlockView({ block, last }: { block: Block; last?: boolean }) {
       );
     case "assistant":
       return (
-        <div className="space-y-2">
-          {block.reasoning && <Reasoning text={block.reasoning} streaming={block.streaming && !block.text} />}
-          {block.text && (
-            <div className="group/msg">
-              <div className="md selectable">
-                <Markdown text={block.text} />
-              </div>
-              {!block.streaming && (
-                <CopyButton
-                  get={() => block.text}
-                  label="Copier"
-                  className="mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100"
-                />
-              )}
-            </div>
-          )}
-        </div>
+        block.text ? (
+          <AssistantText text={block.text} reasoning={block.reasoning} streaming={block.streaming} />
+        ) : block.reasoning ? (
+          <ReasoningLine text={block.reasoning} streaming={block.streaming} />
+        ) : null
       );
     case "tool":
-      return <ToolCard tool={block} />;
+      return <ToolCard tool={block} reasoning={reasoning} />;
     case "summary":
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
     case "error":

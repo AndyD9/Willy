@@ -5,6 +5,7 @@ import { BlockList, type Item } from "../Transcript";
 import { Actions } from "./actions";
 import { Markdown } from "./Markdown";
 import { DiffView, PermissionPrompt } from "./Permission";
+import { ReasoningText, ReasoningToggle, pressable } from "./Reasoning";
 import { toolParts } from "./steps";
 import { ToolImages } from "./ToolImages";
 import { PATH_TOOLS, TOOL_LABELS, editDiff, parseArgs, str, toolIcon, toolSummary } from "./tools";
@@ -17,9 +18,11 @@ function StatusDot({ status }: { status: ToolBlock["status"] }) {
   return <span title="Échec" aria-label="Échec" className="mark bg-bad" />;
 }
 
-export function ToolCard({ tool }: { tool: ToolBlock }) {
+/** `reasoning` : réflexion qui précédait l'outil, ouverte par un petit bouton de l'en-tête. */
+export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: string }) {
   const isTask = tool.name === "task";
   const [open, setOpen] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const { onOpenFile } = useContext(Actions);
   const a = parseArgs(tool.args);
   const pending = tool.permission?.resolved === null;
@@ -30,17 +33,9 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   return (
     <div className="border border-line bg-panel">
       <div
-        role="button"
-        tabIndex={0}
+        {...pressable(() => setOpen(!expanded))}
         className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
         aria-expanded={expanded}
-        onClick={() => setOpen(!expanded)}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            setOpen(!expanded);
-          }
-        }}
       >
         <span className="text-muted">{toolIcon(tool.name)}</span>
         <span className="text-xs font-medium text-fg shrink-0">{TOOL_LABELS[tool.name] ?? tool.name}</span>
@@ -64,6 +59,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
               {tool.children.filter((c) => c.kind === "tool").length} étapes
             </span>
           )}
+          {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
           {pending ? (
             <span className="flex items-center gap-2 text-xs text-fg">
               <span className="mark bg-fg dot-pulse" />
@@ -76,6 +72,11 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
         </span>
       </div>
 
+      {thinking && reasoning && (
+        <div className="px-4 pb-3">
+          <ReasoningText text={reasoning} />
+        </div>
+      )}
       <ToolImages names={tool.images} />
 
       {expanded && (
@@ -131,6 +132,7 @@ export function Fold({
   label,
   tools,
   status,
+  reasoning,
   closed,
   children,
 }: {
@@ -139,17 +141,20 @@ export function Fold({
   /** Les outils résumés : leur décompte par sorte et leurs échecs s'affichent sur la ligne. */
   tools: ToolBlock[];
   status?: ToolBlock["status"];
+  /** Réflexions qui précédaient ces outils. */
+  reasoning?: string;
   closed?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const failed = tools.filter((t) => t.status === "error").length;
   return (
     <div className="border border-line bg-panel">
-      <button
-        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50"
+      <div
+        {...pressable(() => setOpen(!open))}
+        className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
       >
         <span className="text-muted">{icon}</span>
         <span className="text-xs font-medium shrink-0">{label}</span>
@@ -160,10 +165,16 @@ export function Fold({
               {failed} échec{failed > 1 ? "s" : ""}
             </span>
           )}
+          {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
           {status && <StatusDot status={status} />}
           <Chevron open={open} className="text-faint" />
         </span>
-      </button>
+      </div>
+      {thinking && reasoning && (
+        <div className="px-4 pb-3">
+          <ReasoningText text={reasoning} />
+        </div>
+      )}
       {open ? <div className="px-3 pb-3 space-y-2">{children}</div> : closed}
     </div>
   );
@@ -172,8 +183,9 @@ export function Fold({
 /** « Exploration : 4 fichiers lus, 2 recherches », dépliable pour voir chaque outil. */
 export function ReadGroup({ items }: { items: Item[] }) {
   const tools = items.map((i) => i.block as ToolBlock);
+  const reasoning = items.flatMap((i) => i.reasoning ?? []).join("\n\n");
   return (
-    <Fold icon={<Search />} label="Exploration" tools={tools} status={tools.some((t) => t.status === "running") ? "running" : "done"}>
+    <Fold icon={<Search />} label="Exploration" tools={tools} reasoning={reasoning} status={tools.some((t) => t.status === "running") ? "running" : "done"}>
       {items.map(({ block, key }) => (
         <ToolCard key={key} tool={block as ToolBlock} />
       ))}
