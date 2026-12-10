@@ -154,6 +154,7 @@ describe("sessionStatus et badgeCount", () => {
         name: "bash",
         args: "{}",
         result: null,
+        images: [],
         isError: false,
         status: "running",
         permission: { requestId: "r", title: "ls", detail: "", resolved: null },

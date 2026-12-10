@@ -263,16 +263,17 @@ pub(crate) async fn agent_loop(
             }))
             .await;
             for (call, result) in group.iter().zip(results) {
-                let (out, is_error) = match result {
+                let (out, images, is_error) = match result {
                     Ok(o) => {
                         handoff = o.handoff.or(handoff);
-                        (o.text, false)
+                        (o.text, o.images, false)
                     }
                     Err(e) if ctx.cancel.is_cancelled() => return Err(e),
-                    Err(e) => (format!("Erreur : {e:#}"), true),
+                    Err(e) => (format!("Erreur : {e:#}"), vec![], true),
                 };
                 let mut out = tools::clip(&out, budget.tool_cap(&call.name));
-                anything_new |= outputs_seen.insert(hash_of(&out));
+                // Deux captures rendent le même texte (« [image image/png] ») : une image compte comme du neuf.
+                anything_new |= outputs_seen.insert(hash_of(&out)) || !images.is_empty();
                 if call.name == "read_file" && !is_error {
                     let path = tools::parse_args(&call.arguments).ok().and_then(|a| a["path"].as_str().map(String::from));
                     let n = reads.entry(path.unwrap_or_default()).or_insert(0);
@@ -285,9 +286,10 @@ pub(crate) async fn agent_loop(
                     }
                 }
                 let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
+                msg.images = images.clone();
                 msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &msg)?);
                 history.push(msg);
-                ctx.emit(parent, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error });
+                ctx.emit(parent, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images });
             }
             i = j;
         }

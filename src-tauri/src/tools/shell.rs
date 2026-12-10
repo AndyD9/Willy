@@ -7,6 +7,26 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
 
+/// Le dossier de Willy dans le dossier personnel (`~/.willy`) : configuration MCP globale, skills
+/// communs, connexions. Les tests en reçoivent un vide, propre au processus, pour ne dépendre de
+/// rien de ce que l'utilisateur y a rangé (et ne rien y écrire).
+pub fn willy_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("willy-home-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("dossier de test");
+            dir
+        })
+        .clone()
+    }
+    #[cfg(not(test))]
+    {
+        home_dir().unwrap_or_default().join(".willy")
+    }
+}
+
 /// Bash de Git for Windows, s'il est installé.
 #[cfg(windows)]
 pub(super) fn git_bash() -> Option<PathBuf> {

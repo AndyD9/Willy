@@ -62,7 +62,7 @@ pub async fn after_turn(
              Then give the user a short summary of what was done."
                 .into(),
         ));
-        let specs = agent::with_mcp(ctx, tools::specs(true), false);
+        let specs = agent::with_extensions(ctx, tools::specs(true), false);
         // Dernier passage : un plan écrit pendant la vérification reste au modèle.
         let policy = if round == MAX_REPLANS { PlanPolicy::Keep } else { policy };
         let ep = agent::main_endpoint(ctx);
@@ -228,7 +228,7 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
             msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
             history.push(msg);
-            ctx.emit(None, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error });
+            ctx.emit(None, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images: vec![] });
         }
         save_plan(ctx, &items)?;
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { api, type Skill } from "../api";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
 import { useSpeaker } from "../speaker";
 
@@ -15,6 +15,8 @@ interface Props {
   onCommand: (command: string) => void;
   /** Les commandes de Willy (/compact, /plan) n'existent qu'avec le modèle local. */
   localCommands?: boolean;
+  /** Skills du projet, proposés après « / » (modèle local). */
+  skills?: Skill[];
   /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
   onEditLast?: () => void;
   /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
@@ -48,6 +50,7 @@ export function Composer({
   onStop,
   onCommand,
   localCommands = true,
+  skills = [],
   onEditLast,
   draft,
   editing,
@@ -204,7 +207,9 @@ export function Composer({
     addAttachments(list.map((p) => relative(projectPath, p)));
   }
 
-  const commandHints = text.startsWith("/") && !text.includes(" ") ? commands.filter((c) => c.name.startsWith(text)) : [];
+  // Après « / » : les commandes de Willy, puis les skills (le message part alors avec leurs instructions).
+  const slash = localCommands ? [...COMMANDS, ...skills.map((s) => ({ name: `/${s.name}`, hint: s.description, arg: true }))] : [];
+  const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
 
   return (
     <div className="relative">
@@ -219,8 +224,8 @@ export function Composer({
                 setText(c.arg ? c.name + " " : c.name);
               }}
             >
-              <span className="font-mono text-fg">{c.name}</span>
-              <span className="text-muted">{c.hint}</span>
+              <span className="font-mono text-fg shrink-0">{c.name}</span>
+              <span className="text-muted truncate">{c.hint}</span>
             </button>
           ))}
         </div>
@@ -286,7 +291,7 @@ export function Composer({
             disabled ??
             (running
               ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
-              : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes, ↑ pour modifier" : "@ pour joindre"})`)
+              : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes et les skills, ↑ pour modifier" : "@ pour joindre"})`)
           }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}

@@ -1,5 +1,5 @@
 // Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
-import { Bot, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
+import { Book, Bot, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
 
 export function parseArgs(raw: string): Record<string, unknown> {
   try {
@@ -23,6 +23,7 @@ export const TOOL_LABELS: Record<string, string> = {
   bash: "Commande",
   todo_write: "Plan",
   task: "Sous-agent",
+  skill: "Skill",
 };
 
 export function toolIcon(name: string) {
@@ -44,6 +45,8 @@ export function toolIcon(name: string) {
       return <ListCheck />;
     case "task":
       return <Bot />;
+    case "skill":
+      return <Book />;
     default:
       return <Terminal />;
   }
@@ -67,6 +70,8 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
       return str(a.command).split("\n")[0];
     case "task":
       return str(a.description);
+    case "skill":
+      return str(a.name);
     case "todo_write":
       return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
     default:

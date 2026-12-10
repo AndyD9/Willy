@@ -12,12 +12,17 @@ pub(super) struct Entry {
     log: Arc<Mutex<VecDeque<String>>>,
     scope: &'static str,
     source: PathBuf,
+    /// Le serveur a répondu 401 : ce qu'il a dit de son serveur d'autorisation, s'il l'a dit.
+    needs_auth: Option<Option<String>>,
 }
 
 /// Les serveurs lancés, par dossier de projet et nom.
 #[derive(Default)]
 pub struct Manager {
     entries: tokio::sync::Mutex<HashMap<String, Entry>>,
+    auth: Arc<AuthStore>,
+    /// La connexion en cours dans le navigateur, pour pouvoir l'annuler.
+    login: Mutex<Option<tokio_util::sync::CancellationToken>>,
 }
 
 pub(super) fn key(root: &Path, name: &str) -> String {
@@ -25,6 +30,12 @@ pub(super) fn key(root: &Path, name: &str) -> String {
 }
 
 impl Manager {
+    /// Avec les connexions OAuth dans un rangement de secrets à part (tests).
+    #[cfg(test)]
+    pub(super) fn with_secrets(secrets: crate::secrets::SecretStore) -> Self {
+        Manager { auth: Arc::new(AuthStore::in_store(Arc::new(secrets))), ..Default::default() }
+    }
+
     /// Lance les serveurs configurés pour ce projet (s'ils ne tournent pas déjà) et renvoie
     /// leurs outils, avec les erreurs à signaler.
     pub async fn tools_for(&self, root: &Path) -> (Vec<McpTool>, Vec<String>) {
@@ -46,7 +57,19 @@ impl Manager {
                 log: Arc::default(),
                 scope: s.scope,
                 source: s.source.clone(),
+                needs_auth: None,
             });
+            if let Some(first) = s.missing.first() {
+                // Lancé sans son secret, le serveur répondrait 401 sans dire pourquoi.
+                e.client = None;
+                e.tools.clear();
+                e.needs_auth = None;
+                e.error = Some(format!(
+                    "secret manquant sur ce poste : {}. Saisis-le dans Réglages → Connecteurs",
+                    first.label
+                ));
+                continue;
+            }
             let changed = e.config != s.config;
             let dead = e.client.as_ref().is_some_and(|c| !c.alive());
             if changed || dead || (e.client.is_none() && e.error.is_none()) {
@@ -56,13 +79,15 @@ impl Manager {
                 e.config = s.config.clone();
                 e.client = None;
                 e.error = None;
+                e.needs_auth = None;
                 starting.push((k, s.clone(), e.log.clone()));
             }
         }
         // Démarrage en parallèle : un serveur lent ne retarde pas les autres.
+        let auth = &self.auth;
         let started = futures_util::future::join_all(starting.into_iter().map(|(k, s, log)| async move {
             let r = async {
-                let client = Client::spawn(&s.config, root, log).await?;
+                let client = Client::spawn(&s.config, root, log, auth.clone()).await?;
                 let tools = client.list_tools().await?;
                 Ok::<_, anyhow::Error>((client, tools))
             }
@@ -96,6 +121,7 @@ impl Manager {
                     e.client = Some(Arc::new(client));
                 }
                 Err(err) => {
+                    e.needs_auth = err.downcast_ref::<AuthRequired>().map(|a| a.www_authenticate.clone());
                     push_log(&e.log, format!("erreur : {err:#}"));
                     e.error = Some(format!("{err:#}"));
                 }
@@ -113,7 +139,7 @@ impl Manager {
     }
 
     /// Appelle un outil ; relance le serveur une fois s'il s'est arrêté.
-    pub async fn call(&self, root: &Path, tool: &McpTool, args: &Value) -> Result<String> {
+    pub async fn call(&self, root: &Path, tool: &McpTool, args: &Value) -> Result<Reply> {
         for attempt in 0..2 {
             let client = {
                 let entries = self.entries.lock().await;
@@ -142,8 +168,14 @@ impl Manager {
             .iter()
             .map(|s| {
                 let e = entries.get(&key(root, &s.name));
+                let url = match &s.config {
+                    ServerConfig::Http { url, .. } => Some(url),
+                    ServerConfig::Stdio { .. } => None,
+                };
                 let state = match e {
+                    _ if !s.missing.is_empty() => "secret manquant",
                     None => "arrêté",
+                    Some(e) if e.needs_auth.is_some() => "à connecter",
                     Some(e) if e.error.is_some() => "erreur",
                     Some(e) if e.client.as_ref().is_some_and(|c| c.alive()) => "prêt",
                     Some(e) if e.client.is_some() => "arrêté",
@@ -158,6 +190,10 @@ impl Manager {
                         ServerConfig::Http { url, .. } => format!("http · {url}"),
                     },
                     state: state.into(),
+                    missing_secrets: s.missing.clone(),
+                    clear_secrets: s.clear_secrets,
+                    signed_in: url.is_some_and(|u| self.auth.has(u)),
+                    remote: url.is_some(),
                     error: e.and_then(|e| e.error.clone()),
                     tools: e.map(|e| e.tools.iter().map(|t| t.name.clone()).collect()).unwrap_or_default(),
                     log: e.map(|e| e.log.lock().unwrap().iter().cloned().collect()).unwrap_or_default(),
@@ -165,6 +201,86 @@ impl Manager {
             })
             .collect();
         (list, errors)
+    }
+
+    /// L'adresse d'un serveur distant configuré pour ce projet, et son client OAuth s'il en déclare un.
+    fn remote(root: &Path, name: &str) -> Result<(String, Option<OAuthClient>)> {
+        let (servers, _) = configured(root);
+        match servers.into_iter().find(|s| s.name == name).map(|s| s.config) {
+            Some(ServerConfig::Http { url, oauth, .. }) => Ok((url, oauth)),
+            Some(ServerConfig::Stdio { .. }) => bail!("{name} est un serveur local : il n'y a pas de connexion à ouvrir"),
+            None => bail!("pas de connecteur « {name} » pour ce projet"),
+        }
+    }
+
+    /// Connecte Willy à un serveur distant (OAuth) ; `open` ouvre le navigateur. Une connexion
+    /// déjà en cours est abandonnée.
+    pub async fn login(&self, root: &Path, name: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        let (url, client) = Self::remote(root, name)?;
+        let k = key(root, name);
+        let hint = self.entries.lock().await.get(&k).and_then(|e| e.needs_auth.clone()).flatten();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        if let Some(previous) = self.login.lock().unwrap().replace(cancel.clone()) {
+            previous.cancel();
+        }
+        auth::login(&reqwest::Client::new(), &self.auth, &url, hint.as_deref(), client.as_ref(), open, &cancel).await?;
+        // Le serveur repart de zéro, avec le jeton.
+        self.entries.lock().await.remove(&k);
+        Ok(())
+    }
+
+    pub fn cancel_login(&self) {
+        if let Some(c) = self.login.lock().unwrap().take() {
+            c.cancel();
+        }
+    }
+
+    /// Oublie la connexion à un serveur distant.
+    pub async fn logout(&self, root: &Path, name: &str) -> Result<()> {
+        self.auth.remove(&Self::remote(root, name)?.0)?;
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
+    }
+
+    /// Le serveur configuré sous ce nom pour ce projet.
+    fn server(root: &Path, name: &str) -> Result<ConfiguredServer> {
+        let (servers, _) = configured(root);
+        servers.into_iter().find(|s| s.name == name).ok_or_else(|| anyhow!("pas de connecteur « {name} » pour ce projet"))
+    }
+
+    /// Range un secret que la configuration du serveur désigne et que ce poste n'avait pas.
+    pub async fn set_secret(&self, root: &Path, name: &str, id: &str, value: &str) -> Result<()> {
+        let server = Self::server(root, name)?;
+        if !secret_refs(&server.source, name).iter().any(|r| r == id) {
+            bail!("le connecteur « {name} » ne désigne pas ce secret");
+        }
+        if value.trim().is_empty() {
+            bail!("le secret est vide");
+        }
+        crate::secrets::store().put(&secret_key(id), value.trim())?;
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
+    }
+
+    /// Met dans le rangement des secrets ceux que la configuration du serveur écrit en clair.
+    pub async fn protect(&self, root: &Path, name: &str) -> Result<usize> {
+        protect_server(&Self::server(root, name)?.source, name)
+    }
+
+    /// Retire un serveur de sa configuration, avec sa connexion s'il en avait une.
+    pub async fn remove(&self, root: &Path, name: &str) -> Result<()> {
+        let server = Self::server(root, name)?;
+        // Les secrets que sa configuration désigne partent avec lui.
+        let secrets = secret_refs(&server.source, name);
+        remove_server(&server.source, name)?;
+        for id in secrets {
+            crate::secrets::store().remove(&secret_key(&id))?;
+        }
+        if let ServerConfig::Http { url, .. } = &server.config {
+            self.auth.remove(url)?;
+        }
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
     }
 
     /// Arrête les serveurs d'un projet (ils seront relancés à la prochaine utilisation).

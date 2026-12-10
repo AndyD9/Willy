@@ -23,6 +23,8 @@ export type Block =
       name: string;
       args: string;
       result: string | null;
+      /** Images renvoyées par l'outil (noms de fichiers gardés par Willy). */
+      images: string[];
       isError: boolean;
       status: "running" | "done" | "error";
       permission: PermissionAsk | null;
@@ -106,7 +108,7 @@ function lastStreaming(list: Block[]) {
 }
 
 function newTool(id: string, name: string, args: string): ToolBlock {
-  return { kind: "tool", id, name, args, result: null, isError: false, status: "running", permission: null, children: [] };
+  return { kind: "tool", id, name, args, result: null, images: [], isError: false, status: "running", permission: null, children: [] };
 }
 
 export function fromStored({ messages, plan, running, usage, instructions, supervision, agent }: SessionData): SessionView {
@@ -125,6 +127,7 @@ export function fromStored({ messages, plan, running, usage, instructions, super
       const t = findTool(view.blocks, m.tool_call_id);
       if (t) {
         t.result = m.content;
+        t.images = m.images ?? [];
         t.isError = !!m.is_error;
         t.status = m.is_error ? "error" : "done";
       }
@@ -239,6 +242,7 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       const t = findTool(view.blocks, ev.id);
       if (t) {
         t.result = ev.content;
+        t.images = ev.images ?? [];
         t.isError = ev.is_error;
         t.status = ev.is_error ? "error" : "done";
       }

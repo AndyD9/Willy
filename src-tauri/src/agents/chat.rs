@@ -12,6 +12,7 @@
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
 use crate::agent::{ask_permission, in_turn, Ctx};
+use crate::images::Picture;
 use crate::terminal;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
@@ -106,6 +107,8 @@ pub enum Step {
     /// Le CLI a ouvert la conversation.
     Started,
     Emit(Option<String>, AgentEvent),
+    /// Images d'un résultat d'outil, à garder avant d'afficher ce résultat.
+    Keep(Vec<Picture>),
     Store(Option<String>, Message),
     Plan(Vec<TodoItem>),
     /// Le CLI demande s'il peut utiliser un outil.
@@ -294,11 +297,16 @@ impl Translator {
             let text = crate::tools::clip(&result_text(&block["content"]), RESULT_CHARS);
             let is_error = block["is_error"].as_bool().unwrap_or(false);
             let name = self.tools.get(id).map(|(name, _)| name.clone()).unwrap_or_default();
+            let pictures = result_pictures(&block["content"]);
+            let images: Vec<String> = pictures.iter().map(|p| p.name.clone()).collect();
+            if !pictures.is_empty() {
+                steps.push(Step::Keep(pictures));
+            }
             steps.push(Step::Emit(
                 parent.clone(),
-                AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error },
+                AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error, images: images.clone() },
             ));
-            steps.push(Step::Store(parent.clone(), Message::tool_result(id, &name, text, is_error)));
+            steps.push(Step::Store(parent.clone(), Message { images, ..Message::tool_result(id, &name, text, is_error) }));
         }
         steps
     }
@@ -352,6 +360,20 @@ fn result_text(content: &Value) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+/// Images d'un résultat d'outil (blocs `image` en base64), au plus `MAX_PER_RESULT`.
+fn result_pictures(content: &Value) -> Vec<Picture> {
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| b["type"] == "image" && b["source"]["type"] == "base64")
+        .filter_map(|b| {
+            Picture::new(b["source"]["media_type"].as_str().unwrap_or(""), b["source"]["data"].as_str().unwrap_or(""))
+        })
+        .take(crate::images::MAX_PER_RESULT)
+        .collect()
 }
 
 /// Un outil de Claude Code dans le vocabulaire de Willy, pour que le fil l'affiche avec la même
@@ -473,6 +495,9 @@ async fn apply(ctx: &Ctx, agent: &ExternalAgent, stdin: &mut ChildStdin, step: S
     match step {
         Step::Started => ctx.state.store.set_agent_started(&ctx.session_id)?,
         Step::Emit(parent, event) => ctx.emit(parent.as_deref(), event),
+        Step::Keep(pictures) => {
+            crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
+        }
         Step::Store(parent, mut message) => {
             message.agent = Some(agent.id.clone());
             ctx.state.store.add_message(&ctx.session_id, parent.as_deref(), &message)?;

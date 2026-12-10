@@ -16,6 +16,7 @@
 //! - `turn` : un tour, de la demande au `stopReason`.
 
 use crate::agent::{ask_permission, in_turn, Ctx};
+use crate::images::Picture;
 use crate::terminal;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
@@ -66,6 +67,8 @@ fn mode_for(willy_mode: &str) -> &'static str {
 #[derive(Debug)]
 pub enum Step {
     Emit(AgentEvent),
+    /// Images d'un résultat d'outil, à garder avant d'afficher ce résultat.
+    Keep(Vec<Picture>),
     Store(Message),
     Plan(Vec<TodoItem>),
 }
@@ -174,10 +177,15 @@ impl Translator {
             return vec![];
         }
         let text = crate::tools::clip(&result_text(update, is_error), RESULT_CHARS);
-        vec![
-            Step::Emit(AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error }),
-            Step::Store(Message::tool_result(id, name, text, is_error)),
-        ]
+        let pictures = result_pictures(update);
+        let images: Vec<String> = pictures.iter().map(|p| p.name.clone()).collect();
+        let mut steps = vec![];
+        if !pictures.is_empty() {
+            steps.push(Step::Keep(pictures));
+        }
+        steps.push(Step::Emit(AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error, images: images.clone() }));
+        steps.push(Step::Store(Message { images, ..Message::tool_result(id, name, text, is_error) }));
+        steps
     }
 
     /// L'outil d'une demande d'autorisation : annoncé s'il ne l'était pas, avec son nom chez
@@ -198,7 +206,7 @@ impl Translator {
         for (id, (name, done)) in open {
             *done = true;
             let text = "interrompu".to_string();
-            steps.push(Step::Emit(AgentEvent::ToolResult { id: id.clone(), content: text.clone(), is_error: true }));
+            steps.push(Step::Emit(AgentEvent::ToolResult { id: id.clone(), content: text.clone(), is_error: true, images: vec![] }));
             steps.push(Step::Store(Message::tool_result(id, name, text, true)));
         }
         steps
@@ -269,6 +277,18 @@ fn result_text(update: &Value, is_error: bool) -> String {
         Value::Null | Value::String(_) => if is_error { "échec" } else { "ok" }.to_string(),
         other => other.to_string(),
     }
+}
+
+/// Images du résultat d'un outil (contenus `image` en base64), au plus `MAX_PER_RESULT`.
+fn result_pictures(update: &Value) -> Vec<Picture> {
+    update["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["type"] == "content" && c["content"]["type"] == "image")
+        .filter_map(|c| Picture::new(c["content"]["mimeType"].as_str().unwrap_or(""), c["content"]["data"].as_str().unwrap_or("")))
+        .take(crate::images::MAX_PER_RESULT)
+        .collect()
 }
 
 /// L'option à renvoyer à l'agent pour ce verdict, parmi celles qu'il propose.
@@ -541,6 +561,9 @@ fn apply(ctx: &Ctx, agent: &ExternalAgent, steps: Vec<Step>) -> Result<()> {
     for step in steps {
         match step {
             Step::Emit(event) => ctx.emit(None, event),
+            Step::Keep(pictures) => {
+                crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
+            }
             Step::Store(mut message) => {
                 message.agent = Some(agent.id.clone());
                 ctx.state.store.add_message(&ctx.session_id, None, &message)?;

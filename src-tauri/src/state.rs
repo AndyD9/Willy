@@ -20,6 +20,8 @@ pub struct SessionState {
     pub skipped: HashSet<usize>,
     /// Outils MCP disponibles (au début du dernier tour).
     pub mcp_tools: Vec<crate::mcp::McpTool>,
+    /// Skills du projet (au début du dernier tour) : lus sur le disque une fois par tour.
+    pub skills: Vec<crate::skills::Skill>,
     /// Erreurs MCP déjà signalées, pour ne pas les répéter à chaque tour.
     pub mcp_warned: HashSet<String>,
     /// Messages du superviseur arrivés pendant un tour, glissés au modèle avant son étape
@@ -147,6 +149,14 @@ impl AppState {
         }
     }
 
+    /// Des messages viennent d'être retirés du fil : leurs images partent avec eux.
+    pub fn prune_images(&self, id: &str) {
+        if let Ok(messages) = self.store.all_messages(id) {
+            let cited = messages.into_iter().flat_map(|m| m.message.images).collect();
+            crate::images::prune(&self.data_dir, id, &cited);
+        }
+    }
+
     /// Oublie tout de la session (supprimée) ; son tour éventuel est interrompu.
     pub fn forget(&self, id: &str) {
         if let Some(s) = self.sessions.lock().unwrap().remove(id)
@@ -155,6 +165,7 @@ impl AppState {
             t.cancel();
         }
         self.journal.forget(id);
+        crate::images::forget(&self.data_dir, id);
     }
 }
 

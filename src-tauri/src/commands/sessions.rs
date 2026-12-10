@@ -75,6 +75,12 @@ pub(crate) async fn delete_session(
     Ok(())
 }
 
+/// Une image renvoyée par un outil de la session (voir `images`), en octets.
+#[tauri::command]
+pub(crate) fn read_image(state: S, session_id: String, name: String) -> Result<tauri::ipc::Response, String> {
+    crate::images::read(&state.data_dir, &session_id, &name).map(tauri::ipc::Response::new).map_err(e)
+}
+
 /// Modifications de la session : par rapport à son point de départ si elle est isolée,
 /// sinon par rapport au dernier commit. None si le dossier n'est pas un dépôt git.
 #[tauri::command]

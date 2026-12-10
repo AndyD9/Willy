@@ -1,0 +1,159 @@
+//! Images renvoyées par les outils (capture d'un connecteur MCP, d'un agent CLI) : gardées dans le
+//! dossier de données, une par fichier et un dossier par session, pour que le fil les affiche.
+//! Le modèle local n'en reçoit que la mention en texte.
+
+use anyhow::{bail, Context, Result};
+use base64::Engine;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// Au plus tant d'images gardées pour un même résultat d'outil.
+pub const MAX_PER_RESULT: usize = 8;
+/// Taille maximale d'une image, encodée en base64 (environ 15 Mo décodée).
+const MAX_BASE64: usize = 20_000_000;
+/// Place que les images d'une session peuvent prendre sur le disque ; au-delà, les suivantes ne sont plus gardées.
+const MAX_SESSION_BYTES: u64 = 500_000_000;
+
+/// Une image reçue d'un outil, pas encore écrite : le nom de son futur fichier et son contenu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub name: String,
+    /// Contenu en base64, tel que l'outil l'a envoyé.
+    pub data: String,
+}
+
+fn extension(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => return None,
+    })
+}
+
+impl Picture {
+    /// None pour un format que Willy n'affiche pas, ou une image vide ou trop lourde.
+    pub fn new(mime: &str, data: &str) -> Option<Picture> {
+        let ext = extension(mime)?;
+        if data.is_empty() || data.len() > MAX_BASE64 {
+            return None;
+        }
+        Some(Picture { name: format!("{}.{ext}", uuid::Uuid::new_v4().simple()), data: data.to_string() })
+    }
+}
+
+/// Un PNG d'un pixel, pour les tests.
+#[cfg(test)]
+pub const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+fn dir(data_dir: &Path, session_id: &str) -> PathBuf {
+    data_dir.join("images").join(session_id)
+}
+
+/// Un nom produit par `Picture::new`, et rien d'autre : pas de chemin qui sortirait du dossier.
+fn checked(name: &str) -> Result<&str> {
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') && !name.contains("..");
+    if !plain {
+        bail!("nom d'image invalide");
+    }
+    Ok(name)
+}
+
+/// Écrit les images de la session et renvoie les noms de celles qui ont pu l'être.
+pub fn keep(data_dir: &Path, session_id: &str, pictures: &[Picture]) -> Vec<String> {
+    let dir = dir(data_dir, session_id);
+    let mut used: u64 = files(&dir).iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+    pictures
+        .iter()
+        .filter_map(|p| {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(p.data.trim()).ok()?;
+            used += bytes.len() as u64;
+            if used > MAX_SESSION_BYTES {
+                return None;
+            }
+            std::fs::create_dir_all(&dir).ok()?;
+            std::fs::write(dir.join(checked(&p.name).ok()?), bytes).ok()?;
+            Some(p.name.clone())
+        })
+        .collect()
+}
+
+pub fn read(data_dir: &Path, session_id: &str, name: &str) -> Result<Vec<u8>> {
+    let path = dir(data_dir, checked(session_id)?).join(checked(name)?);
+    std::fs::read(&path).with_context(|| format!("image introuvable : {name}"))
+}
+
+fn files(dir: &Path) -> Vec<std::fs::DirEntry> {
+    std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default()
+}
+
+/// Supprime les images de la session que plus aucun message ne cite (messages retirés du fil).
+pub fn prune(data_dir: &Path, session_id: &str, cited: &HashSet<String>) {
+    for file in files(&dir(data_dir, session_id)) {
+        if !cited.contains(file.file_name().to_string_lossy().as_ref()) {
+            std::fs::remove_file(file.path()).ok();
+        }
+    }
+}
+
+/// Supprime les images d'une session (supprimée).
+pub fn forget(data_dir: &Path, session_id: &str) {
+    std::fs::remove_dir_all(dir(data_dir, session_id)).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_image_is_kept_read_back_and_removed_with_its_session() {
+        let dir = temp();
+        let picture = Picture::new("image/png", PIXEL).unwrap();
+        let names = keep(&dir, "s1", std::slice::from_ref(&picture));
+        assert_eq!(names, vec![picture.name.clone()]);
+        assert!(picture.name.ends_with(".png"));
+        let bytes = read(&dir, "s1", &names[0]).unwrap();
+        assert_eq!(&bytes[1..4], b"PNG");
+
+        forget(&dir, "s1");
+        assert!(read(&dir, "s1", &names[0]).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn images_no_longer_cited_are_pruned() {
+        let dir = temp();
+        let (a, b) = (Picture::new("image/png", PIXEL).unwrap(), Picture::new("image/png", PIXEL).unwrap());
+        keep(&dir, "s1", &[a.clone(), b.clone()]);
+        prune(&dir, "s1", &HashSet::from([a.name.clone()]));
+        assert!(read(&dir, "s1", &a.name).is_ok());
+        assert!(read(&dir, "s1", &b.name).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unknown_formats_and_broken_data_are_left_out() {
+        assert!(Picture::new("image/svg+xml", PIXEL).is_none());
+        assert!(Picture::new("image/png", "").is_none());
+        let dir = temp();
+        let broken = Picture { name: "a.png".into(), data: "pas du base64 !".into() };
+        assert!(keep(&dir, "s1", &[broken]).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_name_cannot_leave_the_session_folder() {
+        let dir = temp();
+        assert!(read(&dir, "s1", "../t.db").is_err());
+        assert!(read(&dir, "..", "a.png").is_err());
+        assert!(read(&dir, "s1", "").is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

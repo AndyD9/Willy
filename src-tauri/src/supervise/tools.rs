@@ -359,6 +359,7 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let Some(removed) = state.store.rewind_last_user(&id, &last.message.content)? else {
         bail!("nothing was removed");
     };
+    state.prune_images(&id);
     state.signal("session-reload", &id);
     Ok(format!(
         "Removed the last message and everything after it: \"{}\". Files changed by the local model are not restored. \

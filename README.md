@@ -216,11 +216,11 @@ src/                     Interface React + Tailwind
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts
-  components/            Sidebar, Transcript, Composer (@, /compact), SessionHeader, SessionBanners,
+  components/            Sidebar, Transcript, Composer (@, /compact, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
-                         pleine, par sections), Welcome (accueil et session vide), UpdateCard,
+                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil et session vide), UpdateCard,
                          ChangelogDialog
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
@@ -240,7 +240,10 @@ src-tauri/src/           Cœur en Rust
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
-  mcp/                   Client MCP : config.rs, client.rs (stdio et HTTP), manager.rs (serveurs lancés)
+  mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
+                         et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
+  secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
+  skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
   tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
@@ -251,8 +254,9 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets, sessions, messages, plan, réglages
+  images.rs              Images renvoyées par les outils, gardées par session pour le fil
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, index, terminal
+                         mcp, skills, index, terminal
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -295,7 +299,10 @@ Points propres aux modèles locaux :
 - **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
-  dépliable. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
+  dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
+  sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
+  reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
+  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
 - **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
@@ -311,10 +318,31 @@ Points propres aux modèles locaux :
   chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
   étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
   sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
-- **MCP** : serveurs déclarés au format de Claude Code (`mcpServers`) dans `~/.willy/mcp.json` ou dans
-  le `.mcp.json` du projet, en stdio ou en HTTP. `${VAR}` et `${VAR:-défaut}` sont remplacés. Leurs
-  outils demandent une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le
-  modèle les trouve avec `tool_search`. État, journaux et relance dans les réglages.
+- **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
+  note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
+  `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description
+  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`
+  au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
+  et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
+  ou en supprimer.
+- **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
+  Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
+  projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
+  le jeton va dans le trousseau du système (dans `~/.willy/secrets.json` s'il n'y en a pas, et en
+  développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
+  y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Sur un poste
+  qui n'a pas ce secret (un `.mcp.json` partagé par git), le connecteur le signale et le fait ressaisir ;
+  un secret écrit en clair à la main (en-tête, variable d'environnement d'un serveur local, secret de
+  client) est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
+  une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
+  son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
+  `clientSecret`, `callbackPort`). La configuration
+  est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
+  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
+  une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
+  `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
+  Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil ; le modèle local
+  n'en lit que la mention. Réglages → **Agent** → « Afficher les images des outils » pour s'en passer.
 
 ## Tests
 

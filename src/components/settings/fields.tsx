@@ -24,3 +24,20 @@ export function SectionTitle({ children, hint }: { children: ReactNode; hint?: R
     </div>
   );
 }
+
+/** Où ranger ce qu'on ajoute (skill, connecteur) : pour tous les projets, ou pour celui qui est ouvert. */
+export function ScopeToggle({ global, onChange }: { global: boolean; onChange: (global: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted">
+      Pour
+      <div className="flex">
+        <button className={`btn btn-sm ${global ? "btn-on" : ""}`} aria-pressed={global} onClick={() => onChange(true)}>
+          tous les projets
+        </button>
+        <button className={`btn btn-sm -ml-px ${global ? "" : "btn-on"}`} aria-pressed={!global} onClick={() => onChange(false)}>
+          ce projet
+        </button>
+      </div>
+    </div>
+  );
+}

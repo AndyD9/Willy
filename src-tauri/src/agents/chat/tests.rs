@@ -10,6 +10,7 @@ fn events(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
         .map(|s| match s {
+            Step::Keep(pictures) => format!("keep {}", pictures.len()),
             Step::Emit(parent, e) => format!("{}{}", parent.as_deref().map(|p| format!("[{p}] ")).unwrap_or_default(), kind(e)),
             Step::Store(_, m) => format!("store {}", m.role),
             Step::Plan(items) => format!("plan {}", items.len()),
@@ -84,7 +85,7 @@ fn claude_code_tools_use_willys_vocabulary() {
     let mut t = translator();
     let call = |id: &str, name: &str, input: Value| json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":input}]},"parent_tool_use_id":null});
     let steps = t.read(&call("t1", "Edit", json!({"file_path":"/projet/src/a.rs","old_string":"x","new_string":"y"})));
-    assert_eq!(events(&steps), ["end", r#"call edit_file {"new_string":"y","old_string":"x","path":"src/a.rs"}"#, "store assistant"]);
+    assert_eq!(events(&steps), ["end", r#"call edit_file {"path":"src/a.rs","old_string":"x","new_string":"y"}"#, "store assistant"]);
     let steps = t.read(&call("t2", "Bash", json!({"command":"cargo test","description":"Lance les tests"})));
     assert_eq!(events(&steps)[1], r#"call bash {"command":"cargo test"}"#);
     // Hors du dossier : le chemin reste entier. Outil inconnu de Willy : tel quel.
@@ -590,4 +591,19 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let seen = f.seen();
         assert!(seen.iter().any(|e| e.contains("arrêté sans répondre") && e.contains("plus de place sur le disque")), "{seen:?}");
     }
+}
+
+/// Une capture renvoyée par un outil : gardée d'abord, puis citée par le résultat affiché et enregistré.
+#[test]
+fn a_picture_in_a_tool_result_is_kept_for_the_transcript() {
+    let mut t = translator();
+    let source = json!({"type": "base64", "media_type": "image/png", "data": crate::images::PIXEL});
+    let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"vu"},{"type":"image","source":source}]}]},"parent_tool_use_id":null});
+    let steps = t.read(&result);
+    assert_eq!(events(&steps), ["keep 1", "result vu\n[image] false", "store tool"]);
+    let Step::Keep(pictures) = &steps[0] else { panic!() };
+    let Step::Emit(_, AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
+    let Step::Store(_, stored) = &steps[2] else { panic!() };
+    assert_eq!(images, &[pictures[0].name.clone()]);
+    assert_eq!(&stored.images, images);
 }

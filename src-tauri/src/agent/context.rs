@@ -30,7 +30,10 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
     let history = state.store.history(session_id)?;
     let ep = settings.endpoint(RoleName::Main);
-    Ok(context_usage(&system_text(root, settings, false), &tools::specs(true), &history, None, ep.budget_window))
+    let skills = crate::skills::list(root);
+    let mut specs = tools::specs(true);
+    specs.extend(crate::skills::spec(&skills));
+    Ok(context_usage(&system_text(root, &skills, settings, false), &specs, &history, None, ep.budget_window))
 }
 
 /// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.

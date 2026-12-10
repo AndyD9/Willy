@@ -45,6 +45,7 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     supervise_port: 47321,
     pin_slots: false,
     auto_split: false,
+    show_images: true,
     useful_context: 0,
     agents: [],
   };

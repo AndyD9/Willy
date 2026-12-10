@@ -102,6 +102,8 @@ pub struct Settings {
     pub pin_slots: bool,
     /// Un plan d'au moins 4 étapes est exécuté par l'orchestrateur, un sous-agent par étape.
     pub auto_split: bool,
+    /// Les images renvoyées par les outils (captures…) s'affichent dans le fil.
+    pub show_images: bool,
     /// Contexte utile (tokens) : Willy gère l'historique comme si la fenêtre faisait au plus
     /// cette taille. Les petits modèles se dégradent (répétitions, boucles) bien avant la fin
     /// d'une grande fenêtre. 0 = toute la fenêtre du serveur.
@@ -122,6 +124,7 @@ impl Default for Settings {
             parallel_agents: 1,
             pin_slots: false,
             auto_split: true,
+            show_images: true,
             useful_context: DEFAULT_USEFUL_CONTEXT,
             supervise_enabled: false,
             supervise_port: DEFAULT_SUPERVISE_PORT,
@@ -360,6 +363,9 @@ pub struct Message {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
+    /// Images renvoyées par l'outil, gardées par `images` (affichage ; le modèle n'en lit que la mention).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
     /// Fichiers et dossiers joints par l'utilisateur (affichage).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
@@ -495,7 +501,14 @@ pub enum AgentEvent {
     ClearText,
     AssistantEnd,
     ToolCall { id: String, name: String, arguments: String },
-    ToolResult { id: String, content: String, is_error: bool },
+    ToolResult {
+        id: String,
+        content: String,
+        is_error: bool,
+        /// Noms des images du résultat (voir `images`).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
+    },
     PermissionRequest { request_id: String, tool: String, title: String, detail: String },
     PermissionResolved { request_id: String, allowed: bool },
     /// Message envoyé par le superviseur (l'interface n'affiche d'elle-même que ceux de

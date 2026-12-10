@@ -5,12 +5,15 @@ mod clock;
 mod commands;
 mod compact;
 mod headless;
+mod images;
 mod index;
 mod llm;
 mod loopguard;
 mod mcp;
 mod orchestrator;
 mod runner;
+mod secrets;
+mod skills;
 #[cfg(test)]
 mod mock_llm;
 mod state;
@@ -94,6 +97,7 @@ pub fn run() {
             commands::sessions::list_sessions,
             commands::sessions::create_session,
             commands::sessions::delete_session,
+            commands::sessions::read_image,
             commands::sessions::rename_session,
             commands::sessions::set_session_mode,
             commands::sessions::session_changes,
@@ -115,6 +119,17 @@ pub fn run() {
             commands::mcp::mcp_status,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_config_file,
+            commands::mcp::mcp_add,
+            commands::mcp::mcp_remove,
+            commands::mcp::mcp_login,
+            commands::mcp::mcp_login_cancel,
+            commands::mcp::mcp_logout,
+            commands::mcp::mcp_set_secret,
+            commands::mcp::mcp_protect,
+            commands::skills::skills_list,
+            commands::skills::skill_create,
+            commands::skills::skill_import,
+            commands::skills::skill_remove,
             commands::index::index_status,
             commands::index::index_running,
             commands::index::add_doc_source,

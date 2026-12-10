@@ -72,6 +72,19 @@
           ],
           plan: [], running: true, instructions: "AGENTS.md", usage: usage(3400, 2900), supervision: null, agent: null,
         },
+        arrondi: {
+          messages: [
+            m({ role: "user", content: "Ouvre la page des prévisions et montre-moi le tableau des températures." }),
+            m({ role: "assistant", content: "J'ouvre la page, puis j'en prends une capture.", tool_calls: [
+              call("s0", "mcp__playwright__browser_navigate", { url: "http://localhost:8000/previsions" }),
+              call("s1", "mcp__playwright__browser_take_screenshot", { fullPage: false }),
+            ] }),
+            ok("s0", "Page ouverte : Prévisions"),
+            m({ role: "tool", tool_call_id: "s1", content: "[image image/png]", images: ["capture.png"] }),
+            m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
+          ],
+          plan: [], running: false, instructions: "AGENTS.md", usage: usage(2100, 2900), supervision: null, agent: null,
+        },
       };
       const empty = { messages: [], plan: [], running: false, instructions: "AGENTS.md", usage: null, supervision: null, agent: null };
       const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
@@ -91,9 +104,23 @@
       let settings = {
         servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
-        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, useful_context: 0,
+        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, useful_context: 0,
         supervise_enabled: false, supervise_port: 0, agents: [],
       };
+      const connector = (name, transport, state, tools, extra = {}) => ({
+        name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
+        remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
+      });
+      let connectors = [
+        connector("figma", "http · https://mcp.figma.com/mcp", "prêt", ["get_design_context", "get_screenshot", "get_metadata", "get_variable_defs"]),
+        connector("notion", "http · https://mcp.notion.com/mcp", "à connecter", []),
+        connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
+      ];
+      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
+      const skills = [
+        { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
+        { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
+      ];
       const handlers = {};
       const table = {
         get_settings: () => settings,
@@ -111,8 +138,27 @@
           { path: "src/meteo/cache.py", status: "A", added: 23, removed: 0 }, { path: "src/meteo/client.py", status: "M", added: 3, removed: 0 }, { path: "tests/test_cache.py", status: "A", added: 54, removed: 0 },
         ] } : null),
         session_diff: () => diff,
+        // Une fausse capture, dessinée sur place.
+        read_image: async () => {
+          const c = Object.assign(document.createElement("canvas"), { width: 960, height: 540 });
+          const g = c.getContext("2d");
+          g.fillStyle = "#16181d"; g.fillRect(0, 0, 960, 540);
+          g.fillStyle = "#2b2f38"; g.fillRect(48, 48, 864, 64); g.fillRect(48, 144, 416, 348); g.fillRect(496, 144, 416, 348);
+          g.fillStyle = "#4ade80"; g.fillRect(72, 68, 24, 24);
+          return (await new Promise((done) => c.toBlob(done, "image/png"))).arrayBuffer();
+        },
         search_files: () => [],
-        mcp_status: () => ({ servers: [], errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json" }),
+        mcp_status: connectorsOverview,
+        mcp_restart: connectorsOverview,
+        mcp_add: (a) => {
+          const transport = a.server.url ? `http · ${a.server.url}` : `stdio · ${a.server.command}`;
+          connectors.push(connector(a.name, transport, a.server.url ? "à connecter" : "prêt", [], { scope: a.global ? "global" : "projet" }));
+          return connectorsOverview();
+        },
+        mcp_remove: (a) => { connectors = connectors.filter((c) => c.name !== a.name); return connectorsOverview(); },
+        mcp_login: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "prêt", signed_in: true, tools: ["search", "fetch"] }); return connectorsOverview(); },
+        mcp_logout: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "à connecter", signed_in: false, tools: [] }); return connectorsOverview(); },
+        skills_list: () => ({ skills, global_dir: "/Users/demo/.willy/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
         mcp_config_file: () => "~/.willy/mcp.json",
         supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
@@ -143,7 +189,8 @@
         throw new Error(`introuvable : ${text}`);
       }
       const scenes = {
-        session: () => click("Cache des prévisions"),
+        // Les étapes du tour sont repliées une fois qu'il est fini : la capture les montre dépliées.
+        session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
         permission: async () => {
@@ -167,6 +214,8 @@
         document.title = "prêt";
       });
     </script>
+    <!-- Chrome sans fenêtre photographie avant la fin des transitions (chevron à moitié tourné). -->
+    <style>* { transition: none !important; }</style>
   </head>
   <body>
     <div id="root"></div>

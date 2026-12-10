@@ -32,6 +32,8 @@ export interface Settings {
   parallel_agents: number;
   pin_slots: boolean;
   auto_split: boolean;
+  /** Les images renvoyées par les outils (captures…) s'affichent dans le fil. */
+  show_images: boolean;
   /** Tokens ; 0 = toute la fenêtre du serveur. */
   useful_context: number;
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
@@ -82,10 +84,53 @@ export interface McpServerStatus {
   scope: string;
   source: string;
   transport: string;
-  state: "arrêté" | "démarrage" | "prêt" | "erreur";
+  state: "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur";
+  /** Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir. */
+  missing_secrets: { id: string; label: string }[];
+  /** Nombre de secrets écrits en clair dans le fichier de configuration. */
+  clear_secrets: number;
+  /** Willy a une connexion (OAuth) enregistrée pour ce serveur. */
+  signed_in: boolean;
+  /** Serveur distant : on peut s'y connecter depuis les réglages. */
+  remote: boolean;
   error: string | null;
   tools: string[];
   log: string[];
+}
+
+/** Un serveur MCP tel qu'il s'écrit dans `mcpServers` : distant (adresse) ou local (commande). */
+export type McpServerConfig =
+  | {
+      type: "http";
+      url: string;
+      headers?: Record<string, string>;
+      /** Client OAuth créé à la main chez le service, s'il n'enregistre pas ses clients tout seul. */
+      oauth?: { clientId: string; callbackPort?: number };
+    }
+  | { command: string; args?: string[] };
+
+/** Secrets saisis avec un connecteur : rangés dans le trousseau, jamais dans le fichier de configuration. */
+export interface McpSecrets {
+  /** Jeton d'accès, envoyé dans l'en-tête Authorization. */
+  token?: string;
+  /** Secret du client OAuth créé à la main. */
+  clientSecret?: string;
+}
+
+/** Des instructions prêtes à l'emploi (un dossier avec un `SKILL.md`) que le modèle charge à la demande. */
+export interface Skill {
+  /** Nom donné au modèle, et tapé après « / » dans la zone de saisie. */
+  name: string;
+  description: string;
+  scope: "global" | "projet";
+  dir: string;
+}
+
+export interface SkillsOverview {
+  skills: Skill[];
+  global_dir: string;
+  /** Absent sans projet ouvert. */
+  project_dir: string | null;
 }
 
 export interface McpOverview {
@@ -93,6 +138,8 @@ export interface McpOverview {
   errors: string[];
   global_config: string;
   project_config: string;
+  /** Adresse de retour à déclarer au service pour un client OAuth créé à la main. */
+  oauth_callback: string;
 }
 
 export interface Stats {
@@ -170,6 +217,8 @@ export interface Message {
   tool_call_id?: string;
   name?: string;
   is_error?: boolean;
+  /** Images renvoyées par l'outil : leurs noms, à lire avec `readImage`. */
+  images?: string[];
   attachments?: string[];
   is_summary?: boolean;
   /** Message du superviseur (nom de l'agent CLI). */
@@ -234,7 +283,7 @@ export type AgentEvent =
   | { type: "clear_text" }
   | { type: "assistant_end" }
   | { type: "tool_call"; id: string; name: string; arguments: string }
-  | { type: "tool_result"; id: string; content: string; is_error: boolean }
+  | { type: "tool_result"; id: string; content: string; is_error: boolean; images?: string[] }
   | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
   | { type: "user_message"; text: string; origin: string }
@@ -328,6 +377,27 @@ export const api = {
   mcpStatus: (projectId: string, start: boolean) => invoke<McpOverview>("mcp_status", { projectId, start }),
   mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
+  /** Ajoute un connecteur : pour tous les projets (`global`), ou dans le `.mcp.json` de celui-ci. */
+  mcpAdd: (projectId: string, global: boolean, name: string, server: McpServerConfig, secrets: McpSecrets = {}) =>
+    invoke<McpOverview>("mcp_add", { projectId, global, name, server, ...secrets }),
+  mcpRemove: (projectId: string, name: string) => invoke<McpOverview>("mcp_remove", { projectId, name }),
+  /** Ouvre le navigateur et attend que la connexion aboutisse, soit refusée ou annulée. */
+  mcpLogin: (projectId: string, name: string) => invoke<McpOverview>("mcp_login", { projectId, name }),
+  mcpLoginCancel: () => invoke<void>("mcp_login_cancel"),
+  mcpLogout: (projectId: string, name: string) => invoke<McpOverview>("mcp_logout", { projectId, name }),
+  /** Saisit sur ce poste un secret que la configuration du connecteur désigne. */
+  mcpSetSecret: (projectId: string, name: string, id: string, value: string) =>
+    invoke<McpOverview>("mcp_set_secret", { projectId, name, id, value }),
+  /** Déplace dans le trousseau les secrets écrits en clair dans la configuration du connecteur. */
+  mcpProtect: (projectId: string, name: string) => invoke<McpOverview>("mcp_protect", { projectId, name }),
+  skillsList: (projectId: string | null) => invoke<SkillsOverview>("skills_list", { projectId }),
+  /** Crée un skill à compléter ; renvoie le chemin de son `SKILL.md`. */
+  skillCreate: (projectId: string | null, global: boolean, name: string, description: string) =>
+    invoke<string>("skill_create", { projectId, global, name, description }),
+  /** Copie un skill existant ; renvoie le dossier créé. */
+  skillImport: (projectId: string | null, global: boolean, path: string) =>
+    invoke<string>("skill_import", { projectId, global, path }),
+  skillRemove: (projectId: string | null, dir: string) => invoke<void>("skill_remove", { projectId, dir }),
   sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
   /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
   launchBatch: (projectId: string, engines: Engine[], text: string, attachments: string[]) =>
@@ -346,6 +416,8 @@ export const api = {
   termResize: (id: string, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: string) => invoke<void>("term_close", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
+  /** Octets d'une image renvoyée par un outil de la session. */
+  readImage: (sessionId: string, name: string) => invoke<ArrayBuffer>("read_image", { sessionId, name }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   /** Change le mode d'une session ; il devient aussi celui des prochaines. */
   setSessionMode: (id: string, mode: PermissionMode) => invoke<void>("set_session_mode", { id, mode }),

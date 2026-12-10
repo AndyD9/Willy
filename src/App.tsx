@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type PermissionMode, type Settings } from "./api";
+import { api, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -358,6 +358,17 @@ export default function App() {
   }, [active?.id]);
 
   const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
+
+  // Skills du projet ouvert, pour les proposer après « / ».
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const loadSkills = () =>
+    api
+      .skillsList(project?.id ?? null)
+      .then((o) => setSkills(o.skills))
+      .catch(() => setSkills([]));
+  useEffect(() => {
+    loadSkills();
+  }, [project?.id]);
   const pending = view ? pendingPermission(view.blocks) : null;
   // Comparer se décide avant la première demande, dans un dépôt git (une branche par moteur),
   // quand il y a au moins deux moteurs à qui Willy sait l'envoyer.
@@ -522,12 +533,13 @@ export default function App() {
                   <TranscriptActionsProvider
                     value={{
                       onOpenFile: openFile,
+                      loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEditLast: view.running || byAgent ? undefined : editLast,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                     }}
                   >
-                    <BlockList blocks={view.blocks} />
+                    <BlockList blocks={view.blocks} running={view.running} />
                   </TranscriptActionsProvider>
                 )}
                 {view.running && view.activity && !hasPendingPermission(view.blocks) && (
@@ -566,6 +578,7 @@ export default function App() {
                   onStop={() => api.cancelTurn(active.id)}
                   onCommand={runCommand}
                   localCommands={!agent}
+                  skills={skills}
                   onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
                   editing={editing}
@@ -656,6 +669,7 @@ export default function App() {
           <SettingsPage
             settings={settings}
             projectId={active?.project_id ?? projects[0]?.id ?? null}
+            onSkillsChange={loadSkills}
             onSave={saveSettings}
             onDirty={setSettingsDirty}
             onClose={leaveSettings}

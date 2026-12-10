@@ -1,4 +1,4 @@
-// Sections sur le travail de l'agent : contexte utile, sous-agents en parallèle.
+// Sections sur le travail de l'agent : contexte utile, sous-agents en parallèle, fil de la session.
 import type { Server, Settings } from "../../api";
 import { SectionTitle, field } from "./fields";
 
@@ -83,6 +83,30 @@ export function ParallelSection({
             Quand le modèle écrit un plan d'au moins 4 étapes, Willy exécute chaque étape avec un sous-agent au
             contexte neuf, au lieu de tout faire dans une seule conversation qui s'encombre. Tape{" "}
             <span className="font-mono">/plan</span> devant un message pour le demander quelle que soit la taille.
+          </span>
+        </span>
+      </label>
+    </section>
+  );
+}
+
+/** « Fil de la session » : ce qui s'y affiche en plus du texte. */
+export function TranscriptSection({ settings: s, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+  return (
+    <section className="space-y-3">
+      <SectionTitle>Fil de la session</SectionTitle>
+      <label className="flex items-start gap-2 text-xs cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={s.show_images}
+          onChange={(e) => onChange({ show_images: e.target.checked })}
+        />
+        <span>
+          Afficher les images des outils
+          <span className="block text-xs text-faint leading-5 mt-1">
+            Quand un connecteur ou un agent CLI renvoie une image (une capture d'écran, un rendu Figma), elle
+            apparaît sous l'outil dès qu'il a fini. Décoché, le fil n'en garde que la mention en texte.
           </span>
         </span>
       </label>
