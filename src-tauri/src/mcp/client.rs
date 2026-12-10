@@ -14,6 +14,8 @@ pub(super) enum Transport {
         url: String,
         headers: HashMap<String, String>,
         session: Mutex<Option<String>>,
+        /// Connexions OAuth : le jeton du serveur y est lu à chaque requête.
+        auth: Arc<AuthStore>,
     },
 }
 
@@ -72,7 +74,7 @@ pub(super) fn launcher(command: &str) -> Command {
 }
 
 impl Client {
-    pub(super) async fn spawn(cfg: &ServerConfig, root: &Path, log: Arc<Mutex<VecDeque<String>>>) -> Result<Client> {
+    pub(super) async fn spawn(cfg: &ServerConfig, root: &Path, log: Arc<Mutex<VecDeque<String>>>, auth: Arc<AuthStore>) -> Result<Client> {
         let transport = match cfg {
             ServerConfig::Stdio { command, args, env } => {
                 let mut child = launcher(command)
@@ -136,6 +138,7 @@ impl Client {
                 url: url.clone(),
                 headers: headers.clone(),
                 session: Mutex::new(None),
+                auth,
             },
         };
         let client = Client { transport, next_id: AtomicU64::new(1), log };
@@ -219,29 +222,48 @@ impl Client {
         }
     }
 
-    /// POST d'un message ; la réponse peut être du JSON ou un flux SSE.
+    /// POST d'un message ; la réponse peut être du JSON ou un flux SSE. Sans en-tête
+    /// `Authorization` dans la configuration, le jeton de la connexion OAuth est envoyé, et
+    /// renouvelé une fois si le serveur le refuse.
     pub(super) async fn http_post(&self, msg: &Value, id: Option<u64>) -> Result<Option<Value>> {
-        let Transport::Http { http, url, headers, session } = &self.transport else { unreachable!() };
-        let mut req = http
-            .post(url)
-            .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", PROTOCOL)
-            .json(msg)
-            .timeout(CALL_TIMEOUT);
-        for (k, v) in headers {
-            req = req.header(k, v);
-        }
-        if let Some(s) = session.lock().unwrap().clone() {
-            req = req.header("Mcp-Session-Id", s);
-        }
-        let resp = req.send().await.map_err(|e| if e.is_connect() { anyhow!("aucun serveur ne répond à {url}") } else { e.into() })?;
+        let Transport::Http { http, url, headers, session, auth } = &self.transport else { unreachable!() };
+        let own_header = headers.keys().any(|k| k.eq_ignore_ascii_case("authorization"));
+        let mut retried = false;
+        let resp = loop {
+            let mut req = http
+                .post(url)
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", PROTOCOL)
+                .json(msg)
+                .timeout(CALL_TIMEOUT);
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+            let token = if own_header { None } else { auth.bearer(http, url, retried).await };
+            if let Some(t) = &token {
+                req = req.bearer_auth(t);
+            }
+            if let Some(s) = session.lock().unwrap().clone() {
+                req = req.header("Mcp-Session-Id", s);
+            }
+            let resp = req.send().await.map_err(|e| if e.is_connect() { anyhow!("aucun serveur ne répond à {url}") } else { e.into() })?;
+            if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+                break resp;
+            }
+            if own_header {
+                bail!("authentification refusée (401) : vérifie l'en-tête Authorization dans la configuration");
+            }
+            if token.is_some() && !retried {
+                retried = true;
+                continue;
+            }
+            let www_authenticate = resp.headers().get("www-authenticate").and_then(|v| v.to_str().ok()).map(String::from);
+            return Err(AuthRequired { www_authenticate }.into());
+        };
         if let Some(s) = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) {
             *session.lock().unwrap() = Some(s.to_string());
         }
         let status = resp.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("authentification refusée (401) : ajoute l'en-tête Authorization dans la configuration");
-        }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
             bail!("le serveur a répondu {status} : {}", crate::tools::clip(&body, 300));

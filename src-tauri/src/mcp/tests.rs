@@ -121,3 +121,217 @@ async fn http_server_keeps_its_session() {
     assert!(seen[1..].iter().all(|(_, s)| *s), "identifiant de session non renvoyé : {seen:?}");
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn servers_are_added_to_and_removed_from_a_config_file() {
+    let dir = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    let path = dir.join("sous-dossier").join("mcp.json");
+    add_server(&path, "notion", &json!({"type": "http", "url": "https://mcp.notion.com/mcp"})).unwrap();
+    add_server(&path, "local", &json!({"command": "npx", "args": ["-y", "serveur"]})).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["mcpServers"]["notion"]["url"], "https://mcp.notion.com/mcp");
+    assert_eq!(v["mcpServers"]["local"]["args"][1], "serveur");
+    // Refusés : un nom déjà pris, un nom que le modèle ne pourrait pas appeler, une configuration vide.
+    assert!(add_server(&path, "notion", &json!({"url": "https://x"})).unwrap_err().to_string().contains("existe déjà"));
+    assert!(add_server(&path, "mon serveur", &json!({"url": "https://x"})).is_err());
+    assert!(add_server(&path, "vide", &json!({})).is_err());
+    remove_server(&path, "notion").unwrap();
+    assert!(remove_server(&path, "notion").is_err());
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["local"]);
+    // Un fichier illisible n'est pas écrasé.
+    std::fs::write(&path, "{ pas du json").unwrap();
+    assert!(add_server(&path, "autre", &json!({"url": "https://x"})).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ pas du json");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Faux serveur MCP protégé par OAuth, avec son serveur d'autorisation.
+mod oauth {
+    use super::*;
+    use axum::extract::State;
+    use axum::http::{header, HeaderMap, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::{get, post};
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+
+    #[derive(Default)]
+    struct Fake {
+        base: String,
+        /// Le jeton que le serveur MCP accepte en ce moment.
+        valid: String,
+        challenge: String,
+        redirect_uri: String,
+        refreshes: usize,
+    }
+
+    type Shared = Arc<Mutex<Fake>>;
+
+    fn json_reply(v: Value) -> Response {
+        ([(header::CONTENT_TYPE, "application/json")], v.to_string()).into_response()
+    }
+
+    async fn mcp(State(s): State<Shared>, headers: HeaderMap, body: String) -> Response {
+        let (base, valid) = {
+            let f = s.lock().unwrap();
+            (f.base.clone(), f.valid.clone())
+        };
+        let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        if valid.is_empty() || given != format!("Bearer {valid}") {
+            let challenge = format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\", scope=\"mcp:connect\"");
+            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, challenge)]).into_response();
+        }
+        let msg: Value = serde_json::from_str(&body).unwrap();
+        let result = match msg["method"].as_str().unwrap() {
+            "initialize" => json!({"protocolVersion": PROTOCOL, "serverInfo": {"name": "protégé"}, "capabilities": {}}),
+            "tools/list" => json!({"tools": [{"name": "whoami", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+            "tools/call" => json!({"content": [{"type": "text", "text": format!("connecté avec {valid}")}]}),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        json_reply(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+    }
+
+    async fn resource(State(s): State<Shared>) -> Response {
+        let base = s.lock().unwrap().base.clone();
+        json_reply(json!({"resource": format!("{base}/mcp"), "authorization_servers": [format!("{base}/auth")]}))
+    }
+
+    /// L'émetteur a un chemin (`/auth`) : ses métadonnées sont sous `.well-known/…/auth`.
+    async fn metadata(State(s): State<Shared>) -> Response {
+        let base = s.lock().unwrap().base.clone();
+        json_reply(json!({
+            "issuer": format!("{base}/auth"),
+            "authorization_endpoint": format!("{base}/auth/authorize"),
+            "token_endpoint": format!("{base}/auth/token"),
+            "registration_endpoint": format!("{base}/auth/register"),
+            "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+        }))
+    }
+
+    async fn register(State(s): State<Shared>, body: String) -> Response {
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["token_endpoint_auth_method"], "client_secret_post");
+        s.lock().unwrap().redirect_uri = v["redirect_uris"][0].as_str().unwrap().to_string();
+        json_reply(json!({"client_id": "client-1", "client_secret": "secret-1"}))
+    }
+
+    async fn token(State(s): State<Shared>, body: String) -> Response {
+        let form: HashMap<String, String> =
+            reqwest::Url::parse(&format!("http://x/?{body}")).unwrap().query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let mut f = s.lock().unwrap();
+        let refused = |why: &str| (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": why}).to_string()).into_response();
+        if form.get("client_id").map(String::as_str) != Some("client-1") || form.get("client_secret").map(String::as_str) != Some("secret-1") {
+            return refused("mauvais client");
+        }
+        if form.get("resource") != Some(&format!("{}/mcp", f.base)) {
+            return refused("mauvaise ressource");
+        }
+        let n = match form["grant_type"].as_str() {
+            "authorization_code" => {
+                let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes()));
+                if form["code"] != "le-code" || challenge != f.challenge || form["redirect_uri"] != f.redirect_uri {
+                    return refused("code ou PKCE invalide");
+                }
+                1
+            }
+            "refresh_token" if form["refresh_token"] == "renouvellement-1" => {
+                f.refreshes += 1;
+                2
+            }
+            _ => return refused("jeton de renouvellement inconnu"),
+        };
+        f.valid = format!("jeton-{n}");
+        json_reply(json!({"access_token": f.valid, "refresh_token": format!("renouvellement-{n}"), "expires_in": 3600}))
+    }
+
+    #[tokio::test]
+    async fn remote_server_asks_for_a_login_then_keeps_its_token_fresh() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let fake: Shared = Arc::new(Mutex::new(Fake { base: base.clone(), ..Default::default() }));
+        let app = axum::Router::new()
+            .route("/mcp", post(mcp))
+            .route("/.well-known/oauth-protected-resource", get(resource))
+            .route("/.well-known/oauth-authorization-server/auth", get(metadata))
+            .route("/auth/register", post(register))
+            .route("/auth/token", post(token))
+            .with_state(fake.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"url": format!("{base}/mcp")}}}).to_string()).unwrap();
+        let auth_file = root.join("mcp-auth.json");
+        let m = Manager::with_auth(auth_file.clone());
+        let web = |status: Vec<ServerStatus>| status.into_iter().find(|s| s.name == "web").unwrap();
+
+        // Sans connexion : le serveur est signalé « à connecter », pas en panne.
+        let (tools, errors) = m.tools_for(&root).await;
+        assert!(tools.is_empty());
+        assert!(errors[0].contains("connexion requise"), "{errors:?}");
+        let s = web(m.status(&root).await.0);
+        assert_eq!((s.state.as_str(), s.remote, s.signed_in), ("à connecter", true, false));
+
+        // Le « navigateur » : il retient le défi PKCE et revient sur l'adresse locale avec le code.
+        let browser = {
+            let fake = fake.clone();
+            let base = base.clone();
+            move |url: &str| {
+                let url = reqwest::Url::parse(url)?;
+                assert!(url.as_str().starts_with(&format!("{base}/auth/authorize?")), "{url}");
+                let q: HashMap<String, String> = url.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                assert_eq!((q["client_id"].as_str(), q["scope"].as_str(), q["code_challenge_method"].as_str()), ("client-1", "mcp:connect", "S256"));
+                assert_eq!(q["resource"], format!("{base}/mcp"));
+                fake.lock().unwrap().challenge = q["code_challenge"].clone();
+                let (redirect, state) = (q["redirect_uri"].clone(), q["state"].clone());
+                tokio::spawn(async move {
+                    let http = reqwest::Client::new();
+                    // Un retour sans le bon `state` est ignoré : la connexion attend toujours.
+                    let forged = http.get(format!("{redirect}?code=vole&state=autre")).send().await.unwrap();
+                    assert_eq!(forged.status(), 404);
+                    let back = http.get(format!("{redirect}?code=le-code&state={state}")).send().await.unwrap();
+                    assert_eq!(back.status(), 200);
+                });
+                Ok(())
+            }
+        };
+        m.login(&root, "web", browser).await.unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&auth_file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let (tools, errors) = m.tools_for(&root).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-1");
+        let s = web(m.status(&root).await.0);
+        assert_eq!((s.state.as_str(), s.signed_in), ("prêt", true));
+
+        // Le serveur ne reconnaît plus le jeton : il est renouvelé, et l'appel aboutit.
+        fake.lock().unwrap().valid = "révoqué".into();
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-2");
+        assert_eq!(fake.lock().unwrap().refreshes, 1);
+        // Le renouvellement refusé à son tour : il faut se reconnecter.
+        fake.lock().unwrap().valid = "révoqué".into();
+        let err = m.call(&root, &tools[0], &json!({})).await.unwrap_err();
+        assert!(err.downcast_ref::<AuthRequired>().is_some(), "{err:#}");
+
+        m.logout(&root, "web").await.unwrap();
+        m.tools_for(&root).await;
+        let s = web(m.status(&root).await.0);
+        assert_eq!((s.state.as_str(), s.signed_in), ("à connecter", false));
+        // Retiré de la configuration : il disparaît des réglages.
+        m.remove(&root, "web").await.unwrap();
+        assert!(m.status(&root).await.0.iter().all(|s| s.name != "web"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn www_authenticate_parameters_are_read() {
+        let h = r#"Bearer resource_metadata="https://x/.well-known/oauth-protected-resource",scope="mcp:connect""#;
+        assert_eq!(auth::challenge_param(h, "resource_metadata").unwrap(), "https://x/.well-known/oauth-protected-resource");
+        assert_eq!(auth::challenge_param(h, "scope").unwrap(), "mcp:connect");
+        assert!(auth::challenge_param(h, "realm").is_none());
+    }
+}

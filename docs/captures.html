@@ -94,6 +94,20 @@
         permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, useful_context: 0,
         supervise_enabled: false, supervise_port: 0, agents: [],
       };
+      const connector = (name, transport, state, tools, extra = {}) => ({
+        name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
+        remote: transport.startsWith("http"), error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
+      });
+      let connectors = [
+        connector("figma", "http · https://mcp.figma.com/mcp", "prêt", ["get_design_context", "get_screenshot", "get_metadata", "get_variable_defs"]),
+        connector("notion", "http · https://mcp.notion.com/mcp", "à connecter", []),
+        connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
+      ];
+      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json" });
+      const skills = [
+        { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
+        { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
+      ];
       const handlers = {};
       const table = {
         get_settings: () => settings,
@@ -112,7 +126,17 @@
         ] } : null),
         session_diff: () => diff,
         search_files: () => [],
-        mcp_status: () => ({ servers: [], errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json" }),
+        mcp_status: connectorsOverview,
+        mcp_restart: connectorsOverview,
+        mcp_add: (a) => {
+          const transport = a.server.url ? `http · ${a.server.url}` : `stdio · ${a.server.command}`;
+          connectors.push(connector(a.name, transport, a.server.url ? "à connecter" : "prêt", [], { scope: a.global ? "global" : "projet" }));
+          return connectorsOverview();
+        },
+        mcp_remove: (a) => { connectors = connectors.filter((c) => c.name !== a.name); return connectorsOverview(); },
+        mcp_login: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "prêt", signed_in: true, tools: ["search", "fetch"] }); return connectorsOverview(); },
+        mcp_logout: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "à connecter", signed_in: false, tools: [] }); return connectorsOverview(); },
+        skills_list: () => ({ skills, global_dir: "/Users/demo/.willy/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
         mcp_config_file: () => "~/.willy/mcp.json",
         supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },

@@ -105,7 +105,20 @@ pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origi
 }
 
 async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
-    let context = tools::attachment_context(&ctx.root, &attachments).await;
+    let mut context = tools::attachment_context(&ctx.root, &attachments).await;
+    // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
+    let skills = if origin.is_none() && text.trim_start().starts_with('/') {
+        crate::skills::list(&project_root(ctx))
+    } else {
+        Vec::new()
+    };
+    if let Some(skill) = crate::skills::invoked(&skills, &text) {
+        let loaded = crate::skills::invocation_context(skill)?;
+        context = Some(match context {
+            Some(c) => format!("{c}\n\n{loaded}"),
+            None => loaded,
+        });
+    }
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
@@ -146,7 +159,7 @@ pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<S
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
 async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
     load_mcp(ctx).await;
-    let specs = with_mcp(ctx, tools::specs(true), false);
+    let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
     crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
 }
@@ -181,7 +194,8 @@ pub fn files_changed(ctx: &Ctx) -> Vec<String> {
     tracked_facts(ctx).files_changed
 }
 
-/// Dossier du projet de la session (les serveurs MCP y tournent, même pour un worktree).
+/// Dossier du projet de la session (les serveurs MCP y tournent et ses skills y sont lus, même
+/// pour un worktree).
 fn project_root(ctx: &Ctx) -> PathBuf {
     ctx.state
         .store
@@ -206,9 +220,10 @@ fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
     ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
 }
 
-/// Ajoute les outils MCP (ou `tool_search` s'ils sont nombreux) ; en lecture seule, seulement
-/// ceux qui se déclarent sans effet.
-pub(crate) fn with_mcp(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+/// Ajoute ce qui dépend du projet : l'outil `skill` s'il a des skills, et les outils MCP (ou
+/// `tool_search` s'ils sont nombreux) ; en lecture seule, seulement ceux qui se déclarent sans effet.
+pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+    specs.extend(crate::skills::spec(&crate::skills::list(&project_root(ctx))));
     let tools: Vec<_> = mcp_tools(ctx).into_iter().filter(|t| !read_only || t.read_only).collect();
     specs.extend(crate::mcp::specs_for(&tools));
     specs
@@ -237,7 +252,7 @@ async fn plan(ctx: &Ctx, text: String) -> Result<()> {
     load_mcp(ctx).await;
     let mut specs = tools::read_only_specs();
     specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
-    let specs = with_mcp(ctx, specs, true);
+    let specs = with_extensions(ctx, specs, true);
     let end = agent_loop(ctx, None, &mut history, &specs, &main_endpoint(ctx), 15, PlanPolicy::Always).await?;
     if end.handoff.is_none() {
         bail!("le modèle n'a pas écrit de plan (todo_write)");

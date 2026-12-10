@@ -132,6 +132,11 @@ struct Run {
 async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
     let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    run_in(dir, mock, window, prompt).await
+}
+
+/// Pareil, dans un dossier de projet déjà préparé.
+async fn run_in(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str) -> Run {
     let big: String = (0..4000).map(|i| format!("ligne {i:05} : du contenu de remplissage pour le test\n")).collect();
     std::fs::write(dir.join("big.txt"), big).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -501,4 +506,50 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
     let work = state.store.session(&session.id).unwrap().work_ms;
     assert!(work <= total - 400 + 1, "l'attente de la réponse est retirée : {work} ms comptés sur {total}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Skills ---
+
+fn project_with_skill() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let skill = dir.join(".willy/skills/haiku");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: haiku\ndescription: Écrire un haïku\n---\nTrois vers : 5, 7 puis 5 syllabes.").unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn the_model_sees_the_skills_and_loads_one_with_the_skill_tool() {
+    let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("skill", serde_json::json!({"name": "haiku"})) } else { Reply::text("Fini.") }).await;
+    let run = run_in(project_with_skill(), &mock, 32768, "Écris un haïku sur la pluie.").await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    // Le prompt système n'annonce que le nom et la description ; les instructions viennent à la demande.
+    let system = reqs[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("- haiku: Écrire un haïku"), "{system}");
+    assert!(!system.contains("5, 7 puis 5"));
+    let tools: Vec<&str> = reqs[0]["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+    assert!(tools.contains(&"skill"), "{tools:?}");
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    let result = &msgs.iter().find(|m| m.message.role == "tool").unwrap().message;
+    assert_ne!(result.is_error, Some(true), "{}", result.content);
+    assert!(result.content.ends_with("Trois vers : 5, 7 puis 5 syllabes."), "{}", result.content);
+    assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn a_slash_skill_message_carries_the_instructions_without_showing_them() {
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let run = run_in(project_with_skill(), &mock, 32768, "/haiku sur la pluie").await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sent = last_user_text(&reqs[0]);
+    assert!(sent.contains("Trois vers : 5, 7 puis 5 syllabes.") && sent.ends_with("/haiku sur la pluie"), "{sent}");
+    // Le fil garde le message tel qu'il a été tapé ; les instructions restent dans son contexte,
+    // donc dans les tours suivants.
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    assert_eq!(msgs[0].message.content, "/haiku sur la pluie");
+    assert!(msgs[0].message.context.as_deref().unwrap().contains("Skill: haiku"));
+    std::fs::remove_dir_all(&run.dir).ok();
 }

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
-    let mut p = system_text(&ctx.root, &ctx.settings, sub_agent);
+    let mut p = system_text(&ctx.root, &crate::skills::list(&project_root(ctx)), &ctx.settings, sub_agent);
     let supervised = || ctx.state.store.session(&ctx.session_id).is_ok_and(|s| s.supervisor.is_some() && !s.supervision_off);
     if !sub_agent && supervised() {
         p.push_str(SUPERVISED_NOTE);
@@ -21,7 +21,12 @@ pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {
     ["WILLY.md", "AGENTS.md", "CLAUDE.md"].into_iter().find(|n| root.join(n).is_file())
 }
 
-pub(super) fn system_text(root_path: &std::path::Path, settings: &Settings, sub_agent: bool) -> String {
+pub(super) fn system_text(
+    root_path: &std::path::Path,
+    skills: &[crate::skills::Skill],
+    settings: &Settings,
+    sub_agent: bool,
+) -> String {
     let date = crate::clock::today();
     let root = root_path.display();
     let mut p = if sub_agent {
@@ -61,5 +66,6 @@ pub(super) fn system_text(root_path: &std::path::Path, settings: &Settings, sub_
         && let Ok(t) = std::fs::read_to_string(root_path.join(name)) {
             p.push_str(&format!("\nProject instructions ({name}):\n{}\n", tools::clip(&t, 6000)));
         }
+    p.push_str(&crate::skills::prompt_section(skills));
     p
 }

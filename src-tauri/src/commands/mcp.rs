@@ -1,4 +1,4 @@
-//! Serveurs MCP d'un projet : état, relance, fichiers de configuration.
+//! Connecteurs (serveurs MCP) d'un projet : état, relance, ajout, retrait, connexion OAuth.
 
 use super::{e, S};
 use crate::mcp;
@@ -27,7 +27,7 @@ async fn mcp_overview(state: &AppState, root: &Path) -> McpOverview {
 /// État des serveurs MCP d'un projet ; `start` les lance s'ils ne tournent pas.
 #[tauri::command]
 pub(crate) async fn mcp_status(state: S<'_>, project_id: String, start: bool) -> Result<McpOverview, String> {
-    let root = PathBuf::from(state.store.project(&project_id).map_err(e)?.path);
+    let root = project_root(&state, &project_id)?;
     if start {
         state.mcp.tools_for(&root).await;
     }
@@ -36,7 +36,7 @@ pub(crate) async fn mcp_status(state: S<'_>, project_id: String, start: bool) ->
 
 #[tauri::command]
 pub(crate) async fn mcp_restart(state: S<'_>, project_id: String) -> Result<McpOverview, String> {
-    let root = PathBuf::from(state.store.project(&project_id).map_err(e)?.path);
+    let root = project_root(&state, &project_id)?;
     state.mcp.restart(&root).await;
     state.mcp.tools_for(&root).await;
     Ok(mcp_overview(&state, &root).await)
@@ -56,4 +56,55 @@ pub(crate) fn mcp_config_file(state: S, project_id: Option<String>) -> Result<St
         std::fs::write(&path, "{\n  \"mcpServers\": {}\n}\n").map_err(e)?;
     }
     Ok(path.display().to_string())
+}
+
+fn project_root(state: &AppState, project_id: &str) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(state.store.project(project_id).map_err(e)?.path))
+}
+
+/// Ajoute un connecteur au fichier global, ou au `.mcp.json` du projet (`global` faux), puis le lance.
+#[tauri::command]
+pub(crate) async fn mcp_add(
+    state: S<'_>,
+    project_id: String,
+    global: bool,
+    name: String,
+    server: serde_json::Value,
+) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    let path = if global { mcp::global_config_path() } else { root.join(".mcp.json") };
+    mcp::add_server(&path, &name, &server).map_err(e)?;
+    state.mcp.tools_for(&root).await;
+    Ok(mcp_overview(&state, &root).await)
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_remove(state: S<'_>, project_id: String, name: String) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    state.mcp.remove(&root, &name).await.map_err(e)?;
+    Ok(mcp_overview(&state, &root).await)
+}
+
+/// Ouvre le navigateur pour se connecter à un serveur distant, attend le retour, puis relance
+/// le serveur. Ne rend la main qu'une fois la connexion faite, refusée ou annulée.
+#[tauri::command]
+pub(crate) async fn mcp_login(state: S<'_>, project_id: String, name: String) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    let open = |url: &str| tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| anyhow::anyhow!("impossible d'ouvrir le navigateur : {e}"));
+    state.mcp.login(&root, &name, open).await.map_err(e)?;
+    state.mcp.tools_for(&root).await;
+    Ok(mcp_overview(&state, &root).await)
+}
+
+#[tauri::command]
+pub(crate) fn mcp_login_cancel(state: S) {
+    state.mcp.cancel_login();
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_logout(state: S<'_>, project_id: String, name: String) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    state.mcp.logout(&root, &name).await.map_err(e)?;
+    state.mcp.tools_for(&root).await;
+    Ok(mcp_overview(&state, &root).await)
 }

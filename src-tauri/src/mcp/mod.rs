@@ -3,6 +3,7 @@
 //! Configuration au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` (global)
 //! et `.mcp.json` à la racine du projet. Les serveurs sont lancés à la première utilisation,
 //! relancés s'ils s'arrêtent, et leurs outils apparaissent sous le nom `mcp__serveur__outil`.
+//! Un serveur distant qui demande une connexion passe par OAuth (`auth.rs`).
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde::Serialize;
@@ -17,12 +18,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
 
+mod auth;
 mod client;
 mod config;
 mod manager;
 #[cfg(test)]
 mod tests;
 
+pub use auth::{AuthRequired, AuthStore};
 pub use client::*;
 pub use config::*;
 pub use manager::*;
@@ -68,8 +71,12 @@ pub struct ServerStatus {
     pub scope: String,
     pub source: String,
     pub transport: String,
-    /// "arrêté" | "démarrage" | "prêt" | "erreur"
+    /// "arrêté" | "démarrage" | "prêt" | "à connecter" | "erreur"
     pub state: String,
+    /// Willy a une connexion OAuth enregistrée pour ce serveur.
+    pub signed_in: bool,
+    /// Serveur distant : on peut s'y connecter (ou s'en déconnecter) depuis les réglages.
+    pub remote: bool,
     pub error: Option<String>,
     pub tools: Vec<String>,
     pub log: Vec<String>,

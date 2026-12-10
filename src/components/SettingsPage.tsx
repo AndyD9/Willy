@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
 import { Check } from "./icons";
 import { Kbd } from "./Kbd";
-import { McpSection } from "./McpSection";
 import { ParallelSection, UsefulContextSection } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
+import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
+import { SkillsSection } from "./settings/SkillsSection";
 import { SuperviseSection } from "./settings/SuperviseSection";
 import {
   detectedContext,
@@ -22,8 +23,10 @@ import {
 
 interface Props {
   settings: Settings;
-  /** Projet de la session ouverte, pour ses serveurs MCP. */
+  /** Projet de la session ouverte, pour ses connecteurs et ses skills. */
   projectId: string | null;
+  /** La liste des skills a changé. */
+  onSkillsChange: () => void;
   /** Enregistre ; la page reste ouverte. */
   onSave: (s: Settings) => Promise<void>;
   /** Des modifications ne sont pas enregistrées : l'application prévient avant de quitter la page. */
@@ -31,12 +34,13 @@ interface Props {
   onClose: () => void;
 }
 
-type TabId = "models" | "agent" | "mcp" | "cli" | "supervise";
+type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise";
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "models", label: "Modèles", hint: "Les serveurs qui font tourner tes modèles, et le modèle de chaque rôle." },
   { id: "agent", label: "Agent", hint: "Comment Willy gère son contexte et ses sous-agents." },
-  { id: "mcp", label: "Serveurs MCP", hint: "Les outils en plus, apportés par des serveurs MCP." },
+  { id: "skills", label: "Skills", hint: "Des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête." },
+  { id: "mcp", label: "Connecteurs", hint: "Les outils en plus : Figma, Notion, un navigateur… par des serveurs MCP." },
   { id: "cli", label: "Agents CLI", hint: "Les agents en ligne de commande qui peuvent mener une conversation." },
   { id: "supervise", label: "Pilotage", hint: "Laisser un agent CLI piloter le modèle local." },
 ];
@@ -45,7 +49,7 @@ const TABS: { id: TabId; label: string; hint: string }[] = [
  * Réglages, en page pleine à la place de la session : sections à gauche, contenu au centre,
  * Enregistrer dans la barre du haut. La barre latérale de l'application reste utilisable.
  */
-export function SettingsPage({ settings, projectId, onSave, onDirty, onClose }: Props) {
+export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDirty, onClose }: Props) {
   const [s, setS] = useState<Settings>(settings);
   const [probes, setProbes] = useState<Record<string, Probe>>({});
   const [tab, setTab] = useState<TabId>("models");
@@ -186,7 +190,8 @@ export function SettingsPage({ settings, projectId, onSave, onDirty, onClose }: 
         <ParallelSection settings={s} subServer={serverFor("subagent")} onChange={patch} />
       </>
     ),
-    mcp: <McpSection projectId={projectId} />,
+    skills: <SkillsSection projectId={projectId} onChange={onSkillsChange} />,
+    mcp: <ConnectorsSection projectId={projectId} />,
     cli: <AgentsSection settings={s} onChange={patch} />,
     supervise: <SuperviseSection settings={s} onChange={patch} />,
   };

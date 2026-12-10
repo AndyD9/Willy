@@ -96,6 +96,53 @@ pub fn configured(root: &Path) -> (Vec<ConfiguredServer>, Vec<String>) {
     (servers, errors)
 }
 
+/// Lit un fichier de configuration pour le modifier ; absent, il est vide.
+fn read_for_edit(path: &Path) -> Result<Value> {
+    let v = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| anyhow!("{} : JSON invalide ({e}), corrige-le d'abord", path.display()))?,
+        Err(_) => json!({}),
+    };
+    if !v.is_object() {
+        bail!("{} ne contient pas un objet JSON", path.display());
+    }
+    Ok(v)
+}
+
+fn write_config(path: &Path, v: &Value) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(v)?)).with_context(|| format!("impossible d'écrire {}", path.display()))
+}
+
+/// Ajoute un serveur à un fichier de configuration (créé au besoin).
+pub fn add_server(path: &Path, name: &str, server: &Value) -> Result<()> {
+    let name = name.trim();
+    if name.is_empty() || name != sanitize(name) {
+        bail!("le nom d'un connecteur se limite aux lettres, chiffres, tirets et tirets bas");
+    }
+    parse_config(server)?;
+    let mut v = read_for_edit(path)?;
+    if !v["mcpServers"].is_object() {
+        v["mcpServers"] = json!({});
+    }
+    if v["mcpServers"].get(name).is_some() {
+        bail!("un connecteur « {name} » existe déjà dans {}", path.display());
+    }
+    v["mcpServers"][name] = server.clone();
+    write_config(path, &v)
+}
+
+/// Retire un serveur d'un fichier de configuration.
+pub fn remove_server(path: &Path, name: &str) -> Result<()> {
+    let mut v = read_for_edit(path)?;
+    let removed = v["mcpServers"].as_object_mut().and_then(|o| o.remove(name));
+    if removed.is_none() {
+        bail!("pas de connecteur « {name} » dans {}", path.display());
+    }
+    write_config(path, &v)
+}
+
 pub(super) fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
 }

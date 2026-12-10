@@ -76,11 +76,16 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             let mut sub_history = vec![first];
             let research = args["mode"] == "research";
             let base = if research { tools::read_only_specs() } else { tools::specs(false) };
-            let specs = with_mcp(ctx, base, research);
+            let specs = with_extensions(ctx, base, research);
             let mut sub_ep = ctx.settings.endpoint(RoleName::Subagent);
             sub_ep.slot = sub_slot;
             let report = sub_agent_loop(ctx, &call.id, &mut sub_history, &specs, &sub_ep).await?;
             Ok(if report.trim().is_empty() { "(le sous-agent n'a rien renvoyé)".into() } else { report })
+        }
+        "skill" => {
+            let name = args["name"].as_str().ok_or_else(|| anyhow!("argument manquant : name"))?;
+            let skills = crate::skills::list(&project_root(ctx));
+            crate::skills::load(crate::skills::find(&skills, name)?)
         }
         "tool_search" => {
             let query = args["query"].as_str().unwrap_or_default();

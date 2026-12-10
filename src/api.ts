@@ -82,10 +82,35 @@ export interface McpServerStatus {
   scope: string;
   source: string;
   transport: string;
-  state: "arrêté" | "démarrage" | "prêt" | "erreur";
+  state: "arrêté" | "démarrage" | "prêt" | "à connecter" | "erreur";
+  /** Willy a une connexion (OAuth) enregistrée pour ce serveur. */
+  signed_in: boolean;
+  /** Serveur distant : on peut s'y connecter depuis les réglages. */
+  remote: boolean;
   error: string | null;
   tools: string[];
   log: string[];
+}
+
+/** Un serveur MCP tel qu'il s'écrit dans `mcpServers` : distant (adresse) ou local (commande). */
+export type McpServerConfig =
+  | { type: "http"; url: string; headers?: Record<string, string> }
+  | { command: string; args?: string[] };
+
+/** Des instructions prêtes à l'emploi (un dossier avec un `SKILL.md`) que le modèle charge à la demande. */
+export interface Skill {
+  /** Nom donné au modèle, et tapé après « / » dans la zone de saisie. */
+  name: string;
+  description: string;
+  scope: "global" | "projet";
+  dir: string;
+}
+
+export interface SkillsOverview {
+  skills: Skill[];
+  global_dir: string;
+  /** Absent sans projet ouvert. */
+  project_dir: string | null;
 }
 
 export interface McpOverview {
@@ -328,6 +353,22 @@ export const api = {
   mcpStatus: (projectId: string, start: boolean) => invoke<McpOverview>("mcp_status", { projectId, start }),
   mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
+  /** Ajoute un connecteur : pour tous les projets (`global`), ou dans le `.mcp.json` de celui-ci. */
+  mcpAdd: (projectId: string, global: boolean, name: string, server: McpServerConfig) =>
+    invoke<McpOverview>("mcp_add", { projectId, global, name, server }),
+  mcpRemove: (projectId: string, name: string) => invoke<McpOverview>("mcp_remove", { projectId, name }),
+  /** Ouvre le navigateur et attend que la connexion aboutisse, soit refusée ou annulée. */
+  mcpLogin: (projectId: string, name: string) => invoke<McpOverview>("mcp_login", { projectId, name }),
+  mcpLoginCancel: () => invoke<void>("mcp_login_cancel"),
+  mcpLogout: (projectId: string, name: string) => invoke<McpOverview>("mcp_logout", { projectId, name }),
+  skillsList: (projectId: string | null) => invoke<SkillsOverview>("skills_list", { projectId }),
+  /** Crée un skill à compléter ; renvoie le chemin de son `SKILL.md`. */
+  skillCreate: (projectId: string | null, global: boolean, name: string, description: string) =>
+    invoke<string>("skill_create", { projectId, global, name, description }),
+  /** Copie un skill existant ; renvoie le dossier créé. */
+  skillImport: (projectId: string | null, global: boolean, path: string) =>
+    invoke<string>("skill_import", { projectId, global, path }),
+  skillRemove: (projectId: string | null, dir: string) => invoke<void>("skill_remove", { projectId, dir }),
   sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
   /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
   launchBatch: (projectId: string, engines: Engine[], text: string, attachments: string[]) =>

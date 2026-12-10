@@ -12,12 +12,17 @@ pub(super) struct Entry {
     log: Arc<Mutex<VecDeque<String>>>,
     scope: &'static str,
     source: PathBuf,
+    /// Le serveur a répondu 401 : ce qu'il a dit de son serveur d'autorisation, s'il l'a dit.
+    needs_auth: Option<Option<String>>,
 }
 
 /// Les serveurs lancés, par dossier de projet et nom.
 #[derive(Default)]
 pub struct Manager {
     entries: tokio::sync::Mutex<HashMap<String, Entry>>,
+    auth: Arc<AuthStore>,
+    /// La connexion en cours dans le navigateur, pour pouvoir l'annuler.
+    login: Mutex<Option<tokio_util::sync::CancellationToken>>,
 }
 
 pub(super) fn key(root: &Path, name: &str) -> String {
@@ -25,6 +30,12 @@ pub(super) fn key(root: &Path, name: &str) -> String {
 }
 
 impl Manager {
+    /// Avec les connexions OAuth rangées ailleurs que dans `~/.willy` (tests).
+    #[cfg(test)]
+    pub(super) fn with_auth(path: PathBuf) -> Self {
+        Manager { auth: Arc::new(AuthStore::at(path)), ..Default::default() }
+    }
+
     /// Lance les serveurs configurés pour ce projet (s'ils ne tournent pas déjà) et renvoie
     /// leurs outils, avec les erreurs à signaler.
     pub async fn tools_for(&self, root: &Path) -> (Vec<McpTool>, Vec<String>) {
@@ -46,6 +57,7 @@ impl Manager {
                 log: Arc::default(),
                 scope: s.scope,
                 source: s.source.clone(),
+                needs_auth: None,
             });
             let changed = e.config != s.config;
             let dead = e.client.as_ref().is_some_and(|c| !c.alive());
@@ -56,13 +68,15 @@ impl Manager {
                 e.config = s.config.clone();
                 e.client = None;
                 e.error = None;
+                e.needs_auth = None;
                 starting.push((k, s.clone(), e.log.clone()));
             }
         }
         // Démarrage en parallèle : un serveur lent ne retarde pas les autres.
+        let auth = &self.auth;
         let started = futures_util::future::join_all(starting.into_iter().map(|(k, s, log)| async move {
             let r = async {
-                let client = Client::spawn(&s.config, root, log).await?;
+                let client = Client::spawn(&s.config, root, log, auth.clone()).await?;
                 let tools = client.list_tools().await?;
                 Ok::<_, anyhow::Error>((client, tools))
             }
@@ -96,6 +110,7 @@ impl Manager {
                     e.client = Some(Arc::new(client));
                 }
                 Err(err) => {
+                    e.needs_auth = err.downcast_ref::<AuthRequired>().map(|a| a.www_authenticate.clone());
                     push_log(&e.log, format!("erreur : {err:#}"));
                     e.error = Some(format!("{err:#}"));
                 }
@@ -142,8 +157,13 @@ impl Manager {
             .iter()
             .map(|s| {
                 let e = entries.get(&key(root, &s.name));
+                let url = match &s.config {
+                    ServerConfig::Http { url, .. } => Some(url),
+                    ServerConfig::Stdio { .. } => None,
+                };
                 let state = match e {
                     None => "arrêté",
+                    Some(e) if e.needs_auth.is_some() => "à connecter",
                     Some(e) if e.error.is_some() => "erreur",
                     Some(e) if e.client.as_ref().is_some_and(|c| c.alive()) => "prêt",
                     Some(e) if e.client.is_some() => "arrêté",
@@ -158,6 +178,8 @@ impl Manager {
                         ServerConfig::Http { url, .. } => format!("http · {url}"),
                     },
                     state: state.into(),
+                    signed_in: url.is_some_and(|u| self.auth.has(u)),
+                    remote: url.is_some(),
                     error: e.and_then(|e| e.error.clone()),
                     tools: e.map(|e| e.tools.iter().map(|t| t.name.clone()).collect()).unwrap_or_default(),
                     log: e.map(|e| e.log.lock().unwrap().iter().cloned().collect()).unwrap_or_default(),
@@ -165,6 +187,57 @@ impl Manager {
             })
             .collect();
         (list, errors)
+    }
+
+    /// L'adresse d'un serveur distant configuré pour ce projet.
+    fn remote_url(root: &Path, name: &str) -> Result<String> {
+        let (servers, _) = configured(root);
+        match servers.into_iter().find(|s| s.name == name).map(|s| s.config) {
+            Some(ServerConfig::Http { url, .. }) => Ok(url),
+            Some(ServerConfig::Stdio { .. }) => bail!("{name} est un serveur local : il n'y a pas de connexion à ouvrir"),
+            None => bail!("pas de connecteur « {name} » pour ce projet"),
+        }
+    }
+
+    /// Connecte Willy à un serveur distant (OAuth) ; `open` ouvre le navigateur. Une connexion
+    /// déjà en cours est abandonnée.
+    pub async fn login(&self, root: &Path, name: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        let url = Self::remote_url(root, name)?;
+        let k = key(root, name);
+        let hint = self.entries.lock().await.get(&k).and_then(|e| e.needs_auth.clone()).flatten();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        if let Some(previous) = self.login.lock().unwrap().replace(cancel.clone()) {
+            previous.cancel();
+        }
+        auth::login(&reqwest::Client::new(), &self.auth, &url, hint.as_deref(), open, &cancel).await?;
+        // Le serveur repart de zéro, avec le jeton.
+        self.entries.lock().await.remove(&k);
+        Ok(())
+    }
+
+    pub fn cancel_login(&self) {
+        if let Some(c) = self.login.lock().unwrap().take() {
+            c.cancel();
+        }
+    }
+
+    /// Oublie la connexion à un serveur distant.
+    pub async fn logout(&self, root: &Path, name: &str) -> Result<()> {
+        self.auth.remove(&Self::remote_url(root, name)?)?;
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
+    }
+
+    /// Retire un serveur de sa configuration, avec sa connexion s'il en avait une.
+    pub async fn remove(&self, root: &Path, name: &str) -> Result<()> {
+        let (servers, _) = configured(root);
+        let server = servers.into_iter().find(|s| s.name == name).ok_or_else(|| anyhow!("pas de connecteur « {name} » pour ce projet"))?;
+        remove_server(&server.source, name)?;
+        if let ServerConfig::Http { url, .. } = &server.config {
+            self.auth.remove(url)?;
+        }
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
     }
 
     /// Arrête les serveurs d'un projet (ils seront relancés à la prochaine utilisation).

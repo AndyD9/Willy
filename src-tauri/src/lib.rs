@@ -11,6 +11,7 @@ mod loopguard;
 mod mcp;
 mod orchestrator;
 mod runner;
+mod skills;
 #[cfg(test)]
 mod mock_llm;
 mod state;
@@ -115,6 +116,15 @@ pub fn run() {
             commands::mcp::mcp_status,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_config_file,
+            commands::mcp::mcp_add,
+            commands::mcp::mcp_remove,
+            commands::mcp::mcp_login,
+            commands::mcp::mcp_login_cancel,
+            commands::mcp::mcp_logout,
+            commands::skills::skills_list,
+            commands::skills::skill_create,
+            commands::skills::skill_import,
+            commands::skills::skill_remove,
             commands::index::index_status,
             commands::index::index_running,
             commands::index::add_doc_source,

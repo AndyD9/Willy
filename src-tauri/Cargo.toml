@@ -38,6 +38,8 @@ pdf-extract = "0.12.1"
 zip = "9.9.0"
 portable-pty = "0.9.0"
 base64 = "0.23.1"
+# Défi PKCE de la connexion OAuth aux serveurs MCP (mcp/auth.rs).
+sha2 = "0.10"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 # Serveur MCP local du superviseur (supervise/server.rs).

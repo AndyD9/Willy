@@ -62,7 +62,7 @@ pub async fn after_turn(
              Then give the user a short summary of what was done."
                 .into(),
         ));
-        let specs = agent::with_mcp(ctx, tools::specs(true), false);
+        let specs = agent::with_extensions(ctx, tools::specs(true), false);
         // Dernier passage : un plan écrit pendant la vérification reste au modèle.
         let policy = if round == MAX_REPLANS { PlanPolicy::Keep } else { policy };
         let ep = agent::main_endpoint(ctx);
