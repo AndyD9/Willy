@@ -20,6 +20,8 @@ pub struct SessionState {
     pub skipped: HashSet<usize>,
     /// Outils MCP disponibles (au début du dernier tour).
     pub mcp_tools: Vec<crate::mcp::McpTool>,
+    /// Skills du projet (au début du dernier tour) : lus sur le disque une fois par tour.
+    pub skills: Vec<crate::skills::Skill>,
     /// Erreurs MCP déjà signalées, pour ne pas les répéter à chaque tour.
     pub mcp_warned: HashSet<String>,
     /// Messages du superviseur arrivés pendant un tour, glissés au modèle avant son étape

@@ -49,7 +49,11 @@ export interface CustomForm {
   target: string;
   /** Jeton d'accès, pour un serveur distant qui n'a pas de connexion dans le navigateur. */
   token: string;
+  /** Client OAuth créé à la main chez le service, s'il n'enregistre pas ses clients tout seul. */
+  clientId: string;
+  clientSecret: string;
 }
+
 
 export const isUrl = (target: string) => /^https?:\/\//i.test(target.trim());
 
@@ -62,8 +66,11 @@ export function customServer(form: CustomForm): { server: McpServerConfig } | { 
   if (!validName(form.name.trim())) return { error: "Nom : lettres, chiffres, tirets et tirets bas seulement." };
   if (!target) return { error: "Indique l'adresse du serveur, ou la commande qui le lance." };
   if (isUrl(target)) {
-    const token = form.token.trim();
-    return { server: token ? { type: "http", url: target, headers: { Authorization: `Bearer ${token}` } } : remote(target) };
+    const [token, clientId, clientSecret] = [form.token.trim(), form.clientId.trim(), form.clientSecret.trim()];
+    if (token && clientId) return { error: "Un jeton d'accès ou un client OAuth, pas les deux." };
+    if (token) return { server: { type: "http", url: target, headers: { Authorization: `Bearer ${token}` } } };
+    if (clientId) return { server: { type: "http", url: target, oauth: clientSecret ? { clientId, clientSecret } : { clientId } } };
+    return { server: remote(target) };
   }
   const { command, args } = parseCommandLine(target);
   return { server: args.length ? { command, args } : { command } };

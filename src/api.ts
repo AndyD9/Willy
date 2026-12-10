@@ -94,7 +94,13 @@ export interface McpServerStatus {
 
 /** Un serveur MCP tel qu'il s'écrit dans `mcpServers` : distant (adresse) ou local (commande). */
 export type McpServerConfig =
-  | { type: "http"; url: string; headers?: Record<string, string> }
+  | {
+      type: "http";
+      url: string;
+      headers?: Record<string, string>;
+      /** Client OAuth créé à la main chez le service, s'il n'enregistre pas ses clients tout seul. */
+      oauth?: { clientId: string; clientSecret?: string; callbackPort?: number };
+    }
   | { command: string; args?: string[] };
 
 /** Des instructions prêtes à l'emploi (un dossier avec un `SKILL.md`) que le modèle charge à la demande. */
@@ -118,6 +124,8 @@ export interface McpOverview {
   errors: string[];
   global_config: string;
   project_config: string;
+  /** Adresse de retour à déclarer au service pour un client OAuth créé à la main. */
+  oauth_callback: string;
 }
 
 export interface Stats {

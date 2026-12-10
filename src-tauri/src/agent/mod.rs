@@ -158,7 +158,7 @@ pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<S
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
 async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
-    load_mcp(ctx).await;
+    load_extensions(ctx).await;
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
     crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
@@ -205,15 +205,23 @@ fn project_root(ctx: &Ctx) -> PathBuf {
         .unwrap_or_else(|_| ctx.root.clone())
 }
 
-/// Lance les serveurs MCP du projet et retient leurs outils pour la session.
-async fn load_mcp(ctx: &Ctx) {
-    let (tools, errors) = ctx.state.mcp.tools_for(&project_root(ctx)).await;
+/// Au début d'un tour : lance les serveurs MCP du projet et lit ses skills, et retient les deux
+/// pour la session. La boucle d'agent et les sous-agents s'en servent sans relire le disque.
+async fn load_extensions(ctx: &Ctx) {
+    let root = project_root(ctx);
+    let skills = crate::skills::list(&root);
+    ctx.state.session(&ctx.session_id, |s| s.skills = skills);
+    let (tools, errors) = ctx.state.mcp.tools_for(&root).await;
     for e in errors {
         if ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(e.to_string())) {
             ctx.emit(None, AgentEvent::Notice { message: format!("Serveur MCP indisponible : {e}") });
         }
     }
     ctx.state.session(&ctx.session_id, |s| s.mcp_tools = tools);
+}
+
+fn skills(ctx: &Ctx) -> Vec<crate::skills::Skill> {
+    ctx.state.session(&ctx.session_id, |s| s.skills.clone())
 }
 
 fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
@@ -223,7 +231,7 @@ fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
 /// Ajoute ce qui dépend du projet : l'outil `skill` s'il a des skills, et les outils MCP (ou
 /// `tool_search` s'ils sont nombreux) ; en lecture seule, seulement ceux qui se déclarent sans effet.
 pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
-    specs.extend(crate::skills::spec(&crate::skills::list(&project_root(ctx))));
+    specs.extend(crate::skills::spec(&skills(ctx)));
     let tools: Vec<_> = mcp_tools(ctx).into_iter().filter(|t| !read_only || t.read_only).collect();
     specs.extend(crate::mcp::specs_for(&tools));
     specs
@@ -249,7 +257,7 @@ async fn plan(ctx: &Ctx, text: String) -> Result<()> {
              the steps that do not depend on the previous one. Do not do the steps yourself: Willy runs them.",
         );
     }
-    load_mcp(ctx).await;
+    load_extensions(ctx).await;
     let mut specs = tools::read_only_specs();
     specs.extend(tools::specs(true).into_iter().filter(|s| s["function"]["name"] == "todo_write"));
     let specs = with_extensions(ctx, specs, true);

@@ -323,7 +323,11 @@ Points propres aux modèles locaux :
 - **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
   Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
   projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
-  le jeton reste sur le poste, dans `~/.willy/mcp-auth.json`, et se renouvelle seul. La configuration
+  le jeton va dans le trousseau du système (dans `~/.willy/mcp-auth.json` s'il n'y en a pas, et en
+  développement) et se renouvelle seul. Pour un service qui n'enregistre pas ses clients tout seul, crée
+  une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
+  son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
+  `clientSecret`, `callbackPort`). La configuration
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec

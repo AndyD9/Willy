@@ -189,11 +189,11 @@ impl Manager {
         (list, errors)
     }
 
-    /// L'adresse d'un serveur distant configuré pour ce projet.
-    fn remote_url(root: &Path, name: &str) -> Result<String> {
+    /// L'adresse d'un serveur distant configuré pour ce projet, et son client OAuth s'il en déclare un.
+    fn remote(root: &Path, name: &str) -> Result<(String, Option<OAuthClient>)> {
         let (servers, _) = configured(root);
         match servers.into_iter().find(|s| s.name == name).map(|s| s.config) {
-            Some(ServerConfig::Http { url, .. }) => Ok(url),
+            Some(ServerConfig::Http { url, oauth, .. }) => Ok((url, oauth)),
             Some(ServerConfig::Stdio { .. }) => bail!("{name} est un serveur local : il n'y a pas de connexion à ouvrir"),
             None => bail!("pas de connecteur « {name} » pour ce projet"),
         }
@@ -202,14 +202,14 @@ impl Manager {
     /// Connecte Willy à un serveur distant (OAuth) ; `open` ouvre le navigateur. Une connexion
     /// déjà en cours est abandonnée.
     pub async fn login(&self, root: &Path, name: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
-        let url = Self::remote_url(root, name)?;
+        let (url, client) = Self::remote(root, name)?;
         let k = key(root, name);
         let hint = self.entries.lock().await.get(&k).and_then(|e| e.needs_auth.clone()).flatten();
         let cancel = tokio_util::sync::CancellationToken::new();
         if let Some(previous) = self.login.lock().unwrap().replace(cancel.clone()) {
             previous.cancel();
         }
-        auth::login(&reqwest::Client::new(), &self.auth, &url, hint.as_deref(), open, &cancel).await?;
+        auth::login(&reqwest::Client::new(), &self.auth, &url, hint.as_deref(), client.as_ref(), open, &cancel).await?;
         // Le serveur repart de zéro, avec le jeton.
         self.entries.lock().await.remove(&k);
         Ok(())
@@ -223,7 +223,7 @@ impl Manager {
 
     /// Oublie la connexion à un serveur distant.
     pub async fn logout(&self, root: &Path, name: &str) -> Result<()> {
-        self.auth.remove(&Self::remote_url(root, name)?)?;
+        self.auth.remove(&Self::remote(root, name)?.0)?;
         self.entries.lock().await.remove(&key(root, name));
         Ok(())
     }

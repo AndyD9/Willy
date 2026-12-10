@@ -8,7 +8,7 @@
 //! n'entre dans le contexte que si le modèle appelle l'outil `skill`, ou si l'utilisateur écrit
 //! `/nom-du-skill` en début de message.
 
-use crate::tools::{clip, home_dir};
+use crate::tools::{clip, willy_dir};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -41,7 +41,7 @@ pub struct Skill {
 
 /// Dossier des skills communs à tous les projets.
 pub fn global_dir() -> PathBuf {
-    home_dir().unwrap_or_default().join(".willy").join("skills")
+    willy_dir().join("skills")
 }
 
 /// Dossier où Willy range les skills d'un projet.

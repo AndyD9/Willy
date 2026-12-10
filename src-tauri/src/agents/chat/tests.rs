@@ -84,7 +84,7 @@ fn claude_code_tools_use_willys_vocabulary() {
     let mut t = translator();
     let call = |id: &str, name: &str, input: Value| json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":input}]},"parent_tool_use_id":null});
     let steps = t.read(&call("t1", "Edit", json!({"file_path":"/projet/src/a.rs","old_string":"x","new_string":"y"})));
-    assert_eq!(events(&steps), ["end", r#"call edit_file {"new_string":"y","old_string":"x","path":"src/a.rs"}"#, "store assistant"]);
+    assert_eq!(events(&steps), ["end", r#"call edit_file {"path":"src/a.rs","old_string":"x","new_string":"y"}"#, "store assistant"]);
     let steps = t.read(&call("t2", "Bash", json!({"command":"cargo test","description":"Lance les tests"})));
     assert_eq!(events(&steps)[1], r#"call bash {"command":"cargo test"}"#);
     // Hors du dossier : le chemin reste entier. Outil inconnu de Willy : tel quel.

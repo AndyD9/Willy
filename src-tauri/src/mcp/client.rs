@@ -133,7 +133,7 @@ impl Client {
                 }
                 Transport::Stdio { stdin, pending, alive, _child: Mutex::new(child) }
             }
-            ServerConfig::Http { url, headers } => Transport::Http {
+            ServerConfig::Http { url, headers, .. } => Transport::Http {
                 http: reqwest::Client::new(),
                 url: url.clone(),
                 headers: headers.clone(),

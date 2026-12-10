@@ -6,7 +6,17 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerConfig {
     Stdio { command: String, args: Vec<String>, env: HashMap<String, String> },
-    Http { url: String, headers: HashMap<String, String> },
+    Http { url: String, headers: HashMap<String, String>, oauth: Option<OAuthClient> },
+}
+
+/// Client OAuth enregistré à la main auprès du service (clé `oauth` de la configuration), pour
+/// les serveurs qui n'enregistrent pas leurs clients tout seuls.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OAuthClient {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    /// Port local de l'adresse de retour déclarée au service ; 47323 par défaut.
+    pub callback_port: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +64,11 @@ pub(super) fn parse_config(v: &Value) -> Result<ServerConfig> {
         "http" | "streamable-http" => Ok(ServerConfig::Http {
             url: expand(v["url"].as_str().ok_or_else(|| anyhow!("« url » manquant"))?),
             headers: strings(&v["headers"]),
+            oauth: v["oauth"]["clientId"].as_str().filter(|id| !id.trim().is_empty()).map(|id| OAuthClient {
+                client_id: expand(id.trim()),
+                client_secret: v["oauth"]["clientSecret"].as_str().filter(|s| !s.is_empty()).map(expand),
+                callback_port: v["oauth"]["callbackPort"].as_u64().and_then(|p| u16::try_from(p).ok()),
+            }),
         }),
         "sse" => bail!("le transport SSE (ancien) n'est pas pris en charge : utilise « http »"),
         other => bail!("type de serveur inconnu : {other}"),
@@ -62,7 +77,7 @@ pub(super) fn parse_config(v: &Value) -> Result<ServerConfig> {
 
 /// Fichier de configuration global.
 pub fn global_config_path() -> PathBuf {
-    crate::tools::home_dir().unwrap_or_default().join(".willy").join("mcp.json")
+    crate::tools::willy_dir().join("mcp.json")
 }
 
 /// Les serveurs configurés pour un dossier de projet. Les erreurs de lecture sont renvoyées
@@ -136,7 +151,8 @@ pub fn add_server(path: &Path, name: &str, server: &Value) -> Result<()> {
 /// Retire un serveur d'un fichier de configuration.
 pub fn remove_server(path: &Path, name: &str) -> Result<()> {
     let mut v = read_for_edit(path)?;
-    let removed = v["mcpServers"].as_object_mut().and_then(|o| o.remove(name));
+    // shift_remove : les serveurs qui suivent gardent leur place.
+    let removed = v["mcpServers"].as_object_mut().and_then(|o| o.shift_remove(name));
     if removed.is_none() {
         bail!("pas de connecteur « {name} » dans {}", path.display());
     }

@@ -84,8 +84,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
         }
         "skill" => {
             let name = args["name"].as_str().ok_or_else(|| anyhow!("argument manquant : name"))?;
-            let skills = crate::skills::list(&project_root(ctx));
-            crate::skills::load(crate::skills::find(&skills, name)?)
+            crate::skills::load(crate::skills::find(&skills(ctx), name)?)
         }
         "tool_search" => {
             let query = args["query"].as_str().unwrap_or_default();

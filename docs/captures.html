@@ -103,7 +103,7 @@
         connector("notion", "http · https://mcp.notion.com/mcp", "à connecter", []),
         connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
       ];
-      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json" });
+      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
       const skills = [
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },

@@ -139,11 +139,31 @@ fn servers_are_added_to_and_removed_from_a_config_file() {
     assert!(remove_server(&path, "notion").is_err());
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(v["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["local"]);
+    // Le reste du fichier est gardé, dans l'ordre où il a été écrit.
+    std::fs::write(&path, r#"{"note": "à moi", "mcpServers": {"zeta": {"command": "z"}, "alpha": {"command": "a"}}, "autre": 1}"#).unwrap();
+    add_server(&path, "milieu", &json!({"url": "https://x", "oauth": {"clientId": " app-1 ", "callbackPort": 5123}})).unwrap();
+    remove_server(&path, "zeta").unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let order: Vec<usize> = ["\"note\"", "\"alpha\"", "\"milieu\"", "\"autre\""].iter().map(|k| text.find(k).unwrap()).collect();
+    assert!(order.is_sorted(), "{text}");
+    // Un client OAuth déclaré à la main est lu avec le serveur.
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let ServerConfig::Http { oauth: Some(client), .. } = parse_config(&v["mcpServers"]["milieu"]).unwrap() else { panic!("client OAuth non lu") };
+    assert_eq!((client.client_id.as_str(), client.client_secret, client.callback_port), ("app-1", None, Some(5123)));
     // Un fichier illisible n'est pas écrasé.
     std::fs::write(&path, "{ pas du json").unwrap();
     assert!(add_server(&path, "autre", &json!({"url": "https://x"})).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ pas du json");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Les tests ne lisent ni n'écrivent le vrai `~/.willy` de la machine.
+#[test]
+fn tests_get_their_own_willy_folder() {
+    let dir = crate::tools::willy_dir();
+    assert!(dir.starts_with(std::env::temp_dir()), "{}", dir.display());
+    assert!(global_config_path().starts_with(&dir));
+    assert!(crate::skills::global_dir().starts_with(&dir));
 }
 
 /// Faux serveur MCP protégé par OAuth, avec son serveur d'autorisation.
@@ -164,6 +184,9 @@ mod oauth {
         challenge: String,
         redirect_uri: String,
         refreshes: usize,
+        /// Le serveur d'autorisation n'enregistre pas ses clients tout seul.
+        closed: bool,
+        registrations: usize,
     }
 
     type Shared = Arc<Mutex<Fake>>;
@@ -199,20 +222,29 @@ mod oauth {
 
     /// L'émetteur a un chemin (`/auth`) : ses métadonnées sont sous `.well-known/…/auth`.
     async fn metadata(State(s): State<Shared>) -> Response {
-        let base = s.lock().unwrap().base.clone();
-        json_reply(json!({
+        let (base, closed) = {
+            let f = s.lock().unwrap();
+            (f.base.clone(), f.closed)
+        };
+        let mut v = json!({
             "issuer": format!("{base}/auth"),
             "authorization_endpoint": format!("{base}/auth/authorize"),
             "token_endpoint": format!("{base}/auth/token"),
             "registration_endpoint": format!("{base}/auth/register"),
             "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
-        }))
+        });
+        if closed {
+            v.as_object_mut().unwrap().remove("registration_endpoint");
+        }
+        json_reply(v)
     }
 
     async fn register(State(s): State<Shared>, body: String) -> Response {
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["token_endpoint_auth_method"], "client_secret_post");
-        s.lock().unwrap().redirect_uri = v["redirect_uris"][0].as_str().unwrap().to_string();
+        let mut f = s.lock().unwrap();
+        f.registrations += 1;
+        f.redirect_uri = v["redirect_uris"][0].as_str().unwrap().to_string();
         json_reply(json!({"client_id": "client-1", "client_secret": "secret-1"}))
     }
 
@@ -245,11 +277,11 @@ mod oauth {
         json_reply(json!({"access_token": f.valid, "refresh_token": format!("renouvellement-{n}"), "expires_in": 3600}))
     }
 
-    #[tokio::test]
-    async fn remote_server_asks_for_a_login_then_keeps_its_token_fresh() {
+    /// Lance le faux serveur ; renvoie son adresse et son état.
+    async fn start(closed: bool) -> (String, Shared) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let fake: Shared = Arc::new(Mutex::new(Fake { base: base.clone(), ..Default::default() }));
+        let fake: Shared = Arc::new(Mutex::new(Fake { base: base.clone(), closed, ..Default::default() }));
         let app = axum::Router::new()
             .route("/mcp", post(mcp))
             .route("/.well-known/oauth-protected-resource", get(resource))
@@ -258,10 +290,61 @@ mod oauth {
             .route("/auth/token", post(token))
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
+        (base, fake)
+    }
 
+    /// Un projet dont le connecteur « web » pointe sur le faux serveur.
+    fn project(server: Value) -> PathBuf {
         let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"url": format!("{base}/mcp")}}}).to_string()).unwrap();
+        std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": server}}).to_string()).unwrap();
+        root
+    }
+
+    /// Le « navigateur » : il retient le défi PKCE et revient sur l'adresse de retour avec le code.
+    fn approve(fake: &Shared) -> impl FnOnce(&str) -> Result<()> + use<> {
+        let fake = fake.clone();
+        move |url: &str| {
+            let q: HashMap<String, String> = reqwest::Url::parse(url)?.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let mut f = fake.lock().unwrap();
+            f.challenge = q["code_challenge"].clone();
+            f.redirect_uri = q["redirect_uri"].clone();
+            let back = format!("{}?code=le-code&state={}", q["redirect_uri"], q["state"]);
+            tokio::spawn(async move { reqwest::get(back).await.unwrap() });
+            Ok(())
+        }
+    }
+
+    /// Un service qui n'enregistre pas ses clients : la connexion passe par le client déclaré
+    /// dans la configuration, sur le port de retour convenu.
+    #[tokio::test]
+    async fn a_client_registered_by_hand_logs_in_where_registration_is_closed() {
+        let (base, fake) = start(true).await;
+        let url = format!("{base}/mcp");
+        let root = project(json!({"url": url}));
+        let m = Manager::with_auth(root.join("mcp-auth.json"));
+        m.tools_for(&root).await;
+        let err = m.login(&root, "web", |_| panic!("le navigateur ne doit pas s'ouvrir")).await.unwrap_err().to_string();
+        assert!(err.contains("clientId") && err.contains("/callback"), "{err}");
+
+        // Un port libre, comme celui que l'utilisateur aurait déclaré au service.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let client = json!({"clientId": "client-1", "clientSecret": "secret-1", "callbackPort": port});
+        std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"url": url, "oauth": client}}}).to_string()).unwrap();
+        m.login(&root, "web", approve(&fake)).await.unwrap();
+        let (tools, errors) = m.tools_for(&root).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-1");
+        let f = fake.lock().unwrap();
+        assert_eq!(f.registrations, 0);
+        assert_eq!(f.redirect_uri, format!("http://127.0.0.1:{port}/callback"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn remote_server_asks_for_a_login_then_keeps_its_token_fresh() {
+        let (base, fake) = start(false).await;
+        let root = project(json!({"url": format!("{base}/mcp")}));
         let auth_file = root.join("mcp-auth.json");
         let m = Manager::with_auth(auth_file.clone());
         let web = |status: Vec<ServerStatus>| status.into_iter().find(|s| s.name == "web").unwrap();
@@ -318,6 +401,7 @@ mod oauth {
         assert!(err.downcast_ref::<AuthRequired>().is_some(), "{err:#}");
 
         m.logout(&root, "web").await.unwrap();
+        assert!(!auth_file.exists(), "le fichier des connexions, vide, est supprimé");
         m.tools_for(&root).await;
         let s = web(m.status(&root).await.0);
         assert_eq!((s.state.as_str(), s.signed_in), ("à connecter", false));

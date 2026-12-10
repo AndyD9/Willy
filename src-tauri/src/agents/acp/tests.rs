@@ -50,11 +50,11 @@ fn tools_take_willy_names_and_relative_paths() {
     assert_eq!(tool(json!({"kind": "read", "title": "Lire", "locations": [{"path": "/projet/src/a.rs"}]})), r#"read_file {"path":"src/a.rs"}"#);
     assert_eq!(
         tool(json!({"kind": "edit", "content": [{"type": "diff", "path": "/projet/a.rs", "oldText": "un", "newText": "deux"}]})),
-        r#"edit_file {"new_string":"deux","old_string":"un","path":"a.rs"}"#
+        r#"edit_file {"path":"a.rs","old_string":"un","new_string":"deux"}"#
     );
     assert_eq!(
         tool(json!({"kind": "edit", "content": [{"type": "diff", "path": "/projet/b.rs", "oldText": null, "newText": "neuf"}]})),
-        r#"write_file {"content":"neuf","path":"b.rs"}"#
+        r#"write_file {"path":"b.rs","content":"neuf"}"#
     );
     assert_eq!(tool(json!({"kind": "execute", "title": "cargo test", "rawInput": {"command": "cargo test -q"}})), r#"bash {"command":"cargo test -q"}"#);
     assert_eq!(tool(json!({"kind": "execute", "title": "cargo test"})), r#"bash {"command":"cargo test"}"#);
@@ -357,7 +357,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         f.turn("Écris neuf.txt").await;
         answered.await.unwrap();
         let seen = f.seen();
-        assert_eq!(seen[1], r#"call write_file {"content":"bonjour","path":"neuf.txt"}"#, "{seen:#?}");
+        assert_eq!(seen[1], r#"call write_file {"path":"neuf.txt","content":"bonjour"}"#, "{seen:#?}");
         assert!(seen.iter().any(|e| e.contains("PermissionRequest") && e.contains("Écrire neuf.txt")), "{seen:#?}");
         assert!(seen.iter().any(|e| e == "result false ok"), "{seen:#?}");
         assert_eq!(std::fs::read_to_string(f.dir.join("neuf.txt")).unwrap(), "bonjour\n");

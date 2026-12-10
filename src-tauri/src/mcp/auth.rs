@@ -2,8 +2,11 @@
 //! le serveur répond 401, annonce son serveur d'autorisation, Willy s'y enregistre comme client
 //! public, ouvre le navigateur, et reçoit le code sur une adresse locale (PKCE).
 //!
-//! Les jetons sont rangés dans `~/.willy/mcp-auth.json` (lisible par l'utilisateur seul), par
-//! adresse de serveur, et renouvelés avant leur expiration.
+//! Les jetons sont rangés dans le trousseau du système (Trousseau de macOS, Gestionnaire
+//! d'identifiants de Windows, Secret Service sous Linux), une entrée par adresse de serveur, et
+//! renouvelés avant leur expiration. Sans trousseau utilisable, et en développement (un binaire
+//! recompilé n'a plus accès aux entrées du précédent sans redemander), ils vont dans
+//! `~/.willy/mcp-auth.json`, lisible par l'utilisateur seul.
 
 use super::*;
 use base64::Engine;
@@ -16,6 +19,10 @@ use tokio_util::sync::CancellationToken;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Port de l'adresse de retour d'un client enregistré à la main, s'il n'en précise pas : le
+/// service n'accepte que l'adresse exacte qu'on lui a déclarée.
+pub const DEFAULT_CALLBACK_PORT: u16 = 47323;
 
 /// Un jeton est renouvelé s'il expire dans moins de temps que ça.
 const EXPIRY_MARGIN: u64 = 60;
@@ -57,29 +64,47 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Nom sous lequel les connexions apparaissent dans le trousseau du système.
+const KEYCHAIN_SERVICE: &str = "Willy MCP";
+
 /// Les connexions enregistrées, par adresse de serveur.
 pub struct AuthStore {
+    /// Fichier des connexions : le seul rangement sans trousseau, et là où les versions d'avant
+    /// le trousseau les gardaient (elles en sont déplacées à la première lecture).
     path: PathBuf,
+    keychain: bool,
     /// Un seul renouvellement à la fois : un jeton de renouvellement ne sert souvent qu'une fois.
     refreshing: tokio::sync::Mutex<()>,
 }
 
 impl Default for AuthStore {
     fn default() -> Self {
-        Self::at(crate::tools::home_dir().unwrap_or_default().join(".willy").join("mcp-auth.json"))
+        AuthStore { keychain: !cfg!(debug_assertions), ..Self::at(crate::tools::willy_dir().join("mcp-auth.json")) }
     }
 }
 
+fn keychain_entry(url: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, url).ok()
+}
+
 impl AuthStore {
+    /// Connexions rangées dans un fichier, sans trousseau.
     pub fn at(path: PathBuf) -> Self {
-        AuthStore { path, refreshing: Default::default() }
+        AuthStore { path, keychain: false, refreshing: Default::default() }
     }
 
-    fn read(&self) -> HashMap<String, Grant> {
+    fn read_file(&self) -> HashMap<String, Grant> {
         std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    fn write(&self, all: &HashMap<String, Grant>) -> Result<()> {
+    /// Écrit le fichier des connexions ; vide, il est supprimé.
+    fn write_file(&self, all: &HashMap<String, Grant>) -> Result<()> {
+        if all.is_empty() {
+            return match std::fs::remove_file(&self.path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            };
+        }
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -96,14 +121,41 @@ impl AuthStore {
         Ok(())
     }
 
+    fn remove_from_file(&self, url: &str) -> Result<()> {
+        let mut all = self.read_file();
+        if all.remove(url).is_some() {
+            self.write_file(&all)?;
+        }
+        Ok(())
+    }
+
     fn get(&self, url: &str) -> Option<Grant> {
-        self.read().remove(url)
+        if self.keychain
+            && let Some(grant) = keychain_entry(url).and_then(|e| e.get_password().ok()).and_then(|json| serde_json::from_str(&json).ok())
+        {
+            return Some(grant);
+        }
+        let grant = self.read_file().remove(url)?;
+        // Une connexion restée dans le fichier (version précédente, trousseau alors indisponible)
+        // rejoint le trousseau dès qu'il l'accepte.
+        if self.keychain && self.put_in_keychain(url, &grant) {
+            let _ = self.remove_from_file(url);
+        }
+        Some(grant)
+    }
+
+    fn put_in_keychain(&self, url: &str, grant: &Grant) -> bool {
+        let Ok(json) = serde_json::to_string(grant) else { return false };
+        keychain_entry(url).is_some_and(|e| e.set_password(&json).is_ok())
     }
 
     fn put(&self, url: &str, grant: Grant) -> Result<()> {
-        let mut all = self.read();
+        if self.keychain && self.put_in_keychain(url, &grant) {
+            return self.remove_from_file(url);
+        }
+        let mut all = self.read_file();
         all.insert(url.to_string(), grant);
-        self.write(&all)
+        self.write_file(&all)
     }
 
     pub fn has(&self, url: &str) -> bool {
@@ -112,11 +164,15 @@ impl AuthStore {
 
     /// Oublie la connexion à un serveur.
     pub fn remove(&self, url: &str) -> Result<()> {
-        let mut all = self.read();
-        if all.remove(url).is_some() {
-            self.write(&all)?;
+        if self.keychain
+            && let Some(entry) = keychain_entry(url)
+        {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => bail!("impossible de retirer la connexion du trousseau : {e}"),
+            }
         }
-        Ok(())
+        self.remove_from_file(url)
     }
 
     /// Le jeton à envoyer à ce serveur, renouvelé s'il arrive à expiration (ou si `force` : le
@@ -280,8 +336,9 @@ async fn discover(http: &reqwest::Client, server_url: &str, www_authenticate: Op
 async fn register(http: &reqwest::Client, ep: &Endpoints, redirect_uri: &str) -> Result<(String, Option<String>)> {
     let Some(registration) = &ep.registration else {
         bail!(
-            "ce serveur n'accepte pas l'enregistrement automatique des clients : il faut un jeton dans l'en-tête \
-             Authorization de sa configuration"
+            "ce serveur n'enregistre pas ses clients tout seul : crée une application OAuth chez le service, avec \
+             l'adresse de retour http://127.0.0.1:{DEFAULT_CALLBACK_PORT}/callback, puis donne son identifiant au \
+             connecteur (clé « oauth » : {{ \"clientId\": \"…\" }} dans sa configuration)"
         );
     };
     let method = match (ep.confidential, ep.basic) {
@@ -321,13 +378,21 @@ pub(super) async fn login(
     store: &AuthStore,
     server_url: &str,
     www_authenticate: Option<&str>,
+    client: Option<&OAuthClient>,
     open: impl FnOnce(&str) -> Result<()>,
     cancel: &CancellationToken,
 ) -> Result<()> {
     let ep = discover(http, server_url, www_authenticate).await?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.context("impossible d'ouvrir un port local pour le retour du navigateur")?;
+    // Un client enregistré à la main revient sur le port déclaré au service ; sinon, n'importe lequel.
+    let port = client.map_or(0, |c| c.callback_port.unwrap_or(DEFAULT_CALLBACK_PORT));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .with_context(|| format!("impossible d'ouvrir le port local {port} pour le retour du navigateur"))?;
     let redirect_uri = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
-    let (client_id, client_secret) = register(http, &ep, &redirect_uri).await?;
+    let (client_id, client_secret) = match client {
+        Some(c) => (c.client_id.clone(), c.client_secret.clone()),
+        None => register(http, &ep, &redirect_uri).await?,
+    };
 
     let verifier = format!("{}{}", random(), random());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -408,5 +473,29 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
         if let Some(r) = outcome {
             return r;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Écrit dans le vrai trousseau du système, puis nettoie : `cargo test keychain -- --ignored`.
+    #[test]
+    #[ignore]
+    fn keychain_keeps_a_grant_and_takes_over_the_old_file() {
+        let path = std::env::temp_dir().join(format!("willy-auth-{}.json", uuid::Uuid::new_v4()));
+        let url = format!("https://test.invalid/{}", uuid::Uuid::new_v4());
+        let grant = Grant { client_id: "client".into(), token_endpoint: "https://test.invalid/token".into(), access_token: "jeton".into(), ..Default::default() };
+        // Une connexion laissée dans le fichier par une version sans trousseau…
+        AuthStore::at(path.clone()).put(&url, grant.clone()).unwrap();
+        assert!(path.exists());
+        // … passe dans le trousseau à la première lecture, et le fichier disparaît.
+        let store = AuthStore { keychain: true, ..AuthStore::at(path.clone()) };
+        assert_eq!(store.get(&url), Some(grant.clone()));
+        assert!(!path.exists(), "le jeton est resté dans le fichier");
+        assert_eq!(store.get(&url), Some(grant));
+        store.remove(&url).unwrap();
+        assert_eq!(store.get(&url), None);
     }
 }

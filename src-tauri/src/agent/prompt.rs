@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
-    let mut p = system_text(&ctx.root, &crate::skills::list(&project_root(ctx)), &ctx.settings, sub_agent);
+    let mut p = system_text(&ctx.root, &skills(ctx), &ctx.settings, sub_agent);
     let supervised = || ctx.state.store.session(&ctx.session_id).is_ok_and(|s| s.supervisor.is_some() && !s.supervision_off);
     if !sub_agent && supervised() {
         p.push_str(SUPERVISED_NOTE);

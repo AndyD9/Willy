@@ -25,7 +25,7 @@ mod manager;
 #[cfg(test)]
 mod tests;
 
-pub use auth::{AuthRequired, AuthStore};
+pub use auth::{AuthRequired, AuthStore, DEFAULT_CALLBACK_PORT};
 pub use client::*;
 pub use config::*;
 pub use manager::*;

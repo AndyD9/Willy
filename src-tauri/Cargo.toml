@@ -21,7 +21,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order : mcp.json est réécrit sans changer l'ordre de ses clés (mcp/config.rs).
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = "0.7.20"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
@@ -40,6 +41,8 @@ portable-pty = "0.9.0"
 base64 = "0.23.1"
 # Défi PKCE de la connexion OAuth aux serveurs MCP (mcp/auth.rs).
 sha2 = "0.10"
+# Trousseau du système pour les jetons OAuth des serveurs MCP (mcp/auth.rs).
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 # Serveur MCP local du superviseur (supervise/server.rs).

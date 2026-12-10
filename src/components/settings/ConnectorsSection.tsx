@@ -14,7 +14,7 @@ const STATE_STYLE: Record<McpServerStatus["state"], string> = {
   arrêté: "bg-faint",
 };
 
-const EMPTY: CustomForm = { name: "", target: "", token: "" };
+const EMPTY: CustomForm = { name: "", target: "", token: "", clientId: "", clientSecret: "" };
 
 /**
  * Connecteurs du projet actif (serveurs MCP) : en ajouter depuis le catalogue ou à la main, s'y
@@ -194,7 +194,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
       </section>
 
       <section className="space-y-3">
-        <SectionTitle hint="Les services distants ouvrent ton navigateur pour la connexion ; Willy garde le jeton sur ce poste, dans ~/.willy/mcp-auth.json.">
+        <SectionTitle hint="Les services distants ouvrent ton navigateur pour la connexion ; Willy garde le jeton dans le trousseau de ce poste.">
           Ajouter un connecteur
         </SectionTitle>
         <ScopeToggle global={global} onChange={setGlobal} />
@@ -247,6 +247,34 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                     Écrit en clair dans le fichier de configuration, dans l'en-tête Authorization.
                   </span>
                 </label>
+              )}
+              {isUrl(custom.target) && (
+                <div className="space-y-1">
+                  <div className="grid grid-cols-2 gap-3">
+                    <label>
+                      <span className={label}>Identifiant de client OAuth</span>
+                      <input
+                        className={`${field} font-mono`}
+                        value={custom.clientId}
+                        onChange={(e) => setCustom({ ...custom, clientId: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={label}>Secret du client (s'il en a un)</span>
+                      <input
+                        className={`${field} font-mono`}
+                        type="password"
+                        value={custom.clientSecret}
+                        onChange={(e) => setCustom({ ...custom, clientSecret: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-xs text-faint leading-5">
+                    Seulement si le service te fait créer une application OAuth toi-même : déclare-lui l'adresse de
+                    retour <span className="font-mono selectable">{data?.oauth_callback}</span>. Le secret est écrit en
+                    clair dans le fichier de configuration.
+                  </p>
+                </div>
               )}
               <div className="flex gap-2">
                 <button className="btn btn-primary" disabled={busy} onClick={addCustom}>
