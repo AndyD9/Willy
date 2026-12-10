@@ -153,7 +153,7 @@ impl Journal {
                     let (args, diff) = condense_call(name, arguments);
                     log.push(parent, Item::ToolCall { id: id.clone(), name: name.clone(), args, diff });
                 }
-                AgentEvent::ToolResult { id, content, is_error } => {
+                AgentEvent::ToolResult { id, content, is_error, .. } => {
                     let name = log.tool_name(id);
                     let content = tools::clip(content.trim(), RESULT_CHARS);
                     log.push(parent, Item::ToolResult { name, content, is_error: *is_error });
@@ -329,7 +329,7 @@ mod tests {
             name: "edit_file".into(),
             arguments: serde_json::json!({"path": "a.rs", "old_string": "un", "new_string": "deux"}).to_string(),
         }));
-        j.record(&env(AgentEvent::ToolResult { id: "c1".into(), content: long, is_error: false }));
+        j.record(&env(AgentEvent::ToolResult { id: "c1".into(), content: long, is_error: false, images: vec![] }));
         // Les mesures n'intéressent pas le superviseur.
         j.record(&env(AgentEvent::Stats { stats: Stats::default() }));
 

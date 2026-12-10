@@ -32,6 +32,8 @@ export interface Settings {
   parallel_agents: number;
   pin_slots: boolean;
   auto_split: boolean;
+  /** Les images renvoyées par les outils (captures…) s'affichent dans le fil. */
+  show_images: boolean;
   /** Tokens ; 0 = toute la fenêtre du serveur. */
   useful_context: number;
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
@@ -215,6 +217,8 @@ export interface Message {
   tool_call_id?: string;
   name?: string;
   is_error?: boolean;
+  /** Images renvoyées par l'outil : leurs noms, à lire avec `readImage`. */
+  images?: string[];
   attachments?: string[];
   is_summary?: boolean;
   /** Message du superviseur (nom de l'agent CLI). */
@@ -279,7 +283,7 @@ export type AgentEvent =
   | { type: "clear_text" }
   | { type: "assistant_end" }
   | { type: "tool_call"; id: string; name: string; arguments: string }
-  | { type: "tool_result"; id: string; content: string; is_error: boolean }
+  | { type: "tool_result"; id: string; content: string; is_error: boolean; images?: string[] }
   | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
   | { type: "user_message"; text: string; origin: string }
@@ -412,6 +416,8 @@ export const api = {
   termResize: (id: string, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: string) => invoke<void>("term_close", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
+  /** Octets d'une image renvoyée par un outil de la session. */
+  readImage: (sessionId: string, name: string) => invoke<ArrayBuffer>("read_image", { sessionId, name }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   /** Change le mode d'une session ; il devient aussi celui des prochaines. */
   setSessionMode: (id: string, mode: PermissionMode) => invoke<void>("set_session_mode", { id, mode }),

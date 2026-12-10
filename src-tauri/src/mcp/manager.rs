@@ -139,7 +139,7 @@ impl Manager {
     }
 
     /// Appelle un outil ; relance le serveur une fois s'il s'est arrêté.
-    pub async fn call(&self, root: &Path, tool: &McpTool, args: &Value) -> Result<String> {
+    pub async fn call(&self, root: &Path, tool: &McpTool, args: &Value) -> Result<Reply> {
         for attempt in 0..2 {
             let client = {
                 let entries = self.entries.lock().await;

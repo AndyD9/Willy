@@ -17,6 +17,7 @@ fn shown(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
         .map(|s| match s {
+            Step::Keep(pictures) => format!("keep {}", pictures.len()),
             Step::Emit(event) => kind(event),
             Step::Store(m) => format!("store {} {}{}", m.role, m.content, m.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))),
             Step::Plan(items) => format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(",")),
@@ -431,4 +432,19 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         assert_eq!(f.log("starts.log").lines().count(), 2);
         assert!(f.seen().iter().any(|e| e == "text Le mot est pamplemousse."));
     }
+}
+
+/// Une capture renvoyée par un outil : gardée d'abord, puis citée par le résultat affiché et enregistré.
+#[test]
+fn a_picture_in_a_tool_result_is_kept_for_the_transcript() {
+    let mut t = Translator::new(Path::new("/projet"));
+    t.update(&json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Capture", "kind": "other"}));
+    let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": {"type": "image", "mimeType": "image/png", "data": crate::images::PIXEL}}]});
+    let steps = t.update(&done);
+    assert_eq!(shown(&steps)[0], "keep 1");
+    let Step::Keep(pictures) = &steps[0] else { panic!() };
+    let Step::Emit(AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
+    let Step::Store(stored) = &steps[2] else { panic!() };
+    assert_eq!(images, &[pictures[0].name.clone()]);
+    assert_eq!(&stored.images, images);
 }

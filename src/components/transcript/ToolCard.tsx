@@ -1,10 +1,12 @@
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import type { ToolBlock } from "../../blocks";
 import { Chevron, Search } from "../icons";
 import { BlockList, type Item } from "../Transcript";
 import { Actions } from "./actions";
 import { Markdown } from "./Markdown";
 import { DiffView, PermissionPrompt } from "./Permission";
+import { toolParts } from "./steps";
+import { ToolImages } from "./ToolImages";
 import { PATH_TOOLS, TOOL_LABELS, editDiff, parseArgs, str, toolIcon, toolSummary } from "./tools";
 
 /** Statut d'un outil ou d'un groupe : carré vert, rouge, ou qui pulse. */
@@ -74,6 +76,8 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
         </span>
       </div>
 
+      <ToolImages names={tool.images} />
+
       {expanded && (
         <div className="px-4 pb-4 space-y-3">
           {tool.name === "edit_file" && !pending && (
@@ -121,20 +125,25 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   );
 }
 
-const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n > 1 ? many : one}`);
-
-/** « Exploration : 4 fichiers lus, 2 recherches », dépliable pour voir chaque outil. */
-export function ReadGroup({ items }: { items: Item[] }) {
+/** Une ligne qui résume plusieurs blocs, dépliable pour les voir ; `closed` : ce qui reste affiché tant qu'elle est repliée. */
+export function Fold({
+  icon,
+  label,
+  tools,
+  status,
+  closed,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  /** Les outils résumés : leur décompte par sorte et leurs échecs s'affichent sur la ligne. */
+  tools: ToolBlock[];
+  status?: ToolBlock["status"];
+  closed?: ReactNode;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
-  const tools = items.map((i) => i.block as ToolBlock);
-  const count = (...names: string[]) => tools.filter((t) => names.includes(t.name)).length;
-  const parts = [
-    plural(count("read_file"), "fichier lu", "fichiers lus"),
-    plural(count("find_files", "grep", "search_docs"), "recherche", "recherches"),
-    plural(count("list_dir"), "dossier parcouru", "dossiers parcourus"),
-  ].filter(Boolean);
   const failed = tools.filter((t) => t.status === "error").length;
-  const status = tools.some((t) => t.status === "running") ? "running" : "done";
   return (
     <div className="border border-line bg-panel">
       <button
@@ -142,28 +151,32 @@ export function ReadGroup({ items }: { items: Item[] }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span className="text-muted">
-          <Search />
-        </span>
-        <span className="text-xs font-medium shrink-0">Exploration</span>
-        <span className="text-xs text-muted truncate min-w-0">{parts.join(", ")}</span>
+        <span className="text-muted">{icon}</span>
+        <span className="text-xs font-medium shrink-0">{label}</span>
+        <span className="text-xs text-muted truncate min-w-0">{toolParts(tools).join(", ")}</span>
         <span className="ml-auto flex items-center gap-2 shrink-0">
           {failed > 0 && (
             <span className="text-xs text-bad">
               {failed} échec{failed > 1 ? "s" : ""}
             </span>
           )}
-          <StatusDot status={status} />
+          {status && <StatusDot status={status} />}
           <Chevron open={open} className="text-faint" />
         </span>
       </button>
-      {open && (
-        <div className="px-3 pb-3 space-y-2">
-          {items.map(({ block, key }) => (
-            <ToolCard key={key} tool={block as ToolBlock} />
-          ))}
-        </div>
-      )}
+      {open ? <div className="px-3 pb-3 space-y-2">{children}</div> : closed}
     </div>
+  );
+}
+
+/** « Exploration : 4 fichiers lus, 2 recherches », dépliable pour voir chaque outil. */
+export function ReadGroup({ items }: { items: Item[] }) {
+  const tools = items.map((i) => i.block as ToolBlock);
+  return (
+    <Fold icon={<Search />} label="Exploration" tools={tools} status={tools.some((t) => t.status === "running") ? "running" : "done"}>
+      {items.map(({ block, key }) => (
+        <ToolCard key={key} tool={block as ToolBlock} />
+      ))}
+    </Fold>
   );
 }

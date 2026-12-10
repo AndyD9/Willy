@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
 import { Check } from "./icons";
 import { Kbd } from "./Kbd";
-import { ParallelSection, UsefulContextSection } from "./settings/AgentSections";
+import { ParallelSection, TranscriptSection, UsefulContextSection } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { RolesSection } from "./settings/RolesSection";
@@ -38,7 +38,7 @@ type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise";
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "models", label: "Modèles", hint: "Les serveurs qui font tourner tes modèles, et le modèle de chaque rôle." },
-  { id: "agent", label: "Agent", hint: "Comment Willy gère son contexte et ses sous-agents." },
+  { id: "agent", label: "Agent", hint: "Comment Willy gère son contexte, ses sous-agents et le fil de la session." },
   { id: "skills", label: "Skills", hint: "Des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête." },
   { id: "mcp", label: "Connecteurs", hint: "Les outils en plus : Figma, Notion, un navigateur… par des serveurs MCP." },
   { id: "cli", label: "Agents CLI", hint: "Les agents en ligne de commande qui peuvent mener une conversation." },
@@ -188,6 +188,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
       <>
         <UsefulContextSection value={s.useful_context} onChange={patch} />
         <ParallelSection settings={s} subServer={serverFor("subagent")} onChange={patch} />
+        <TranscriptSection settings={s} onChange={patch} />
       </>
     ),
     skills: <SkillsSection projectId={projectId} onChange={onSkillsChange} />,

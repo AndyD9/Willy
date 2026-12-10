@@ -35,7 +35,10 @@ for line in sys.stdin:
         if name == "crash":
             sys.exit(0)
         if name == "echo":
-            send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": args.get("text", "")}]}})
+            content = [{"type": "text", "text": args.get("text", "")}]
+            if args.get("picture"):
+                content.append({"type": "image", "mimeType": "image/png", "data": args["picture"]})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"content": content}})
         elif name == "write_note" and args.get("note"):
             send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "noted: " + args["note"]}]}})
         else:

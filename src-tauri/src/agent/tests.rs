@@ -436,7 +436,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
             .filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect();
         match results.len() {
             0 => Reply::call("tool_search", serde_json::json!({"query": "repeat text"})),
-            1 => Reply::call("mcp__fake__echo", serde_json::json!({"text": "salut MCP"})),
+            1 => Reply::call("mcp__fake__echo", serde_json::json!({"text": "salut MCP", "picture": crate::images::PIXEL})),
             _ => Reply::text(&format!("Réponse : {}", results[1])),
         }
     };
@@ -462,8 +462,12 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     let msgs = state.store.all_messages(&session.id).unwrap();
     let tool_out: Vec<&str> = msgs.iter().filter(|m| m.message.role == "tool").map(|m| m.message.content.as_str()).collect();
     assert!(tool_out[0].starts_with("mcp__fake__echo"), "{}", tool_out[0]);
-    assert_eq!(tool_out[1], "salut MCP");
-    assert_eq!(msgs.last().unwrap().message.content, "Réponse : salut MCP");
+    // L'image renvoyée par l'outil : le modèle n'en lit que la mention, le fil peut la relire.
+    assert_eq!(tool_out[1], "salut MCP\n[image image/png]");
+    assert_eq!(msgs.last().unwrap().message.content, "Réponse : salut MCP\n[image image/png]");
+    let shown = &msgs.iter().filter(|m| m.message.role == "tool").nth(1).unwrap().message.images;
+    assert_eq!(shown.len(), 1);
+    assert!(crate::images::read(&dir, &session.id, &shown[0]).is_ok());
     std::fs::remove_dir_all(&dir).ok();
 }
 

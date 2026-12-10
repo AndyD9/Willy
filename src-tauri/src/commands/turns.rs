@@ -28,6 +28,7 @@ pub(crate) fn rewind_session(state: S, session_id: String, expected: String) -> 
         return Err("Le dernier échange a eu lieu avec un agent CLI : il ne se rembobine pas.".into());
     }
     let m = state.store.rewind_last_user(&session_id, &expected).map_err(e)?;
+    state.prune_images(&session_id);
     Ok(m.map(|m| Rewound { text: m.content, attachments: m.attachments }))
 }
 

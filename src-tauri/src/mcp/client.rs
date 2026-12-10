@@ -1,6 +1,14 @@
 //! Connexion à un serveur MCP : JSON-RPC sur stdio ou en HTTP.
 
 use super::*;
+use crate::images::Picture;
+
+/// Ce qu'un outil a renvoyé : le texte pour le modèle, et ses images pour le fil.
+#[derive(Debug)]
+pub struct Reply {
+    pub text: String,
+    pub pictures: Vec<Picture>,
+}
 
 pub(super) enum Transport {
     Stdio {
@@ -302,16 +310,23 @@ impl Client {
         Ok(out)
     }
 
-    pub async fn call(&self, tool: &str, args: &Value) -> Result<String> {
+    pub async fn call(&self, tool: &str, args: &Value) -> Result<Reply> {
         let r = self.request("tools/call", json!({"name": tool, "arguments": args})).await?;
         let mut text = String::new();
+        let mut pictures = Vec::new();
         for item in r["content"].as_array().into_iter().flatten() {
             if !text.is_empty() {
                 text.push('\n');
             }
             match item["type"].as_str().unwrap_or("") {
                 "text" => text.push_str(item["text"].as_str().unwrap_or("")),
-                "image" => text.push_str(&format!("[image {}]", item["mimeType"].as_str().unwrap_or(""))),
+                "image" => {
+                    let mime = item["mimeType"].as_str().unwrap_or("");
+                    text.push_str(&format!("[image {mime}]"));
+                    if pictures.len() < crate::images::MAX_PER_RESULT {
+                        pictures.extend(Picture::new(mime, item["data"].as_str().unwrap_or("")));
+                    }
+                }
                 "audio" => text.push_str("[audio]"),
                 "resource" => text.push_str(item["resource"]["text"].as_str().unwrap_or("[ressource]")),
                 "resource_link" => text.push_str(&format!("[lien : {}]", item["uri"].as_str().unwrap_or(""))),
@@ -325,6 +340,6 @@ impl Client {
         if r["isError"].as_bool() == Some(true) {
             bail!("{}", if text.is_empty() { "l'outil a échoué".into() } else { text });
         }
-        Ok(if text.is_empty() { "(aucun résultat)".into() } else { text })
+        Ok(Reply { text: if text.is_empty() { "(aucun résultat)".into() } else { text }, pictures })
     }
 }

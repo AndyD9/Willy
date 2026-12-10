@@ -533,12 +533,13 @@ export default function App() {
                   <TranscriptActionsProvider
                     value={{
                       onOpenFile: openFile,
+                      loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEditLast: view.running || byAgent ? undefined : editLast,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                     }}
                   >
-                    <BlockList blocks={view.blocks} />
+                    <BlockList blocks={view.blocks} running={view.running} />
                   </TranscriptActionsProvider>
                 )}
                 {view.running && view.activity && !hasPendingPermission(view.blocks) && (

@@ -72,6 +72,19 @@
           ],
           plan: [], running: true, instructions: "AGENTS.md", usage: usage(3400, 2900), supervision: null, agent: null,
         },
+        arrondi: {
+          messages: [
+            m({ role: "user", content: "Ouvre la page des prévisions et montre-moi le tableau des températures." }),
+            m({ role: "assistant", content: "J'ouvre la page, puis j'en prends une capture.", tool_calls: [
+              call("s0", "mcp__playwright__browser_navigate", { url: "http://localhost:8000/previsions" }),
+              call("s1", "mcp__playwright__browser_take_screenshot", { fullPage: false }),
+            ] }),
+            ok("s0", "Page ouverte : Prévisions"),
+            m({ role: "tool", tool_call_id: "s1", content: "[image image/png]", images: ["capture.png"] }),
+            m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
+          ],
+          plan: [], running: false, instructions: "AGENTS.md", usage: usage(2100, 2900), supervision: null, agent: null,
+        },
       };
       const empty = { messages: [], plan: [], running: false, instructions: "AGENTS.md", usage: null, supervision: null, agent: null };
       const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
@@ -91,7 +104,7 @@
       let settings = {
         servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
-        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, useful_context: 0,
+        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, useful_context: 0,
         supervise_enabled: false, supervise_port: 0, agents: [],
       };
       const connector = (name, transport, state, tools, extra = {}) => ({
@@ -125,6 +138,15 @@
           { path: "src/meteo/cache.py", status: "A", added: 23, removed: 0 }, { path: "src/meteo/client.py", status: "M", added: 3, removed: 0 }, { path: "tests/test_cache.py", status: "A", added: 54, removed: 0 },
         ] } : null),
         session_diff: () => diff,
+        // Une fausse capture, dessinée sur place.
+        read_image: async () => {
+          const c = Object.assign(document.createElement("canvas"), { width: 960, height: 540 });
+          const g = c.getContext("2d");
+          g.fillStyle = "#16181d"; g.fillRect(0, 0, 960, 540);
+          g.fillStyle = "#2b2f38"; g.fillRect(48, 48, 864, 64); g.fillRect(48, 144, 416, 348); g.fillRect(496, 144, 416, 348);
+          g.fillStyle = "#4ade80"; g.fillRect(72, 68, 24, 24);
+          return (await new Promise((done) => c.toBlob(done, "image/png"))).arrayBuffer();
+        },
         search_files: () => [],
         mcp_status: connectorsOverview,
         mcp_restart: connectorsOverview,
@@ -167,7 +189,8 @@
         throw new Error(`introuvable : ${text}`);
       }
       const scenes = {
-        session: () => click("Cache des prévisions"),
+        // Les étapes du tour sont repliées une fois qu'il est fini : la capture les montre dépliées.
+        session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
         permission: async () => {
@@ -191,6 +214,8 @@
         document.title = "prêt";
       });
     </script>
+    <!-- Chrome sans fenêtre photographie avant la fin des transitions (chevron à moitié tourné). -->
+    <style>* { transition: none !important; }</style>
   </head>
   <body>
     <div id="root"></div>

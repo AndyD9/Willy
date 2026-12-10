@@ -1,8 +1,12 @@
-// Le fil d'une session : blocs regroupés par auteur, lectures successives résumées en une ligne.
+// Le fil d'une session : blocs regroupés par auteur, lectures successives résumées en une ligne,
+// étapes d'un tour fini repliées sous sa réponse.
 // Les morceaux (outils, messages, Markdown, autorisations) sont dans transcript/.
-import { groupBlocks, type Block } from "../blocks";
+import { groupBlocks, type Block, type ToolBlock } from "../blocks";
+import { ListCheck } from "./icons";
 import { AgentHeader, BlockView } from "./transcript/Messages";
-import { ReadGroup } from "./transcript/ToolCard";
+import { splitTurn } from "./transcript/steps";
+import { Fold, ReadGroup } from "./transcript/ToolCard";
+import { ToolImages } from "./transcript/ToolImages";
 import { READ_TOOLS } from "./transcript/tools";
 
 export type Item = { block: Block; key: string | number };
@@ -42,7 +46,34 @@ function Rows({ items, isLast }: { items: Item[]; isLast?: (b: Block) => boolean
   );
 }
 
-export function BlockList({ blocks, nested }: { blocks: Block[]; nested?: boolean }) {
+/** « 9 étapes · 6 commandes, 2 fichiers lus » : les étapes d'un tour fini, dépliables. Leurs images restent visibles. */
+function StepsFold({ items }: { items: Item[] }) {
+  const tools = items.map((i) => i.block).filter((b): b is ToolBlock => b.kind === "tool");
+  return (
+    <Fold
+      icon={<ListCheck />}
+      label={`${tools.length} étape${tools.length > 1 ? "s" : ""}`}
+      tools={tools}
+      closed={<ToolImages names={tools.flatMap((t) => t.images)} />}
+    >
+      <Rows items={items} />
+    </Fold>
+  );
+}
+
+/** Les réponses d'un auteur entre deux messages : repliées sous la réponse finale une fois le tour fini. */
+function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (b: Block) => boolean }) {
+  const { steps, shown } = live ? { steps: [], shown: items } : splitTurn(items);
+  return (
+    <>
+      {steps.length > 0 && <StepsFold items={steps} />}
+      <Rows items={shown} isLast={isLast} />
+    </>
+  );
+}
+
+/** `running` : un tour est en cours, ses étapes restent dépliées jusqu'à sa fin. */
+export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested?: boolean; running?: boolean }) {
   const lastUser = nested ? null : [...blocks].reverse().find((b) => b.kind === "user");
   const lastBlock = blocks.at(-1);
   const isLast = (b: Block) => (b.kind === "user" ? b === lastUser : b === lastBlock);
@@ -53,14 +84,15 @@ export function BlockList({ blocks, nested }: { blocks: Block[]; nested?: boolea
       </div>
     );
 
+  const groups = groupBlocks(blocks);
   return (
     <div className="space-y-6">
-      {groupBlocks(blocks).map((g) =>
+      {groups.map((g, i) =>
         g.kind === "agent" ? (
           <div key={g.items[0].key} className="space-y-2">
             <AgentHeader agent={g.agent} />
             <div className="pl-8 space-y-2">
-              <Rows items={g.items} isLast={isLast} />
+              <Turn items={g.items} live={!!running && i === groups.length - 1} isLast={isLast} />
             </div>
           </div>
         ) : (

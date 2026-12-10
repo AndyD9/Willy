@@ -5,6 +5,7 @@ mod clock;
 mod commands;
 mod compact;
 mod headless;
+mod images;
 mod index;
 mod llm;
 mod loopguard;
@@ -96,6 +97,7 @@ pub fn run() {
             commands::sessions::list_sessions,
             commands::sessions::create_session,
             commands::sessions::delete_session,
+            commands::sessions::read_image,
             commands::sessions::rename_session,
             commands::sessions::set_session_mode,
             commands::sessions::session_changes,

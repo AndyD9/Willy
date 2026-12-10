@@ -254,6 +254,7 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets, sessions, messages, plan, réglages
+  images.rs              Images renvoyées par les outils, gardées par session pour le fil
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
@@ -298,7 +299,9 @@ Points propres aux modèles locaux :
 - **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
-  dépliable. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
+  dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
+  sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
+  reste visible. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
 - **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
@@ -336,7 +339,9 @@ Points propres aux modèles locaux :
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
-  `tool_search`. État, journaux et relance au même endroit.
+  `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
+  Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil ; le modèle local
+  n'en lit que la mention. Réglages → **Agent** → « Afficher les images des outils » pour s'en passer.
 
 ## Tests
 

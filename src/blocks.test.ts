@@ -69,6 +69,23 @@ describe("applyEvent", () => {
     expect(view.blocks).toEqual([]);
   });
 
+  it("garde les images d'un résultat d'outil, en direct comme à la relecture", () => {
+    const live = play(emptyView(), [
+      { type: "tool_call", id: "t1", name: "mcp__figma__get_screenshot", arguments: "{}" },
+      { type: "tool_result", id: "t1", content: "[image image/png]", is_error: false, images: ["a.png"] },
+      { type: "tool_call", id: "t2", name: "bash", arguments: "{}" },
+      { type: "tool_result", id: "t2", content: "ok", is_error: false },
+    ]);
+    expect(live.blocks).toMatchObject([{ images: ["a.png"] }, { images: [] }]);
+    const reread = fromStored(
+      stored([
+        { parent: null, message: { role: "assistant", content: "", tool_calls: [{ id: "t1", name: "mcp__figma__get_screenshot", arguments: "{}" }] } },
+        { parent: null, message: { role: "tool", content: "[image image/png]", tool_call_id: "t1", images: ["a.png"] } },
+      ]),
+    );
+    expect(reread.blocks).toMatchObject([{ kind: "tool", images: ["a.png"] }]);
+  });
+
   it("range les événements d'un sous-agent sous son appel d'outil", () => {
     const view = play(emptyView(), [
       { type: "tool_call", id: "t1", name: "task", arguments: "{}" },

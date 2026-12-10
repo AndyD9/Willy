@@ -22,11 +22,18 @@ pub(super) fn sub_agent_loop<'a>(
     Box::pin(async move { Ok(agent_loop(ctx, Some(parent), history, specs, ep, SUB_MAX_STEPS, PlanPolicy::Keep).await?.text) })
 }
 
-/// Résultat d'un outil : le texte rendu au modèle, et le plan à confier à l'orchestrateur
-/// quand `todo_write` vient d'en écrire un assez long.
+/// Résultat d'un outil : le texte rendu au modèle, le plan à confier à l'orchestrateur quand
+/// `todo_write` vient d'en écrire un assez long, et les images à montrer dans le fil.
 pub(crate) struct ToolOutput {
     pub text: String,
     pub handoff: Option<Vec<TodoItem>>,
+    pub images: Vec<String>,
+}
+
+impl From<String> for ToolOutput {
+    fn from(text: String) -> Self {
+        ToolOutput { text, handoff: None, images: vec![] }
+    }
 }
 
 pub(crate) async fn run_tool(
@@ -41,8 +48,26 @@ pub(crate) async fn run_tool(
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
     }
-    let text = run_parsed(ctx, parent, call, args, sub_slot).await?;
-    Ok(ToolOutput { text, handoff: None })
+    if call.name.starts_with("mcp__") {
+        return run_mcp(ctx, parent, &call.name, args).await;
+    }
+    Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// Outil d'un connecteur MCP : ses images sont gardées pour le fil.
+async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Result<ToolOutput> {
+    let tool = mcp_tools(ctx)
+        .into_iter()
+        .find(|t| t.full_name == name)
+        .ok_or_else(|| anyhow!("outil MCP inconnu : {name}. Utilise tool_search pour trouver le bon nom."))?;
+    if !tool.read_only && needs_permission_for(ctx, name, Access::Exec) {
+        let title = format!("Outil MCP {} : {}", tool.server, tool.name);
+        let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
+        ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
+    }
+    let reply = ctx.state.mcp.call(&project_root(ctx), &tool, &args).await?;
+    let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &reply.pictures);
+    Ok(ToolOutput { text: reply.text, handoff: None, images })
 }
 
 fn write_plan(ctx: &Ctx, policy: PlanPolicy, args: &Value) -> Result<ToolOutput> {
@@ -53,9 +78,9 @@ fn write_plan(ctx: &Ctx, policy: PlanPolicy, args: &Value) -> Result<ToolOutput>
     let n = items.len();
     if crate::orchestrator::should_take_over(ctx, policy, &items) {
         let text = format!("Plan enregistré ({n} étapes). Willy va exécuter chaque étape avec un sous-agent.");
-        return Ok(ToolOutput { text, handoff: Some(items) });
+        return Ok(ToolOutput { text, handoff: Some(items), images: vec![] });
     }
-    Ok(ToolOutput { text: format!("Plan mis à jour ({n} tâches)."), handoff: None })
+    Ok(format!("Plan mis à jour ({n} tâches).").into())
 }
 
 async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Value, sub_slot: Option<u32>) -> Result<String> {
@@ -89,18 +114,6 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
         "tool_search" => {
             let query = args["query"].as_str().unwrap_or_default();
             Ok(crate::mcp::search(&mcp_tools(ctx), query))
-        }
-        name if name.starts_with("mcp__") => {
-            let tool = mcp_tools(ctx)
-                .into_iter()
-                .find(|t| t.full_name == name)
-                .ok_or_else(|| anyhow!("outil MCP inconnu : {name}. Utilise tool_search pour trouver le bon nom."))?;
-            if !tool.read_only && needs_permission_for(ctx, name, Access::Exec) {
-                let title = format!("Outil MCP {} : {}", tool.server, tool.name);
-                let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
-                ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
-            }
-            ctx.state.mcp.call(&project_root(ctx), &tool, &args).await
         }
         name => {
             let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));

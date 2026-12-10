@@ -24,12 +24,17 @@ async fn stdio_server_lists_calls_and_restarts() {
     assert_eq!(errors.len(), 1, "le serveur cassé doit être signalé : {errors:?}");
     assert!(errors[0].starts_with("broken"));
 
-    assert_eq!(m.call(&root, &tools[0], &json!({"text": "bonjour"})).await.unwrap(), "bonjour");
+    assert_eq!(m.call(&root, &tools[0], &json!({"text": "bonjour"})).await.unwrap().text, "bonjour");
+    // Une image : le modèle n'en lit que la mention, l'image elle-même est gardée pour le fil.
+    let shot = m.call(&root, &tools[0], &json!({"text": "capture", "picture": crate::images::PIXEL})).await.unwrap();
+    assert_eq!(shot.text, "capture\n[image image/png]");
+    assert_eq!(shot.pictures.len(), 1);
+    assert!(shot.pictures[0].name.ends_with(".png") && shot.pictures[0].data == crate::images::PIXEL);
     let err = m.call(&root, &tools[1], &json!({})).await.unwrap_err().to_string();
     assert!(err.contains("missing note"), "{err}");
     // Le serveur s'arrête : l'appel échoue, puis le serveur est relancé au suivant.
     assert!(m.call(&root, &tools[2], &json!({})).await.is_err());
-    assert_eq!(m.call(&root, &tools[0], &json!({"text": "encore"})).await.unwrap(), "encore");
+    assert_eq!(m.call(&root, &tools[0], &json!({"text": "encore"})).await.unwrap().text, "encore");
     let (status, _) = m.status(&root).await;
     let fake = status.iter().find(|s| s.name == "fake").unwrap();
     assert_eq!(fake.state, "prêt");
@@ -115,7 +120,7 @@ async fn http_server_keeps_its_session() {
     let m = Manager::default();
     let (tools, errors) = m.tools_for(&root).await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "résultat web");
+    assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "résultat web");
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen[0], ("initialize".to_string(), false));
     assert!(seen[1..].iter().all(|(_, s)| *s), "identifiant de session non renvoyé : {seen:?}");
@@ -471,7 +476,7 @@ mod oauth {
         m.login(&root, "web", approve(&fake)).await.unwrap();
         let (tools, errors) = m.tools_for(&root).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-1");
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
         let f = fake.lock().unwrap();
         assert_eq!(f.registrations, 0);
         assert_eq!(f.redirect_uri, format!("http://127.0.0.1:{port}/callback"));
@@ -523,13 +528,13 @@ mod oauth {
         assert!(!auth_file.exists(), "le jeton a été écrit sur le disque");
         let (tools, errors) = m.tools_for(&root).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-1");
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
         let s = web(m.status(&root).await.0);
         assert_eq!((s.state.as_str(), s.signed_in), ("prêt", true));
 
         // Le serveur ne reconnaît plus le jeton : il est renouvelé, et l'appel aboutit.
         fake.lock().unwrap().valid = "révoqué".into();
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap(), "connecté avec jeton-2");
+        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-2");
         assert_eq!(fake.lock().unwrap().refreshes, 1);
         // Le renouvellement refusé à son tour : il faut se reconnecter.
         fake.lock().unwrap().valid = "révoqué".into();

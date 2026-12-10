@@ -1,0 +1,35 @@
+// Les étapes d'un tour fini (réflexions, phrases intermédiaires, outils) se replient en une ligne :
+// ce qui reste visible, et ce que dit cette ligne.
+import type { Block, ToolBlock } from "../../blocks";
+
+const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n > 1 ? many : one}`);
+
+/** « 4 fichiers lus, 2 recherches, 3 commandes » : ce que des outils ont fait, par sorte. */
+export function toolParts(tools: ToolBlock[]): string[] {
+  const count = (...names: string[]) => tools.filter((t) => names.includes(t.name)).length;
+  const known = ["read_file", "find_files", "grep", "search_docs", "list_dir", "bash", "edit_file", "write_file", "task", "todo_write"];
+  return [
+    plural(count("read_file"), "fichier lu", "fichiers lus"),
+    plural(count("find_files", "grep", "search_docs"), "recherche", "recherches"),
+    plural(count("list_dir"), "dossier parcouru", "dossiers parcourus"),
+    plural(count("bash"), "commande", "commandes"),
+    plural(count("edit_file", "write_file"), "modification", "modifications"),
+    plural(count("task"), "sous-agent", "sous-agents"),
+    plural(tools.filter((t) => t.name.startsWith("mcp__")).length, "appel de connecteur", "appels de connecteur"),
+    plural(tools.filter((t) => !known.includes(t.name) && !t.name.startsWith("mcp__")).length, "autre outil", "autres outils"),
+  ].filter((p): p is string => p != null);
+}
+
+/**
+ * Sépare un tour fini en étapes (repliées) et en ce qui reste affiché : la réponse finale, et les
+ * erreurs ou avis qui la suivent. Rien n'est replié s'il y a moins de deux outils : la ligne ne ferait rien gagner.
+ */
+export function splitTurn<T extends { block: Block }>(items: T[]): { steps: T[]; shown: T[] } {
+  let cut = items.length;
+  while (cut > 0 && ["error", "notice"].includes(items[cut - 1].block.kind)) cut--;
+  const answer = items[cut - 1]?.block;
+  if (answer?.kind === "assistant" && answer.text.trim()) cut--;
+  const steps = items.slice(0, cut);
+  if (steps.filter((i) => i.block.kind === "tool").length < 2) return { steps: [], shown: items };
+  return { steps, shown: items.slice(cut) };
+}
