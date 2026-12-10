@@ -114,3 +114,20 @@ pub(crate) async fn mcp_logout(state: S<'_>, project_id: String, name: String) -
     state.mcp.tools_for(&root).await;
     Ok(mcp_overview(&state, &root).await)
 }
+
+/// Saisit sur ce poste un secret que la configuration du connecteur désigne (`${secret:id}`).
+#[tauri::command]
+pub(crate) async fn mcp_set_secret(state: S<'_>, project_id: String, name: String, id: String, value: String) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    state.mcp.set_secret(&root, &name, &id, &value).await.map_err(e)?;
+    state.mcp.tools_for(&root).await;
+    Ok(mcp_overview(&state, &root).await)
+}
+
+/// Déplace dans le trousseau les secrets écrits en clair dans la configuration du connecteur.
+#[tauri::command]
+pub(crate) async fn mcp_protect(state: S<'_>, project_id: String, name: String) -> Result<McpOverview, String> {
+    let root = project_root(&state, &project_id)?;
+    state.mcp.protect(&root, &name).await.map_err(e)?;
+    Ok(mcp_overview(&state, &root).await)
+}

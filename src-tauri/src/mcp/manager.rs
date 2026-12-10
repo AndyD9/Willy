@@ -59,6 +59,17 @@ impl Manager {
                 source: s.source.clone(),
                 needs_auth: None,
             });
+            if let Some(first) = s.missing.first() {
+                // Lancé sans son secret, le serveur répondrait 401 sans dire pourquoi.
+                e.client = None;
+                e.tools.clear();
+                e.needs_auth = None;
+                e.error = Some(format!(
+                    "secret manquant sur ce poste : {}. Saisis-le dans Réglages → Connecteurs",
+                    first.label
+                ));
+                continue;
+            }
             let changed = e.config != s.config;
             let dead = e.client.as_ref().is_some_and(|c| !c.alive());
             if changed || dead || (e.client.is_none() && e.error.is_none()) {
@@ -162,6 +173,7 @@ impl Manager {
                     ServerConfig::Stdio { .. } => None,
                 };
                 let state = match e {
+                    _ if !s.missing.is_empty() => "secret manquant",
                     None => "arrêté",
                     Some(e) if e.needs_auth.is_some() => "à connecter",
                     Some(e) if e.error.is_some() => "erreur",
@@ -178,6 +190,8 @@ impl Manager {
                         ServerConfig::Http { url, .. } => format!("http · {url}"),
                     },
                     state: state.into(),
+                    missing_secrets: s.missing.clone(),
+                    clear_secrets: s.clear_secrets,
                     signed_in: url.is_some_and(|u| self.auth.has(u)),
                     remote: url.is_some(),
                     error: e.and_then(|e| e.error.clone()),
@@ -228,10 +242,34 @@ impl Manager {
         Ok(())
     }
 
+    /// Le serveur configuré sous ce nom pour ce projet.
+    fn server(root: &Path, name: &str) -> Result<ConfiguredServer> {
+        let (servers, _) = configured(root);
+        servers.into_iter().find(|s| s.name == name).ok_or_else(|| anyhow!("pas de connecteur « {name} » pour ce projet"))
+    }
+
+    /// Range un secret que la configuration du serveur désigne et que ce poste n'avait pas.
+    pub async fn set_secret(&self, root: &Path, name: &str, id: &str, value: &str) -> Result<()> {
+        let server = Self::server(root, name)?;
+        if !secret_refs(&server.source, name).iter().any(|r| r == id) {
+            bail!("le connecteur « {name} » ne désigne pas ce secret");
+        }
+        if value.trim().is_empty() {
+            bail!("le secret est vide");
+        }
+        crate::secrets::store().put(&secret_key(id), value.trim())?;
+        self.entries.lock().await.remove(&key(root, name));
+        Ok(())
+    }
+
+    /// Met dans le rangement des secrets ceux que la configuration du serveur écrit en clair.
+    pub async fn protect(&self, root: &Path, name: &str) -> Result<usize> {
+        protect_server(&Self::server(root, name)?.source, name)
+    }
+
     /// Retire un serveur de sa configuration, avec sa connexion s'il en avait une.
     pub async fn remove(&self, root: &Path, name: &str) -> Result<()> {
-        let (servers, _) = configured(root);
-        let server = servers.into_iter().find(|s| s.name == name).ok_or_else(|| anyhow!("pas de connecteur « {name} » pour ce projet"))?;
+        let server = Self::server(root, name)?;
         // Les secrets que sa configuration désigne partent avec lui.
         let secrets = secret_refs(&server.source, name);
         remove_server(&server.source, name)?;

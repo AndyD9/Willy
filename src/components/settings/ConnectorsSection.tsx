@@ -11,6 +11,7 @@ const STATE_STYLE: Record<McpServerStatus["state"], string> = {
   erreur: "bg-bad",
   démarrage: "bg-warn",
   "à connecter": "bg-warn",
+  "secret manquant": "bg-warn",
   arrêté: "bg-faint",
 };
 
@@ -30,6 +31,8 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
   const [custom, setCustom] = useState<CustomForm | null>(null);
   /** Connecteur dont la connexion attend le retour du navigateur. */
   const [login, setLogin] = useState<string | null>(null);
+  /** Secrets en cours de saisie, par identifiant. */
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const [confirm, confirmNode] = useConfirm();
 
   /** Lance une action qui rend l'état des connecteurs ; dit si elle a réussi. */
@@ -161,6 +164,44 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                   <Spinner /> Termine la connexion dans ton navigateur.
                   <button className="ml-auto btn btn-sm" onClick={() => api.mcpLoginCancel()}>
                     Annuler
+                  </button>
+                </div>
+              )}
+              {s.missing_secrets.map((m) => (
+                <form
+                  key={m.id}
+                  className="px-3 pb-2 space-y-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run(() => api.mcpSetSecret(projectId, s.name, m.id, typed[m.id] ?? ""));
+                  }}
+                >
+                  <label className="block">
+                    <span className={label}>
+                      Ce poste n'a pas le {m.label} de ce connecteur (il a été saisi ailleurs). Saisis-le ici :
+                    </span>
+                    <span className="flex gap-2">
+                      <input
+                        className={`${field} font-mono`}
+                        type="password"
+                        value={typed[m.id] ?? ""}
+                        onChange={(e) => setTyped({ ...typed, [m.id]: e.target.value })}
+                      />
+                      <button className="btn btn-primary shrink-0" disabled={busy || !(typed[m.id] ?? "").trim()}>
+                        Enregistrer
+                      </button>
+                    </span>
+                  </label>
+                </form>
+              ))}
+              {s.clear_secrets > 0 && (
+                <div className="flex items-center gap-3 px-3 pb-2 text-xs text-warn">
+                  <span className="flex-1 min-w-0 leading-5">
+                    {s.clear_secrets > 1 ? `${s.clear_secrets} secrets sont écrits` : "Un secret est écrit"} en clair dans
+                    le fichier de configuration.
+                  </span>
+                  <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => run(() => api.mcpProtect(projectId, s.name))}>
+                    Mettre dans le trousseau
                   </button>
                 </div>
               )}

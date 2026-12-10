@@ -326,7 +326,9 @@ Points propres aux modèles locaux :
   projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
   le jeton va dans le trousseau du système (dans `~/.willy/secrets.json` s'il n'y en a pas, et en
   développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
-  y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Pour un service qui n'enregistre pas ses clients tout seul, crée
+  y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Sur un poste
+  qui n'a pas ce secret (un `.mcp.json` partagé par git), le connecteur le signale et le fait ressaisir ;
+  un secret écrit en clair à la main est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
   une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration

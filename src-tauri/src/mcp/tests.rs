@@ -191,6 +191,67 @@ async fn a_typed_token_or_client_secret_stays_out_of_the_config_file() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// Un `.mcp.json` venu d'un autre poste désigne un secret que celui-ci n'a pas : le connecteur le
+/// dit au lieu d'échouer sur un 401, et repart une fois le secret saisi.
+#[tokio::test]
+async fn a_missing_secret_is_reported_then_typed_in() {
+    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let server = json!({"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer ${secret:venu-d-ailleurs}"}});
+    std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"partage": server}}).to_string()).unwrap();
+    let m = Manager::default();
+    let (tools, errors) = m.tools_for(&root).await;
+    assert!(tools.is_empty());
+    assert!(errors[0].contains("secret manquant") && errors[0].contains("jeton d'accès"), "{errors:?}");
+    let s = m.status(&root).await.0.remove(0);
+    assert_eq!(s.state, "secret manquant");
+    assert_eq!(s.missing_secrets, [SecretUse { id: "venu-d-ailleurs".into(), label: "jeton d'accès (en-tête Authorization)".into() }]);
+
+    // Seuls les secrets que le connecteur désigne peuvent être saisis par ce chemin.
+    assert!(m.set_secret(&root, "partage", "autre", "x").await.is_err());
+    assert!(m.set_secret(&root, "partage", "venu-d-ailleurs", "  ").await.is_err());
+    m.set_secret(&root, "partage", "venu-d-ailleurs", " jeton ").await.unwrap();
+    let (_, errors) = m.tools_for(&root).await;
+    // Le serveur est maintenant lancé (personne ne répond à cette adresse) : le secret n'est plus en cause.
+    assert!(!errors[0].contains("secret manquant"), "{errors:?}");
+    let s = m.status(&root).await.0.remove(0);
+    assert!(s.missing_secrets.is_empty() && s.state == "erreur", "{s:?}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Des secrets écrits à la main dans le fichier sont signalés, puis déplacés à la demande.
+#[tokio::test]
+async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
+    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join(".mcp.json");
+    unsafe { std::env::set_var("WILLY_TEST_KEY", "par-variable") };
+    let server = json!({
+        "url": "https://x/mcp",
+        "headers": {"Authorization": "Bearer ghp_en_clair", "X-Api-Key": "cle/en~clair", "X-Env-Key": "${WILLY_TEST_KEY}", "Accept-Language": "fr"},
+        "oauth": {"clientId": "app-1", "clientSecret": "secret-en-clair"},
+    });
+    std::fs::write(&path, json!({"mcpServers": {"main": server}}).to_string()).unwrap();
+    let m = Manager::default();
+    assert_eq!(m.status(&root).await.0[0].clear_secrets, 3);
+
+    assert_eq!(m.protect(&root, "main").await.unwrap(), 3);
+    let text = std::fs::read_to_string(&path).unwrap();
+    for secret in ["ghp_en_clair", "cle/en~clair", "secret-en-clair"] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    // Ce qui n'est pas un secret, et ce qui passait déjà par une variable, ne bouge pas.
+    assert!(text.contains("Bearer ${secret:") && text.contains("${WILLY_TEST_KEY}") && text.contains("\"fr\""), "{text}");
+    let s = m.status(&root).await.0.remove(0);
+    assert_eq!((s.clear_secrets, s.missing_secrets.len()), (0, 0));
+    // Le serveur reçoit les mêmes valeurs qu'avant.
+    let ServerConfig::Http { headers, oauth, .. } = configured(&root).0.remove(0).config else { panic!() };
+    assert_eq!((headers["Authorization"].as_str(), headers["X-Api-Key"].as_str(), headers["X-Env-Key"].as_str()), ("Bearer ghp_en_clair", "cle/en~clair", "par-variable"));
+    assert_eq!(oauth.unwrap().client_secret.as_deref(), Some("secret-en-clair"));
+    assert_eq!(m.protect(&root, "main").await.unwrap(), 0);
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Les tests ne lisent ni n'écrivent le vrai `~/.willy` de la machine.
 #[test]
 fn tests_get_their_own_willy_folder() {

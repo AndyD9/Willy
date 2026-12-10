@@ -71,8 +71,12 @@ pub struct ServerStatus {
     pub scope: String,
     pub source: String,
     pub transport: String,
-    /// "arrêté" | "démarrage" | "prêt" | "à connecter" | "erreur"
+    /// "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur"
     pub state: String,
+    /// Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir.
+    pub missing_secrets: Vec<SecretUse>,
+    /// Nombre de secrets écrits en clair dans le fichier de configuration.
+    pub clear_secrets: usize,
     /// Willy a une connexion OAuth enregistrée pour ce serveur.
     pub signed_in: bool,
     /// Serveur distant : on peut s'y connecter (ou s'en déconnecter) depuis les réglages.

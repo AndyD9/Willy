@@ -96,7 +96,7 @@
       };
       const connector = (name, transport, state, tools, extra = {}) => ({
         name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
-        remote: transport.startsWith("http"), error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
+        remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
       });
       let connectors = [
         connector("figma", "http · https://mcp.figma.com/mcp", "prêt", ["get_design_context", "get_screenshot", "get_metadata", "get_variable_defs"]),

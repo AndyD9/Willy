@@ -122,6 +122,8 @@ pub fn run() {
             commands::mcp::mcp_login,
             commands::mcp::mcp_login_cancel,
             commands::mcp::mcp_logout,
+            commands::mcp::mcp_set_secret,
+            commands::mcp::mcp_protect,
             commands::skills::skills_list,
             commands::skills::skill_create,
             commands::skills::skill_import,

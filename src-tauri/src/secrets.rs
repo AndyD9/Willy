@@ -54,6 +54,8 @@ pub struct SecretStore {
     vault: Option<Box<dyn Vault>>,
     /// Fichier de repli.
     path: PathBuf,
+    /// Une modification du fichier à la fois : chacune le relit puis le réécrit en entier.
+    file_lock: std::sync::Mutex<()>,
 }
 
 /// Le rangement de l'application.
@@ -63,7 +65,7 @@ pub fn store() -> Arc<SecretStore> {
         .get_or_init(|| {
             let path = crate::tools::willy_dir().join("secrets.json");
             let vault: Option<Box<dyn Vault>> = if cfg!(debug_assertions) { None } else { Some(Box::new(Keychain)) };
-            Arc::new(SecretStore { vault, path })
+            Arc::new(SecretStore { vault, path, file_lock: Default::default() })
         })
         .clone()
 }
@@ -72,19 +74,21 @@ impl SecretStore {
     /// Secrets rangés dans un fichier, sans trousseau.
     #[cfg(test)]
     pub fn file(path: PathBuf) -> Self {
-        SecretStore { vault: None, path }
+        SecretStore { vault: None, path, file_lock: Default::default() }
     }
 
     #[cfg(test)]
     pub fn with_vault(vault: impl Vault + 'static, path: PathBuf) -> Self {
-        SecretStore { vault: Some(Box::new(vault)), path }
+        SecretStore { vault: Some(Box::new(vault)), path, file_lock: Default::default() }
     }
 
     fn read_file(&self) -> HashMap<String, String> {
         std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    /// Écrit le fichier de repli ; vide, il est supprimé.
+    /// Écrit le fichier de repli ; vide, il est supprimé. L'écriture passe par un fichier voisin
+    /// renommé à la fin : une lecture au même moment voit l'ancien contenu ou le nouveau, jamais
+    /// un fichier à moitié écrit (qui serait lu comme vide, donc comme des secrets perdus).
     fn write_file(&self, all: &HashMap<String, String>) -> Result<()> {
         if all.is_empty() {
             return match std::fs::remove_file(&self.path) {
@@ -95,20 +99,29 @@ impl SecretStore {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        let draft = self.path.with_extension(format!("json.{}", uuid::Uuid::new_v4().simple()));
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         use std::io::Write;
-        let mut file = options.open(&self.path).with_context(|| format!("impossible d'écrire {}", self.path.display()))?;
-        file.write_all(serde_json::to_string_pretty(all)?.as_bytes())?;
-        Ok(())
+        let written = (|| -> Result<()> {
+            let mut file = options.open(&draft)?;
+            file.write_all(serde_json::to_string_pretty(all)?.as_bytes())?;
+            file.sync_all()?;
+            Ok(std::fs::rename(&draft, &self.path)?)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&draft);
+        }
+        written.with_context(|| format!("impossible d'écrire {}", self.path.display()))
     }
 
     fn remove_from_file(&self, key: &str) -> Result<()> {
+        let _guard = self.file_lock.lock().unwrap();
         let mut all = self.read_file();
         if all.remove(key).is_some() {
             self.write_file(&all)?;
@@ -132,6 +145,7 @@ impl SecretStore {
         if self.vault.as_ref().is_some_and(|v| v.set(key, value)) {
             return self.remove_from_file(key);
         }
+        let _guard = self.file_lock.lock().unwrap();
         let mut all = self.read_file();
         all.insert(key.to_string(), value.to_string());
         self.write_file(&all)
@@ -231,6 +245,26 @@ pub mod tests {
         assert_eq!(SecretStore::file(path.clone()).get("a").as_deref(), Some("secret-a"));
         store.remove("a").unwrap();
         assert!(!path.exists(), "le fichier vide est supprimé");
+    }
+
+    #[test]
+    fn concurrent_writes_to_the_file_do_not_lose_secrets() {
+        let store = Arc::new(SecretStore::file(temp_file()));
+        let threads: Vec<_> = (0..16)
+            .map(|i| {
+                let store = store.clone();
+                std::thread::spawn(move || store.put(&format!("k{i}"), "v").unwrap())
+            })
+            .collect();
+        // Pendant ces écritures, un secret déjà rangé reste lisible à tout moment.
+        store.put("stable", "v").unwrap();
+        for _ in 0..200 {
+            assert!(store.get("stable").is_some(), "lecture d'un fichier à moitié écrit");
+        }
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        assert!((0..16).all(|i| store.get(&format!("k{i}")).is_some()));
+        store.remove("stable").unwrap();
+        (0..16).for_each(|i| store.remove(&format!("k{i}")).unwrap());
     }
 
     /// Le vrai trousseau du système, avec une entrée de test retirée ensuite :

@@ -27,6 +27,19 @@ pub struct ConfiguredServer {
     pub config: ServerConfig,
     /// Fichier d'où vient la configuration.
     pub source: PathBuf,
+    /// Secrets que la configuration désigne (`${secret:id}`) et que ce poste n'a pas : le
+    /// fichier vient d'ailleurs (dépôt partagé), ou le trousseau a été vidé.
+    pub missing: Vec<SecretUse>,
+    /// Nombre de secrets écrits en clair dans le fichier (jeton d'en-tête, secret de client).
+    pub clear_secrets: usize,
+}
+
+/// Un secret désigné par la configuration d'un serveur, et ce à quoi il sert.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SecretUse {
+    pub id: String,
+    /// « jeton d'accès (en-tête Authorization) », « secret du client OAuth »…
+    pub label: String,
 }
 
 // ---------------- configuration ----------------
@@ -112,7 +125,10 @@ pub fn configured(root: &Path) -> (Vec<ConfiguredServer>, Vec<String>) {
                 Ok(config) => {
                     // Le projet l'emporte sur le global pour un même nom.
                     servers.retain(|s| s.name != *name);
-                    servers.push(ConfiguredServer { name: name.clone(), scope, config, source: path.clone() });
+                    let store = crate::secrets::store();
+                    let missing = secret_uses(cfg).into_iter().filter(|u| store.get(&secret_key(&u.id)).is_none()).collect();
+                    let clear_secrets = clear_secrets(cfg).len();
+                    servers.push(ConfiguredServer { name: name.clone(), scope, config, source: path.clone(), missing, clear_secrets });
                 }
                 Err(e) => errors.push(format!("{name} ({}) : {e:#}", path.display())),
             }
@@ -189,11 +205,97 @@ pub fn add_server_with_secrets(path: &Path, name: &str, server: &Value, token: O
     added
 }
 
+/// À quoi sert la valeur rangée sous cette clé de la configuration.
+fn secret_label(key: &str) -> String {
+    match key {
+        "clientSecret" => "secret du client OAuth".into(),
+        k if k.eq_ignore_ascii_case("authorization") => "jeton d'accès (en-tête Authorization)".into(),
+        k => k.to_string(),
+    }
+}
+
 /// Les secrets (`${secret:id}`) que désigne la configuration d'un serveur, telle qu'elle est écrite.
+pub(super) fn secret_uses(server: &Value) -> Vec<SecretUse> {
+    fn walk(v: &Value, key: &str, out: &mut Vec<SecretUse>) {
+        match v {
+            Value::String(s) => {
+                for rest in s.split("${secret:").skip(1) {
+                    if let Some((id, _)) = rest.split_once('}') {
+                        out.push(SecretUse { id: id.to_string(), label: secret_label(key) });
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|x| walk(x, key, out)),
+            Value::Object(o) => o.iter().for_each(|(k, x)| walk(x, k, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(server, "", &mut out);
+    out
+}
+
+/// Un en-tête dont la valeur est un secret, d'après son nom.
+fn is_secret_header(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["authorization", "token", "secret", "key", "password", "cookie"].iter().any(|w| n.contains(w))
+}
+
+/// Les secrets écrits en clair dans la configuration d'un serveur : chemin (`/headers/…`, JSON
+/// Pointer) et valeur. Une valeur qui passe par `${…}` (variable ou trousseau) n'en est pas un.
+fn clear_secrets(server: &Value) -> Vec<(String, String)> {
+    let clear = |v: &Value| v.as_str().filter(|s| !s.trim().is_empty() && !s.contains("${")).map(String::from);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (name, v) in server["headers"].as_object().into_iter().flatten() {
+        if is_secret_header(name)
+            && let Some(value) = clear(v)
+        {
+            // « / » et « ~ » s'échappent dans un JSON Pointer.
+            out.push((format!("/headers/{}", name.replace('~', "~0").replace('/', "~1")), value));
+        }
+    }
+    if let Some(value) = clear(&server["oauth"]["clientSecret"]) {
+        out.push(("/oauth/clientSecret".into(), value));
+    }
+    out
+}
+
+/// Déplace dans le rangement des secrets ceux qui sont écrits en clair dans la configuration
+/// d'un serveur, et les remplace par leur référence. Renvoie leur nombre.
+pub fn protect_server(path: &Path, name: &str) -> Result<usize> {
+    let mut v = read_for_edit(path)?;
+    let found = clear_secrets(&v["mcpServers"][name]);
+    let secrets = crate::secrets::store();
+    let mut kept = Vec::new();
+    let moved = (|| -> Result<()> {
+        for (pointer, value) in &found {
+            // Le mot « Bearer » reste lisible dans le fichier : seul le jeton est un secret.
+            let (prefix, secret) = match value.split_once(' ') {
+                Some((scheme, rest)) if pointer.eq_ignore_ascii_case("/headers/authorization") && !rest.trim().is_empty() => {
+                    (format!("{scheme} "), rest.trim())
+                }
+                _ => (String::new(), value.as_str()),
+            };
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            secrets.put(&secret_key(&id), secret)?;
+            kept.push(id.clone());
+            let slot = v["mcpServers"][name].pointer_mut(pointer).ok_or_else(|| anyhow!("configuration modifiée entre-temps"))?;
+            *slot = json!(format!("{prefix}${{secret:{id}}}"));
+        }
+        write_config(path, &v)
+    })();
+    if moved.is_err() {
+        for id in kept {
+            let _ = secrets.remove(&secret_key(&id));
+        }
+    }
+    moved.map(|()| found.len())
+}
+
+/// Les identifiants des secrets que désigne un serveur dans ce fichier.
 pub(super) fn secret_refs(path: &Path, name: &str) -> Vec<String> {
     let Ok(v) = read_for_edit(path) else { return Vec::new() };
-    let text = v["mcpServers"][name].to_string();
-    text.split("${secret:").skip(1).filter_map(|rest| rest.split_once('}').map(|(id, _)| id.to_string())).collect()
+    secret_uses(&v["mcpServers"][name]).into_iter().map(|u| u.id).collect()
 }
 
 /// Retire un serveur d'un fichier de configuration.

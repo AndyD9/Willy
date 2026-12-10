@@ -82,7 +82,11 @@ export interface McpServerStatus {
   scope: string;
   source: string;
   transport: string;
-  state: "arrêté" | "démarrage" | "prêt" | "à connecter" | "erreur";
+  state: "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur";
+  /** Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir. */
+  missing_secrets: { id: string; label: string }[];
+  /** Nombre de secrets écrits en clair dans le fichier de configuration. */
+  clear_secrets: number;
   /** Willy a une connexion (OAuth) enregistrée pour ce serveur. */
   signed_in: boolean;
   /** Serveur distant : on peut s'y connecter depuis les réglages. */
@@ -377,6 +381,11 @@ export const api = {
   mcpLogin: (projectId: string, name: string) => invoke<McpOverview>("mcp_login", { projectId, name }),
   mcpLoginCancel: () => invoke<void>("mcp_login_cancel"),
   mcpLogout: (projectId: string, name: string) => invoke<McpOverview>("mcp_logout", { projectId, name }),
+  /** Saisit sur ce poste un secret que la configuration du connecteur désigne. */
+  mcpSetSecret: (projectId: string, name: string, id: string, value: string) =>
+    invoke<McpOverview>("mcp_set_secret", { projectId, name, id, value }),
+  /** Déplace dans le trousseau les secrets écrits en clair dans la configuration du connecteur. */
+  mcpProtect: (projectId: string, name: string) => invoke<McpOverview>("mcp_protect", { projectId, name }),
   skillsList: (projectId: string | null) => invoke<SkillsOverview>("skills_list", { projectId }),
   /** Crée un skill à compléter ; renvoie le chemin de son `SKILL.md`. */
   skillCreate: (projectId: string | null, global: boolean, name: string, description: string) =>
