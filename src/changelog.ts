@@ -4,6 +4,15 @@
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.4.0",
+    changes: [
+      "Skills : des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête ou que tu appelles avec /nom.",
+      "Connecteurs : Figma, Notion, Playwright ou tout serveur MCP, ajoutés depuis les réglages. Connexion OAuth, secrets dans le trousseau du système.",
+      "Les images renvoyées par les outils (captures d'écran, rendus) s'affichent dans le fil.",
+      "Fil allégé : les étapes d'un tour fini se replient en une ligne, et la réflexion n'a plus de ligne à elle.",
+    ],
+  },
+  {
     version: "0.3.0",
     changes: [
       "Nouvelle interface : noire, à angles droits, le jaune réservé aux actions principales. Les réglages sont une page pleine.",
