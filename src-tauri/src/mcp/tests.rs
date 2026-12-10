@@ -252,6 +252,48 @@ async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// Un secret est reconnu à son nom ou à sa valeur, dans les en-têtes comme dans l'environnement
+/// d'un serveur local ; ce qui n'en est pas un reste dans le fichier.
+#[tokio::test]
+async fn secrets_are_recognised_by_name_or_by_value_in_headers_and_env() {
+    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join(".mcp.json");
+    let server = json!({
+        "command": "npx", "args": ["-y", "serveur"],
+        "env": {
+            "GITHUB_PERSONAL_ACCESS_TOKEN": "court",
+            "OPENAI_API_KEY": "sk-court",
+            "SERVICE_APIKEY": "abc",
+            "X_SESSION": "a8Fk29dLmQ03xZpT7vBn5cRw1yHs",
+            "LOG_LEVEL": "debug",
+            "KEYBOARD_LAYOUT": "azerty",
+            "CACHE_DIR": "/Users/demo/Library/Caches/serveur-mcp-2026",
+            "BASE_URL": "https://api.example.com/v1/projects/12345678",
+            "MONKEY": "singe",
+        },
+        "headers": {"X-Custom": "Bearer abc123", "X-Trace": "oui"},
+    });
+    std::fs::write(&path, json!({"mcpServers": {"local": server}}).to_string()).unwrap();
+    let m = Manager::default();
+    assert_eq!(m.status(&root).await.0[0].clear_secrets, 5);
+    m.protect(&root, "local").await.unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let local = &v["mcpServers"]["local"];
+    for moved in ["GITHUB_PERSONAL_ACCESS_TOKEN", "OPENAI_API_KEY", "SERVICE_APIKEY", "X_SESSION"] {
+        assert!(local["env"][moved].as_str().unwrap().starts_with("${secret:"), "{moved} : {local}");
+    }
+    assert!(local["headers"]["X-Custom"].as_str().unwrap().starts_with("${secret:"), "{local}");
+    for kept in ["LOG_LEVEL", "KEYBOARD_LAYOUT", "CACHE_DIR", "BASE_URL", "MONKEY"] {
+        assert_eq!(local["env"][kept], server["env"][kept], "{kept} n'est pas un secret");
+    }
+    assert_eq!(local["headers"]["X-Trace"], "oui");
+    // Le serveur local reçoit le même environnement qu'avant.
+    let ServerConfig::Stdio { env, .. } = configured(&root).0.remove(0).config else { panic!() };
+    assert_eq!((env["OPENAI_API_KEY"].as_str(), env["X_SESSION"].as_str()), ("sk-court", "a8Fk29dLmQ03xZpT7vBn5cRw1yHs"));
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Les tests ne lisent ni n'écrivent le vrai `~/.willy` de la machine.
 #[test]
 fn tests_get_their_own_willy_folder() {

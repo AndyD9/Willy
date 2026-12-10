@@ -99,6 +99,20 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
     if (ok) run(() => api.mcpRemove(projectId, s.name));
   }
 
+  async function protect(s: McpServerStatus) {
+    if (!projectId) return;
+    const shared =
+      s.scope === "projet"
+        ? " Ce fichier appartient au projet : sur un autre poste qui l'utilise (dépôt partagé), Willy demandera de ressaisir chaque secret une fois."
+        : "";
+    const ok = await confirm({
+      title: `Mettre les secrets de ${s.name} dans le trousseau ?`,
+      message: `Dans ${s.source}, chaque secret en clair est remplacé par une référence ; sa valeur va dans le trousseau de ce poste.${shared}`,
+      confirmLabel: "Mettre dans le trousseau",
+    });
+    if (ok) run(() => api.mcpProtect(projectId, s.name));
+  }
+
   if (!projectId) {
     return <p className="text-xs text-faint">Ouvre un projet pour voir et ajouter ses connecteurs.</p>;
   }
@@ -173,7 +187,9 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                   className="px-3 pb-2 space-y-1"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    run(() => api.mcpSetSecret(projectId, s.name, m.id, typed[m.id] ?? ""));
+                    run(() => api.mcpSetSecret(projectId, s.name, m.id, typed[m.id] ?? "")).then(
+                      (ok) => ok && setTyped(({ [m.id]: _saved, ...rest }) => rest),
+                    );
                   }}
                 >
                   <label className="block">
@@ -200,7 +216,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                     {s.clear_secrets > 1 ? `${s.clear_secrets} secrets sont écrits` : "Un secret est écrit"} en clair dans
                     le fichier de configuration.
                   </span>
-                  <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => run(() => api.mcpProtect(projectId, s.name))}>
+                  <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => protect(s)}>
                     Mettre dans le trousseau
                   </button>
                 </div>

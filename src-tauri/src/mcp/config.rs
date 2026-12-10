@@ -179,30 +179,36 @@ pub fn add_server(path: &Path, name: &str, server: &Value) -> Result<()> {
 /// (`${secret:id}`). Rien n'est gardé si l'ajout échoue.
 pub fn add_server_with_secrets(path: &Path, name: &str, server: &Value, token: Option<&str>, client_secret: Option<&str>) -> Result<()> {
     let mut server = server.clone();
-    let secrets = crate::secrets::store();
     let mut kept = Vec::new();
-    let mut keep = |value: &str| -> Result<String> {
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        secrets.put(&secret_key(&id), value)?;
-        kept.push(id.clone());
-        Ok(format!("${{secret:{id}}}"))
-    };
-    let filled = (|| -> Result<()> {
+    let added = (|| -> Result<()> {
         if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
-            server["headers"]["Authorization"] = json!(format!("Bearer {}", keep(token)?));
+            server["headers"]["Authorization"] = json!(format!("Bearer {}", keep_secret(&mut kept, token)?));
         }
         if let Some(secret) = client_secret.map(str::trim).filter(|s| !s.is_empty()) {
-            server["oauth"]["clientSecret"] = json!(keep(secret)?);
+            server["oauth"]["clientSecret"] = json!(keep_secret(&mut kept, secret)?);
         }
-        Ok(())
+        add_server(path, name, &server)
     })();
-    let added = filled.and_then(|()| add_server(path, name, &server));
     if added.is_err() {
-        for id in kept {
-            let _ = secrets.remove(&secret_key(&id));
-        }
+        forget_secrets(kept);
     }
     added
+}
+
+/// Range un secret sous un nouvel identifiant, noté dans `kept`, et renvoie la référence à
+/// écrire à sa place dans la configuration.
+fn keep_secret(kept: &mut Vec<String>, value: &str) -> Result<String> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    crate::secrets::store().put(&secret_key(&id), value)?;
+    kept.push(id.clone());
+    Ok(format!("${{secret:{id}}}"))
+}
+
+/// Retire les secrets qu'une modification abandonnée venait de ranger.
+fn forget_secrets(kept: Vec<String>) {
+    for id in kept {
+        let _ = crate::secrets::store().remove(&secret_key(&id));
+    }
 }
 
 /// À quoi sert la valeur rangée sous cette clé de la configuration.
@@ -210,7 +216,7 @@ fn secret_label(key: &str) -> String {
     match key {
         "clientSecret" => "secret du client OAuth".into(),
         k if k.eq_ignore_ascii_case("authorization") => "jeton d'accès (en-tête Authorization)".into(),
-        k => k.to_string(),
+        k => format!("secret « {k} »"),
     }
 }
 
@@ -235,23 +241,45 @@ pub(super) fn secret_uses(server: &Value) -> Vec<SecretUse> {
     out
 }
 
-/// Un en-tête dont la valeur est un secret, d'après son nom.
-fn is_secret_header(name: &str) -> bool {
+/// Un en-tête ou une variable d'environnement dont la valeur est un secret, d'après son nom.
+fn secret_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    ["authorization", "token", "secret", "key", "password", "cookie"].iter().any(|w| n.contains(w))
+    ["authorization", "token", "secret", "key", "password", "passwd", "cookie", "credential", "apikey", "pat"]
+        .iter()
+        .any(|w| n == *w || n.split(['-', '_']).any(|part| part == *w || (w.len() > 3 && part.contains(w))))
 }
 
-/// Les secrets écrits en clair dans la configuration d'un serveur : chemin (`/headers/…`, JSON
-/// Pointer) et valeur. Une valeur qui passe par `${…}` (variable ou trousseau) n'en est pas un.
+/// Une valeur qui a l'allure d'un secret, quel que soit le nom sous lequel elle est rangée :
+/// un schéma d'authentification suivi d'un jeton, ou une longue suite sans espace qui mêle
+/// lettres et chiffres (clé d'API). Une adresse ou un chemin n'en est pas une.
+fn secret_value(value: &str) -> bool {
+    let v = value.trim();
+    if let Some((scheme, rest)) = v.split_once(' ') {
+        return ["bearer", "basic", "token"].contains(&scheme.to_ascii_lowercase().as_str()) && !rest.trim().is_empty();
+    }
+    v.len() >= 24
+        && !v.contains("://")
+        && !v.starts_with(['/', '.', '~', '@'])
+        && !v.contains(['\\', '/'])
+        && v.chars().any(|c| c.is_ascii_digit())
+        && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Les secrets écrits en clair dans la configuration d'un serveur : chemin (`/headers/…`,
+/// `/env/…`, JSON Pointer) et valeur. Sont pris les en-têtes et les variables d'environnement
+/// que leur nom ou leur valeur désigne comme secrets, et le secret du client OAuth. Une valeur
+/// qui passe par `${…}` (variable ou trousseau) n'en est pas un.
 fn clear_secrets(server: &Value) -> Vec<(String, String)> {
     let clear = |v: &Value| v.as_str().filter(|s| !s.trim().is_empty() && !s.contains("${")).map(String::from);
     let mut out: Vec<(String, String)> = Vec::new();
-    for (name, v) in server["headers"].as_object().into_iter().flatten() {
-        if is_secret_header(name)
-            && let Some(value) = clear(v)
-        {
-            // « / » et « ~ » s'échappent dans un JSON Pointer.
-            out.push((format!("/headers/{}", name.replace('~', "~0").replace('/', "~1")), value));
+    for section in ["headers", "env"] {
+        for (name, v) in server[section].as_object().into_iter().flatten() {
+            if let Some(value) = clear(v)
+                && (secret_name(name) || secret_value(&value))
+            {
+                // « / » et « ~ » s'échappent dans un JSON Pointer.
+                out.push((format!("/{section}/{}", name.replace('~', "~0").replace('/', "~1")), value));
+            }
         }
     }
     if let Some(value) = clear(&server["oauth"]["clientSecret"]) {
@@ -265,7 +293,6 @@ fn clear_secrets(server: &Value) -> Vec<(String, String)> {
 pub fn protect_server(path: &Path, name: &str) -> Result<usize> {
     let mut v = read_for_edit(path)?;
     let found = clear_secrets(&v["mcpServers"][name]);
-    let secrets = crate::secrets::store();
     let mut kept = Vec::new();
     let moved = (|| -> Result<()> {
         for (pointer, value) in &found {
@@ -276,18 +303,14 @@ pub fn protect_server(path: &Path, name: &str) -> Result<usize> {
                 }
                 _ => (String::new(), value.as_str()),
             };
-            let id = uuid::Uuid::new_v4().simple().to_string();
-            secrets.put(&secret_key(&id), secret)?;
-            kept.push(id.clone());
+            let reference = keep_secret(&mut kept, secret)?;
             let slot = v["mcpServers"][name].pointer_mut(pointer).ok_or_else(|| anyhow!("configuration modifiée entre-temps"))?;
-            *slot = json!(format!("{prefix}${{secret:{id}}}"));
+            *slot = json!(format!("{prefix}{reference}"));
         }
         write_config(path, &v)
     })();
     if moved.is_err() {
-        for id in kept {
-            let _ = secrets.remove(&secret_key(&id));
-        }
+        forget_secrets(kept);
     }
     moved.map(|()| found.len())
 }

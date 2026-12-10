@@ -328,7 +328,8 @@ Points propres aux modèles locaux :
   développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
   y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Sur un poste
   qui n'a pas ce secret (un `.mcp.json` partagé par git), le connecteur le signale et le fait ressaisir ;
-  un secret écrit en clair à la main est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
+  un secret écrit en clair à la main (en-tête, variable d'environnement d'un serveur local, secret de
+  client) est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
   une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration
