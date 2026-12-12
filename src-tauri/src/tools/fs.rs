@@ -265,13 +265,34 @@ pub async fn attachment_context(root: &Path, paths: &[String]) -> Option<String>
 
 /// Recherche floue pour l'autocomplétion `@` du champ de saisie.
 pub fn search_paths(root: &Path, query: &str) -> Vec<String> {
-    let q = query.to_lowercase();
-    let mut scored: Vec<(i64, String)> = Vec::new();
-    for e in walker(root).filter_map(|e| e.ok()).skip(1).take(40_000) {
+    let paths = walker(root).filter_map(|e| e.ok()).skip(1).take(40_000).map(|e| {
         let mut r = rel(root, e.path());
         if e.file_type().is_some_and(|t| t.is_dir()) {
             r.push('/');
         }
+        r
+    });
+    rank(paths, query)
+}
+
+/// Fichiers à ouvrir dans l'éditeur : ceux de `search_paths`, plus les fichiers que git ignore
+/// (`.env`…) quand leur dossier ne l'est pas. Un dossier ignoré (`node_modules`, `target`) n'est
+/// pas parcouru.
+pub fn search_editable(root: &Path, query: &str) -> Vec<String> {
+    let dirs = walker(root).filter_map(|e| e.ok()).filter(|e| e.file_type().is_some_and(|t| t.is_dir()));
+    let files = dirs
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().filter_map(|e| e.ok()))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .take(40_000)
+        .map(|e| rel(root, &e.path()));
+    rank(files, query)
+}
+
+/// Les 40 chemins qui correspondent le mieux à `query` ; sans recherche, ceux du premier niveau.
+fn rank(paths: impl Iterator<Item = String>, query: &str) -> Vec<String> {
+    let q = query.to_lowercase();
+    let mut scored: Vec<(i64, String)> = Vec::new();
+    for r in paths {
         if q.is_empty() {
             if !r.trim_end_matches('/').contains('/') {
                 scored.push((0, r));

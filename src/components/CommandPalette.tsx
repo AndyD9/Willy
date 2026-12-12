@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
-import { Branch, Chat, Search } from "./icons";
+import { Branch, Chat, FileIcon, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
 export interface PaletteAction {
@@ -19,6 +19,8 @@ interface Props {
   activeSession: string | null;
   actions: PaletteAction[];
   onSelectSession: (s: Session) => void;
+  /** Ouvrir dans l'éditeur un fichier de la session affichée. */
+  onOpenFile: (path: string) => void;
   onClose: () => void;
 }
 
@@ -45,8 +47,29 @@ function ago(ms: number) {
   return `${Math.floor(s / 86400)} j`;
 }
 
-/** ⌘K : aller à une session ou lancer une action, au clavier. */
-export function CommandPalette({ projects, sessions, activeSession, actions, onSelectSession, onClose }: Props) {
+/** Ce qui est cherché un instant après la dernière frappe, pas à chacune. */
+function useDeferredSearch<T>(query: string, min: number, search: ((q: string) => Promise<T[]>) | null) {
+  const [found, setFound] = useState<T[]>([]);
+  const run = useRef(search);
+  run.current = search;
+  const on = !!search;
+  useEffect(() => {
+    if (!on || query.trim().length < min) {
+      setFound([]);
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(() => run.current?.(query.trim()).then((r) => !stale && setFound(r), () => {}), 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query, min, on]);
+  return found;
+}
+
+/** ⌘K : aller à une session, ouvrir un fichier ou lancer une action, au clavier. */
+export function CommandPalette({ projects, sessions, activeSession, actions, onSelectSession, onOpenFile, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -54,20 +77,8 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
 
   useEffect(() => input.current?.focus(), []);
 
-  // Recherche dans le texte des conversations, un instant après la dernière frappe.
-  const [hits, setHits] = useState<{ session_id: string; snippet: string }[]>([]);
-  useEffect(() => {
-    if (query.trim().length < 3) {
-      setHits([]);
-      return;
-    }
-    let stale = false;
-    const timer = setTimeout(() => api.searchMessages(query).then((h) => !stale && setHits(h), () => {}), 200);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
-  }, [query]);
+  const hits = useDeferredSearch(query, 3, api.searchMessages);
+  const files = useDeferredSearch(query, 2, activeSession ? (q) => api.findFiles(activeSession, q) : null);
 
   const items = useMemo(() => {
     const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -94,9 +105,12 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
       if (!s || found.some((f) => f.id === s.id)) return [];
       return [{ id: `text-${s.id}`, label: s.title, icon: <Search className="text-faint" />, detail: h.snippet, run: () => onSelectSession(s) }];
     });
+    const toEdit = files.slice(0, 8).map(
+      (f): PaletteAction => ({ id: `file-${f}`, label: f, icon: <FileIcon className="text-faint" />, hint: "Modifier", run: () => onOpenFile(f) }),
+    );
     // Sans recherche : les actions d'abord, puis les sessions récentes.
-    return query.trim() ? [...found, ...inText, ...acts] : [...acts, ...found];
-  }, [query, projects, sessions, activeSession, actions, hits]);
+    return query.trim() ? [...found, ...acts, ...toEdit, ...inText] : [...acts, ...found];
+  }, [query, projects, sessions, activeSession, actions, hits, files]);
 
   useEffect(() => setSelected(0), [query]);
   useEffect(() => {
@@ -125,8 +139,8 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
             ref={input}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Chercher une session, un passage ou une action…"
-            aria-label="Chercher une session, un passage ou une action"
+            placeholder="Chercher une session, un fichier, un passage ou une action…"
+            aria-label="Chercher une session, un fichier, un passage ou une action"
             className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-sm placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {

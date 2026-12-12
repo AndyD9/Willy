@@ -42,7 +42,7 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
         {path && onOpenFile ? (
           <button
             className="text-xs text-muted font-mono truncate min-w-0 hover:text-fg hover:underline"
-            title={tool.name === "list_dir" ? "Afficher dans le Finder" : "Voir le diff s'il a changé, sinon afficher dans le Finder"}
+            title={tool.name === "list_dir" ? "Afficher dans le Finder" : "Voir le diff s'il a changé, sinon l'ouvrir pour le modifier"}
             onClick={(e) => {
               e.stopPropagation();
               onOpenFile(path);

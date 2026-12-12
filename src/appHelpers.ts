@@ -143,14 +143,14 @@ export function projectsOf(sessions: Record<string, Session[]>, sessionId: strin
 
 /**
  * Fichier cité par un outil, relatif à `base` (dossier de la session) ou absolu : son chemin
- * relatif s'il fait partie des modifications (pour montrer son diff), sinon le chemin à montrer
- * dans le Finder.
+ * relatif s'il fait partie des modifications (pour montrer son diff), sinon son chemin complet, à ouvrir
+ * dans l'éditeur ou à montrer dans le Finder.
  */
 export function locateFile(
   path: string,
   base: string,
   changed: FileChange[] | undefined,
-): { diff: string } | { reveal: string } {
+): { diff: string } | { path: string } {
   // Sous Windows, on compare avec des « / » (comme git) et sans tenir compte de la casse ; le
   // chemin à montrer reste en « \ ». Ailleurs, « \ » est un caractère comme un autre.
   const win = /^[a-zA-Z]:[\\/]/.test(base);
@@ -163,7 +163,7 @@ export function locateFile(
   const rel = same(abs.slice(0, root.length + 1), root + "/") ? abs.slice(root.length + 1) : null;
   if (rel && changed?.some((f) => f.path === rel)) return { diff: rel };
   const shown = abs === `${root}/.` ? root : abs;
-  return { reveal: win ? shown.replace(/\//g, "\\") : shown };
+  return { path: win ? shown.replace(/\//g, "\\") : shown };
 }
 
 /**

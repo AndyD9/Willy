@@ -94,6 +94,12 @@
       const userMessages = (id) => dataOf(id).messages.map((x, at) => ({ ...x, at })).filter((x) => !x.parent && x.message.role === "user" && !x.message.is_summary);
       /** Fichiers « restaurables » de la démo : ceux que la session a écrits. */
       const demoRestorable = (id) => [...new Set(dataOf(id).messages.flatMap((x) => x.message.tool_calls ?? []).filter((c) => /write_file|edit_file/.test(c.name)).map((c) => JSON.parse(c.arguments).path))];
+      /** Fichiers que l'éditeur de la démo sait ouvrir. */
+      const demoFiles = {
+        ".env": "# Clés de la démo\nMETEO_API_KEY=sk-demo-1234\nMETEO_CACHE_TTL=600\nDEBUG=false\n",
+        "pyproject.toml": '[project]\nname = "meteo-cli"\nversion = "0.3.1"\n',
+        "src/meteo/format.py": "def celsius(t: float) -> str:\n    return f\"{t:.1f} °C\"\n",
+      };
       const projectOf = (id) => Object.keys(sessions).find((p) => sessions[p].some((x) => x.id === id));
       const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
       const diff = [
@@ -233,6 +239,17 @@
           return (await new Promise((done) => c.toBlob(done, "image/png"))).arrayBuffer();
         },
         search_files: () => [],
+        find_files: (a) => Object.keys(demoFiles).filter((f) => f.toLowerCase().includes(a.query.toLowerCase())),
+        open_file: (a) => {
+          const path = a.path.replace(/^\/demo\//, "");
+          if (!(path in demoFiles)) throw `impossible de lire ${a.path}`;
+          return { path, abs: "/demo/" + path, text: demoFiles[path], version: demoFiles[path] };
+        },
+        save_file: (a) => {
+          if (!a.force && demoFiles[a.path] !== a.version) return null;
+          demoFiles[a.path] = a.text;
+          return a.text;
+        },
         mcp_status: connectorsOverview,
         mcp_restart: connectorsOverview,
         mcp_add: (a) => {

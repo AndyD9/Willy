@@ -5,6 +5,7 @@ mod checkpoint;
 mod clock;
 mod commands;
 mod compact;
+mod editor;
 mod headless;
 mod images;
 mod index;
@@ -109,6 +110,9 @@ pub fn run() {
             commands::sessions::search_files,
             commands::sessions::open_instructions,
             commands::sessions::instructions_state,
+            commands::files::open_file,
+            commands::files::save_file,
+            commands::files::find_files,
             commands::turns::send_message,
             commands::turns::rewind_session,
             commands::turns::restorable_files,

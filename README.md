@@ -69,18 +69,19 @@ tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mi
 Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
 soient prêts) :
 
-1. Écris les nouveautés de la version dans `src/changelog.ts` (une à quatre lignes, affichées au
-   clic sur la version dans l'app) et commite-les.
-2. Puis :
-
 ```bash
 npm version patch
 git push --follow-tags
 ```
 
-`npm version` change la version de `package.json` (que reprend l'app), la reporte dans
-`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête si `changelog.ts` n'a pas
-d'entrée pour la nouvelle version.
+`npm version` change la version de `package.json` (que reprend l'app), fait des nouveautés en
+attente (`UPCOMING`, dans `src/changelog.ts`) l'entrée de cette version, reporte le numéro dans
+`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête s'il n'y a rien en attente.
+
+Le numéro ne change qu'à ce moment-là, jamais dans une PR : chaque changement visible ajoute
+seulement sa ligne à `UPCOMING`. Le choix du numéro suit un semver lent : `patch` par défaut
+(corrections et petits ajouts), `minor` pour une version qui apporte une capacité marquante, `major`
+quand une mise à jour casse quelque chose pour qui l'installe (données, réglages).
 Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
 `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
 elle, les Willy installés ne pourront plus accepter de mise à jour.
@@ -285,8 +286,15 @@ Points propres aux modèles locaux :
   projet.
 - **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
   fichiers et demande quoi en faire.
-- **Répondre et épingler** : sélectionner un passage du fil fait apparaître « Répondre », qui le cite
-  dans la zone de saisie, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
+- **Modifier un fichier sans quitter Willy** : ⌘K, quelques lettres du nom, Entrée, et le fichier
+  s'ouvre dans un éditeur de texte simple (pas de coloration) ; ⌘S enregistre. Les fichiers que git
+  ignore sont trouvés aussi (`.env`), pas ceux des dossiers ignorés (`node_modules`). Rien ne passe
+  par le modèle. Si le fichier a changé sur le disque entre-temps (l'agent, un autre éditeur), Willy
+  le dit et laisse choisir entre recharger et écraser. Fichiers texte du dossier de la session, 2 Mo
+  au plus.
+- **Citer et épingler** : « Citer », sous une réponse ou au survol d'un de tes messages, le reprend
+  en citation dans la zone de saisie (les 1 200 premiers caractères). Sélectionner un passage du fil
+  fait apparaître « Citer », pour ce passage seulement, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
   (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral,
   avec ce qu'elle occupe). Si la session a déjà un résumé, une épingle ajoutée ou retirée y est
   reportée tout de suite.
@@ -330,13 +338,13 @@ Points propres aux modèles locaux :
   semaines. « Reprendre dans une nouvelle session », dans la même bannière, garde au contraire la
   conversation entière et ouvre une variante qui repart du message modifié.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
-  lettres, sans casse ni accents), ou une action, ⌘N ouvre une session, ⌘, les réglages.
+  lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
   dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
   sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
   reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
-  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'affiche dans le Finder (de même
+  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
 - **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée

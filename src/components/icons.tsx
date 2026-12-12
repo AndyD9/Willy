@@ -109,10 +109,16 @@ export const Pin = (p: P) => (
     <path d="M5.5 2.5h5v4l2 2.5h-9l2-2.5zM8 9v4.5" />
   </Svg>
 );
-/** Flèche qui revient vers la gauche : répondre à un passage. */
+/** Flèche qui revient vers la gauche : la session d'où vient celle-ci. */
 export const Reply = (p: P) => (
   <Svg {...p}>
     <path d="M6.5 3.5L3 7l3.5 3.5M3 7h6.5a3.5 3.5 0 0 1 3.5 3.5V13" />
+  </Svg>
+);
+/** Filet de citation à gauche de deux lignes : citer un message ou un passage. */
+export const Quote = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 3.5v9M6.5 5.5h6M6.5 8h6M6.5 10.5h4" />
   </Svg>
 );
 /** Étincelle à huit branches : les réponses de Claude. */

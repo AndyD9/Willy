@@ -196,6 +196,16 @@ export interface Session {
 /** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
 export type Engine = string | null;
 
+/** Fichier ouvert dans l'éditeur. */
+export interface OpenedFile {
+  /** Chemin relatif au dossier de la session. */
+  path: string;
+  abs: string;
+  text: string;
+  /** Empreinte du contenu lu, à rendre à l'enregistrement. */
+  version: string;
+}
+
 /** Ce que « Garder celle-ci » a fait. */
 export interface Kept {
   /** Branche de la session, fusionnée… */
@@ -480,6 +490,13 @@ export const api = {
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),
   searchFiles: (sessionId: string, query: string) => invoke<string[]>("search_files", { sessionId, query }),
+  /** Fichiers à ouvrir dans l'éditeur : comme `searchFiles`, sans les dossiers, avec les fichiers que git ignore (.env). */
+  findFiles: (sessionId: string, query: string) => invoke<string[]>("find_files", { sessionId, query }),
+  /** Ouvre un fichier texte du dossier de la session (chemin relatif ou absolu). */
+  openFile: (sessionId: string, path: string) => invoke<OpenedFile>("open_file", { sessionId, path }),
+  /** Enregistre et renvoie la nouvelle empreinte ; null, sans rien écrire, si le fichier a changé depuis sa lecture (sauf `force`). */
+  saveFile: (sessionId: string, path: string, text: string, version: string, force: boolean) =>
+    invoke<string | null>("save_file", { sessionId, path, text, version, force }),
   /**
    * Ouvre le fichier d'instructions de la session, ou celui de tous les projets (`global`), créé
    * s'il manque. Renvoie l'état des deux fichiers.

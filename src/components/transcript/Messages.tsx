@@ -1,7 +1,7 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState } from "react";
 import type { Block } from "../../blocks";
-import { Chevron, FileIcon, Folder, Pencil, Refresh, Spinner } from "../icons";
+import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spinner } from "../icons";
 import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
@@ -9,9 +9,23 @@ import { QUOTABLE } from "./SelectionReply";
 import { ToolCard } from "./ToolCard";
 import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
+/** « Citer » : reprend le message en citation dans la zone de saisie, pour y répondre point par point. */
+function QuoteButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      className="flex items-center gap-1 h-6 px-1 text-xs text-faint hover:text-fg hover:bg-hover"
+      title="Citer ce message dans ton prochain message (pour un passage seulement, sélectionne-le)"
+      onClick={onClick}
+    >
+      <Quote /> Citer
+    </button>
+  );
+}
+
 /** Réponse de l'agent : sa réflexion s'ouvre par un petit bouton à droite du texte, sans ligne à elle. */
 function AssistantText({ text, reasoning, streaming }: { text: string; reasoning: string; streaming: boolean }) {
   const [thinking, setThinking] = useState(false);
+  const { onQuote } = useContext(Actions);
   return (
     <div className="group/msg">
       {thinking && (
@@ -26,11 +40,10 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
         {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
       </div>
       {!streaming && (
-        <CopyButton
-          get={() => text}
-          label="Copier"
-          className="mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100"
-        />
+        <div className="flex gap-1 mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
+          <CopyButton get={() => text} label="Copier" />
+          {onQuote && <QuoteButton onClick={() => onQuote(text)} />}
+        </div>
       )}
     </div>
   );
@@ -78,6 +91,11 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           <div className="flex items-center gap-3 h-6">
             <span className="label">{block.origin ? `Superviseur · ${block.origin}` : "Toi"}</span>
             <span className="flex-1 border-t border-line" />
+            {block.text && actions.onQuote && (
+              <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                <QuoteButton onClick={() => actions.onQuote?.(block.text)} />
+              </span>
+            )}
             {!block.origin && actions.onEdit && (
               <button
                 className="flex items-center gap-1 h-6 text-xs text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"

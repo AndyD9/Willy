@@ -163,18 +163,18 @@ describe("locateFile", () => {
     expect(locateFile("/p/src/a.ts", "/p", changed)).toEqual({ diff: "src/a.ts" });
   });
 
-  it("montre dans le Finder un fichier non modifié, ou hors du dossier", () => {
-    expect(locateFile("src/b.ts", "/p", changed)).toEqual({ reveal: "/p/src/b.ts" });
-    expect(locateFile("/ailleurs/src/a.ts", "/p", changed)).toEqual({ reveal: "/ailleurs/src/a.ts" });
-    expect(locateFile("src/a.ts", "/p", undefined)).toEqual({ reveal: "/p/src/a.ts" });
+  it("rend le chemin complet d'un fichier non modifié, ou hors du dossier", () => {
+    expect(locateFile("src/b.ts", "/p", changed)).toEqual({ path: "/p/src/b.ts" });
+    expect(locateFile("/ailleurs/src/a.ts", "/p", changed)).toEqual({ path: "/ailleurs/src/a.ts" });
+    expect(locateFile("src/a.ts", "/p", undefined)).toEqual({ path: "/p/src/a.ts" });
   });
 
   it("« . » désigne le dossier de la session", () => {
-    expect(locateFile(".", "/p/", changed)).toEqual({ reveal: "/p" });
+    expect(locateFile(".", "/p/", changed)).toEqual({ path: "/p" });
   });
 
   it("reconnaît les chemins absolus Windows", () => {
-    expect(locateFile("C:\\autre\\x.ts", "C:\\p", changed)).toEqual({ reveal: "C:\\autre\\x.ts" });
+    expect(locateFile("C:\\autre\\x.ts", "C:\\p", changed)).toEqual({ path: "C:\\autre\\x.ts" });
   });
 
   it("sous Windows, montre le diff quels que soient les séparateurs et la casse du lecteur", () => {
@@ -182,12 +182,12 @@ describe("locateFile", () => {
     expect(locateFile("src\\a.ts", "C:\\p\\", changed)).toEqual({ diff: "src/a.ts" });
     expect(locateFile(".\\src\\a.ts", "C:\\p", changed)).toEqual({ diff: "src/a.ts" });
     expect(locateFile("c:/p/src/a.ts", "C:\\p", changed)).toEqual({ diff: "src/a.ts" });
-    expect(locateFile("src/b.ts", "C:\\p", changed)).toEqual({ reveal: "C:\\p\\src\\b.ts" });
-    expect(locateFile(".", "C:\\p", changed)).toEqual({ reveal: "C:\\p" });
+    expect(locateFile("src/b.ts", "C:\\p", changed)).toEqual({ path: "C:\\p\\src\\b.ts" });
+    expect(locateFile(".", "C:\\p", changed)).toEqual({ path: "C:\\p" });
   });
 
   it("ailleurs, un « \\ » fait partie du nom", () => {
-    expect(locateFile("src\\a.ts", "/p", changed)).toEqual({ reveal: "/p/src\\a.ts" });
+    expect(locateFile("src\\a.ts", "/p", changed)).toEqual({ path: "/p/src\\a.ts" });
   });
 });
 
