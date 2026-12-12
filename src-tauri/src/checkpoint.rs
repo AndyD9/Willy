@@ -29,6 +29,10 @@ const MAX_FILE_BYTES: u64 = 20_000_000;
 /// oubliés : revenir aussi loin ne restaure plus leurs fichiers.
 const MAX_SESSION_BYTES: u64 = 200_000_000;
 
+/// Options de git pour garder et remettre les fichiers à l'octet près, sans conversion des fins de
+/// ligne (un `.gitattributes` du dépôt s'applique quand même, comme pour tout checkout).
+const EXACT: [&str; 2] = ["-c", "core.autocrlf=false"];
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     /// Chemin absolu du fichier ; pour un arbre, le dossier de travail.
@@ -96,12 +100,15 @@ pub fn save_tree(data_dir: &Path, session_id: &str, turn: i64, root: &Path) -> R
 /// ses fichiers et son historique ne bougent pas.
 fn snapshot_tree(root: &Path) -> Result<String> {
     let index = std::env::temp_dir().join(format!("willy-index-{}", uuid::Uuid::new_v4().simple()));
-    // Partir de l'index existant évite de relire tout le dépôt.
-    if let Ok(real) = git(root, &["rev-parse", "--git-path", "index"]) {
+    // Partir de l'index existant évite de relire tout le dépôt. Pas si le dépôt convertit les fins
+    // de ligne (`core.autocrlf`, courant sous Windows) : son index garde des contenus convertis,
+    // et un fichier restauré n'aurait plus ses fins de ligne d'origine.
+    let converts = git(root, &["config", "core.autocrlf"]).is_ok_and(|v| !matches!(v.trim(), "" | "false"));
+    if !converts && let Ok(real) = git(root, &["rev-parse", "--git-path", "index"]) {
         let _ = std::fs::copy(root.join(real.trim()), &index);
     }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
-    let tree = git_env(root, &["add", "-A", "--", "."], &env).and_then(|_| git_env(root, &["write-tree"], &env));
+    let tree = git_env(root, &[EXACT[0], EXACT[1], "add", "-A", "--", "."], &env).and_then(|_| git_env(root, &["write-tree"], &env));
     let _ = std::fs::remove_file(&index);
     Ok(tree?.trim().to_string())
 }
@@ -239,7 +246,7 @@ fn apply(path: &Path, target: &Target) -> Result<()> {
         // `git restore` remet aussi le mode du fichier (exécutable ou non).
         Target::Blob { root, tree, rel } => {
             let literal = [("GIT_LITERAL_PATHSPECS", std::ffi::OsStr::new("1"))];
-            git_env(root, &["restore", &format!("--source={tree}"), "--worktree", "--", rel], &literal)?;
+            git_env(root, &[EXACT[0], EXACT[1], "restore", &format!("--source={tree}"), "--worktree", "--", rel], &literal)?;
         }
     }
     Ok(())
@@ -382,6 +389,23 @@ mod tests {
         std::fs::write(&a, "outil\n").unwrap();
         restore_since(&data, "s", 10);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a0\n");
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn line_endings_survive_in_a_repo_that_converts_them() {
+        let data = temp();
+        let root = repo(&data);
+        // Le réglage par défaut de git sous Windows.
+        git(&root, &["config", "core.autocrlf", "true"]).unwrap();
+        let (unix, dos) = (root.join("a.txt"), root.join("dos.txt"));
+        std::fs::write(&dos, "d0\r\n").unwrap();
+        save_tree(&data, "s", 10, &root).unwrap();
+        std::fs::write(&unix, "changé\n").unwrap();
+        std::fs::write(&dos, "changé\r\n").unwrap();
+        restore_since(&data, "s", 10);
+        assert_eq!(std::fs::read(&unix).unwrap(), b"a0\n");
+        assert_eq!(std::fs::read(&dos).unwrap(), b"d0\r\n");
         std::fs::remove_dir_all(&data).ok();
     }
 

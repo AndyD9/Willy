@@ -648,6 +648,8 @@ async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
     let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), "avant\n").unwrap();
+    // Ce dossier de test sert aussi de dossier de données à Willy : git ne doit pas les suivre.
+    std::fs::write(dir.join(".gitignore"), "*\n!a.txt\n!b.txt\n!.gitignore\n").unwrap();
     for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]] {
         crate::worktree::git(&dir, args).unwrap();
     }
@@ -662,8 +664,7 @@ async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
 
     let turn = run.state.store.user_message(&run.session, 0, "Change a.txt").unwrap().unwrap().db_id.unwrap();
     let restored = crate::checkpoint::restore_since(&run.state.data_dir, &run.session, turn);
-    // (Le dossier de test contient aussi les données de Willy, qui ont changé pendant le tour.)
-    assert!(restored.files.contains(&a) && restored.files.contains(&b) && restored.failed.is_empty(), "{restored:?}");
+    assert_eq!((restored.files, restored.failed.len()), (vec![a.clone(), b.clone()], 0));
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "avant\n");
     assert!(!b.exists());
     std::fs::remove_dir_all(&run.dir).ok();
