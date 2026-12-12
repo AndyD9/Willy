@@ -25,7 +25,7 @@ mod tests;
 pub(crate) use context::run_compact;
 pub use context::estimate_usage;
 pub(crate) use dispatch::{run_tool, sub_slots};
-pub use prompt::instructions_file;
+pub use prompt::{ensure_instructions_file, instructions_clipped, instructions_file};
 pub(crate) use step_loop::agent_loop;
 use context::*;
 pub(crate) use dispatch::{ask_permission, permission_mode};
@@ -104,8 +104,16 @@ pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origi
     in_turn(&ctx, turn(&ctx, text, attachments, origin)).await
 }
 
+/// Ajouté aux pièces jointes d'un message envoyé sans texte.
+const FILES_ONLY_NOTE: &str = "\n\nThe user sent these files without a message. Say briefly what they are, \
+    then ask what to do with them: do not start a task on your own.";
+
 async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
+    // Des fichiers sans un mot : le modèle sait qu'il n'y a pas de demande à deviner.
+    if text.trim().is_empty() && let Some(c) = &mut context {
+        c.push_str(FILES_ONLY_NOTE);
+    }
     // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
     let skills = if origin.is_none() && text.trim_start().starts_with('/') {
         crate::skills::list(&project_root(ctx))
@@ -129,9 +137,7 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
     if let Some(origin) = origin {
         ctx.emit(None, AgentEvent::UserMessage { text: text.clone(), origin });
     }
-    if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
-        tokio::spawn(name_session(ctx.clone(), text.clone()));
-    }
+    title_session(ctx, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     let handoff = handoff_note(&ctx.settings, &history);
     if let Some(last) = history.last_mut() {
@@ -245,9 +251,7 @@ pub async fn run_plan(ctx: Ctx, text: String) {
 async fn plan(ctx: &Ctx, text: String) -> Result<()> {
     let user = Message::user(text.clone());
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-    if ctx.state.store.maybe_set_title(&ctx.session_id, &text)? && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
-        tokio::spawn(name_session(ctx.clone(), text.clone()));
-    }
+    title_session(ctx, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
     if let Some(last) = history.last_mut() {
@@ -278,6 +282,16 @@ pub(crate) fn main_endpoint(ctx: &Ctx) -> Endpoint {
 }
 
 /// Titre court de la session, proposé par le modèle des titres.
+/// Titre d'une session sans titre, d'après son premier message ; s'il a du texte, le modèle de
+/// titre le reformule ensuite.
+fn title_session(ctx: &Ctx, user: &Message) -> Result<()> {
+    let untitled = ctx.state.store.maybe_set_title(&ctx.session_id, &user.content, &user.attachments)?;
+    if untitled && !user.content.trim().is_empty() && !ctx.settings.endpoint(RoleName::Title).model.is_empty() {
+        tokio::spawn(name_session(ctx.clone(), user.content.clone()));
+    }
+    Ok(())
+}
+
 async fn name_session(ctx: Ctx, first_message: String) {
     let ep = ctx.settings.endpoint(RoleName::Title);
     let request = [

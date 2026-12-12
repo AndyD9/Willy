@@ -10,6 +10,7 @@ import {
   hostOf,
   locateFile,
   projectsOf,
+  appendQuote,
   queueDraft,
   sessionStatus,
   sessionTitle,
@@ -71,6 +72,27 @@ describe("queueDraft", () => {
       text: "a\n\nb",
       attachments: ["x", "y", "z"],
     });
+  });
+
+  it("n'ajoute pas de lignes vides pour un message sans texte", () => {
+    expect(queueDraft({ text: "a", attachments: [] }, "", ["x"])).toEqual({ text: "a", attachments: ["x"] });
+    expect(queueDraft({ text: "", attachments: ["x"] }, "b", [])).toEqual({ text: "b", attachments: ["x"] });
+  });
+});
+
+describe("appendQuote", () => {
+  it("cite le passage ligne par ligne et laisse la place pour répondre", () => {
+    expect(appendQuote("", " un\n\ndeux ")).toBe("> un\n>\n> deux\n\n");
+  });
+
+  it("garde ce qui était déjà écrit", () => {
+    expect(appendQuote("déjà là\n", "un")).toBe("déjà là\n\n> un\n\n");
+  });
+
+  it("coupe un passage trop long", () => {
+    const out = appendQuote("", "a".repeat(5000));
+    expect(out.length).toBeLessThan(1300);
+    expect(out).toContain("[…]");
   });
 });
 

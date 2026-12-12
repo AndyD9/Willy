@@ -67,7 +67,7 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<S
     let user =
         Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-    ctx.state.store.maybe_set_title(&ctx.session_id, &text)?;
+    ctx.state.store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
     // La conversation existe-t-elle déjà côté CLI ? Willy le note, mais c'est le CLI qui sait
     // (une conversation créée dans son terminal, ou un premier tour qui a échoué) : s'il n'est
     // pas d'accord, on recommence une fois dans l'autre sens.
@@ -86,7 +86,9 @@ pub(super) fn prompt_text(text: &str, attachments: &[String]) -> String {
     if attachments.is_empty() {
         return text.to_string();
     }
-    format!("{text}\n\nAttached files and folders (read them first): {}", attachments.join(", "))
+    let files = format!("Attached files and folders (read them first): {}", attachments.join(", "));
+    // Des fichiers sans un mot : le CLI les lit, puis demande quoi en faire.
+    if text.trim().is_empty() { files } else { format!("{text}\n\n{files}") }
 }
 
 /// Mode d'autorisation de Claude Code pour celui de la session Willy. Quand son mode lui dit de

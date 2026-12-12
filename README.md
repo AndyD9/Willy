@@ -273,7 +273,12 @@ Points propres aux modèles locaux :
   le modèle doit conclure.
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
-- Instructions de projet lues dans `WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier.
+- Instructions de projet lues dans `WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier (le
+  premier trouvé). Le panneau latéral l'ouvre, ou crée `WILLY.md` s'il n'y en a pas, et prévient
+  quand il est trop long pour partir en entier (au-delà de 6 000 caractères, le milieu est coupé).
+- Un message peut partir avec des pièces jointes seules : le modèle dit ce qu'elles sont et demande
+  quoi en faire.
+- Sélectionner un passage d'une réponse fait apparaître « Répondre », qui le cite dans la zone de saisie.
 
 ## Fonctions
 

@@ -5,6 +5,7 @@ import { api, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
+import { SelectionReply } from "./components/transcript/SelectionReply";
 import { MOD } from "./components/Kbd";
 import { ActivityLine } from "./components/Activity";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -72,6 +73,8 @@ export default function App() {
   /** Modification du dernier message de la session ouverte. */
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
+  /** Passage d'une réponse à citer dans la zone de saisie. */
+  const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
 
   async function showError(title: string, e: unknown) {
     await ask({ title, message: String(e), alert: true });
@@ -276,6 +279,19 @@ export default function App() {
       return;
     }
     reveal(target.reveal);
+  }
+
+  /** Ouvre le fichier d'instructions du projet dans l'éditeur par défaut ; il est créé s'il manque. */
+  async function openInstructions() {
+    if (!active) return;
+    try {
+      const name = await api.openInstructions(active.id);
+      const v = views.current.get(active.id);
+      if (v) v.instructions = name;
+      rerender();
+    } catch (e) {
+      showError("Impossible d'ouvrir le fichier d'instructions", e);
+    }
   }
 
   async function installUpdate() {
@@ -540,6 +556,7 @@ export default function App() {
                     }}
                   >
                     <BlockList blocks={view.blocks} running={view.running} />
+                    <SelectionReply onQuote={(text) => setQuote({ text, nonce: Date.now() })} />
                   </TranscriptActionsProvider>
                 )}
                 {view.running && view.activity && !hasPendingPermission(view.blocks) && (
@@ -581,6 +598,7 @@ export default function App() {
                   skills={skills}
                   onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
+                  quote={quote}
                   editing={editing}
                   onCancelEdit={stopEditing}
                   footer={
@@ -639,6 +657,7 @@ export default function App() {
                 onOpenSettings={() => setShowSettings(true)}
                 onOpenChanges={() => setDialog("changes")}
                 onOpenFile={openFile}
+                onOpenInstructions={openInstructions}
                 onCompact={() => runCommand("/compact")}
                 onSkipStep={(i) => api.skipStep(active.id, i)}
               />

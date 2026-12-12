@@ -75,8 +75,23 @@ export function formatTokens(n: number) {
 /** Ajoute un message à celui déjà en file : textes à la suite, pièces jointes sans doublon. */
 export function queueDraft(cur: Draft | undefined, text: string, attachments: string[]): Draft {
   return cur
-    ? { text: `${cur.text}\n\n${text}`, attachments: [...new Set([...cur.attachments, ...attachments])] }
+    ? { text: [cur.text, text].filter(Boolean).join("\n\n"), attachments: [...new Set([...cur.attachments, ...attachments])] }
     : { text, attachments };
+}
+
+/** Longueur maximale d'un passage cité : le modèle a déjà la réponse entière dans son contexte. */
+const QUOTE_MAX = 1200;
+
+/** Ajoute `passage` en citation Markdown à la fin de `text`, prêt à recevoir la réponse en dessous. */
+export function appendQuote(text: string, passage: string) {
+  const t = passage.trim();
+  const clipped = t.length > QUOTE_MAX ? t.slice(0, QUOTE_MAX).trimEnd() + " […]" : t;
+  const quote = clipped
+    .split("\n")
+    .map((l) => (l.trim() ? `> ${l}` : ">"))
+    .join("\n");
+  const before = text.trimEnd();
+  return `${before ? before + "\n\n" : ""}${quote}\n\n`;
 }
 
 function findSession(sessions: Record<string, Session[]>, sessionId: string) {

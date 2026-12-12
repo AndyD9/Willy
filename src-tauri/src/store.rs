@@ -375,10 +375,15 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Donne un titre à la session à partir du premier message.
-    /// Renvoie true si la session n'avait pas encore de titre.
-    pub fn maybe_set_title(&self, id: &str, text: &str) -> Result<bool> {
-        let title: String = text.lines().next().unwrap_or("").chars().take(60).collect();
+    /// Donne un titre à la session à partir du premier message, ou du nom de ses pièces
+    /// jointes s'il est parti sans texte. Renvoie true si la session n'avait pas encore de titre.
+    pub fn maybe_set_title(&self, id: &str, text: &str, attachments: &[String]) -> Result<bool> {
+        let line = text.lines().next().unwrap_or("").trim();
+        let names = || {
+            let name = |p: &String| p.trim_end_matches('/').rsplit('/').next().unwrap_or(p).to_string();
+            attachments.iter().map(name).collect::<Vec<_>>().join(", ")
+        };
+        let title: String = if line.is_empty() { names() } else { line.to_string() }.chars().take(60).collect();
         if title.trim().is_empty() {
             return Ok(false);
         }
@@ -565,6 +570,30 @@ mod tests {
         // La réponse fusionnée porte l'id de son dernier morceau.
         assert_eq!(history[1].db_id, Some(last - 3));
         assert_eq!(store.all_messages(&s.id).unwrap().len(), 10);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_first_message_without_text_titles_the_session_after_its_files() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let title = |id: &str| store.session(id).unwrap().title;
+
+        let files = store.create_session(&project.id).unwrap();
+        assert!(store.maybe_set_title(&files.id, "  ", &["docs/plan.md".into(), "src/".into()]).unwrap());
+        assert_eq!(title(&files.id), "plan.md, src");
+        // Le titre ne change plus ensuite.
+        assert!(!store.maybe_set_title(&files.id, "Autre chose", &[]).unwrap());
+
+        let text = store.create_session(&project.id).unwrap();
+        assert!(store.maybe_set_title(&text.id, "Corrige le bug\nsuite", &["a.rs".into()]).unwrap());
+        assert_eq!(title(&text.id), "Corrige le bug");
+
+        let nothing = store.create_session(&project.id).unwrap();
+        assert!(!store.maybe_set_title(&nothing.id, "", &[]).unwrap());
+        drop(store);
         std::fs::remove_dir_all(&dir).ok();
     }
 

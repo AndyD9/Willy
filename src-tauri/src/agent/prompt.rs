@@ -16,10 +16,36 @@ const SUPERVISED_NOTE: &str = "\n\nA supervisor agent oversees this session. Mes
     and may arrive while you work. Follow its corrections: they take precedence over your current plan, but not over \
     the user's own instructions. A tool call it refuses comes back with its reason: take it into account.\n";
 
+/// Noms reconnus pour le fichier d'instructions du projet, par ordre de préférence.
+const INSTRUCTIONS_NAMES: [&str; 3] = ["WILLY.md", "AGENTS.md", "CLAUDE.md"];
+/// Au-delà, le fichier d'instructions est coupé dans le prompt (octets).
+const INSTRUCTIONS_MAX: usize = 6000;
+
 /// Fichier d'instructions du projet lu par Willy, s'il y en a un.
 pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {
-    ["WILLY.md", "AGENTS.md", "CLAUDE.md"].into_iter().find(|n| root.join(n).is_file())
+    INSTRUCTIONS_NAMES.into_iter().find(|n| root.join(n).is_file())
 }
+
+/// Le fichier d'instructions dépasse ce que Willy en envoie au modèle.
+pub fn instructions_clipped(root: &std::path::Path) -> bool {
+    instructions_file(root)
+        .and_then(|n| std::fs::metadata(root.join(n)).ok())
+        .is_some_and(|m| m.len() > INSTRUCTIONS_MAX as u64)
+}
+
+/// Le fichier d'instructions du projet, créé (`WILLY.md`) s'il n'y en a pas encore.
+pub fn ensure_instructions_file(root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    if let Some(name) = instructions_file(root) {
+        return Ok(root.join(name));
+    }
+    let path = root.join(INSTRUCTIONS_NAMES[0]);
+    std::fs::write(&path, INSTRUCTIONS_TEMPLATE)?;
+    Ok(path)
+}
+
+const INSTRUCTIONS_TEMPLATE: &str = "# Instructions du projet\n\n\
+    <!-- Willy lit ce fichier au début de chaque tour. Écris ici ce qu'il doit savoir sans avoir à le \
+    redécouvrir : à quoi sert le projet, les commandes pour le lancer et le tester, les conventions, les pièges. -->\n";
 
 pub(super) fn system_text(
     root_path: &std::path::Path,
@@ -64,8 +90,32 @@ pub(super) fn system_text(
     };
     if let Some(name) = instructions_file(root_path)
         && let Ok(t) = std::fs::read_to_string(root_path.join(name)) {
-            p.push_str(&format!("\nProject instructions ({name}):\n{}\n", tools::clip(&t, 6000)));
+            p.push_str(&format!("\nProject instructions ({name}):\n{}\n", tools::clip(&t, INSTRUCTIONS_MAX)));
         }
     p.push_str(&crate::skills::prompt_section(skills));
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_instructions_file_is_created_once_and_flagged_when_too_long() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(instructions_file(&dir), None);
+        assert!(!instructions_clipped(&dir));
+
+        let path = ensure_instructions_file(&dir).unwrap();
+        assert_eq!(instructions_file(&dir), Some("WILLY.md"));
+        // Un fichier déjà là n'est pas réécrit.
+        std::fs::write(&path, "x".repeat(INSTRUCTIONS_MAX)).unwrap();
+        assert_eq!(ensure_instructions_file(&dir).unwrap(), path);
+        assert!(!instructions_clipped(&dir));
+
+        std::fs::write(&path, "x".repeat(INSTRUCTIONS_MAX + 1)).unwrap();
+        assert!(instructions_clipped(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

@@ -243,6 +243,8 @@ export interface SessionData {
   plan: TodoItem[];
   running: boolean;
   instructions: string | null;
+  /** Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. */
+  instructions_clipped: boolean;
   usage: ContextUsage | null;
   supervision: Supervision | null;
   /** Moteur actuel de la session : un agent CLI, ou le modèle local (null). */
@@ -431,6 +433,8 @@ export const api = {
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),
   searchFiles: (sessionId: string, query: string) => invoke<string[]>("search_files", { sessionId, query }),
+  /** Ouvre le fichier d'instructions de la session (créé s'il manque) et renvoie son nom. */
+  openInstructions: (sessionId: string) => invoke<string>("open_instructions", { sessionId }),
   superviseInfo: () => invoke<SuperviseInfo>("supervise_info"),
   /** Nouveau jeton : les agents CLI déjà configurés devront reprendre la commande. */
   superviseNewToken: () => invoke<SuperviseInfo>("supervise_new_token"),

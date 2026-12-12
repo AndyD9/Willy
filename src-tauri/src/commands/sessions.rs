@@ -128,6 +128,8 @@ pub(crate) struct SessionData {
     running: bool,
     /// Fichier d'instructions du projet (WILLY.md, AGENTS.md ou CLAUDE.md).
     instructions: Option<String>,
+    /// Ce fichier est trop long : le modèle n'en reçoit que le début et la fin.
+    instructions_clipped: bool,
     usage: Option<ContextUsage>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
@@ -144,10 +146,21 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
         plan: state.store.plan(&id).map_err(e)?,
         running: state.is_running(&id),
         instructions: agent::instructions_file(&root).map(String::from),
+        instructions_clipped: agent::instructions_clipped(&root),
         usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
         supervision: crate::supervise::supervision_of(&state, &id),
         agent: state.store.session(&id).map_err(e)?.agent,
     })
+}
+
+/// Ouvre le fichier d'instructions de la session dans l'éditeur par défaut, en créant `WILLY.md`
+/// s'il n'y en a pas. Renvoie son nom.
+#[tauri::command]
+pub(crate) fn open_instructions(state: S, session_id: String) -> Result<String, String> {
+    let root = state.store.session_root(&session_id).map_err(e)?;
+    let path = agent::ensure_instructions_file(&root).map_err(e)?;
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(e)?;
+    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
 /// Chemins du dossier de la session qui correspondent à la saisie (pièces jointes).
