@@ -3,16 +3,20 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "Éditeur de fichier : ⌘K, le nom du fichier, Entrée. Pour changer une valeur dans un .env ou une configuration sans ouvrir un autre éditeur ni passer par le modèle.",
-  "« Citer » sous chaque message le reprend en citation dans la zone de saisie ; sur un passage sélectionné, « Répondre » s'appelle aussi « Citer ».",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
  * Court et concret : 1 à 4 lignes par version.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.5.1",
+    changes: [
+      "Éditeur de fichier : ⌘K, le nom du fichier, Entrée. Pour changer une valeur dans un .env ou une configuration sans ouvrir un autre éditeur ni passer par le modèle.",
+      "« Citer » sous chaque message le reprend en citation dans la zone de saisie ; sur un passage sélectionné, « Répondre » s'appelle aussi « Citer ».",
+    ],
+  },
   {
     version: "0.5.0",
     changes: [
