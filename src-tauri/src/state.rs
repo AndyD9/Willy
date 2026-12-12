@@ -166,6 +166,7 @@ impl AppState {
         }
         self.journal.forget(id);
         crate::images::forget(&self.data_dir, id);
+        crate::checkpoint::forget(&self.data_dir, id);
     }
 }
 

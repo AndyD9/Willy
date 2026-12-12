@@ -39,9 +39,12 @@ pub struct Instructions {
     pub name: Option<String>,
     /// Ce fichier est trop long : le modèle n'en reçoit que le début et la fin.
     pub clipped: bool,
+    /// Caractères de ce fichier envoyés au modèle à chaque tour.
+    pub sent: u64,
     /// Le fichier commun à tous les projets existe.
     pub global: bool,
     pub global_clipped: bool,
+    pub global_sent: u64,
 }
 
 pub fn instructions_state(root: &Path) -> Instructions {
@@ -50,17 +53,16 @@ pub fn instructions_state(root: &Path) -> Instructions {
 
 fn state_with(root: &Path, global: &Path) -> Instructions {
     let project = instructions_file(root).map(|n| root.join(n));
+    let size = |path: &Path| std::fs::metadata(path).ok().filter(|m| m.is_file()).map_or(0, |m| m.len());
+    let (max, project_size, global_size) = (INSTRUCTIONS_MAX as u64, project.as_deref().map_or(0, size), size(global));
     Instructions {
         name: instructions_file(root).map(String::from),
-        clipped: project.is_some_and(|p| too_long(&p)),
+        clipped: project_size > max,
+        sent: project_size.min(max),
         global: global.is_file(),
-        global_clipped: too_long(global),
+        global_clipped: global_size > max,
+        global_sent: global_size.min(max),
     }
-}
-
-/// Le fichier dépasse ce que Willy en envoie au modèle.
-fn too_long(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > INSTRUCTIONS_MAX as u64)
 }
 
 /// Le fichier d'instructions du projet, créé (`WILLY.md`) s'il n'y en a pas encore.
@@ -183,6 +185,8 @@ mod tests {
         created(global.clone(), "x").unwrap();
         let state = state_with(&dir, &global);
         assert_eq!((state.clipped, state.global, state.global_clipped), (true, true, false));
+        // Ce qui part au modèle est plafonné ; le fichier global d'un caractère part en entier.
+        assert_eq!((state.sent, state.global_sent), (INSTRUCTIONS_MAX as u64, 1));
         std::fs::remove_dir_all(&dir).ok();
     }
 

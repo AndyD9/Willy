@@ -1,6 +1,7 @@
 mod agent;
 mod agents;
 mod batch;
+mod checkpoint;
 mod clock;
 mod commands;
 mod compact;
@@ -110,6 +111,7 @@ pub fn run() {
             commands::sessions::instructions_state,
             commands::turns::send_message,
             commands::turns::rewind_session,
+            commands::turns::restorable_files,
             commands::turns::continue_session,
             commands::turns::add_pin,
             commands::turns::remove_pin,

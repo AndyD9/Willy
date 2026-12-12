@@ -11,8 +11,10 @@ import {
   locateFile,
   projectsOf,
   appendQuote,
+  approxTokens,
   later,
   queueDraft,
+  restoredNote,
   sessionStatus,
   sessionTitle,
   sharesHistory,
@@ -81,6 +83,21 @@ describe("queueDraft", () => {
   });
 });
 
+describe("approxTokens", () => {
+  it("estime les tokens d'un texte à partir de sa longueur", () => {
+    expect(approxTokens(350)).toBe("≈ 100 tokens");
+    expect(approxTokens(6000)).toBe("≈ 1.7k tokens");
+  });
+});
+
+describe("restoredNote", () => {
+  it("dit ce qui a été restauré et ce qui ne l'a pas été", () => {
+    expect(restoredNote([], [])).toBe("");
+    expect(restoredNote(["a.rs"], [])).toBe("1 fichier remis dans son état d'avant : a.rs.");
+    expect(restoredNote(["a.rs", "b.rs"], ["c.rs"])).toBe("2 fichiers remis dans leur état d'avant : a.rs, b.rs. Pas pu restaurer : c.rs.");
+  });
+});
+
 describe("later", () => {
   it("s'accorde avec le nombre de messages", () => {
     expect(later(1)).toBe("le message envoyé depuis et ses réponses");
@@ -120,6 +137,7 @@ const session = (id: string, project_id: string, title = id): Session => ({
   agent: null,
   agent_started: false,
   batch: null,
+  continued_from: null,
 });
 
 describe("sessionTitle et projectsOf", () => {

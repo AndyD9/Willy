@@ -313,6 +313,7 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
         store.set_plan(&next.id, &facts.plan)?;
         store.set_pins(&next.id, &facts.pins)?;
         store.set_carried_files(&next.id, &facts.files_changed)?;
+        store.set_continued_from(&next.id, &old.id)?;
         let title: String = format!("Suite · {}", old.title).chars().take(60).collect();
         store.rename_session(&next.id, &title)
     };

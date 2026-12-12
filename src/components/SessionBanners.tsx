@@ -1,5 +1,5 @@
 import type { Supervision } from "../api";
-import { later, type Draft } from "../appHelpers";
+import { files, later, type Draft } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
@@ -23,6 +23,11 @@ export function SessionBanners(p: {
   onCancelQueued: () => void;
   /** Messages envoyés après celui qu'on modifie (0 : c'est le dernier) ; null : aucune modification en cours. */
   editing: number | null;
+  /** Fichiers écrits par l'agent depuis le message qu'on modifie, que Willy peut remettre en état. */
+  restorable: string[];
+  /** L'utilisateur a demandé de les restaurer à l'envoi. */
+  restore: boolean;
+  onRestore: (restore: boolean) => void;
 }) {
   const perm = p.pending;
   const speaker = useSpeaker();
@@ -99,8 +104,17 @@ export function SessionBanners(p: {
             <span className="text-fg">
               {p.editing === 0 ? "Modification de ton dernier message." : "Modification d'un message plus ancien."}
             </span>{" "}
-            À l'envoi, {p.editing === 0 ? "la suite de la conversation est remplacée" : `la conversation reprend de là : ${later(p.editing)} sont retirés du fil`} ;
-            les fichiers déjà modifiés restent tels quels.
+            À l'envoi, {p.editing === 0 ? "la suite de la conversation est remplacée" : `la conversation reprend de là : ${later(p.editing)} sont retirés du fil`}
+            {p.restorable.length === 0 && " ; les fichiers déjà modifiés restent tels quels"}.
+            {p.restorable.length > 0 && (
+              <label
+                className="flex items-center gap-2 mt-1 text-fg cursor-pointer"
+                title={`Remet dans leur état d'avant : ${p.restorable.join(", ")}. Ce qu'une commande du terminal a changé n'est pas couvert, et tes propres modifications de ces fichiers seraient perdues.`}
+              >
+                <input type="checkbox" checked={p.restore} onChange={(e) => p.onRestore(e.target.checked)} />
+                Remettre aussi {files(p.restorable.length)} dans {p.restorable.length > 1 ? "leur" : "son"} état d'avant
+              </label>
+            )}
           </span>
           <span className="flex items-center gap-2 text-faint">
             <Kbd>Échap</Kbd> pour annuler
