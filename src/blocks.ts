@@ -57,6 +57,8 @@ export interface SessionView {
   plan: TodoItem[];
   /** Passages épinglés par l'utilisateur. */
   pins: string[];
+  /** Fichiers modifiés dans la session dont celle-ci est la suite. */
+  carriedFiles: string[];
   running: boolean;
   usage: ContextUsage | null;
   stats: Stats | null;
@@ -81,10 +83,11 @@ export function emptyView(): SessionView {
     blocks: [],
     plan: [],
     pins: [],
+    carriedFiles: [],
     running: false,
     usage: null,
     stats: null,
-    instructions: { name: null, clipped: false, global: false, global_clipped: false },
+    instructions: { name: null, clipped: false, sent: 0, global: false, global_clipped: false, global_sent: 0 },
     lastCompaction: null,
     activity: null,
     supervision: null,
@@ -116,8 +119,9 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, images: [], isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored({ messages, plan, pins, running, usage, instructions, supervision, agent }: SessionData): SessionView {
-  const view: SessionView = { ...emptyView(), plan, pins, running, usage, instructions, supervision, agent };
+export function fromStored(data: SessionData): SessionView {
+  const { messages, plan, pins, running, usage, instructions, supervision, agent } = data;
+  const view: SessionView = { ...emptyView(), plan, pins, carriedFiles: data.carried_files, running, usage, instructions, supervision, agent };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {

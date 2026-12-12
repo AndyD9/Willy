@@ -281,17 +281,20 @@ Points propres aux modèles locaux :
 
 - **Instructions** : le panneau latéral ouvre le fichier d'instructions du projet et celui de tous
   tes projets (`~/.willy/WILLY.md`), ou les crée, et prévient quand l'un d'eux est trop long pour
-  partir en entier. `/init` fait explorer le projet au modèle, puis écrire ou compléter le fichier du
+  partir en entier ; au survol, ce que chacun coûte en tokens à chaque tour. `/init` fait explorer le projet au modèle, puis écrire ou compléter le fichier du
   projet.
 - **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
   fichiers et demande quoi en faire.
 - **Répondre et épingler** : sélectionner un passage du fil fait apparaître « Répondre », qui le cite
   dans la zone de saisie, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
-  (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral).
+  (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral,
+  avec ce qu'elle occupe). Si la session a déjà un résumé, une épingle ajoutée ou retirée y est
+  reportée tout de suite.
 - **Continuer dans une nouvelle session** (panneau latéral, section Contexte) : résume la session et
   en ouvre une neuve qui part de ce résumé, du plan, des passages épinglés et de la liste des fichiers
-  déjà modifiés, pour un contexte propre
-  au lieu de résumés empilés. Pas pour une session isolée, qui garde sa branche.
+  déjà modifiés, pour un contexte propre au lieu de résumés empilés. La suite garde un lien vers sa
+  session d'origine et ses fichiers dans « Résultats ». Pas pour une session isolée, qui garde sa
+  branche.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
@@ -312,7 +315,11 @@ Points propres aux modèles locaux :
 - **Modifier, réessayer, copier** : « Modifier » existe sur chacun de tes messages, et ↑ dans la zone
   de saisie vide reprend le dernier ; à l'envoi, la conversation reprend de là (avec une confirmation
   si ce n'est pas le dernier). « Réessayer » renvoie le message après une erreur. Dans tous les cas la
-  suite de la conversation est retirée du fil, mais les fichiers déjà modifiés restent tels quels.
+  suite de la conversation est retirée du fil. Les fichiers restent tels quels, sauf si tu coches
+  « Remettre aussi les fichiers dans leur état d'avant » en modifiant un message : Willy garde l'état
+  de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et le remet, en supprimant
+  ceux qu'il avait créés. Ce qu'une commande `bash` a changé n'est pas couvert, pas plus que les
+  sessions d'un agent CLI ; tes propres retouches de ces fichiers sont écrasées.
 - **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »

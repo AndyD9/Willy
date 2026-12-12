@@ -18,7 +18,7 @@
       const MIN = 60e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
       });
       const sessions = {
         meteo: [
@@ -32,7 +32,7 @@
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
       const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
       const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
-      const inst = (name) => ({ name, clipped: false, global: false, global_clipped: false });
+      const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
         cache: {
@@ -58,7 +58,7 @@
             m({ role: "assistant", content: "C'est fait. Le cache est en place et les tests passent (14/14).\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
           ],
           plan: todos.map((content) => ({ content, status: "completed" })),
-          running: false, instructions: inst("AGENTS.md"), pins: [], usage: usage(12600, 2900), supervision: null, agent: null,
+          running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), supervision: null, agent: null,
         },
         export: {
           messages: [
@@ -71,7 +71,7 @@
               call("x4", "edit_file", { path: "src/meteo/export.py", old_string: "", new_string: "" }),
             ] }),
           ],
-          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], usage: usage(3400, 2900), supervision: null, agent: null,
+          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(3400, 2900), supervision: null, agent: null,
         },
         arrondi: {
           messages: [
@@ -84,14 +84,16 @@
             m({ role: "tool", tool_call_id: "s1", content: "[image image/png]", images: ["capture.png"] }),
             m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
           ],
-          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], usage: usage(2100, 2900), supervision: null, agent: null,
+          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), supervision: null, agent: null,
         },
       };
-      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], usage: null, supervision: null, agent: null });
+      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null, agent: null });
       /** Données d'une session, créées vides à la première lecture. */
       const dataOf = (id) => (data[id] ??= empty());
       /** Messages de l'utilisateur d'une session (hors résumés), avec leur place dans le journal. */
       const userMessages = (id) => dataOf(id).messages.map((x, at) => ({ ...x, at })).filter((x) => !x.parent && x.message.role === "user" && !x.message.is_summary);
+      /** Fichiers « restaurables » de la démo : ceux que la session a écrits. */
+      const demoRestorable = (id) => [...new Set(dataOf(id).messages.flatMap((x) => x.message.tool_calls ?? []).filter((c) => /write_file|edit_file/.test(c.name)).map((c) => JSON.parse(c.arguments).path))];
       const projectOf = (id) => Object.keys(sessions).find((p) => sessions[p].some((x) => x.id === id));
       const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
       const diff = [
@@ -160,15 +162,17 @@
           const users = userMessages(a.sessionId);
           const target = users[users.length - 1 - (a.back ?? 0)];
           if (!target || target.message.content !== a.expected) return null;
+          const restored = a.restore ? demoRestorable(a.sessionId) : [];
           d.messages.splice(target.at);
-          return { text: target.message.content, attachments: target.message.attachments ?? [] };
+          return { text: target.message.content, attachments: target.message.attachments ?? [], restored, not_restored: [] };
         },
+        restorable_files: (a) => demoRestorable(a.sessionId),
         add_pin: (a) => { const d = dataOf(a.sessionId); if (!d.pins.includes(a.text.trim())) d.pins.push(a.text.trim()); return d.pins; },
         remove_pin: (a) => { const d = dataOf(a.sessionId); d.pins.splice(a.index, 1); return d.pins; },
         instructions_state: (a) => dataOf(a.sessionId).instructions,
         open_instructions: (a) => {
           const d = dataOf(a.sessionId);
-          d.instructions = a.global ? { ...d.instructions, global: true } : { ...d.instructions, name: d.instructions.name ?? "WILLY.md" };
+          d.instructions = a.global ? { ...d.instructions, global: true, global_sent: 600 } : { ...d.instructions, name: d.instructions.name ?? "WILLY.md", sent: d.instructions.sent || 300 };
           return d.instructions;
         },
         // La suite d'une session : une session neuve qui part d'un résumé, du plan et des épingles.
@@ -179,9 +183,9 @@
           emit(a.sessionId, { type: "turn_start" });
           emit(a.sessionId, { type: "compacting" });
           await wait(400);
-          const next = sess("s" + Date.now(), project, "Suite · " + from.title, 0);
+          const next = sess("s" + Date.now(), project, "Suite · " + from.title, 0, { continued_from: from.id });
           sessions[project].unshift(next);
-          data[next.id] = { ...empty(), instructions: d.instructions, plan: d.plan, pins: [...d.pins], messages: [
+          data[next.id] = { ...empty(), instructions: d.instructions, plan: d.plan, pins: [...d.pins], carried_files: [...demoRestorable(a.sessionId), ...d.carried_files, "src/meteo/format.py"], messages: [
             m({ role: "user", is_summary: true, content: `[Résumé de la session précédente (${d.messages.length} messages), dont celle-ci est la suite]\n\nRésumé de démonstration de « ${from.title} ».` }),
           ] };
           emit(a.sessionId, { type: "turn_end" });

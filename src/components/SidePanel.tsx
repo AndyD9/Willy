@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ContextUsage, Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
-import { formatWork } from "../appHelpers";
+import { approxTokens, formatWork } from "../appHelpers";
 import { Steps } from "./PlanPanel";
-import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin } from "./icons";
+import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin, Reply } from "./icons";
 
 interface Props {
   view: SessionView;
@@ -22,6 +22,9 @@ interface Props {
   /** Résumer la session et ouvrir sa suite dans une session neuve. */
   onContinue: () => void;
   onRemovePin: (index: number) => void;
+  /** Session dont celle-ci est la suite, si elle existe encore. */
+  origin?: Session;
+  onOpenSession: (session: Session) => void;
   onSkipStep: (index: number) => void;
 }
 
@@ -60,7 +63,22 @@ function Row({ icon, children, value, title }: { icon: ReactNode; children: Reac
 }
 
 /** Un fichier d'instructions : son nom, s'il est trop long, et le bouton qui l'ouvre ou le crée. */
-function InstructionsRow({ name, clipped, empty, title, onOpen }: { name: string | null; clipped: boolean; empty: string; title: string; onOpen: () => void }) {
+function InstructionsRow({
+  name,
+  clipped,
+  sent,
+  empty,
+  title,
+  onOpen,
+}: {
+  name: string | null;
+  clipped: boolean;
+  /** Caractères envoyés au modèle à chaque tour. */
+  sent: number;
+  empty: string;
+  title: string;
+  onOpen: () => void;
+}) {
   return (
     <Row
       icon={<Note />}
@@ -69,7 +87,10 @@ function InstructionsRow({ name, clipped, empty, title, onOpen }: { name: string
           {name ? "Ouvrir" : "Créer"}
         </button>
       }
-      title={clipped ? "Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. Raccourcis-le." : title}
+      title={
+        (clipped ? "Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. Raccourcis-le." : title) +
+        (name ? ` (${approxTokens(sent)} à chaque tour)` : "")
+      }
     >
       {name ? (
         <span className={`font-mono text-xs ${clipped ? "text-warn" : ""}`}>
@@ -229,7 +250,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onContinue, onRemovePin, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onContinue, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
   // Rafraîchit « il y a N minutes ».
   const [, tick] = useState(0);
   useEffect(() => {
@@ -237,7 +258,8 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
     return () => clearInterval(id);
   }, []);
 
-  const files = [...changedFiles(view.blocks)];
+  // Une suite de session montre aussi les fichiers modifiés dans celle qu'elle continue.
+  const files = [...changedFiles(view.blocks, new Set(view.carriedFiles))];
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (
@@ -260,9 +282,23 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         <Row icon={<Branch />} title={session.worktree ?? undefined}>
           {session.branch ?? <span className="text-muted">Dossier du projet</span>}
         </Row>
+        {origin && (
+          <Row
+            icon={<Reply />}
+            value={
+              <button className="h-6 px-1 hover:text-fg hover:bg-hover" onClick={() => onOpenSession(origin)}>
+                Ouvrir
+              </button>
+            }
+            title={`Cette session continue « ${origin.title} » : elle est partie de son résumé`}
+          >
+            Suite de <span className="text-muted">{origin.title}</span>
+          </Row>
+        )}
         <InstructionsRow
           name={view.instructions.name}
           clipped={view.instructions.clipped}
+          sent={view.instructions.sent}
           empty="Pas d'instructions"
           title="Instructions du projet, ajoutées à chaque tour : WILLY.md, AGENTS.md ou CLAUDE.md à la racine"
           onOpen={() => onOpenInstructions(false)}
@@ -270,6 +306,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         <InstructionsRow
           name={view.instructions.global ? "~/.willy/WILLY.md" : null}
           clipped={view.instructions.global_clipped}
+          sent={view.instructions.global_sent}
           empty="Pas d'instructions globales"
           title="Tes instructions pour tous les projets, ajoutées à chaque tour avant celles du projet"
           onOpen={() => onOpenInstructions(true)}
@@ -308,7 +345,14 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
       </Section>
 
       {!agent && view.pins.length > 0 && (
-        <Section title="Épinglé" aside={<span className="font-mono text-xs text-faint">{view.pins.length}</span>}>
+        <Section
+          title="Épinglé"
+          aside={
+            <span className="font-mono text-xs text-faint" title="Ce que les passages épinglés occupent dans le contexte après un résumé">
+              {view.pins.length} · {approxTokens(view.pins.join("\n").length)}
+            </span>
+          }
+        >
           <div className="space-y-2 py-1">
             {view.pins.map((pin, i) => (
               <div key={pin} className="group flex items-start gap-2 text-xs" title="Gardé mot pour mot dans chaque résumé du contexte">

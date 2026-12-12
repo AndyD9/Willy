@@ -127,6 +127,8 @@ pub(crate) struct SessionData {
     plan: Vec<TodoItem>,
     /// Passages épinglés par l'utilisateur.
     pins: Vec<String>,
+    /// Fichiers modifiés dans la session dont celle-ci est la suite.
+    carried_files: Vec<String>,
     running: bool,
     /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
     instructions: agent::Instructions,
@@ -145,6 +147,7 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
         messages: state.store.all_messages(&id).map_err(e)?,
         plan: state.store.plan(&id).map_err(e)?,
         pins: state.store.pins(&id).map_err(e)?,
+        carried_files: state.store.carried_files(&id).map_err(e)?,
         running: state.is_running(&id),
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),

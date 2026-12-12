@@ -2,7 +2,7 @@ import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction }
 import { listen } from "@tauri-apps/api/event";
 import { api, type AgentInfo, type EventEnvelope, type Session } from "../api";
 import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView, type UserBlock } from "../blocks";
-import { notify, projectsOf, queueDraft, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
+import { notify, projectsOf, queueDraft, restoredNote, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
 
 interface Options {
   views: RefObject<Map<string, SessionView>>;
@@ -139,9 +139,10 @@ export function useAgentEvents({
 
   /**
    * Retire un message de l'utilisateur et sa suite, puis envoie `replacement` (ou le même message).
-   * `from` : le message visé et le nombre de messages envoyés après lui ; par défaut, le dernier.
+   * `from` : le message visé, le nombre de messages envoyés après lui, et s'il faut remettre dans
+   * leur état d'avant les fichiers écrits depuis ; par défaut, le dernier message, sans les fichiers.
    */
-  async function rewindAndSend(sessionId: string, replacement?: Draft, from?: { block: UserBlock; back: number }) {
+  async function rewindAndSend(sessionId: string, replacement?: Draft, from?: { block: UserBlock; back: number; restore: boolean }) {
     const v = views.current.get(sessionId);
     const block = from?.block ?? (v ? lastUserBlock(v.blocks) : null);
     if (!block) return;
@@ -149,14 +150,16 @@ export function useAgentEvents({
     try {
       // Le serveur ne retire le message que s'il est bien celui enregistré à cette place. Pour le
       // dernier, un envoi refusé d'emblée ne l'est pas : rien à retirer, on renvoie simplement.
-      const removed = await api.rewindSession(sessionId, block.text, back);
+      const removed = await api.rewindSession(sessionId, block.text, back, from?.restore);
       if (!removed && back > 0) throw "Ce message n'est plus à cette place dans la conversation enregistrée.";
+      await reloadView(sessionId);
+      const note = restoredNote(removed?.restored ?? [], removed?.not_restored ?? []);
+      if (note) views.current.get(sessionId)?.blocks.push({ kind: "notice", message: note });
     } catch (e) {
       showError("Impossible de revenir en arrière", e);
       await reloadView(sessionId);
       return;
     }
-    await reloadView(sessionId);
     const msg = replacement ?? { text: block.text, attachments: block.attachments };
     await sendTo(sessionId, msg.text, msg.attachments);
   }

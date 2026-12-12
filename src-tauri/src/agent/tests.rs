@@ -619,6 +619,31 @@ async fn continuing_a_session_opens_a_new_one_from_its_summary() {
 }
 
 #[tokio::test]
+async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mock = MockLlm::start(|_req, n| match n {
+        0 => Reply::call("write_file", serde_json::json!({"path": "nouveau.txt", "content": "écrit par l'agent"})),
+        _ => Reply::text("Fini."),
+    })
+    .await;
+    let run = run_in(dir, &mock, 32768, "Écris nouveau.txt").await;
+    let (data, file) = (&run.state.data_dir, run.dir.join("nouveau.txt"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "écrit par l'agent");
+
+    // L'état d'avant est rangé sous le message qui a lancé le tour.
+    let first = run.state.store.user_message(&run.session, 0, "Écris nouveau.txt").unwrap().unwrap();
+    let turn = first.db_id.unwrap();
+    assert_eq!(crate::checkpoint::files_since(data, &run.session, turn), std::slice::from_ref(&file));
+
+    // Reprendre à ce message avec les fichiers : le fichier créé disparaît.
+    let restored = crate::checkpoint::restore_since(data, &run.session, turn);
+    assert_eq!((restored.files, restored.failed.len()), (vec![file.clone()], 0));
+    assert!(!file.exists());
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
 async fn files_sent_without_a_message_reach_the_model_with_a_note() {
     let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

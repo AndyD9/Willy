@@ -360,6 +360,7 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
         bail!("nothing was removed");
     };
     state.prune_images(&id);
+    crate::checkpoint::discard_since(&state.data_dir, &id, removed.db_id.unwrap_or(i64::MAX));
     state.signal("session-reload", &id);
     Ok(format!(
         "Removed the last message and everything after it: \"{}\". Files changed by the local model are not restored. \

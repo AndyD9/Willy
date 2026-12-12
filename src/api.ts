@@ -189,6 +189,8 @@ export interface Session {
   agent_started: boolean;
   /** Lot de la session : les sessions lancées ensemble sur la même demande portent le même. */
   batch: string | null;
+  /** Session dont celle-ci est la suite. */
+  continued_from: string | null;
 }
 
 /** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
@@ -244,9 +246,12 @@ export interface Instructions {
   name: string | null;
   /** Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. */
   clipped: boolean;
+  /** Caractères de ce fichier envoyés au modèle à chaque tour. */
+  sent: number;
   /** Le fichier commun à tous les projets (~/.willy/WILLY.md) existe. */
   global: boolean;
   global_clipped: boolean;
+  global_sent: number;
 }
 
 export interface SessionData {
@@ -254,6 +259,8 @@ export interface SessionData {
   plan: TodoItem[];
   /** Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte. */
   pins: string[];
+  /** Fichiers modifiés dans la session dont celle-ci est la suite. */
+  carried_files: string[];
   running: boolean;
   instructions: Instructions;
   usage: ContextUsage | null;
@@ -438,9 +445,20 @@ export const api = {
   sendMessage: (sessionId: string, text: string, attachments: string[]) =>
     invoke<void>("send_message", { sessionId, text, attachments }),
   /** Retire le dernier message de l'utilisateur et la suite, s'il a bien le texte `expected`. */
-  /** `back` : combien de messages de l'utilisateur sauter en partant du dernier (0 = le dernier). */
-  rewindSession: (sessionId: string, expected: string, back = 0) =>
-    invoke<{ text: string; attachments: string[] } | null>("rewind_session", { sessionId, expected, back }),
+  /**
+   * `back` : combien de messages de l'utilisateur sauter en partant du dernier (0 = le dernier).
+   * `restore` : les fichiers écrits par l'agent depuis reviennent à leur état d'avant.
+   */
+  rewindSession: (sessionId: string, expected: string, back = 0, restore = false) =>
+    invoke<{ text: string; attachments: string[]; restored: string[]; not_restored: string[] } | null>("rewind_session", {
+      sessionId,
+      expected,
+      back,
+      restore,
+    }),
+  /** Fichiers que Willy peut remettre dans leur état d'avant si la conversation reprend à ce message. */
+  restorableFiles: (sessionId: string, expected: string, back: number) =>
+    invoke<string[]>("restorable_files", { sessionId, expected, back }),
   /** Résume la session et ouvre sa suite dans une session neuve (null : le résumé a échoué, l'erreur est dans le fil). */
   continueSession: (sessionId: string) => invoke<Session | null>("continue_session", { sessionId }),
   /** Épingle un passage ; renvoie la liste à jour. */

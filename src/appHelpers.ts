@@ -72,6 +72,24 @@ export function formatTokens(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 }
 
+/** Estimation « ≈ 1.2k tokens » d'un texte de `chars` caractères, au ratio que Willy prend avant d'avoir mesuré. */
+export function approxTokens(chars: number) {
+  return `≈ ${formatTokens(Math.round(chars / 3.5))} tokens`;
+}
+
+/** « 1 fichier », « 3 fichiers ». */
+export function files(n: number) {
+  return `${n} fichier${n > 1 ? "s" : ""}`;
+}
+
+/** Ce que le fil dit des fichiers après un retour en arrière ; rien si aucun n'était à restaurer. */
+export function restoredNote(restored: string[], failed: string[]) {
+  const parts = [];
+  if (restored.length) parts.push(`${files(restored.length)} remis dans ${restored.length > 1 ? "leur" : "son"} état d'avant : ${restored.join(", ")}.`);
+  if (failed.length) parts.push(`Pas pu restaurer : ${failed.join(", ")}.`);
+  return parts.join(" ");
+}
+
 /** Ajoute un message à celui déjà en file : textes à la suite, pièces jointes sans doublon. */
 export function queueDraft(cur: Draft | undefined, text: string, attachments: string[]): Draft {
   return cur

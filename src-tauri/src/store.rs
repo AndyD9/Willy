@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -156,7 +156,7 @@ impl Store {
 
     /// Colonnes lues par `row_session`, dans l'ordre.
     const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
-        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch";
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from";
 
     /// Un agent CLI donne sa réponse par morceaux, enregistrés un par un : un texte, puis chaque appel
 /// d'outil. Pour le modèle local qui reprend la conversation, ils redeviennent un seul message
@@ -199,6 +199,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
             batch: r.get(14)?,
+            continued_from: r.get(15)?,
         })
     }
 
@@ -238,6 +239,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             agent: None,
             agent_started: false,
             batch: None,
+            continued_from: None,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
@@ -426,6 +428,12 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         self.set_string_list(id, "carried_files", files)
     }
 
+    /// Note que la session `id` est la suite de `from`.
+    pub fn set_continued_from(&self, id: &str, from: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE sessions SET continued_from=?2 WHERE id=?1", params![id, from])?;
+        Ok(())
+    }
+
     /// Une colonne de `sessions` qui garde une liste de textes en JSON (vide tant qu'elle est NULL).
     /// `column` est un nom fixé dans le code, jamais une saisie.
     fn string_list(&self, id: &str, column: &'static str) -> Result<Vec<String>> {
@@ -482,44 +490,84 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(out)
     }
 
-    /// Retire un message de l'utilisateur et tout ce qui le suit (réponses, sous-agents, résumés),
-    /// puis le renvoie, pour le réessayer ou le modifier. `back` : combien de messages de
-    /// l'utilisateur sauter en partant de la fin (0 = le dernier). Un résumé retiré ne manque pas :
-    /// l'historique se relit dans le journal, qui garde les messages qu'il couvrait.
-    ///
-    /// Ne fait rien si ce message n'a pas le texte attendu (l'interface affiche un message qui
-    /// n'a jamais été enregistré). Refuse si un agent CLI a pris part à ce qui serait retiré : il
-    /// garde sa propre conversation, que Willy ne peut pas raccourcir.
-    pub fn rewind_user(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
-        let c = self.conn.lock().unwrap();
+    /// Le message de l'utilisateur qui est `back` messages avant le dernier (0 = le dernier), avec son
+    /// id, s'il a bien le texte attendu (l'interface affiche parfois un message qui n'a jamais été
+    /// enregistré). Refuse si un agent CLI a pris part à ce message ou à la suite : il garde sa
+    /// propre conversation, que Willy ne peut pas raccourcir.
+    pub fn user_message(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
+        Self::find_user(&self.conn.lock().unwrap(), session_id, back, expected)
+    }
+
+    fn find_user(c: &Connection, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
         let mut st = c.prepare(
             "SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC",
         )?;
         let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        let mut found = None;
         let (mut skipped, mut by_agent) = (0, false);
         for row in rows {
             let (id, body) = row?;
-            let Ok(m) = serde_json::from_str::<Message>(&body) else { continue };
+            let Ok(mut m) = serde_json::from_str::<Message>(&body) else { continue };
             by_agent |= m.agent.is_some();
-            if m.role == "user" && m.is_summary != Some(true) {
-                if skipped == back {
-                    found = Some((id, m));
-                    break;
-                }
+            if m.role != "user" || m.is_summary == Some(true) {
+                continue;
+            }
+            if skipped < back {
                 skipped += 1;
+                continue;
+            }
+            if m.content != expected {
+                return Ok(None);
+            }
+            if by_agent {
+                bail!("Un agent CLI a pris part à ces échanges : ils ne se rembobinent pas.");
+            }
+            m.db_id = Some(id);
+            return Ok(Some(m));
+        }
+        Ok(None)
+    }
+
+    /// Id du dernier message de l'utilisateur dans la session (hors résumés et sous-agents).
+    pub fn last_user_id(&self, session_id: &str) -> Result<Option<i64>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, body) = row?;
+            if serde_json::from_str::<Message>(&body).is_ok_and(|m| m.role == "user" && m.is_summary != Some(true)) {
+                return Ok(Some(id));
             }
         }
-        drop(st);
-        let Some((id, m)) = found else { return Ok(None) };
-        if m.content != expected {
-            return Ok(None);
-        }
-        if by_agent {
-            bail!("Un agent CLI a pris part à ces échanges : ils ne se rembobinent pas.");
-        }
-        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, id])?;
+        Ok(None)
+    }
+
+    /// Retire un message de l'utilisateur (voir `user_message`) et tout ce qui le suit : réponses,
+    /// sous-agents, résumés. Le renvoie avec son id, pour le réessayer ou le modifier. Un résumé
+    /// retiré ne manque pas : l'historique se relit dans le journal, qui garde les messages qu'il
+    /// couvrait.
+    pub fn rewind_user(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
+        let c = self.conn.lock().unwrap();
+        let Some(m) = Self::find_user(&c, session_id, back, expected)? else { return Ok(None) };
+        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
         Ok(Some(m))
+    }
+
+    /// Réécrit le dernier résumé de la session avec `rewrite` (ses passages épinglés ont changé).
+    /// Sans effet s'il n'y a pas encore de résumé.
+    pub fn update_last_summary(&self, session_id: &str, rewrite: impl FnOnce(&str) -> String) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, body) = row?;
+            let Ok(mut m) = serde_json::from_str::<Message>(&body) else { continue };
+            if m.is_summary == Some(true) {
+                m.content = rewrite(&m.content);
+                c.execute("UPDATE messages SET body=?2 WHERE id=?1", params![id, serde_json::to_string(&m)?])?;
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Tous les messages, sous-agents compris, pour l'affichage.
@@ -728,6 +776,31 @@ mod tests {
         store.add_message(&s.id, None, &Message::user("cinq".into())).unwrap();
         assert!(store.rewind_user(&s.id, 1, "quatre").is_err());
         assert!(store.rewind_user(&s.id, 0, "cinq").unwrap().is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_last_summary_is_rewritten_in_place() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let s = store.create_session(&project.id).unwrap();
+        // Pas encore de résumé : rien à réécrire.
+        let last = store.add_message(&s.id, None, &Message::user("un".into())).unwrap();
+        store.update_last_summary(&s.id, |_| "ne doit pas servir".into()).unwrap();
+        assert_eq!(store.history(&s.id).unwrap()[0].content, "un");
+
+        store.add_message(&s.id, None, &crate::compact::summary_message("Vieux.", "", 1, Some(0))).unwrap();
+        store.add_message(&s.id, None, &crate::compact::summary_message("Récent.", "", 1, Some(last))).unwrap();
+        store.add_message(&s.id, None, &Message::user("deux".into())).unwrap();
+        store.update_last_summary(&s.id, |content| format!("{content} + épingle")).unwrap();
+        let seen = store.history(&s.id).unwrap();
+        // Seul le dernier résumé change ; il reste un résumé, qui couvre les mêmes messages.
+        assert!(seen[0].content.ends_with("Récent. + épingle") && seen[0].is_summary == Some(true), "{}", seen[0].content);
+        assert_eq!((seen.len(), seen[1].content.as_str()), (2, "deux"));
+        let all: Vec<String> = store.all_messages(&s.id).unwrap().into_iter().map(|m| m.message.content).collect();
+        assert!(all[1].ends_with("Vieux."), "{all:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

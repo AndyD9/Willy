@@ -18,7 +18,7 @@ import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { agentChats, agentName, badgeCount, batchOf, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
+import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
@@ -72,6 +72,9 @@ export default function App() {
   const [diffFile, setDiffFile] = useState<string | null>(null);
   /** Message de la session ouverte en cours de modification : la conversation reprendra de là. */
   const [editing, setEditing] = useState<UserBlock | null>(null);
+  /** Fichiers écrits par l'agent depuis ce message, et si l'utilisateur veut les remettre en état à l'envoi. */
+  const [restorable, setRestorable] = useState<string[]>([]);
+  const [restore, setRestore] = useState(false);
   const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
   /** Passage d'une réponse à citer dans la zone de saisie. */
   const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
@@ -82,6 +85,8 @@ export default function App() {
 
   function stopEditing() {
     setEditing(null);
+    setRestorable([]);
+    setRestore(false);
     setDraft(null);
   }
 
@@ -206,7 +211,11 @@ export default function App() {
         back > 0 &&
         !(await ask({
           title: "Reprendre la conversation de ce message ?",
-          message: `Willy retire du fil ${later(back)}. Les fichiers modifiés entre-temps ne sont pas restaurés.`,
+          message: `Willy retire du fil ${later(back)}. ${
+            restore
+              ? `${files(restorable.length)} ${restorable.length > 1 ? "reviennent à leur" : "revient à son"} état d'avant : ${restorable.join(", ")}.`
+              : "Les fichiers modifiés entre-temps ne sont pas restaurés."
+          }`,
           confirmLabel: "Reprendre d'ici",
           danger: true,
         }))
@@ -215,7 +224,7 @@ export default function App() {
         return;
       }
       stopEditing();
-      await rewindAndSend(active.id, { text, attachments }, { block: editing, back });
+      await rewindAndSend(active.id, { text, attachments }, { block: editing, back, restore });
       return;
     }
     await sendTo(active.id, text, attachments);
@@ -225,9 +234,14 @@ export default function App() {
   function edit(block: UserBlock) {
     if (!active) return;
     const v = views.current.get(active.id);
-    if (!v || v.running || userBlocksAfter(v.blocks, block) === null) return;
+    const back = v && !v.running ? userBlocksAfter(v.blocks, block) : null;
+    if (back === null) return;
     setDraft({ text: block.text, attachments: block.attachments, nonce: Date.now() });
     setEditing(block);
+    setRestore(false);
+    setRestorable([]);
+    // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
+    api.restorableFiles(active.id, block.text, back).then(setRestorable, () => {});
   }
 
   function editLast() {
@@ -665,6 +679,9 @@ export default function App() {
                   queued={queuedMsg}
                   onCancelQueued={() => cancelQueued(active.id)}
                   editing={editing ? (userBlocksAfter(view.blocks, editing) ?? 0) : null}
+                  restorable={restorable}
+                  restore={restore}
+                  onRestore={setRestore}
                 />
                 <Composer
                   key={active.id}
@@ -742,6 +759,8 @@ export default function App() {
                 onCompact={() => runCommand("/compact")}
                 onContinue={continueSession}
                 onRemovePin={unpin}
+                origin={(sessions[active.project_id] ?? []).find((s) => s.id === active.continued_from)}
+                onOpenSession={selectSession}
                 onSkipStep={(i) => api.skipStep(active.id, i)}
               />
             )}

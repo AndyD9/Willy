@@ -176,11 +176,13 @@ async fn finish(http: &reqwest::Client, ep: &Endpoint, request: &[Message], canc
 
 const HEADER_END: &str = "]\n\n";
 const FACTS_MARK: &str = "\n\n---\nFaits suivis par Willy";
+const PINS_MARK: &str = "\n\n---\nPassages épinglés par l'utilisateur";
 
 /// Retire l'en-tête et les faits ajoutés par Willy d'un message de résumé.
 fn strip_summary_header(content: &str) -> String {
     let body = content.split_once(HEADER_END).map(|x| x.1).unwrap_or(content);
-    body.split(FACTS_MARK).next().unwrap_or(body).trim().to_string()
+    let body = body.split(FACTS_MARK).next().unwrap_or(body);
+    body.split(PINS_MARK).next().unwrap_or(body).trim().to_string()
 }
 
 /// Nombre maximal de passages épinglés par session, et taille de chacun : ils occupent le
@@ -222,12 +224,6 @@ pub struct Facts {
 
 pub fn facts_text(f: &Facts) -> String {
     let mut out = String::new();
-    if !f.pins.is_empty() {
-        out.push_str("\nPassages épinglés par l'utilisateur (à garder mot pour mot) :\n");
-        for p in &f.pins {
-            let _ = writeln!(out, "- {}", p.replace('\n', "\n  "));
-        }
-    }
     if !f.plan.is_empty() {
         out.push_str("\nPlan :\n");
         for it in &f.plan {
@@ -256,10 +252,27 @@ pub fn facts_text(f: &Facts) -> String {
             let _ = writeln!(out, "$ {c}");
         }
     }
-    if out.is_empty() {
-        return out;
+    let facts = if out.is_empty() { out } else { format!("{FACTS_MARK} (exacts) :\n{out}") };
+    format!("{facts}{}", pins_text(&f.pins))
+}
+
+/// Les passages épinglés, toujours à la fin d'un résumé : c'est ce qui permet de les y remplacer
+/// quand l'utilisateur en ajoute ou en retire un (`replace_pins`).
+fn pins_text(pins: &[String]) -> String {
+    if pins.is_empty() {
+        return String::new();
     }
-    format!("{FACTS_MARK} (exacts) :\n{out}")
+    let mut out = format!("{PINS_MARK} (à garder mot pour mot) :\n");
+    for p in pins {
+        let _ = writeln!(out, "- {}", p.replace('\n', "\n  "));
+    }
+    out
+}
+
+/// Le contenu d'un résumé avec `pins` à la place de ses passages épinglés.
+pub fn replace_pins(content: &str, pins: &[String]) -> String {
+    let body = content.split(PINS_MARK).next().unwrap_or(content);
+    format!("{body}{}", pins_text(pins))
 }
 
 pub fn summary_message(summary: &str, facts: &str, covered: usize, until: Option<i64>) -> Message {
@@ -342,6 +355,21 @@ mod tests {
         assert!(msg.content.contains("a.rs") && msg.content.contains("- Ne touche pas à\n  la base."));
         // Même chose pour le premier message d'une session qui en continue une autre.
         assert_eq!(strip_summary_header(&handoff_message("Le résumé.", &facts_text(&f), 4).content), "Le résumé.");
+        // Des épingles sans autre fait suivi : le résumé se retrouve quand même.
+        let only_pins = Facts { pins: vec!["À garder.".into()], ..Default::default() };
+        assert_eq!(strip_summary_header(&summary_message("Le résumé.", &facts_text(&only_pins), 4, None).content), "Le résumé.");
+    }
+
+    #[test]
+    fn pins_are_replaced_in_a_summary_without_touching_the_rest() {
+        let f = Facts { files_changed: vec!["a.rs".into()], pins: vec!["Ancienne.".into()], ..Default::default() };
+        let content = summary_message("Le résumé.", &facts_text(&f), 4, None).content;
+        let swapped = replace_pins(&content, &["Nouvelle.".into()]);
+        assert!(swapped.contains("- Nouvelle.") && !swapped.contains("Ancienne.") && swapped.contains("a.rs"), "{swapped}");
+        // Plus d'épingle : la section disparaît ; en remettre une la recrée.
+        let none = replace_pins(&swapped, &[]);
+        assert!(!none.contains("épinglés") && none.contains("a.rs"));
+        assert!(replace_pins(&none, &["Encore.".into()]).ends_with("- Encore.\n"));
     }
 
     #[test]

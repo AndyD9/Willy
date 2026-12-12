@@ -481,6 +481,8 @@ pub struct Session {
     /// Lot de la session : les sessions lancées ensemble sur la même demande, une par moteur,
     /// portent le même (voir `batch.rs`).
     pub batch: Option<String>,
+    /// Session dont celle-ci est la suite (« Continuer dans une nouvelle session »).
+    pub continued_from: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

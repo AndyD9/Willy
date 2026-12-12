@@ -128,12 +128,30 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                 let (title, detail) = tools::describe(name, &args);
                 ask_permission(ctx, parent, name, title, detail).await?;
             }
+            if let (Some(path), "edit_file" | "write_file") = (&target, name) {
+                snapshot(ctx, parent, path);
+            }
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
             if let (Some(path), "read_file" | "edit_file" | "write_file") = (&target, name) {
                 remember_file(ctx, path);
             }
             Ok(out)
         }
+    }
+}
+
+/// Garde l'état du fichier avant que l'agent y écrive, pour un retour en arrière. Un échec ne
+/// bloque pas l'écriture : l'utilisateur est prévenu que ce fichier ne pourra pas être restauré.
+fn snapshot(ctx: &Ctx, parent: Option<&str>, path: &std::path::Path) {
+    // Rangé sous le dernier message de l'utilisateur : celui qui a lancé le tour, même repris
+    // après un redémarrage ou relancé sans nouveau message.
+    let saved = ctx.state.store.last_user_id(&ctx.session_id).and_then(|turn| match turn {
+        Some(turn) => crate::checkpoint::save(&ctx.state.data_dir, &ctx.session_id, turn, path),
+        None => Ok(()),
+    });
+    if let Err(e) = saved {
+        let message = format!("État d'avant non gardé pour {} ({e:#}) : ce fichier ne pourra pas être restauré.", path.display());
+        ctx.emit(parent, AgentEvent::Notice { message });
     }
 }
 
