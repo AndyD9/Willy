@@ -106,6 +106,7 @@ pub fn run() {
             commands::sessions::keep_session,
             commands::sessions::get_session_data,
             commands::sessions::search_files,
+            commands::sessions::open_instructions,
             commands::turns::send_message,
             commands::turns::rewind_session,
             commands::turns::compact_session,

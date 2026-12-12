@@ -512,7 +512,7 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<S
     let user =
         Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
     store.add_message(&ctx.session_id, None, &user)?;
-    store.maybe_set_title(&ctx.session_id, &text)?;
+    store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
 
     // L'agent déjà ouvert pour cette session, s'il tourne encore ; sinon il est lancé.
     let mut shared = ctx.state.acp.get(&ctx.session_id);

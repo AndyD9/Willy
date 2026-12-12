@@ -103,6 +103,12 @@ export const Pencil = (p: P) => (
     <path d="M10.5 2.5l3 3L6 13H3v-3z" />
   </Svg>
 );
+/** Flèche qui revient vers la gauche : répondre à un passage. */
+export const Reply = (p: P) => (
+  <Svg {...p}>
+    <path d="M6.5 3.5L3 7l3.5 3.5M3 7h6.5a3.5 3.5 0 0 1 3.5 3.5V13" />
+  </Svg>
+);
 /** Étincelle à huit branches : les réponses de Claude. */
 export const Spark = (p: P) => (
   <Svg {...p}>

@@ -16,6 +16,8 @@ interface Props {
   onOpenSettings: () => void;
   onOpenChanges: () => void;
   onOpenFile: (path: string) => void;
+  /** Ouvrir le fichier d'instructions du projet, en le créant s'il n'existe pas. */
+  onOpenInstructions: () => void;
   onCompact: () => void;
   onSkipStep: (index: number) => void;
 }
@@ -177,7 +179,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onCompact, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onSkipStep }: Props) {
   // Rafraîchit « il y a N minutes ».
   const [, tick] = useState(0);
   useEffect(() => {
@@ -208,8 +210,27 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         <Row icon={<Branch />} title={session.worktree ?? undefined}>
           {session.branch ?? <span className="text-muted">Dossier du projet</span>}
         </Row>
-        <Row icon={<Note />} value={view.instructions ? undefined : "Aucune"} title="WILLY.md, AGENTS.md ou CLAUDE.md à la racine">
-          {view.instructions ? <span className="font-mono text-xs">{view.instructions}</span> : "Instructions"}
+        <Row
+          icon={<Note />}
+          value={
+            <button className="h-6 px-1 hover:text-fg hover:bg-hover" onClick={onOpenInstructions}>
+              {view.instructions ? "Ouvrir" : "Créer"}
+            </button>
+          }
+          title={
+            view.instructionsClipped
+              ? "Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. Raccourcis-le."
+              : "Instructions du projet, ajoutées à chaque tour : WILLY.md, AGENTS.md ou CLAUDE.md à la racine"
+          }
+        >
+          {view.instructions ? (
+            <span className={`font-mono text-xs ${view.instructionsClipped ? "text-warn" : ""}`}>
+              {view.instructions}
+              {view.instructionsClipped && " · coupé"}
+            </span>
+          ) : (
+            "Pas d'instructions"
+          )}
         </Row>
         <Row
           icon={<Clock />}

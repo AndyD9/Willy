@@ -5,6 +5,7 @@ import { Chevron, FileIcon, Folder, Pencil, Refresh, Spinner } from "../icons";
 import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
+import { QUOTABLE } from "./SelectionReply";
 import { ToolCard } from "./ToolCard";
 import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
@@ -19,7 +20,7 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
         </div>
       )}
       <div className="flex items-start gap-2">
-        <div className="md selectable flex-1 min-w-0">
+        <div className="md selectable flex-1 min-w-0" {...{ [QUOTABLE]: "" }}>
           <Markdown text={text} />
         </div>
         {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
@@ -88,7 +89,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
             }`}
           >
             {block.attachments.length > 0 && (
-              <div className="flex flex-wrap gap-2 mb-2">
+              <div className={`flex flex-wrap gap-2 ${block.text ? "mb-2" : ""}`}>
                 {block.attachments.map((p) => (
                   <span
                     key={p}
@@ -100,7 +101,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 ))}
               </div>
             )}
-            <div className="whitespace-pre-wrap selectable">{block.text}</div>
+            {block.text && <div className="whitespace-pre-wrap selectable">{block.text}</div>}
           </div>
         </div>
       );

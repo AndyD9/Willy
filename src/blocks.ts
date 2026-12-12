@@ -58,6 +58,8 @@ export interface SessionView {
   usage: ContextUsage | null;
   stats: Stats | null;
   instructions: string | null;
+  /** Le fichier d'instructions est trop long pour être envoyé en entier au modèle. */
+  instructionsClipped: boolean;
   /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
   lastCompaction: number | null;
   activity: Activity | null;
@@ -80,6 +82,7 @@ export function emptyView(): SessionView {
     usage: null,
     stats: null,
     instructions: null,
+    instructionsClipped: false,
     lastCompaction: null,
     activity: null,
     supervision: null,
@@ -111,8 +114,9 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, images: [], isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored({ messages, plan, running, usage, instructions, supervision, agent }: SessionData): SessionView {
-  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, supervision, agent };
+export function fromStored(data: SessionData): SessionView {
+  const { messages, plan, running, usage, instructions, supervision, agent } = data;
+  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, instructionsClipped: data.instructions_clipped, supervision, agent };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type Skill } from "../api";
+import { appendQuote } from "../appHelpers";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
 import { useSpeaker } from "../speaker";
 
@@ -21,6 +22,8 @@ interface Props {
   onEditLast?: () => void;
   /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
   draft?: { text: string; attachments: string[]; nonce: number } | null;
+  /** Passage d'une réponse à citer à la suite du texte déjà saisi ; `nonce` distingue deux citations. */
+  quote?: { text: string; nonce: number } | null;
   /** Un message est en cours de modification : Échap l'abandonne. */
   editing?: boolean;
   onCancelEdit?: () => void;
@@ -53,6 +56,7 @@ export function Composer({
   skills = [],
   onEditLast,
   draft,
+  quote,
   editing,
   onCancelEdit,
   footer,
@@ -76,6 +80,22 @@ export function Composer({
       requestAnimationFrame(() => el.setSelectionRange(draft.text.length, draft.text.length));
     }
   }, [draft?.nonce]);
+
+  // Citation demandée depuis le fil. Celle déjà là à l'ouverture de la session a été traitée ailleurs.
+  const quoted = useRef(quote?.nonce);
+  useEffect(() => {
+    if (!quote || quote.nonce === quoted.current) return;
+    quoted.current = quote.nonce;
+    setText((cur) => appendQuote(cur, quote.text));
+    const el = ref.current;
+    if (el) {
+      el.focus();
+      requestAnimationFrame(() => {
+        el.setSelectionRange(el.value.length, el.value.length);
+        el.scrollTop = el.scrollHeight;
+      });
+    }
+  }, [quote?.nonce]);
 
   // Hauteur automatique du champ.
   useEffect(() => {
@@ -140,11 +160,13 @@ export function Composer({
   }
 
   const commands = localCommands ? COMMANDS : [];
+  /** Un message part avec du texte, ou avec des pièces jointes seules. */
+  const canSend = !disabled && (!!text.trim() || attachments.length > 0);
   const speaker = useSpeaker();
 
   function send() {
     const t = text.trim();
-    if (!t || disabled) return;
+    if (!canSend) return;
     const cmd = commands.find((c) => (c.arg ? t.startsWith(c.name + " ") : t === c.name));
     if (cmd) {
       // Les commandes ne se mettent pas en file : elles attendent la fin du tour.
@@ -189,7 +211,7 @@ export function Composer({
       onCancelEdit?.();
       return;
     }
-    if (e.key === "ArrowUp" && !text && !running && onEditLast) {
+    if (e.key === "ArrowUp" && !text && attachments.length === 0 && !running && onEditLast) {
       e.preventDefault();
       onEditLast();
       return;
@@ -318,7 +340,7 @@ export function Composer({
             <button
               title="Envoyer (Entrée)"
               aria-label="Envoyer"
-              disabled={!text.trim() || !!disabled}
+              disabled={!canSend}
               className="w-10 shrink-0 bg-accent text-accent-fg flex items-center justify-center hover:bg-accent-hover disabled:bg-raised disabled:text-faint"
               onClick={send}
             >

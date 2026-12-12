@@ -137,6 +137,11 @@ async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
 
 /// Pareil, dans un dossier de projet déjà préparé.
 async fn run_in(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str) -> Run {
+    run_with(dir, mock, window, prompt, vec![]).await
+}
+
+/// Comme `run_in`, avec des pièces jointes.
+async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attachments: Vec<String>) -> Run {
     let big: String = (0..4000).map(|i| format!("ligne {i:05} : du contenu de remplissage pour le test\n")).collect();
     std::fs::write(dir.join("big.txt"), big).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -155,7 +160,7 @@ async fn run_in(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str) -> Run 
         settings,
         cancel: CancellationToken::new(),
     };
-    run_turn(ctx, prompt.into(), vec![]).await;
+    run_turn(ctx, prompt.into(), attachments).await;
     Run { state, session: session.id, events, dir }
 }
 
@@ -538,6 +543,25 @@ async fn the_model_sees_the_skills_and_loads_one_with_the_skill_tool() {
     let result = &msgs.iter().find(|m| m.message.role == "tool").unwrap().message;
     assert_ne!(result.is_error, Some(true), "{}", result.content);
     assert!(result.content.ends_with("Trois vers : 5, 7 puis 5 syllabes."), "{}", result.content);
+    assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn files_sent_without_a_message_reach_the_model_with_a_note() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.md"), "Contenu de la note.").unwrap();
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let run = run_with(dir, &mock, 32768, "", vec!["note.md".into()]).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sent = last_user_text(&reqs[0]);
+    assert!(sent.contains("Contenu de la note.") && sent.contains("without a message"), "{sent}");
+    // Le fil garde un message vide, et la session prend le nom du fichier.
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    assert_eq!((msgs[0].message.content.as_str(), msgs[0].message.attachments.len()), ("", 1));
+    assert_eq!(run.state.store.session(&run.session).unwrap().title, "note.md");
     assert_eq!(final_text(&run), "Fini.");
     std::fs::remove_dir_all(&run.dir).ok();
 }
