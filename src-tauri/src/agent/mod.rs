@@ -26,7 +26,7 @@ pub(crate) use context::run_compact;
 pub use context::estimate_usage;
 pub(crate) use dispatch::{run_tool, sub_slots};
 pub use context::run_continue;
-pub use prompt::{ensure_instructions_file, instructions_clipped, instructions_file};
+pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
 pub(crate) use step_loop::agent_loop;
 use context::*;
 pub(crate) use dispatch::{ask_permission, permission_mode};

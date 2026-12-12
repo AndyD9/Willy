@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, type Instructions, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -338,14 +338,22 @@ export default function App() {
     reveal(target.reveal);
   }
 
-  /** Ouvre le fichier d'instructions du projet dans l'éditeur par défaut ; il est créé s'il manque. */
-  async function openInstructions() {
+  /** Affiche l'état des fichiers d'instructions d'une session, tel que le serveur vient de le lire. */
+  function showInstructions(sessionId: string, state: Instructions) {
+    const v = views.current.get(sessionId);
+    if (!v) return;
+    v.instructions = state;
+    rerender();
+  }
+
+  /**
+   * Ouvre dans l'éditeur par défaut le fichier d'instructions du projet, ou celui de tous les
+   * projets (`global`) ; il est créé s'il manque.
+   */
+  async function openInstructions(global: boolean) {
     if (!active) return;
     try {
-      const name = await api.openInstructions(active.id);
-      const v = views.current.get(active.id);
-      if (v) v.instructions = name;
-      rerender();
+      showInstructions(active.id, await api.openInstructions(active.id, global));
     } catch (e) {
       showError("Impossible d'ouvrir le fichier d'instructions", e);
     }
@@ -419,6 +427,22 @@ export default function App() {
 
   const { running, waiting } = sessionStatus(views.current, agentStatus);
   const badge = badgeCount(waiting, unread);
+  // Les fichiers d'instructions changent hors de Willy (dans l'éditeur) ou pendant un tour
+  // (/init) : leur état est relu au retour dans la fenêtre et à la fin d'un tour.
+  const turnRunning = view?.running;
+  useEffect(() => {
+    const id = active?.id;
+    if (!id || turnRunning) return;
+    const refresh = () =>
+      api
+        .instructionsState(id)
+        .then((state) => showInstructions(id, state))
+        // La session a pu être supprimée entre-temps : rien à afficher.
+        .catch(() => {});
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [active?.id, turnRunning, views, rerender]);
   useEffect(() => {
     getCurrentWindow()
       .setBadgeCount(badge > 0 ? badge : undefined)

@@ -238,15 +238,24 @@ export interface TodoItem {
   independent?: boolean;
 }
 
+/** Fichiers d'instructions lus pour une session. */
+export interface Instructions {
+  /** Fichier du projet (WILLY.md, AGENTS.md ou CLAUDE.md), s'il y en a un. */
+  name: string | null;
+  /** Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. */
+  clipped: boolean;
+  /** Le fichier commun à tous les projets (~/.willy/WILLY.md) existe. */
+  global: boolean;
+  global_clipped: boolean;
+}
+
 export interface SessionData {
   messages: StoredMessage[];
   plan: TodoItem[];
   /** Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte. */
   pins: string[];
   running: boolean;
-  instructions: string | null;
-  /** Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. */
-  instructions_clipped: boolean;
+  instructions: Instructions;
   usage: ContextUsage | null;
   supervision: Supervision | null;
   /** Moteur actuel de la session : un agent CLI, ou le modèle local (null). */
@@ -441,8 +450,12 @@ export const api = {
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),
   searchFiles: (sessionId: string, query: string) => invoke<string[]>("search_files", { sessionId, query }),
-  /** Ouvre le fichier d'instructions de la session (créé s'il manque) et renvoie son nom. */
-  openInstructions: (sessionId: string) => invoke<string>("open_instructions", { sessionId }),
+  /**
+   * Ouvre le fichier d'instructions de la session, ou celui de tous les projets (`global`), créé
+   * s'il manque. Renvoie l'état des deux fichiers.
+   */
+  openInstructions: (sessionId: string, global: boolean) => invoke<Instructions>("open_instructions", { sessionId, global }),
+  instructionsState: (sessionId: string) => invoke<Instructions>("instructions_state", { sessionId }),
   superviseInfo: () => invoke<SuperviseInfo>("supervise_info"),
   /** Nouveau jeton : les agents CLI déjà configurés devront reprendre la commande. */
   superviseNewToken: () => invoke<SuperviseInfo>("supervise_new_token"),
