@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type Instructions, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -15,6 +15,7 @@ import { SidePanel } from "./components/SidePanel";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsPage } from "./components/SettingsPage";
 import { ChangesDialog } from "./components/ChangesDialog";
+import { FileEditor } from "./components/FileEditor";
 import { RestoreDialog } from "./components/RestoreDialog";
 import { SummaryDialog } from "./components/SummaryDialog";
 import { DocsDialog } from "./components/DocsDialog";
@@ -72,6 +73,8 @@ export default function App() {
   const updater = useUpdater();
   /** Fichier à montrer en ouvrant les modifications. */
   const [diffFile, setDiffFile] = useState<string | null>(null);
+  /** Fichier ouvert dans l'éditeur. */
+  const [editedFile, setEditedFile] = useState<OpenedFile | null>(null);
   /** Message de la session ouverte en cours de modification : la conversation reprendra de là. */
   const [editing, setEditing] = useState<UserBlock | null>(null);
   /** Fichiers écrits par l'agent depuis ce message, et si l'utilisateur veut les remettre en état à l'envoi. */
@@ -80,6 +83,8 @@ export default function App() {
   const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
   /** Passage d'une réponse à citer dans la zone de saisie. */
   const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
+
+  const quoteText = (text: string) => setQuote({ text, nonce: Date.now() });
 
   async function showError(title: string, e: unknown) {
     await ask({ title, message: String(e), alert: true });
@@ -358,8 +363,20 @@ export default function App() {
     }
   }
 
-  /** Fichier cité par un outil : son diff s'il fait partie des modifications, sinon le Finder. */
-  function openFile(path: string) {
+  /** Ouvre un fichier de la session dans l'éditeur. Renvoie false s'il ne s'y ouvre pas (dossier, image, hors du projet). */
+  async function editFile(path: string, quiet = false) {
+    if (!active) return false;
+    try {
+      setEditedFile(await api.openFile(active.id, path));
+      return true;
+    } catch (e) {
+      if (!quiet) showError("Impossible d'ouvrir le fichier", e);
+      return false;
+    }
+  }
+
+  /** Fichier cité par un outil : son diff s'il fait partie des modifications, sinon l'éditeur, ou le Finder s'il ne s'y ouvre pas. */
+  async function openFile(path: string) {
     if (!active || !project) return;
     const target = locateFile(path, active.worktree ?? project.path, changes?.files);
     if ("diff" in target) {
@@ -367,7 +384,7 @@ export default function App() {
       setDialog("changes");
       return;
     }
-    reveal(target.reveal);
+    if (!(await editFile(target.path, true))) reveal(target.path);
   }
 
   /** Affiche l'état des fichiers d'instructions d'une session, tel que le serveur vient de le lire. */
@@ -444,7 +461,7 @@ export default function App() {
       return next;
     });
   useShortcuts({
-    blocked: !!(dialog || showSettings || confirmNode || renaming),
+    blocked: !!(dialog || editedFile || showSettings || confirmNode || renaming),
     palette,
     active,
     view,
@@ -662,6 +679,7 @@ export default function App() {
                   <TranscriptActionsProvider
                     value={{
                       onOpenFile: openFile,
+                      onQuote: quoteText,
                       loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEdit: view.running || byAgent ? undefined : edit,
@@ -670,7 +688,7 @@ export default function App() {
                     }}
                   >
                     <BlockList blocks={view.blocks} running={view.running} />
-                    <SelectionReply onQuote={(text) => setQuote({ text, nonce: Date.now() })} onPin={agent ? undefined : pin} />
+                    <SelectionReply onQuote={quoteText} onPin={agent ? undefined : pin} />
                   </TranscriptActionsProvider>
                 )}
                 {view.running && view.activity && !hasPendingPermission(view.blocks) && (
@@ -830,6 +848,16 @@ export default function App() {
           }}
         />
       )}
+      {editedFile && active && (
+        <FileEditor
+          key={editedFile.abs}
+          sessionId={active.id}
+          file={editedFile}
+          onReveal={reveal}
+          onSaved={() => refreshChanges(active.id)}
+          onClose={() => setEditedFile(null)}
+        />
+      )}
       {dialog === "restore" && active && editing && (
         <RestoreDialog
           sessionId={active.id}
@@ -889,6 +917,7 @@ export default function App() {
           activeSession={active?.id ?? null}
           actions={paletteActions}
           onSelectSession={selectSession}
+          onOpenFile={editFile}
           onClose={() => setPalette(false)}
         />
       )}

@@ -1,8 +1,8 @@
-// Au-dessus d'un passage sélectionné dans le fil : « Répondre » le cite dans la zone de saisie,
+// Au-dessus d'un passage sélectionné dans le fil : « Citer » le reprend dans la zone de saisie,
 // pour que le modèle sache de quel point on parle ; « Épingler » le garde mot pour mot dans chaque
 // résumé du contexte.
 import { useEffect, useState } from "react";
-import { Pin, Reply } from "../icons";
+import { Pin, Quote } from "../icons";
 
 /** Marque, dans le fil, le texte qu'on peut citer ou épingler. */
 export const QUOTABLE = "data-quotable";
@@ -52,7 +52,7 @@ export function SelectionReply({ onQuote, onPin }: { onQuote: (text: string) => 
       onMouseDown={(e) => e.preventDefault()}
     >
       <button className="btn btn-sm text-fg" title="Citer ce passage dans ton prochain message" onClick={run(onQuote)}>
-        <Reply className="w-3 h-3" /> Répondre
+        <Quote className="w-3 h-3" /> Citer
       </button>
       {onPin && (
         <button

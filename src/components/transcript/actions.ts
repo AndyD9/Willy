@@ -9,7 +9,9 @@ export interface TranscriptActions {
   onRetry?: () => void;
   /** Corriger le dernier résumé du contexte (absent pendant un tour, ou avec un agent CLI). */
   onEditSummary?: () => void;
-  /** Ouvrir un fichier cité par un outil : son diff s'il a changé, sinon le Finder. */
+  /** Citer un message entier dans la zone de saisie. */
+  onQuote?: (text: string) => void;
+  /** Ouvrir un fichier cité par un outil : son diff s'il a changé, sinon l'éditeur. */
   onOpenFile?: (path: string) => void;
   /** Lire une image renvoyée par un outil (absent quand les images ne sont pas affichées). */
   loadImage?: (name: string) => Promise<ArrayBuffer>;

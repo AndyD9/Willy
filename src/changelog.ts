@@ -4,6 +4,13 @@
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.6.0",
+    changes: [
+      "Éditeur de fichier : ⌘K, le nom du fichier, Entrée. Pour changer une valeur dans un .env ou une configuration sans ouvrir un autre éditeur ni passer par le modèle.",
+      "« Citer » sous chaque message le reprend en citation dans la zone de saisie ; sur un passage sélectionné, « Répondre » s'appelle aussi « Citer ».",
+    ],
+  },
+  {
     version: "0.5.0",
     changes: [
       "Longs contextes : épingle un passage pour qu'il survive aux résumés, corrige un résumé, ou continue dans une session neuve qui part du résumé.",
