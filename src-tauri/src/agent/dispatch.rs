@@ -128,8 +128,10 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                 let (title, detail) = tools::describe(name, &args);
                 ask_permission(ctx, parent, name, title, detail).await?;
             }
-            if let (Some(path), "edit_file" | "write_file") = (&target, name) {
-                snapshot(ctx, parent, path);
+            match (&target, name) {
+                (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)),
+                (_, "bash") => snapshot(ctx, parent, None),
+                _ => {}
             }
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
             if let (Some(path), "read_file" | "edit_file" | "write_file") = (&target, name) {
@@ -140,17 +142,22 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
     }
 }
 
-/// Garde l'état du fichier avant que l'agent y écrive, pour un retour en arrière. Un échec ne
-/// bloque pas l'écriture : l'utilisateur est prévenu que ce fichier ne pourra pas être restauré.
-fn snapshot(ctx: &Ctx, parent: Option<&str>, path: &std::path::Path) {
+/// Garde l'état d'avant pour un retour en arrière : celui du fichier que l'agent va écrire, ou
+/// celui de tout le dossier (`path` absent) avant une commande. Un échec ne bloque pas l'outil :
+/// l'utilisateur est prévenu que ce ne sera pas restaurable.
+fn snapshot(ctx: &Ctx, parent: Option<&str>, path: Option<&std::path::Path>) {
+    use crate::checkpoint::{save, save_tree};
+    let (data, id) = (&ctx.state.data_dir, &ctx.session_id);
     // Rangé sous le dernier message de l'utilisateur : celui qui a lancé le tour, même repris
     // après un redémarrage ou relancé sans nouveau message.
-    let saved = ctx.state.store.last_user_id(&ctx.session_id).and_then(|turn| match turn {
-        Some(turn) => crate::checkpoint::save(&ctx.state.data_dir, &ctx.session_id, turn, path),
-        None => Ok(()),
+    let saved = ctx.state.store.last_user_id(id).and_then(|turn| match (turn, path) {
+        (Some(turn), Some(path)) => save(data, id, turn, path),
+        (Some(turn), None) => save_tree(data, id, turn, &ctx.root),
+        (None, _) => Ok(()),
     });
     if let Err(e) = saved {
-        let message = format!("État d'avant non gardé pour {} ({e:#}) : ce fichier ne pourra pas être restauré.", path.display());
+        let what = path.map_or("le dossier".to_string(), |p| p.display().to_string());
+        let message = format!("État d'avant non gardé pour {what} ({e:#}) : un retour en arrière ne pourra pas le restaurer.");
         ctx.emit(parent, AgentEvent::Notice { message });
     }
 }

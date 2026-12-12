@@ -36,7 +36,7 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
   );
 }
 
-function SummaryDivider({ text, covered, pending }: { text: string; covered: number; pending: boolean }) {
+function SummaryDivider({ text, covered, pending, onEdit }: { text: string; covered: number; pending: boolean; onEdit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="py-1">
@@ -57,6 +57,11 @@ function SummaryDivider({ text, covered, pending }: { text: string; covered: num
       {open && (
         <div className="md selectable mt-3 text-xs text-muted border border-line bg-panel px-3 py-2">
           <Markdown text={text} />
+          {onEdit && (
+            <button className="btn btn-sm btn-ghost mt-2 -ml-2" title="Le modèle lira ta version à la place" onClick={onEdit}>
+              Corriger le résumé
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -124,7 +129,8 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
     case "tool":
       return <ToolCard tool={block} reasoning={reasoning} />;
     case "summary":
-      return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} />;
+      // Seul le dernier résumé est lu par le modèle : c'est le seul qui se corrige.
+      return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;
     case "error":
       return (
         <div className="flex items-start gap-3 border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">

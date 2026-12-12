@@ -28,6 +28,10 @@ export function SessionBanners(p: {
   /** L'utilisateur a demandé de les restaurer à l'envoi. */
   restore: boolean;
   onRestore: (restore: boolean) => void;
+  /** Voir ce que la restauration changerait. */
+  onPreviewRestore: () => void;
+  /** Envoyer la nouvelle version dans une session à part, en gardant celle-ci entière (absent si impossible). */
+  onFork?: () => void;
 }) {
   const perm = p.pending;
   const speaker = useSpeaker();
@@ -109,14 +113,32 @@ export function SessionBanners(p: {
             {p.restorable.length > 0 && (
               <label
                 className="flex items-center gap-2 mt-1 text-fg cursor-pointer"
-                title={`Remet dans leur état d'avant : ${p.restorable.join(", ")}. Ce qu'une commande du terminal a changé n'est pas couvert, et tes propres modifications de ces fichiers seraient perdues.`}
+                title={`Remet dans leur état d'avant : ${p.restorable.join(", ")}. Tes propres modifications de ces fichiers seraient perdues. Hors d'un dépôt git, ce qu'une commande du terminal a changé n'est pas couvert.`}
               >
                 <input type="checkbox" checked={p.restore} onChange={(e) => p.onRestore(e.target.checked)} />
                 Remettre aussi {files(p.restorable.length)} dans {p.restorable.length > 1 ? "leur" : "son"} état d'avant
+                <button
+                  className="h-6 px-1 text-muted underline hover:text-fg"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    p.onPreviewRestore();
+                  }}
+                >
+                  Voir ce qui change
+                </button>
               </label>
             )}
           </span>
           <span className="flex items-center gap-2 text-faint">
+            {p.onFork && (
+              <button
+                className="btn btn-sm btn-ghost"
+                title="Ouvre une session neuve qui reprend la conversation jusqu'à ce message. Celle-ci reste entière ; les fichiers ne bougent pas."
+                onClick={p.onFork}
+              >
+                Reprendre dans une nouvelle session
+              </button>
+            )}
             <Kbd>Échap</Kbd> pour annuler
           </span>
         </Banner>

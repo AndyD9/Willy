@@ -55,6 +55,72 @@ pub(crate) fn rewind_session(
     }))
 }
 
+/// Ce que restaurer les fichiers changerait (voir `restorable_files`), en diff unifié de l'état
+/// actuel vers l'état restauré.
+#[tauri::command]
+pub(crate) fn restore_preview(state: S, session_id: String, expected: String, back: usize) -> Result<String, String> {
+    let Some(m) = state.store.user_message(&session_id, back, &expected).map_err(e)? else { return Ok(String::new()) };
+    let root = state.store.session_root(&session_id).map_err(e)?;
+    Ok(crate::checkpoint::preview_since(&state.data_dir, &session_id, m.db_id.unwrap_or(i64::MAX), &root))
+}
+
+/// Ouvre une session neuve qui reprend la conversation jusqu'au message visé, lui non compris :
+/// l'original reste entier. Les fichiers ne bougent pas. Renvoie la session et le message, à
+/// remettre dans la zone de saisie.
+#[tauri::command]
+pub(crate) fn fork_session(state: S, session_id: String, expected: String, back: usize) -> Result<Forked, String> {
+    let store = &state.store;
+    let old = store.session(&session_id).map_err(e)?;
+    if old.worktree.is_some() {
+        return Err("Une session isolée garde sa branche : elle ne se reprend pas ailleurs.".into());
+    }
+    let Some(m) = store.user_message(&session_id, back, &expected).map_err(e)? else {
+        return Err("Ce message n'est plus à cette place dans la conversation enregistrée.".into());
+    };
+    let next = store.create_session(&old.project_id).map_err(e)?;
+    let seed = || -> anyhow::Result<()> {
+        store.copy_messages_before(&session_id, &next.id, m.db_id.unwrap_or(0))?;
+        store.set_pins(&next.id, &store.pins(&session_id)?)?;
+        store.set_carried_files(&next.id, &store.carried_files(&session_id)?)?;
+        store.set_continued_from(&next.id, &session_id)?;
+        let title: String = format!("Variante · {}", old.title).chars().take(60).collect();
+        store.rename_session(&next.id, &title)
+    };
+    // Pas de session à moitié préparée dans la liste.
+    if let Err(err) = seed() {
+        let _ = store.delete_session(&next.id);
+        return Err(e(err));
+    }
+    crate::images::copy_all(&state.data_dir, &session_id, &next.id);
+    Ok(Forked { session: store.session(&next.id).map_err(e)?, text: m.content, attachments: m.attachments })
+}
+
+#[derive(Serialize)]
+pub(crate) struct Forked {
+    session: crate::types::Session,
+    text: String,
+    attachments: Vec<String>,
+}
+
+/// Le texte du dernier résumé de la session, sans l'en-tête ni les faits ajoutés par Willy.
+#[tauri::command]
+pub(crate) fn summary_text(state: S, session_id: String) -> Result<Option<String>, String> {
+    Ok(state.store.last_summary(&session_id).map_err(e)?.map(|c| crate::compact::strip_summary_header(&c)))
+}
+
+/// Remplace le texte du dernier résumé par celui que l'utilisateur a corrigé : c'est ce que le
+/// modèle lira à la place des messages résumés.
+#[tauri::command]
+pub(crate) fn edit_summary(state: S, session_id: String, text: String) -> Result<(), String> {
+    if state.is_running(&session_id) {
+        return Err("Willy travaille encore dans cette session.".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Un résumé vide ferait tout oublier au modèle.".into());
+    }
+    state.store.update_last_summary(&session_id, |content| crate::compact::replace_summary(content, &text)).map_err(e)
+}
+
 /// Fichiers que Willy peut remettre dans leur état d'avant si la conversation reprend au message
 /// visé (voir `rewind_session`). Vide si ce message n'est plus à cette place.
 #[tauri::command]

@@ -1,6 +1,6 @@
 [package]
 name = "willy"
-version = "0.4.0"
+version = "0.5.0"
 description = "Willy — agent local pour LLM locaux"
 authors = ["you"]
 edition = "2024"

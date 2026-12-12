@@ -290,9 +290,9 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
                 Ouvrir
               </button>
             }
-            title={`Cette session continue « ${origin.title} » : elle est partie de son résumé`}
+            title={`Cette session est partie de « ${origin.title} » : de son résumé, ou de la conversation jusqu'à un message`}
           >
-            Suite de <span className="text-muted">{origin.title}</span>
+            Issue de <span className="text-muted">{origin.title}</span>
           </Row>
         )}
         <InstructionsRow

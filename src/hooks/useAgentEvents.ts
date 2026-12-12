@@ -190,5 +190,5 @@ export function useAgentEvents({
     rerender();
   }
 
-  return { queued, sendTo, runCommand, rewindAndSend, continueIn, cancelQueued };
+  return { queued, sendTo, runCommand, rewindAndSend, continueIn, cancelQueued, reloadView };
 }

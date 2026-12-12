@@ -173,6 +173,12 @@ pub(crate) fn instructions_state(state: S, session_id: String) -> Result<agent::
 }
 
 /// Chemins du dossier de la session qui correspondent à la saisie (pièces jointes).
+/// Sessions dont un message contient tous les mots cherchés (⌘K).
+#[tauri::command]
+pub(crate) fn search_messages(state: S, query: String) -> Result<Vec<crate::store::MessageHit>, String> {
+    state.store.search_messages(&query, 20).map_err(e)
+}
+
 #[tauri::command]
 pub(crate) async fn search_files(state: S<'_>, session_id: String, query: String) -> Result<Vec<String>, String> {
     let root = state.store.session_root(&session_id).map_err(e)?;

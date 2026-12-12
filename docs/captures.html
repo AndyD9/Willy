@@ -167,6 +167,34 @@
           return { text: target.message.content, attachments: target.message.attachments ?? [], restored, not_restored: [] };
         },
         restorable_files: (a) => demoRestorable(a.sessionId),
+        restore_preview: (a) => demoRestorable(a.sessionId).map((f) => `diff --git a/${f} b/${f}\n@@ -1,3 +1,2 @@\n import json\n-from functools import wraps\n-CACHE_TTL = 600\n+CACHE_TTL = 0\n`).join(""),
+        fork_session: (a) => {
+          const project = projectOf(a.sessionId);
+          const from = sessions[project].find((x) => x.id === a.sessionId);
+          const users = userMessages(a.sessionId);
+          const target = users[users.length - 1 - a.back];
+          if (!target || target.message.content !== a.expected) throw "Ce message n'est plus à cette place dans la conversation enregistrée.";
+          const d = dataOf(a.sessionId);
+          const next = sess("s" + Date.now(), project, "Variante · " + from.title, 0, { continued_from: from.id });
+          sessions[project].unshift(next);
+          data[next.id] = { ...empty(), instructions: d.instructions, pins: [...d.pins], messages: d.messages.slice(0, target.at) };
+          return { session: next, text: target.message.content, attachments: target.message.attachments ?? [] };
+        },
+        summary_text: (a) => {
+          const m = [...dataOf(a.sessionId).messages].reverse().find((x) => x.message.is_summary);
+          return m ? m.message.content.replace(/^\[[^\]]*\]\s*/, "") : null;
+        },
+        edit_summary: (a) => {
+          const m = [...dataOf(a.sessionId).messages].reverse().find((x) => x.message.is_summary);
+          if (m) m.message.content = "[Résumé]\n\n" + a.text.trim();
+        },
+        search_messages: (a) => {
+          const q = a.query.toLowerCase();
+          return Object.values(sessions).flat().flatMap((x) => {
+            const hit = (data[x.id]?.messages ?? []).find((m) => !m.parent && m.message.content?.toLowerCase().includes(q));
+            return hit ? [{ session_id: x.id, snippet: hit.message.content.slice(0, 120), by_user: hit.message.role === "user" }] : [];
+          });
+        },
         add_pin: (a) => { const d = dataOf(a.sessionId); if (!d.pins.includes(a.text.trim())) d.pins.push(a.text.trim()); return d.pins; },
         remove_pin: (a) => { const d = dataOf(a.sessionId); d.pins.splice(a.index, 1); return d.pins; },
         instructions_state: (a) => dataOf(a.sessionId).instructions,

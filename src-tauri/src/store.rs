@@ -12,6 +12,42 @@ fn now() -> i64 {
     crate::clock::now_ms()
 }
 
+/// Une session trouvée par le texte d'un de ses messages.
+#[derive(Debug, serde::Serialize)]
+pub struct MessageHit {
+    pub session_id: String,
+    /// Le passage autour du premier mot cherché.
+    pub snippet: String,
+    pub by_user: bool,
+}
+
+/// Minuscules sans accents, caractère pour caractère : « Réglages » se cherche comme « reglages ».
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'ç' => 'c',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            c => c,
+        })
+        .collect()
+}
+
+/// Une ligne d'environ 120 caractères de `content` autour de `word` (déjà plié par `fold`).
+fn snippet(content: &str, word: &str) -> String {
+    let chars: Vec<char> = content.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+    let folded: Vec<char> = chars.iter().flat_map(|c| fold(&c.to_string()).chars().next()).collect();
+    let needle: Vec<char> = word.chars().collect();
+    let at = folded.windows(needle.len().max(1)).position(|w| w == needle.as_slice()).unwrap_or(0);
+    let (start, end) = (at.saturating_sub(40), (at + 80).min(chars.len()));
+    let text: String = chars[start..end].iter().collect();
+    format!("{}{}{}", if start > 0 { "…" } else { "" }, text.trim(), if end < chars.len() { "…" } else { "" })
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
@@ -552,6 +588,70 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(Some(m))
     }
 
+    /// Le dernier résumé de la session, s'il y en a un.
+    pub fn last_summary(&self, session_id: &str) -> Result<Option<String>> {
+        let mut found = None;
+        self.update_last_summary(session_id, |content| {
+            found = Some(content.to_string());
+            content.to_string()
+        })?;
+        Ok(found)
+    }
+
+    /// Copie dans la session `to` les messages de `from` antérieurs au message `before`,
+    /// sous-agents compris. Les résumés copiés continuent de couvrir les mêmes messages.
+    pub fn copy_messages_before(&self, from: &str, to: &str, before: i64) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
+        let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+        // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
+        let mut ids: Vec<(i64, i64)> = Vec::new();
+        for row in rows {
+            let (id, parent, mut body) = row?;
+            if let Ok(mut m) = serde_json::from_str::<Message>(&body)
+                && let Some(until) = m.summary_until
+            {
+                m.summary_until = Some(ids.iter().rev().find(|(old, _)| *old <= until).map_or(0, |(_, new)| *new));
+                body = serde_json::to_string(&m)?;
+            }
+            c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![to, parent, body])?;
+            ids.push((id, c.last_insert_rowid()));
+        }
+        Ok(())
+    }
+
+    /// Sessions dont un message (de l'utilisateur ou du modèle) contient tous les mots de `query`,
+    /// sans tenir compte de la casse ni des accents : la plus récente d'abord, un extrait par
+    /// session, `limit` au plus.
+    pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<MessageHit>> {
+        let words: Vec<String> = fold(query).split_whitespace().map(String::from).collect();
+        let Some(first) = words.first() else { return Ok(Vec::new()) };
+        // Tout est relu ici : la base ne sait pas ignorer les accents.
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT session_id, body FROM messages WHERE parent IS NULL ORDER BY id DESC")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut hits: Vec<MessageHit> = Vec::new();
+        for row in rows {
+            let (session_id, body) = row?;
+            if hits.iter().any(|h| h.session_id == session_id) {
+                continue;
+            }
+            let Ok(m) = serde_json::from_str::<Message>(&body) else { continue };
+            if !matches!(m.role.as_str(), "user" | "assistant") || m.is_summary == Some(true) {
+                continue;
+            }
+            let folded = fold(&m.content);
+            if !words.iter().all(|w| folded.contains(w.as_str())) {
+                continue;
+            }
+            hits.push(MessageHit { session_id, snippet: snippet(&m.content, first), by_user: m.role == "user" });
+            if hits.len() >= limit {
+                break;
+            }
+        }
+        Ok(hits)
+    }
+
     /// Réécrit le dernier résumé de la session avec `rewrite` (ses passages épinglés ont changé).
     /// Sans effet s'il n'y a pas encore de résumé.
     pub fn update_last_summary(&self, session_id: &str, rewrite: impl FnOnce(&str) -> String) -> Result<()> {
@@ -776,6 +876,54 @@ mod tests {
         store.add_message(&s.id, None, &Message::user("cinq".into())).unwrap();
         assert!(store.rewind_user(&s.id, 1, "quatre").is_err());
         assert!(store.rewind_user(&s.id, 0, "cinq").unwrap().is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_fork_keeps_the_messages_before_and_its_summaries_still_cover_them() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
+        store.add_message(&a.id, None, &Message::user("un".into())).unwrap();
+        let covered = store.add_message(&a.id, None, &Message::user("deux".into())).unwrap();
+        store.add_message(&a.id, None, &crate::compact::summary_message("Résumé.", "", 2, Some(covered))).unwrap();
+        store.add_message(&a.id, None, &Message::user("trois".into())).unwrap();
+        store.add_message(&a.id, Some("call"), &Message::user("sous-agent".into())).unwrap();
+        let cut = store.add_message(&a.id, None, &Message::user("quatre".into())).unwrap();
+        store.add_message(&a.id, None, &Message::user("cinq".into())).unwrap();
+
+        store.copy_messages_before(&a.id, &b.id, cut).unwrap();
+        // Le modèle voit le résumé puis « trois » : ni ce que le résumé couvre, ni la suite.
+        let seen: Vec<String> = store.history(&b.id).unwrap().into_iter().map(|m| m.content).collect();
+        assert!(seen.len() == 2 && seen[0].ends_with("Résumé.") && seen[1] == "trois", "{seen:?}");
+        assert_eq!(store.all_messages(&b.id).unwrap().len(), 5);
+        // L'original n'a pas bougé.
+        assert_eq!(store.all_messages(&a.id).unwrap().len(), 7);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sessions_are_found_by_the_text_of_their_messages() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
+        store.add_message(&a.id, None, &Message::user("Ajoute un cache disque aux prévisions météo.".into())).unwrap();
+        store.add_message(&a.id, None, &Message::user("Le cache expire trop tôt.".into())).unwrap();
+        store.add_message(&b.id, None, &Message::user("Rien à voir.".into())).unwrap();
+        store.add_message(&b.id, Some("call"), &Message::user("cache, mais dans un sous-agent".into())).unwrap();
+
+        // Sans casse ni accents, tous les mots, un seul résultat par session (le plus récent).
+        let hits = store.search_messages("CACHE", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].session_id.as_str(), hits[0].snippet.as_str(), hits[0].by_user), (a.id.as_str(), "Le cache expire trop tôt.", true));
+        assert_eq!(store.search_messages("previsions cache", 10).unwrap().len(), 1);
+        assert_eq!(store.search_messages("météo", 10).unwrap().len(), 1);
+        assert!(store.search_messages("cache absent", 10).unwrap().is_empty());
+        assert!(store.search_messages("  ", 10).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
