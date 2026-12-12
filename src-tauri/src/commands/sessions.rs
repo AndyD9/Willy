@@ -128,10 +128,8 @@ pub(crate) struct SessionData {
     /// Passages épinglés par l'utilisateur.
     pins: Vec<String>,
     running: bool,
-    /// Fichier d'instructions du projet (WILLY.md, AGENTS.md ou CLAUDE.md).
-    instructions: Option<String>,
-    /// Ce fichier est trop long : le modèle n'en reçoit que le début et la fin.
-    instructions_clipped: bool,
+    /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
+    instructions: agent::Instructions,
     usage: Option<ContextUsage>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
@@ -148,22 +146,27 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
         plan: state.store.plan(&id).map_err(e)?,
         pins: state.store.pins(&id).map_err(e)?,
         running: state.is_running(&id),
-        instructions: agent::instructions_file(&root).map(String::from),
-        instructions_clipped: agent::instructions_clipped(&root),
+        instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
         supervision: crate::supervise::supervision_of(&state, &id),
         agent: state.store.session(&id).map_err(e)?.agent,
     })
 }
 
-/// Ouvre le fichier d'instructions de la session dans l'éditeur par défaut, en créant `WILLY.md`
-/// s'il n'y en a pas. Renvoie son nom.
+/// Ouvre dans l'éditeur par défaut le fichier d'instructions de la session, ou celui de tous les
+/// projets (`global`), en le créant s'il n'existe pas. Renvoie l'état des deux fichiers.
 #[tauri::command]
-pub(crate) fn open_instructions(state: S, session_id: String) -> Result<String, String> {
+pub(crate) fn open_instructions(state: S, session_id: String, global: bool) -> Result<agent::Instructions, String> {
     let root = state.store.session_root(&session_id).map_err(e)?;
-    let path = agent::ensure_instructions_file(&root).map_err(e)?;
+    let path = if global { agent::ensure_global_instructions_file() } else { agent::ensure_instructions_file(&root) }.map_err(e)?;
     tauri_plugin_opener::open_path(&path, None::<&str>).map_err(e)?;
-    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    Ok(agent::instructions_state(&root))
+}
+
+/// État des fichiers d'instructions d'une session, relu quand l'utilisateur revient de son éditeur.
+#[tauri::command]
+pub(crate) fn instructions_state(state: S, session_id: String) -> Result<agent::Instructions, String> {
+    Ok(agent::instructions_state(&state.store.session_root(&session_id).map_err(e)?))
 }
 
 /// Chemins du dossier de la session qui correspondent à la saisie (pièces jointes).

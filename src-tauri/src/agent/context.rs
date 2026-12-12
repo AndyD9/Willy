@@ -210,7 +210,8 @@ pub(super) fn drop_oldest(history: &mut Vec<Message>, keep_chars: usize) -> usiz
 /// Faits suivis par Willy dans le journal de la session : passages épinglés, plan, fichiers modifiés, commandes.
 pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
     let plan = ctx.state.store.plan(&ctx.session_id).unwrap_or_default();
-    let mut files: Vec<String> = Vec::new();
+    // Une suite de session part des fichiers déjà modifiés dans celle qu'elle continue.
+    let mut files: Vec<String> = ctx.state.store.carried_files(&ctx.session_id).unwrap_or_default();
     let mut commands: Vec<String> = Vec::new();
     let messages = ctx.state.store.all_messages(&ctx.session_id).unwrap_or_default();
     // Une écriture refusée ou ratée n'a changé aucun fichier.
@@ -311,6 +312,7 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
         store.add_message(&next.id, None, &compact::handoff_message(&summary, &compact::facts_text(&facts), history.len()))?;
         store.set_plan(&next.id, &facts.plan)?;
         store.set_pins(&next.id, &facts.pins)?;
+        store.set_carried_files(&next.id, &facts.files_changed)?;
         let title: String = format!("Suite · {}", old.title).chars().take(60).collect();
         store.rename_session(&next.id, &title)
     };

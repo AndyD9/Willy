@@ -1,6 +1,7 @@
 //! Prompt système de l'agent principal et des sous-agents.
 
 use super::*;
+use std::path::{Path, PathBuf};
 
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
     let mut p = system_text(&ctx.root, &skills(ctx), &ctx.settings, sub_agent);
@@ -22,33 +23,95 @@ pub(super) const INSTRUCTIONS_NAMES: [&str; 3] = ["WILLY.md", "AGENTS.md", "CLAU
 pub(super) const INSTRUCTIONS_MAX: usize = 6000;
 
 /// Fichier d'instructions du projet lu par Willy, s'il y en a un.
-pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {
+pub fn instructions_file(root: &Path) -> Option<&'static str> {
     INSTRUCTIONS_NAMES.into_iter().find(|n| root.join(n).is_file())
 }
 
-/// Le fichier d'instructions dépasse ce que Willy en envoie au modèle.
-pub fn instructions_clipped(root: &std::path::Path) -> bool {
-    instructions_file(root)
-        .and_then(|n| std::fs::metadata(root.join(n)).ok())
-        .is_some_and(|m| m.len() > INSTRUCTIONS_MAX as u64)
+/// Fichier d'instructions de l'utilisateur pour tous ses projets (`~/.willy/WILLY.md`).
+pub fn global_instructions_path() -> PathBuf {
+    tools::willy_dir().join(INSTRUCTIONS_NAMES[0])
+}
+
+/// Ce que l'interface montre des fichiers d'instructions d'une session.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct Instructions {
+    /// Fichier du projet (WILLY.md, AGENTS.md ou CLAUDE.md), s'il y en a un.
+    pub name: Option<String>,
+    /// Ce fichier est trop long : le modèle n'en reçoit que le début et la fin.
+    pub clipped: bool,
+    /// Le fichier commun à tous les projets existe.
+    pub global: bool,
+    pub global_clipped: bool,
+}
+
+pub fn instructions_state(root: &Path) -> Instructions {
+    state_with(root, &global_instructions_path())
+}
+
+fn state_with(root: &Path, global: &Path) -> Instructions {
+    let project = instructions_file(root).map(|n| root.join(n));
+    Instructions {
+        name: instructions_file(root).map(String::from),
+        clipped: project.is_some_and(|p| too_long(&p)),
+        global: global.is_file(),
+        global_clipped: too_long(global),
+    }
+}
+
+/// Le fichier dépasse ce que Willy en envoie au modèle.
+fn too_long(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > INSTRUCTIONS_MAX as u64)
 }
 
 /// Le fichier d'instructions du projet, créé (`WILLY.md`) s'il n'y en a pas encore.
-pub fn ensure_instructions_file(root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    if let Some(name) = instructions_file(root) {
-        return Ok(root.join(name));
+pub fn ensure_instructions_file(root: &Path) -> std::io::Result<PathBuf> {
+    match instructions_file(root) {
+        Some(name) => Ok(root.join(name)),
+        None => created(root.join(INSTRUCTIONS_NAMES[0]), PROJECT_TEMPLATE),
     }
-    let path = root.join(INSTRUCTIONS_NAMES[0]);
-    std::fs::write(&path, INSTRUCTIONS_TEMPLATE)?;
+}
+
+/// Le fichier d'instructions commun à tous les projets, créé s'il n'existe pas encore.
+pub fn ensure_global_instructions_file() -> std::io::Result<PathBuf> {
+    let path = global_instructions_path();
+    if path.is_file() { Ok(path) } else { created(path, GLOBAL_TEMPLATE) }
+}
+
+fn created(path: PathBuf, template: &str) -> std::io::Result<PathBuf> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, template)?;
     Ok(path)
 }
 
-const INSTRUCTIONS_TEMPLATE: &str = "# Instructions du projet\n\n\
+const PROJECT_TEMPLATE: &str = "# Instructions du projet\n\n\
     <!-- Willy lit ce fichier au début de chaque tour. Écris ici ce qu'il doit savoir sans avoir à le \
     redécouvrir : à quoi sert le projet, les commandes pour le lancer et le tester, les conventions, les pièges. -->\n";
 
+const GLOBAL_TEMPLATE: &str = "# Instructions pour tous les projets\n\n\
+    <!-- Willy lit ce fichier au début de chaque tour, dans tous tes projets, avant les instructions du projet. \
+    Écris ici tes préférences qui valent partout : langue, ton, façon de travailler, ce qu'il ne doit jamais faire. -->\n";
+
+/// Les instructions de l'utilisateur dans le prompt système : celles de tous ses projets, puis
+/// celles du projet, qui passent donc en dernier. Chacune est coupée à `INSTRUCTIONS_MAX`.
+fn instructions_section(root: &Path, global: &Path) -> String {
+    let mut out = String::new();
+    let mut push = |title: &str, path: &Path| {
+        if let Ok(t) = std::fs::read_to_string(path)
+            && !t.trim().is_empty() {
+                out.push_str(&format!("\n{title}:\n{}\n", tools::clip(&t, INSTRUCTIONS_MAX)));
+            }
+    };
+    push("User instructions for all projects", global);
+    if let Some(name) = instructions_file(root) {
+        push(&format!("Project instructions ({name})"), &root.join(name));
+    }
+    out
+}
+
 pub(super) fn system_text(
-    root_path: &std::path::Path,
+    root_path: &Path,
     skills: &[crate::skills::Skill],
     settings: &Settings,
     sub_agent: bool,
@@ -88,10 +151,7 @@ pub(super) fn system_text(
             }
         )
     };
-    if let Some(name) = instructions_file(root_path)
-        && let Ok(t) = std::fs::read_to_string(root_path.join(name)) {
-            p.push_str(&format!("\nProject instructions ({name}):\n{}\n", tools::clip(&t, INSTRUCTIONS_MAX)));
-        }
+    p.push_str(&instructions_section(root_path, &global_instructions_path()));
     p.push_str(&crate::skills::prompt_section(skills));
     p
 }
@@ -100,22 +160,47 @@ pub(super) fn system_text(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_instructions_file_is_created_once_and_flagged_when_too_long() {
+    fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(instructions_file(&dir), None);
-        assert!(!instructions_clipped(&dir));
+        dir
+    }
+
+    #[test]
+    fn the_instructions_file_is_created_once_and_flagged_when_too_long() {
+        let dir = temp();
+        let global = dir.join("home/WILLY.md");
+        assert_eq!(state_with(&dir, &global), Instructions::default());
 
         let path = ensure_instructions_file(&dir).unwrap();
         assert_eq!(instructions_file(&dir), Some("WILLY.md"));
         // Un fichier déjà là n'est pas réécrit.
         std::fs::write(&path, "x".repeat(INSTRUCTIONS_MAX)).unwrap();
         assert_eq!(ensure_instructions_file(&dir).unwrap(), path);
-        assert!(!instructions_clipped(&dir));
+        assert!(!state_with(&dir, &global).clipped);
 
         std::fs::write(&path, "x".repeat(INSTRUCTIONS_MAX + 1)).unwrap();
-        assert!(instructions_clipped(&dir));
+        created(global.clone(), "x").unwrap();
+        let state = state_with(&dir, &global);
+        assert_eq!((state.clipped, state.global, state.global_clipped), (true, true, false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn global_instructions_come_before_the_project_ones() {
+        let dir = temp();
+        let global = dir.join("home/WILLY.md");
+        assert_eq!(instructions_section(&dir, &global), "");
+
+        created(global.clone(), "Réponds en français.").unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Lance les tests avec pnpm.").unwrap();
+        let section = instructions_section(&dir, &global);
+        let (all, project) = (section.find("Réponds en français.").unwrap(), section.find("Lance les tests").unwrap());
+        assert!(all < project && section.contains("Project instructions (AGENTS.md)"), "{section}");
+
+        // Un fichier vide n'ajoute pas de titre sans contenu.
+        std::fs::write(&global, "  \n").unwrap();
+        assert!(!instructions_section(&dir, &global).contains("all projects"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

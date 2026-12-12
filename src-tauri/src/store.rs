@@ -39,7 +39,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -410,15 +410,34 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
 
     /// Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte.
     pub fn pins(&self, id: &str) -> Result<Vec<String>> {
-        let c = self.conn.lock().unwrap();
-        let s: Option<String> = c.query_row("SELECT pins FROM sessions WHERE id=?1", [id], |r| r.get(0))?;
-        Ok(s.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+        self.string_list(id, "pins")
     }
 
     pub fn set_pins(&self, id: &str, pins: &[String]) -> Result<()> {
+        self.set_string_list(id, "pins", pins)
+    }
+
+    /// Fichiers modifiés dans la session dont celle-ci est la suite : son journal ne les contient pas.
+    pub fn carried_files(&self, id: &str) -> Result<Vec<String>> {
+        self.string_list(id, "carried_files")
+    }
+
+    pub fn set_carried_files(&self, id: &str, files: &[String]) -> Result<()> {
+        self.set_string_list(id, "carried_files", files)
+    }
+
+    /// Une colonne de `sessions` qui garde une liste de textes en JSON (vide tant qu'elle est NULL).
+    /// `column` est un nom fixé dans le code, jamais une saisie.
+    fn string_list(&self, id: &str, column: &'static str) -> Result<Vec<String>> {
+        let c = self.conn.lock().unwrap();
+        let s: Option<String> = c.query_row(&format!("SELECT {column} FROM sessions WHERE id=?1"), [id], |r| r.get(0))?;
+        Ok(s.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    }
+
+    fn set_string_list(&self, id: &str, column: &'static str, items: &[String]) -> Result<()> {
         self.conn.lock().unwrap().execute(
-            "UPDATE sessions SET pins=?2 WHERE id=?1",
-            params![id, serde_json::to_string(pins)?],
+            &format!("UPDATE sessions SET {column}=?2 WHERE id=?1"),
+            params![id, serde_json::to_string(items)?],
         )?;
         Ok(())
     }
@@ -722,6 +741,10 @@ mod tests {
         assert!(store.pins(&s.id).unwrap().is_empty());
         store.set_pins(&s.id, &["à garder".into()]).unwrap();
         assert_eq!(store.pins(&s.id).unwrap(), ["à garder"]);
+        // Les fichiers hérités d'une session précédente ont leur propre liste.
+        assert!(store.carried_files(&s.id).unwrap().is_empty());
+        store.set_carried_files(&s.id, &["a.rs".into()]).unwrap();
+        assert_eq!((store.carried_files(&s.id).unwrap(), store.pins(&s.id).unwrap().len()), (vec!["a.rs".to_string()], 1));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -8,7 +8,7 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 /// Le dossier de Willy dans le dossier personnel (`~/.willy`) : configuration MCP globale, skills
-/// communs, connexions. Les tests en reçoivent un vide, propre au processus, pour ne dépendre de
+/// communs, instructions pour tous les projets, connexions. Les tests en reçoivent un vide, propre au processus, pour ne dépendre de
 /// rien de ce que l'utilisateur y a rangé (et ne rien y écrire).
 pub fn willy_dir() -> PathBuf {
     #[cfg(test)]

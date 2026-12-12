@@ -273,21 +273,24 @@ Points propres aux modèles locaux :
   le modèle doit conclure.
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
-- Instructions de projet lues dans `WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier (le
-  premier trouvé), coupées au-delà de 6 000 caractères.
+- Instructions lues à chaque tour : celles de tous tes projets (`~/.willy/WILLY.md`), puis celles du
+  projet (`WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier, le premier trouvé). Chaque
+  fichier est coupé au-delà de 6 000 caractères.
 
 ## Fonctions
 
-- **Instructions du projet** : le panneau latéral ouvre le fichier d'instructions, ou crée `WILLY.md`
-  s'il n'y en a pas, et prévient quand il est trop long pour partir en entier. `/init` fait explorer
-  le projet au modèle, puis écrire ou compléter ce fichier.
+- **Instructions** : le panneau latéral ouvre le fichier d'instructions du projet et celui de tous
+  tes projets (`~/.willy/WILLY.md`), ou les crée, et prévient quand l'un d'eux est trop long pour
+  partir en entier. `/init` fait explorer le projet au modèle, puis écrire ou compléter le fichier du
+  projet.
 - **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
   fichiers et demande quoi en faire.
 - **Répondre et épingler** : sélectionner un passage du fil fait apparaître « Répondre », qui le cite
   dans la zone de saisie, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
   (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral).
 - **Continuer dans une nouvelle session** (panneau latéral, section Contexte) : résume la session et
-  en ouvre une neuve qui part de ce résumé, du plan et des passages épinglés, pour un contexte propre
+  en ouvre une neuve qui part de ce résumé, du plan, des passages épinglés et de la liste des fichiers
+  déjà modifiés, pour un contexte propre
   au lieu de résumés empilés. Pas pour une session isolée, qui garde sa branche.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un

@@ -597,6 +597,8 @@ async fn continuing_a_session_opens_a_new_one_from_its_summary() {
     let run = run_in(dir, &mock, 32768, "Fais quelque chose").await;
     let store = &run.state.store;
     store.set_pins(&run.session, &["Ne touche pas à la base.".into()]).unwrap();
+    // Cette session en continuait déjà une autre, où un fichier avait été modifié.
+    store.set_carried_files(&run.session, &["src/ancien.rs".into()]).unwrap();
     store.rename_session(&run.session, "Mon travail").unwrap();
 
     let next = run_continue(ctx_of(&run)).await.expect("une nouvelle session");
@@ -607,7 +609,9 @@ async fn continuing_a_session_opens_a_new_one_from_its_summary() {
     let seen = store.history(&next.id).unwrap();
     assert_eq!(seen.len(), 1);
     assert!(seen[0].is_summary == Some(true) && seen[0].content.contains("Le résumé de la session."), "{}", seen[0].content);
-    assert!(seen[0].content.contains("Ne touche pas à la base."));
+    assert!(seen[0].content.contains("Ne touche pas à la base.") && seen[0].content.contains("src/ancien.rs"));
+    // La liste des fichiers modifiés suit : elle sera encore là au prochain résumé de la suite.
+    assert_eq!(store.carried_files(&next.id).unwrap(), ["src/ancien.rs"]);
     // La session d'origine n'a pas bougé, et elle est libre pour un autre tour.
     assert_eq!(store.all_messages(&run.session).unwrap().len(), 2);
     assert!(!run.state.is_running(&run.session));

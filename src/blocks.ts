@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { ContextUsage, EventEnvelope, SessionData, Stats, Supervision, TodoItem } from "./api";
+import type { ContextUsage, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
 
 export interface PermissionAsk {
   requestId: string;
@@ -60,9 +60,8 @@ export interface SessionView {
   running: boolean;
   usage: ContextUsage | null;
   stats: Stats | null;
-  instructions: string | null;
-  /** Le fichier d'instructions est trop long pour être envoyé en entier au modèle. */
-  instructionsClipped: boolean;
+  /** Fichiers d'instructions lus pour la session : celui du projet, celui de tous les projets. */
+  instructions: Instructions;
   /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
   lastCompaction: number | null;
   activity: Activity | null;
@@ -85,8 +84,7 @@ export function emptyView(): SessionView {
     running: false,
     usage: null,
     stats: null,
-    instructions: null,
-    instructionsClipped: false,
+    instructions: { name: null, clipped: false, global: false, global_clipped: false },
     lastCompaction: null,
     activity: null,
     supervision: null,
@@ -118,9 +116,8 @@ function newTool(id: string, name: string, args: string): ToolBlock {
   return { kind: "tool", id, name, args, result: null, images: [], isError: false, status: "running", permission: null, children: [] };
 }
 
-export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, usage, instructions, supervision, agent } = data;
-  const view: SessionView = { ...emptyView(), plan, pins, running, usage, instructions, instructionsClipped: data.instructions_clipped, supervision, agent };
+export function fromStored({ messages, plan, pins, running, usage, instructions, supervision, agent }: SessionData): SessionView {
+  const view: SessionView = { ...emptyView(), plan, pins, running, usage, instructions, supervision, agent };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
