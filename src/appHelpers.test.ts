@@ -11,6 +11,7 @@ import {
   locateFile,
   projectsOf,
   appendQuote,
+  later,
   queueDraft,
   sessionStatus,
   sessionTitle,
@@ -77,6 +78,13 @@ describe("queueDraft", () => {
   it("n'ajoute pas de lignes vides pour un message sans texte", () => {
     expect(queueDraft({ text: "a", attachments: [] }, "", ["x"])).toEqual({ text: "a", attachments: ["x"] });
     expect(queueDraft({ text: "", attachments: ["x"] }, "b", [])).toEqual({ text: "b", attachments: ["x"] });
+  });
+});
+
+describe("later", () => {
+  it("s'accorde avec le nombre de messages", () => {
+    expect(later(1)).toBe("le message envoyé depuis et ses réponses");
+    expect(later(3)).toBe("les 3 messages envoyés depuis et leurs réponses");
   });
 });
 

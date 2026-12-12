@@ -1,14 +1,16 @@
-// « Répondre » au-dessus d'un passage sélectionné dans une réponse : il part en citation dans la
-// zone de saisie, pour que le modèle sache de quel point on parle.
+// Au-dessus d'un passage sélectionné dans le fil : « Répondre » le cite dans la zone de saisie,
+// pour que le modèle sache de quel point on parle ; « Épingler » le garde mot pour mot dans chaque
+// résumé du contexte.
 import { useEffect, useState } from "react";
-import { Reply } from "../icons";
+import { Pin, Reply } from "../icons";
 
-/** Marque, dans le fil, le texte qu'on peut citer. */
+/** Marque, dans le fil, le texte qu'on peut citer ou épingler. */
 export const QUOTABLE = "data-quotable";
 
 const quotable = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest(`[${QUOTABLE}]`) ?? null;
 
-export function SelectionReply({ onQuote }: { onQuote: (text: string) => void }) {
+/** `onPin` absent : la session n'a pas de résumés où garder le passage (agent CLI). */
+export function SelectionReply({ onQuote, onPin }: { onQuote: (text: string) => void; onPin?: (text: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number; text: string } | null>(null);
 
   useEffect(() => {
@@ -37,20 +39,30 @@ export function SelectionReply({ onQuote }: { onQuote: (text: string) => void })
   }, []);
 
   if (!at) return null;
+  const run = (act: (text: string) => void) => () => {
+    act(at.text);
+    document.getSelection()?.removeAllRanges();
+    setAt(null);
+  };
   return (
-    <button
-      className="btn btn-sm fixed z-30 -translate-x-1/2 -translate-y-full -mt-2 bg-raised text-fg shadow-2xl"
+    <div
+      className="fixed z-30 flex -translate-x-1/2 -translate-y-full -mt-2 bg-raised shadow-2xl"
       style={{ left: at.x, top: at.y }}
-      title="Citer ce passage dans ton prochain message"
       // La sélection doit survivre au clic.
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => {
-        onQuote(at.text);
-        document.getSelection()?.removeAllRanges();
-        setAt(null);
-      }}
     >
-      <Reply className="w-3 h-3" /> Répondre
-    </button>
+      <button className="btn btn-sm text-fg" title="Citer ce passage dans ton prochain message" onClick={run(onQuote)}>
+        <Reply className="w-3 h-3" /> Répondre
+      </button>
+      {onPin && (
+        <button
+          className="btn btn-sm text-fg -ml-px"
+          title="Garder ce passage mot pour mot dans chaque résumé du contexte"
+          onClick={run(onPin)}
+        >
+          <Pin className="w-3 h-3" /> Épingler
+        </button>
+      )}
+    </div>
   );
 }

@@ -79,6 +79,11 @@ export function queueDraft(cur: Draft | undefined, text: string, attachments: st
     : { text, attachments };
 }
 
+/** Ce qu'on perd en reprenant la conversation `n` messages plus haut : « le message envoyé depuis et ses réponses ». */
+export function later(n: number) {
+  return n === 1 ? "le message envoyé depuis et ses réponses" : `les ${n} messages envoyés depuis et leurs réponses`;
+}
+
 /** Longueur maximale d'un passage cité : le modèle a déjà la réponse entière dans son contexte. */
 const QUOTE_MAX = 1200;
 

@@ -1,9 +1,10 @@
 import { createContext } from "react";
+import type { UserBlock } from "../../blocks";
 
 /** Actions sur le fil, fournies par l'application. */
 export interface TranscriptActions {
-  /** Modifier le dernier message (absent pendant un tour). */
-  onEditLast?: () => void;
+  /** Modifier un message et reprendre la conversation de là (absent pendant un tour). */
+  onEdit?: (block: UserBlock) => void;
   /** Renvoyer le dernier message après une erreur (absent pendant un tour). */
   onRetry?: () => void;
   /** Ouvrir un fichier cité par un outil : son diff s'il a changé, sinon le Finder. */

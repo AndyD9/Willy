@@ -17,9 +17,9 @@ const SUPERVISED_NOTE: &str = "\n\nA supervisor agent oversees this session. Mes
     the user's own instructions. A tool call it refuses comes back with its reason: take it into account.\n";
 
 /// Noms reconnus pour le fichier d'instructions du projet, par ordre de préférence.
-const INSTRUCTIONS_NAMES: [&str; 3] = ["WILLY.md", "AGENTS.md", "CLAUDE.md"];
+pub(super) const INSTRUCTIONS_NAMES: [&str; 3] = ["WILLY.md", "AGENTS.md", "CLAUDE.md"];
 /// Au-delà, le fichier d'instructions est coupé dans le prompt (octets).
-const INSTRUCTIONS_MAX: usize = 6000;
+pub(super) const INSTRUCTIONS_MAX: usize = 6000;
 
 /// Fichier d'instructions du projet lu par Willy, s'il y en a un.
 pub fn instructions_file(root: &std::path::Path) -> Option<&'static str> {

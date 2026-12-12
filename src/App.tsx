@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type PermissionMode, type Settings, type Skill } from "./api";
-import { hasPendingPermission, lastUserBlock, pendingPermission } from "./blocks";
+import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
 import { SelectionReply } from "./components/transcript/SelectionReply";
@@ -18,7 +18,7 @@ import { ChangesDialog } from "./components/ChangesDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { agentChats, agentName, badgeCount, batchOf, lastAuthor, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
+import { agentChats, agentName, badgeCount, batchOf, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
@@ -70,8 +70,8 @@ export default function App() {
   const updater = useUpdater();
   /** Fichier à montrer en ouvrant les modifications. */
   const [diffFile, setDiffFile] = useState<string | null>(null);
-  /** Modification du dernier message de la session ouverte. */
-  const [editing, setEditing] = useState(false);
+  /** Message de la session ouverte en cours de modification : la conversation reprendra de là. */
+  const [editing, setEditing] = useState<UserBlock | null>(null);
   const [draft, setDraft] = useState<(Draft & { nonce: number }) | null>(null);
   /** Passage d'une réponse à citer dans la zone de saisie. */
   const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
@@ -81,7 +81,7 @@ export default function App() {
   }
 
   function stopEditing() {
-    setEditing(false);
+    setEditing(null);
     setDraft(null);
   }
 
@@ -123,7 +123,7 @@ export default function App() {
   /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
-  const { queued, sendTo, runCommand: runIn, rewindAndSend, cancelQueued } = useAgentEvents({
+  const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued } = useAgentEvents({
     views,
     rerender,
     sessionsRef,
@@ -191,20 +191,77 @@ export default function App() {
       return;
     }
     if (editing) {
+      const v = views.current.get(active.id);
+      const back = v ? userBlocksAfter(v.blocks, editing) : null;
+      // Rien n'est parti : la nouvelle version revient dans la zone de saisie.
+      const keep = () => setDraft({ text, attachments, nonce: Date.now() });
+      if (back === null) {
+        stopEditing();
+        keep();
+        await showError("Impossible de modifier ce message", "Le fil a changé depuis : choisis à nouveau le message à modifier.");
+        return;
+      }
+      // Revenir sur le dernier message est courant et se refait ; plus haut, on perd des échanges.
+      if (
+        back > 0 &&
+        !(await ask({
+          title: "Reprendre la conversation de ce message ?",
+          message: `Willy retire du fil ${later(back)}. Les fichiers modifiés entre-temps ne sont pas restaurés.`,
+          confirmLabel: "Reprendre d'ici",
+          danger: true,
+        }))
+      ) {
+        keep();
+        return;
+      }
       stopEditing();
-      await rewindAndSend(active.id, { text, attachments });
+      await rewindAndSend(active.id, { text, attachments }, { block: editing, back });
       return;
     }
     await sendTo(active.id, text, attachments);
   }
 
-  function editLast() {
+  /** Charge un message dans la zone de saisie pour le modifier ; à l'envoi, la conversation reprend de là. */
+  function edit(block: UserBlock) {
     if (!active) return;
     const v = views.current.get(active.id);
-    const last = v && !v.running ? lastUserBlock(v.blocks) : null;
-    if (!last) return;
-    setDraft({ text: last.text, attachments: last.attachments, nonce: Date.now() });
-    setEditing(true);
+    if (!v || v.running || userBlocksAfter(v.blocks, block) === null) return;
+    setDraft({ text: block.text, attachments: block.attachments, nonce: Date.now() });
+    setEditing(block);
+  }
+
+  function editLast() {
+    const v = active && views.current.get(active.id);
+    const last = v ? lastUserBlock(v.blocks) : null;
+    if (last) edit(last);
+  }
+
+  /** Applique un changement d'épingles à la session ouverte et affiche la liste à jour. */
+  async function updatePins(change: (sessionId: string) => Promise<string[]>, failure: string) {
+    if (!active) return;
+    try {
+      const pins = await change(active.id);
+      const v = views.current.get(active.id);
+      if (v) v.pins = pins;
+      rerender();
+    } catch (e) {
+      showError(failure, e);
+    }
+  }
+
+  /** Épingle un passage du fil : il restera mot pour mot dans chaque résumé du contexte. */
+  const pin = (text: string) => updatePins((id) => api.addPin(id, text), "Impossible d'épingler ce passage");
+  const unpin = (index: number) => updatePins((id) => api.removePin(id, index), "Impossible de retirer ce passage");
+
+  /** Résume la session ouverte et ouvre sa suite, une session neuve qui part de ce résumé. */
+  async function continueSession() {
+    if (!active) return;
+    const from = active;
+    const next = await continueIn(from.id);
+    if (!next) return;
+    await refreshSessions(next.project_id);
+    // L'utilisateur a pu ouvrir une autre session pendant le résumé : on ne l'en sort pas.
+    if (activeRef.current?.id === from.id) await selectSession(next);
   }
 
   /** Mode d'autorisation de la session ouverte ; il devient aussi celui des prochaines sessions. */
@@ -351,7 +408,7 @@ export default function App() {
     palette,
     active,
     view,
-    editing,
+    editing: !!editing,
     toggleTerminal: () => setShowTerminal((v) => !v),
     togglePalette: () => setPalette((v) => !v),
     openSettings: () => setShowSettings(true),
@@ -551,12 +608,12 @@ export default function App() {
                       onOpenFile: openFile,
                       loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
-                      onEditLast: view.running || byAgent ? undefined : editLast,
+                      onEdit: view.running || byAgent ? undefined : edit,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                     }}
                   >
                     <BlockList blocks={view.blocks} running={view.running} />
-                    <SelectionReply onQuote={(text) => setQuote({ text, nonce: Date.now() })} />
+                    <SelectionReply onQuote={(text) => setQuote({ text, nonce: Date.now() })} onPin={agent ? undefined : pin} />
                   </TranscriptActionsProvider>
                 )}
                 {view.running && view.activity && !hasPendingPermission(view.blocks) && (
@@ -583,7 +640,7 @@ export default function App() {
                   pending={pending}
                   queued={queuedMsg}
                   onCancelQueued={() => cancelQueued(active.id)}
-                  editing={editing}
+                  editing={editing ? (userBlocksAfter(view.blocks, editing) ?? 0) : null}
                 />
                 <Composer
                   key={active.id}
@@ -599,7 +656,7 @@ export default function App() {
                   onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
                   quote={quote}
-                  editing={editing}
+                  editing={!!editing}
                   onCancelEdit={stopEditing}
                   footer={
                     settings && (
@@ -659,6 +716,8 @@ export default function App() {
                 onOpenFile={openFile}
                 onOpenInstructions={openInstructions}
                 onCompact={() => runCommand("/compact")}
+                onContinue={continueSession}
+                onRemovePin={unpin}
                 onSkipStep={(i) => api.skipStep(active.id, i)}
               />
             )}

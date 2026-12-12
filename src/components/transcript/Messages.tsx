@@ -73,11 +73,15 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           <div className="flex items-center gap-3 h-6">
             <span className="label">{block.origin ? `Superviseur · ${block.origin}` : "Toi"}</span>
             <span className="flex-1 border-t border-line" />
-            {last && !block.origin && actions.onEditLast && (
+            {!block.origin && actions.onEdit && (
               <button
                 className="flex items-center gap-1 h-6 text-xs text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
-                title="Modifier ce message et relancer (↑ dans la zone de saisie vide)"
-                onClick={actions.onEditLast}
+                title={
+                  last
+                    ? "Modifier ce message et relancer (↑ dans la zone de saisie vide)"
+                    : "Modifier ce message et reprendre la conversation d'ici : la suite est retirée du fil"
+                }
+                onClick={() => actions.onEdit?.(block)}
               >
                 <Pencil className="w-3 h-3" /> Modifier
               </button>
@@ -101,7 +105,11 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 ))}
               </div>
             )}
-            {block.text && <div className="whitespace-pre-wrap selectable">{block.text}</div>}
+            {block.text && (
+              <div className="whitespace-pre-wrap selectable" {...{ [QUOTABLE]: "" }}>
+                {block.text}
+              </div>
+            )}
           </div>
         </div>
       );

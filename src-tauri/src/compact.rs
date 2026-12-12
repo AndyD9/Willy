@@ -183,8 +183,38 @@ fn strip_summary_header(content: &str) -> String {
     body.split(FACTS_MARK).next().unwrap_or(body).trim().to_string()
 }
 
+/// Nombre maximal de passages épinglés par session, et taille de chacun : ils occupent le
+/// contexte après chaque résumé.
+const PINS_MAX: usize = 12;
+const PIN_MAX_CHARS: usize = 600;
+
+/// Ajoute un passage aux épingles. Renvoie false s'il n'y avait rien à ajouter (vide, ou déjà là).
+pub fn push_pin(pins: &mut Vec<String>, text: &str) -> Result<bool> {
+    let text = pin_text(text);
+    if text.is_empty() || pins.contains(&text) {
+        return Ok(false);
+    }
+    if pins.len() >= PINS_MAX {
+        bail!("Déjà {PINS_MAX} passages épinglés : retires-en un d'abord.");
+    }
+    pins.push(text);
+    Ok(true)
+}
+
+/// Un passage tel qu'il est épinglé : sans blancs autour, coupé s'il est trop long.
+fn pin_text(text: &str) -> String {
+    let t = text.trim();
+    if t.chars().count() <= PIN_MAX_CHARS {
+        return t.to_string();
+    }
+    format!("{} […]", t.chars().take(PIN_MAX_CHARS).collect::<String>().trim_end())
+}
+
 /// Faits que Willy suit lui-même (pas de dépendance à la mémoire du modèle).
+#[derive(Default)]
 pub struct Facts {
+    /// Passages épinglés par l'utilisateur.
+    pub pins: Vec<String>,
     pub plan: Vec<crate::types::TodoItem>,
     pub files_changed: Vec<String>,
     pub commands: Vec<String>,
@@ -192,6 +222,12 @@ pub struct Facts {
 
 pub fn facts_text(f: &Facts) -> String {
     let mut out = String::new();
+    if !f.pins.is_empty() {
+        out.push_str("\nPassages épinglés par l'utilisateur (à garder mot pour mot) :\n");
+        for p in &f.pins {
+            let _ = writeln!(out, "- {}", p.replace('\n', "\n  "));
+        }
+    }
     if !f.plan.is_empty() {
         out.push_str("\nPlan :\n");
         for it in &f.plan {
@@ -227,11 +263,20 @@ pub fn facts_text(f: &Facts) -> String {
 }
 
 pub fn summary_message(summary: &str, facts: &str, covered: usize, until: Option<i64>) -> Message {
+    let header = format!("Résumé des {covered} messages précédents de cette session, fait automatiquement pour libérer du contexte");
+    with_header(&header, summary, facts, until)
+}
+
+/// Premier message d'une session qui en continue une autre : le résumé de celle-ci.
+pub fn handoff_message(summary: &str, facts: &str, covered: usize) -> Message {
+    let header = format!("Résumé de la session précédente ({covered} messages), dont celle-ci est la suite");
+    with_header(&header, summary, facts, None)
+}
+
+fn with_header(header: &str, summary: &str, facts: &str, until: Option<i64>) -> Message {
     Message {
         role: "user".into(),
-        content: format!(
-            "[Résumé des {covered} messages précédents de cette session, fait automatiquement pour libérer du contexte]\n\n{summary}{facts}"
-        ),
+        content: format!("[{header}]\n\n{summary}{facts}"),
         is_summary: Some(true),
         summary_until: until,
         ..Default::default()
@@ -284,16 +329,38 @@ mod tests {
     #[test]
     fn facts_say_when_the_plan_is_already_done() {
         let item = |status: &str| crate::types::TodoItem { content: "Étape".into(), status: status.into(), independent: false };
-        let facts = |plan| facts_text(&Facts { plan, files_changed: vec![], commands: vec![] });
+        let facts = |plan| facts_text(&Facts { plan, ..Default::default() });
         assert!(facts(vec![item("completed"), item("skipped")]).contains("déjà été exécutées"));
         assert!(!facts(vec![item("completed"), item("pending")]).contains("déjà été exécutées"));
     }
 
     #[test]
     fn summary_header_and_facts_are_stripped_for_incremental_updates() {
-        let f = Facts { plan: vec![], files_changed: vec!["a.rs".into()], commands: vec![] };
+        let f = Facts { files_changed: vec!["a.rs".into()], pins: vec!["Ne touche pas à\nla base.".into()], ..Default::default() };
         let msg = summary_message("Le résumé.", &facts_text(&f), 4, None);
         assert_eq!(strip_summary_header(&msg.content), "Le résumé.");
-        assert!(msg.content.contains("a.rs"));
+        assert!(msg.content.contains("a.rs") && msg.content.contains("- Ne touche pas à\n  la base."));
+        // Même chose pour le premier message d'une session qui en continue une autre.
+        assert_eq!(strip_summary_header(&handoff_message("Le résumé.", &facts_text(&f), 4).content), "Le résumé.");
+    }
+
+    #[test]
+    fn a_pin_is_trimmed_and_cut_when_too_long() {
+        assert_eq!(pin_text("  garde ça \n"), "garde ça");
+        let long = pin_text(&"é".repeat(2000));
+        assert!(long.chars().count() < PIN_MAX_CHARS + 10 && long.ends_with("[…]"));
+    }
+
+    #[test]
+    fn pins_refuse_duplicates_blanks_and_a_thirteenth() {
+        let mut pins = vec![];
+        assert!(push_pin(&mut pins, " a ").unwrap());
+        assert!(!push_pin(&mut pins, "a").unwrap());
+        assert!(!push_pin(&mut pins, "  ").unwrap());
+        for i in 1..PINS_MAX {
+            assert!(push_pin(&mut pins, &format!("passage {i}")).unwrap());
+        }
+        assert!(push_pin(&mut pins, "de trop").is_err());
+        assert_eq!(pins.len(), PINS_MAX);
     }
 }

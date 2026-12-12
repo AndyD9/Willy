@@ -1,5 +1,5 @@
 import type { Supervision } from "../api";
-import type { Draft } from "../appHelpers";
+import { later, type Draft } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
@@ -21,7 +21,8 @@ export function SessionBanners(p: {
   pending: ToolBlock | null;
   queued: Draft | undefined;
   onCancelQueued: () => void;
-  editing: boolean;
+  /** Messages envoyés après celui qu'on modifie (0 : c'est le dernier) ; null : aucune modification en cours. */
+  editing: number | null;
 }) {
   const perm = p.pending;
   const speaker = useSpeaker();
@@ -92,11 +93,14 @@ export function SessionBanners(p: {
           </button>
         </Banner>
       )}
-      {p.editing && (
+      {p.editing !== null && (
         <Banner tone="plain">
           <span className="flex-1 min-w-0 text-muted">
-            <span className="text-fg">Modification de ton dernier message.</span> À l'envoi, la suite de la
-            conversation est remplacée ; les fichiers déjà modifiés restent tels quels.
+            <span className="text-fg">
+              {p.editing === 0 ? "Modification de ton dernier message." : "Modification d'un message plus ancien."}
+            </span>{" "}
+            À l'envoi, {p.editing === 0 ? "la suite de la conversation est remplacée" : `la conversation reprend de là : ${later(p.editing)} sont retirés du fil`} ;
+            les fichiers déjà modifiés restent tels quels.
           </span>
           <span className="flex items-center gap-2 text-faint">
             <Kbd>Échap</Kbd> pour annuler

@@ -125,6 +125,8 @@ pub(crate) fn rename_session(state: S, id: String, title: String) -> Result<(), 
 pub(crate) struct SessionData {
     messages: Vec<StoredMessage>,
     plan: Vec<TodoItem>,
+    /// Passages épinglés par l'utilisateur.
+    pins: Vec<String>,
     running: bool,
     /// Fichier d'instructions du projet (WILLY.md, AGENTS.md ou CLAUDE.md).
     instructions: Option<String>,
@@ -144,6 +146,7 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
     Ok(SessionData {
         messages: state.store.all_messages(&id).map_err(e)?,
         plan: state.store.plan(&id).map_err(e)?,
+        pins: state.store.pins(&id).map_err(e)?,
         running: state.is_running(&id),
         instructions: agent::instructions_file(&root).map(String::from),
         instructions_clipped: agent::instructions_clipped(&root),

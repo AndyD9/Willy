@@ -103,6 +103,12 @@ export const Pencil = (p: P) => (
     <path d="M10.5 2.5l3 3L6 13H3v-3z" />
   </Svg>
 );
+/** Punaise : un passage épinglé. */
+export const Pin = (p: P) => (
+  <Svg {...p}>
+    <path d="M5.5 2.5h5v4l2 2.5h-9l2-2.5zM8 9v4.5" />
+  </Svg>
+);
 /** Flèche qui revient vers la gauche : répondre à un passage. */
 export const Reply = (p: P) => (
   <Svg {...p}>

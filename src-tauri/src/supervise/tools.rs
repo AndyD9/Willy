@@ -356,7 +356,7 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
         .rev()
         .find(|m| m.parent.is_none() && m.message.role == "user" && m.message.is_summary.is_none())
         .ok_or_else(|| anyhow!("no message to remove"))?;
-    let Some(removed) = state.store.rewind_last_user(&id, &last.message.content)? else {
+    let Some(removed) = state.store.rewind_user(&id, 0, &last.message.content)? else {
         bail!("nothing was removed");
     };
     state.prune_images(&id);

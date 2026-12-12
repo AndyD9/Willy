@@ -207,7 +207,7 @@ pub(super) fn drop_oldest(history: &mut Vec<Message>, keep_chars: usize) -> usiz
     n
 }
 
-/// Faits suivis par Willy dans le journal de la session : plan, fichiers modifiés, commandes.
+/// Faits suivis par Willy dans le journal de la session : passages épinglés, plan, fichiers modifiés, commandes.
 pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
     let plan = ctx.state.store.plan(&ctx.session_id).unwrap_or_default();
     let mut files: Vec<String> = Vec::new();
@@ -241,7 +241,8 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
     }
     let skip = commands.len().saturating_sub(8);
     let skip_files = files.len().saturating_sub(40);
-    compact::Facts { plan, files_changed: files.split_off(skip_files), commands: commands.split_off(skip) }
+    let pins = ctx.state.store.pins(&ctx.session_id).unwrap_or_default();
+    compact::Facts { pins, plan, files_changed: files.split_off(skip_files), commands: commands.split_off(skip) }
 }
 
 /// Remplace `history[..cut]` par un résumé (mis à jour si `history[0]` en est déjà un).
@@ -274,4 +275,49 @@ pub async fn run_compact(ctx: Ctx) {
         summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await
     };
     in_turn(&ctx, work).await
+}
+
+/// Résume toute la session et ouvre sa suite dans une session neuve du même projet, qui démarre
+/// avec ce résumé, le plan et les passages épinglés. La session d'origine n'est pas modifiée.
+pub async fn run_continue(ctx: Ctx) -> Option<Session> {
+    let mut next = None;
+    let work = async {
+        next = Some(continue_in_new_session(&ctx).await?);
+        Ok(())
+    };
+    in_turn(&ctx, work).await;
+    next
+}
+
+async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
+    let store = &ctx.state.store;
+    let old = store.session(&ctx.session_id)?;
+    // La suite travaillerait dans le dossier du projet, sans les fichiers de la branche isolée.
+    if old.worktree.is_some() {
+        bail!("Une session isolée garde sa branche : elle ne se continue pas ailleurs. Résume-la avec /compact.");
+    }
+    let history = store.history(&ctx.session_id)?;
+    if history.iter().all(|m| m.is_summary == Some(true)) {
+        bail!("rien à reprendre : cette session n'a pas encore de messages");
+    }
+    ctx.emit(None, AgentEvent::Compacting);
+    let mut ep = ctx.settings.endpoint(RoleName::Summary);
+    ep.slot = main_endpoint(ctx).slot;
+    let summary = compact::summarize(&ctx.state.http, &ep, &history, &ctx.cancel).await?;
+    let facts = tracked_facts(ctx);
+
+    let next = store.create_session(&old.project_id)?;
+    let seed = || -> Result<()> {
+        store.add_message(&next.id, None, &compact::handoff_message(&summary, &compact::facts_text(&facts), history.len()))?;
+        store.set_plan(&next.id, &facts.plan)?;
+        store.set_pins(&next.id, &facts.pins)?;
+        let title: String = format!("Suite · {}", old.title).chars().take(60).collect();
+        store.rename_session(&next.id, &title)
+    };
+    // Pas de session à moitié préparée dans la liste.
+    if let Err(e) = seed() {
+        let _ = store.delete_session(&next.id);
+        return Err(e);
+    }
+    store.session(&next.id)
 }

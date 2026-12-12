@@ -15,19 +15,15 @@ pub(crate) struct Rewound {
     attachments: Vec<String>,
 }
 
-/// Retire le dernier message de l'utilisateur et la suite, pour le renvoyer ou le modifier.
-/// Les fichiers déjà modifiés par l'agent ne sont pas restaurés.
+/// Retire un message de l'utilisateur et la suite, pour le renvoyer ou le modifier : le dernier,
+/// ou celui qui est `back` messages plus haut. Les fichiers déjà modifiés par l'agent ne sont
+/// pas restaurés.
 #[tauri::command]
-pub(crate) fn rewind_session(state: S, session_id: String, expected: String) -> Result<Option<Rewound>, String> {
+pub(crate) fn rewind_session(state: S, session_id: String, expected: String, back: Option<usize>) -> Result<Option<Rewound>, String> {
     if state.is_running(&session_id) {
         return Err("Willy travaille encore dans cette session.".into());
     }
-    // L'agent CLI garde sa propre conversation : Willy ne peut pas lui en retirer la fin, même
-    // une fois le modèle local revenu.
-    if state.store.last_message_agent(&session_id).map_err(e)?.is_some() {
-        return Err("Le dernier échange a eu lieu avec un agent CLI : il ne se rembobine pas.".into());
-    }
-    let m = state.store.rewind_last_user(&session_id, &expected).map_err(e)?;
+    let m = state.store.rewind_user(&session_id, back.unwrap_or(0), &expected).map_err(e)?;
     state.prune_images(&session_id);
     Ok(m.map(|m| Rewound { text: m.content, attachments: m.attachments }))
 }
@@ -44,6 +40,40 @@ pub(crate) fn plan_task(state: S, session_id: String, text: String) -> Result<()
     let ctx = runner::start(&state, &session_id).map_err(e)?;
     runner::spawn(ctx, |ctx| agent::run_plan(ctx, text));
     Ok(())
+}
+
+/// Résume la session et ouvre la suite dans une session neuve, qui part de ce résumé, du plan et
+/// des passages épinglés. Renvoie cette session, ou rien si le résumé a échoué (l'erreur est
+/// alors dans le fil).
+#[tauri::command]
+pub(crate) async fn continue_session(state: S<'_>, session_id: String) -> Result<Option<crate::types::Session>, String> {
+    let ctx = runner::start(&state, &session_id).map_err(e)?;
+    let (ctx, changed) = agent::with_live_servers(ctx).await;
+    if changed {
+        ctx.state.signal("settings", "");
+    }
+    Ok(agent::run_continue(ctx).await)
+}
+
+/// Épingle un passage du fil : il sera recopié tel quel dans chaque résumé du contexte.
+/// Renvoie la liste à jour.
+#[tauri::command]
+pub(crate) fn add_pin(state: S, session_id: String, text: String) -> Result<Vec<String>, String> {
+    let mut pins = state.store.pins(&session_id).map_err(e)?;
+    if crate::compact::push_pin(&mut pins, &text).map_err(e)? {
+        state.store.set_pins(&session_id, &pins).map_err(e)?;
+    }
+    Ok(pins)
+}
+
+#[tauri::command]
+pub(crate) fn remove_pin(state: S, session_id: String, index: usize) -> Result<Vec<String>, String> {
+    let mut pins = state.store.pins(&session_id).map_err(e)?;
+    if index < pins.len() {
+        pins.remove(index);
+        state.store.set_pins(&session_id, &pins).map_err(e)?;
+    }
+    Ok(pins)
 }
 
 /// Passer une étape du plan en cours (prise en compte avant son lancement).

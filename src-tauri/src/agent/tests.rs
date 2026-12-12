@@ -128,6 +128,19 @@ struct Run {
     dir: PathBuf,
 }
 
+/// Le contexte d'un nouveau tour dans la session de `run`.
+fn ctx_of(run: &Run) -> Ctx {
+    let sink = run.events.clone();
+    Ctx {
+        emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
+        state: run.state.clone(),
+        session_id: run.session.clone(),
+        root: run.dir.clone(),
+        settings: run.state.store.settings().unwrap(),
+        cancel: CancellationToken::new(),
+    }
+}
+
 /// Une session dont le projet contient un gros fichier, et un tour exécuté contre `mock`.
 async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
     let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
@@ -544,6 +557,60 @@ async fn the_model_sees_the_skills_and_loads_one_with_the_skill_tool() {
     assert_ne!(result.is_error, Some(true), "{}", result.content);
     assert!(result.content.ends_with("Trois vers : 5, 7 puis 5 syllabes."), "{}", result.content);
     assert_eq!(final_text(&run), "Fini.");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn init_asks_for_the_instructions_file_without_showing_the_request() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("AGENTS.md"), "Déjà là.").unwrap();
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let run = run_in(dir, &mock, 32768, "/init surtout les tests").await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sent = last_user_text(&reqs[0]);
+    // Le fichier déjà présent est celui à compléter, pas un WILLY.md de plus.
+    assert!(sent.contains("write or update AGENTS.md") && sent.ends_with("/init surtout les tests"), "{sent}");
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    assert_eq!(msgs[0].message.content, "/init surtout les tests");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn a_message_that_only_mentions_init_is_a_plain_message() {
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let run = run_in(project_with_skill(), &mock, 32768, "/initialise le projet").await;
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert_eq!(last_user_text(&reqs[0]), "/initialise le projet");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
+async fn continuing_a_session_opens_a_new_one_from_its_summary() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mock = MockLlm::start(|req, _| {
+        if is_summary_request(req) { Reply::text("Le résumé de la session.") } else { Reply::text("Fini.") }
+    })
+    .await;
+    let run = run_in(dir, &mock, 32768, "Fais quelque chose").await;
+    let store = &run.state.store;
+    store.set_pins(&run.session, &["Ne touche pas à la base.".into()]).unwrap();
+    store.rename_session(&run.session, "Mon travail").unwrap();
+
+    let next = run_continue(ctx_of(&run)).await.expect("une nouvelle session");
+    assert_ne!(next.id, run.session);
+    assert_eq!(next.title, "Suite · Mon travail");
+    assert_eq!(store.pins(&next.id).unwrap(), ["Ne touche pas à la base."]);
+    // Le modèle de la suite ne voit que le résumé, avec les passages épinglés.
+    let seen = store.history(&next.id).unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].is_summary == Some(true) && seen[0].content.contains("Le résumé de la session."), "{}", seen[0].content);
+    assert!(seen[0].content.contains("Ne touche pas à la base."));
+    // La session d'origine n'a pas bougé, et elle est libre pour un autre tour.
+    assert_eq!(store.all_messages(&run.session).unwrap().len(), 2);
+    assert!(!run.state.is_running(&run.session));
     std::fs::remove_dir_all(&run.dir).ok();
 }
 

@@ -35,6 +35,9 @@ const COMMANDS = [
   { name: "/plan", hint: "Planifier la tâche, puis l'exécuter étape par étape avec des sous-agents", arg: true },
 ];
 
+/** Proposée avec les commandes, mais envoyée comme un message : c'est le modèle qui fait le travail. */
+const INIT = { name: "/init", hint: "Explorer le projet, puis écrire ou compléter son fichier d'instructions", arg: true };
+
 /** Taille d'un rem en pixels (la hauteur du champ se règle en px). */
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
@@ -230,7 +233,9 @@ export function Composer({
   }
 
   // Après « / » : les commandes de Willy, puis les skills (le message part alors avec leurs instructions).
-  const slash = localCommands ? [...COMMANDS, ...skills.map((s) => ({ name: `/${s.name}`, hint: s.description, arg: true }))] : [];
+  const slash = localCommands
+    ? [...COMMANDS, INIT, ...skills.filter((s) => `/${s.name}` !== INIT.name).map((s) => ({ name: `/${s.name}`, hint: s.description, arg: true }))]
+    : [];
   const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
 
   return (
