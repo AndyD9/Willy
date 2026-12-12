@@ -35,6 +35,7 @@ export type Block =
   | { kind: "summary"; text: string; covered: number; pending: boolean };
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
+export type UserBlock = Extract<Block, { kind: "user" }>;
 
 /** Ce que fait le modèle en ce moment, pour l'indicateur d'avancement. */
 export interface Activity {
@@ -54,6 +55,8 @@ export interface Activity {
 export interface SessionView {
   blocks: Block[];
   plan: TodoItem[];
+  /** Passages épinglés par l'utilisateur. */
+  pins: string[];
   running: boolean;
   usage: ContextUsage | null;
   stats: Stats | null;
@@ -78,6 +81,7 @@ export function emptyView(): SessionView {
   return {
     blocks: [],
     plan: [],
+    pins: [],
     running: false,
     usage: null,
     stats: null,
@@ -115,8 +119,8 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, running, usage, instructions, supervision, agent } = data;
-  const view: SessionView = { ...emptyView(), plan, running, usage, instructions, instructionsClipped: data.instructions_clipped, supervision, agent };
+  const { messages, plan, pins, running, usage, instructions, supervision, agent } = data;
+  const view: SessionView = { ...emptyView(), plan, pins, running, usage, instructions, instructionsClipped: data.instructions_clipped, supervision, agent };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
@@ -341,6 +345,15 @@ export function lastUserBlock(blocks: Block[]) {
     if (b.kind === "user") return b;
   }
   return null;
+}
+
+/**
+ * Nombre de messages de l'utilisateur envoyés après `block` (0 : c'est le dernier), pour dire au
+ * serveur jusqu'où revenir. null si le bloc n'est plus dans le fil (rechargé depuis).
+ */
+export function userBlocksAfter(blocks: Block[], block: UserBlock): number | null {
+  const at = blocks.indexOf(block);
+  return at < 0 ? null : blocks.slice(at + 1).filter((b) => b.kind === "user").length;
 }
 
 /** Un message de l'utilisateur vient de partir : il s'affiche, et le tour commence. */

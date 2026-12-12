@@ -170,7 +170,7 @@ mêmes demandes d'autorisation, et le mode d'autorisation de la session s'appliq
 toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
 continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
 le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
-`/compact`, de `/plan` ni de modification du dernier message tant que Claude Code mène.
+`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Claude Code mène.
 
 **Changer de moteur en cours de conversation** : entre deux tours, choisis un modèle local dans le
 même menu et il reprend la conversation où Claude Code l'a laissée, avec tout ce qui a été lu et
@@ -216,7 +216,7 @@ src/                     Interface React + Tailwind
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts
-  components/            Sidebar, Transcript, Composer (@, /compact, /nom-du-skill), SessionHeader, SessionBanners,
+  components/            Sidebar, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
@@ -274,13 +274,21 @@ Points propres aux modèles locaux :
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
 - Instructions de projet lues dans `WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier (le
-  premier trouvé). Le panneau latéral l'ouvre, ou crée `WILLY.md` s'il n'y en a pas, et prévient
-  quand il est trop long pour partir en entier (au-delà de 6 000 caractères, le milieu est coupé).
-- Un message peut partir avec des pièces jointes seules : le modèle dit ce qu'elles sont et demande
-  quoi en faire.
-- Sélectionner un passage d'une réponse fait apparaître « Répondre », qui le cite dans la zone de saisie.
+  premier trouvé), coupées au-delà de 6 000 caractères.
 
 ## Fonctions
+
+- **Instructions du projet** : le panneau latéral ouvre le fichier d'instructions, ou crée `WILLY.md`
+  s'il n'y en a pas, et prévient quand il est trop long pour partir en entier. `/init` fait explorer
+  le projet au modèle, puis écrire ou compléter ce fichier.
+- **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
+  fichiers et demande quoi en faire.
+- **Répondre et épingler** : sélectionner un passage du fil fait apparaître « Répondre », qui le cite
+  dans la zone de saisie, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
+  (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral).
+- **Continuer dans une nouvelle session** (panneau latéral, section Contexte) : résume la session et
+  en ouvre une neuve qui part de ce résumé, du plan et des passages épinglés, pour un contexte propre
+  au lieu de résumés empilés. Pas pour une session isolée, qui garde sa branche.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
@@ -298,9 +306,10 @@ Points propres aux modèles locaux :
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
-- **Modifier, réessayer, copier** : ↑ dans la zone de saisie vide reprend le dernier message pour le
-  modifier ; « Réessayer » renvoie le message après une erreur. Dans les deux cas la suite de la
-  conversation est remplacée, mais les fichiers déjà modifiés restent tels quels.
+- **Modifier, réessayer, copier** : « Modifier » existe sur chacun de tes messages, et ↑ dans la zone
+  de saisie vide reprend le dernier ; à l'envoi, la conversation reprend de là (avec une confirmation
+  si ce n'est pas le dernier). « Réessayer » renvoie le message après une erreur. Dans tous les cas la
+  suite de la conversation est retirée du fil, mais les fichiers déjà modifiés restent tels quels.
 - **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »

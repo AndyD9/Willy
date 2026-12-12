@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, SessionData } from "./api";
-import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, type Block, type SessionView } from "./blocks";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
 
 function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) {
   for (const e of events) {
@@ -11,7 +11,7 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, plan: [], running, instructions: null, instructions_clipped: false, usage: null, supervision: null, agent: null };
+  return { messages, plan: [], running, pins: [], instructions: null, instructions_clipped: false, usage: null, supervision: null, agent: null };
 }
 
 describe("auteur des réponses", () => {
@@ -199,5 +199,23 @@ describe("supervision", () => {
   it("garde l'auteur d'un message relu depuis la base", () => {
     const view = fromStored(stored([{ parent: null, message: { role: "user", content: "Stop.", origin: "Codex" } }]));
     expect(view.blocks[0]).toMatchObject({ kind: "user", origin: "Codex" });
+  });
+});
+
+describe("userBlocksAfter", () => {
+  const user = (text: string): UserBlock => ({ kind: "user", text, attachments: [] });
+  const reply: Block = { kind: "assistant", text: "ok", reasoning: "", streaming: false };
+
+  it("compte les messages de l'utilisateur envoyés après un bloc", () => {
+    const [a, b, c] = [user("a"), user("b"), user("c")];
+    const blocks = [a, reply, b, reply, { ...user("superviseur"), origin: "claude" }, c, reply];
+    expect(userBlocksAfter(blocks, c)).toBe(0);
+    // Un message du superviseur compte : il est enregistré comme un message de l'utilisateur.
+    expect(userBlocksAfter(blocks, b)).toBe(2);
+    expect(userBlocksAfter(blocks, a)).toBe(3);
+  });
+
+  it("ne connaît pas un bloc qui n'est plus dans le fil", () => {
+    expect(userBlocksAfter([user("a")], user("a"))).toBeNull();
   });
 });

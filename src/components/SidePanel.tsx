@@ -3,7 +3,7 @@ import type { ContextUsage, Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
 import { formatWork } from "../appHelpers";
 import { Steps } from "./PlanPanel";
-import { Branch, Clock, FileIcon, Folder, Gear, Laptop, Note } from "./icons";
+import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin } from "./icons";
 
 interface Props {
   view: SessionView;
@@ -19,6 +19,9 @@ interface Props {
   /** Ouvrir le fichier d'instructions du projet, en le créant s'il n'existe pas. */
   onOpenInstructions: () => void;
   onCompact: () => void;
+  /** Résumer la session et ouvrir sa suite dans une session neuve. */
+  onContinue: () => void;
+  onRemovePin: (index: number) => void;
   onSkipStep: (index: number) => void;
 }
 
@@ -76,7 +79,20 @@ function meterCells(usage: ContextUsage): (string | undefined)[] {
   });
 }
 
-function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsage; lastCompaction: number | null; busy: boolean; onCompact: () => void }) {
+function Context({
+  usage,
+  lastCompaction,
+  busy,
+  onCompact,
+  onContinue,
+}: {
+  usage: ContextUsage;
+  lastCompaction: number | null;
+  busy: boolean;
+  onCompact: () => void;
+  /** Absent quand la session ne peut pas se continuer ailleurs (vide, ou isolée sur sa branche). */
+  onContinue?: () => void;
+}) {
   const win = usage.context_window;
   const used = usage.prompt_tokens;
   const free = Math.max(win - used, 0);
@@ -134,6 +150,16 @@ function Context({ usage, lastCompaction, busy, onCompact }: { usage: ContextUsa
         </button>
       </div>
       {lastCompaction && <div className="text-xs text-faint">Dernier résumé : {ago(lastCompaction)}</div>}
+      {onContinue && (
+        <button
+          disabled={busy}
+          onClick={onContinue}
+          className="btn btn-sm w-full"
+          title="Résume cette session et ouvre une session neuve qui part de ce résumé, du plan et des passages épinglés : un contexte propre au lieu de résumés empilés"
+        >
+          Continuer dans une nouvelle session
+        </button>
+      )}
     </div>
   );
 }
@@ -179,7 +205,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onContinue, onRemovePin, onSkipStep }: Props) {
   // Rafraîchit « il y a N minutes ».
   const [, tick] = useState(0);
   useEffect(() => {
@@ -253,11 +279,40 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         {agent ? (
           <div className="text-xs text-faint">Géré par {agent}.</div>
         ) : view.usage ? (
-          <Context usage={view.usage} lastCompaction={view.lastCompaction} busy={view.running} onCompact={onCompact} />
+          <Context
+            usage={view.usage}
+            lastCompaction={view.lastCompaction}
+            busy={view.running}
+            onCompact={onCompact}
+            onContinue={view.blocks.length > 0 && !session.worktree ? onContinue : undefined}
+          />
         ) : (
           <div className="text-xs text-faint">Pas encore mesuré.</div>
         )}
       </Section>
+
+      {!agent && view.pins.length > 0 && (
+        <Section title="Épinglé" aside={<span className="font-mono text-xs text-faint">{view.pins.length}</span>}>
+          <div className="space-y-2 py-1">
+            {view.pins.map((pin, i) => (
+              <div key={pin} className="group flex items-start gap-2 text-xs" title="Gardé mot pour mot dans chaque résumé du contexte">
+                <span className="h-4 flex items-center text-muted">
+                  <Pin className="w-3 h-3" />
+                </span>
+                <span className="flex-1 min-w-0 line-clamp-3 whitespace-pre-wrap break-words text-muted">{pin}</span>
+                <button
+                  className="btn-icon btn-icon-sm -my-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  title="Ne plus épingler"
+                  aria-label="Ne plus épingler ce passage"
+                  onClick={() => onRemovePin(i)}
+                >
+                  <Cross className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       {view.stats && (
         <Section title="Dernier appel">

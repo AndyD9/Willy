@@ -241,6 +241,8 @@ export interface TodoItem {
 export interface SessionData {
   messages: StoredMessage[];
   plan: TodoItem[];
+  /** Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte. */
+  pins: string[];
   running: boolean;
   instructions: string | null;
   /** Ce fichier est trop long : le modèle n'en reçoit que le début et la fin. */
@@ -427,8 +429,14 @@ export const api = {
   sendMessage: (sessionId: string, text: string, attachments: string[]) =>
     invoke<void>("send_message", { sessionId, text, attachments }),
   /** Retire le dernier message de l'utilisateur et la suite, s'il a bien le texte `expected`. */
-  rewindSession: (sessionId: string, expected: string) =>
-    invoke<{ text: string; attachments: string[] } | null>("rewind_session", { sessionId, expected }),
+  /** `back` : combien de messages de l'utilisateur sauter en partant du dernier (0 = le dernier). */
+  rewindSession: (sessionId: string, expected: string, back = 0) =>
+    invoke<{ text: string; attachments: string[] } | null>("rewind_session", { sessionId, expected, back }),
+  /** Résume la session et ouvre sa suite dans une session neuve (null : le résumé a échoué, l'erreur est dans le fil). */
+  continueSession: (sessionId: string) => invoke<Session | null>("continue_session", { sessionId }),
+  /** Épingle un passage ; renvoie la liste à jour. */
+  addPin: (sessionId: string, text: string) => invoke<string[]>("add_pin", { sessionId, text }),
+  removePin: (sessionId: string, index: number) => invoke<string[]>("remove_pin", { sessionId, index }),
   cancelTurn: (sessionId: string) => invoke<void>("cancel_turn", { sessionId }),
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
     invoke<void>("respond_permission", { requestId, decision }),

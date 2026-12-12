@@ -25,6 +25,7 @@ mod tests;
 pub(crate) use context::run_compact;
 pub use context::estimate_usage;
 pub(crate) use dispatch::{run_tool, sub_slots};
+pub use context::run_continue;
 pub use prompt::{ensure_instructions_file, instructions_clipped, instructions_file};
 pub(crate) use step_loop::agent_loop;
 use context::*;
@@ -104,6 +105,33 @@ pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origi
     in_turn(&ctx, turn(&ctx, text, attachments, origin)).await
 }
 
+/// « /init » ou « /init … » : la commande qui fait écrire le fichier d'instructions du projet.
+fn is_init(text: &str) -> bool {
+    text.split_whitespace().next() == Some("/init")
+}
+
+/// Consigne jointe à un message « /init » (envoyée au modèle, pas affichée), comme pour un skill.
+fn init_context(root: &std::path::Path) -> String {
+    let name = instructions_file(root).unwrap_or(prompt::INSTRUCTIONS_NAMES[0]);
+    format!(
+        "[Willy] The user's message below starts with /init: they ask you to write or update {name}, the project \
+         instructions file at the root of the project folder. Willy sends this file to the model with every turn, so \
+         that a new session does not have to rediscover the project. What follows /init in their message, if \
+         anything, says what to focus on.\n\n\
+         1. Explore first: the README, the manifests (package.json, Cargo.toml, pyproject.toml, Makefile…), the \
+         folder layout, the test and CI configuration. If {name} already exists, read it.\n\
+         2. Then write {name} with only what cannot be guessed at a glance: what the project is (2 or 3 sentences), \
+         where the main parts live, the exact commands to install, run, test and lint, the conventions actually \
+         followed in the code, and the pitfalls.\n\
+         3. If the file already exists, keep what the user wrote: add what is missing and fix what is wrong, do not \
+         rewrite it from scratch.\n\n\
+         Keep it under {max} characters: anything longer is cut before it reaches the model. Write it in the language \
+         of the README. Do not invent: leave out what you could not check in the files. Finish with a short summary \
+         of what you wrote.",
+        max = prompt::INSTRUCTIONS_MAX * 2 / 3
+    )
+}
+
 /// Ajouté aux pièces jointes d'un message envoyé sans texte.
 const FILES_ONLY_NOTE: &str = "\n\nThe user sent these files without a message. Say briefly what they are, \
     then ask what to do with them: do not start a task on your own.";
@@ -120,8 +148,14 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
     } else {
         Vec::new()
     };
-    if let Some(skill) = crate::skills::invoked(&skills, &text) {
-        let loaded = crate::skills::invocation_context(skill)?;
+    // Skill ou /init : leurs instructions partent avec le message. Un skill du projet nommé
+    // « init » passe avant la commande de Willy.
+    let loaded = match crate::skills::invoked(&skills, &text) {
+        Some(skill) => Some(crate::skills::invocation_context(skill)?),
+        None if origin.is_none() && is_init(&text) => Some(init_context(&ctx.root)),
+        None => None,
+    };
+    if let Some(loaded) = loaded {
         context = Some(match context {
             Some(c) => format!("{c}\n\n{loaded}"),
             None => loaded,
@@ -281,7 +315,6 @@ pub(crate) fn main_endpoint(ctx: &Ctx) -> Endpoint {
     ep
 }
 
-/// Titre court de la session, proposé par le modèle des titres.
 /// Titre d'une session sans titre, d'après son premier message ; s'il a du texte, le modèle de
 /// titre le reformule ensuite.
 fn title_session(ctx: &Ctx, user: &Message) -> Result<()> {
@@ -292,6 +325,7 @@ fn title_session(ctx: &Ctx, user: &Message) -> Result<()> {
     Ok(())
 }
 
+/// Titre court de la session, proposé par le modèle des titres.
 async fn name_session(ctx: Ctx, first_message: String) {
     let ep = ctx.settings.endpoint(RoleName::Title);
     let request = [

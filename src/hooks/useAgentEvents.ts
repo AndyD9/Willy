@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type AgentInfo, type EventEnvelope, type Session } from "../api";
-import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView } from "../blocks";
+import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView, type UserBlock } from "../blocks";
 import { notify, projectsOf, queueDraft, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
 
 interface Options {
@@ -137,22 +137,49 @@ export function useAgentEvents({
     rerender();
   }
 
-  /** Retire le dernier message et sa suite, puis envoie `replacement` (ou le même message). */
-  async function rewindAndSend(sessionId: string, replacement?: Draft) {
+  /**
+   * Retire un message de l'utilisateur et sa suite, puis envoie `replacement` (ou le même message).
+   * `from` : le message visé et le nombre de messages envoyés après lui ; par défaut, le dernier.
+   */
+  async function rewindAndSend(sessionId: string, replacement?: Draft, from?: { block: UserBlock; back: number }) {
     const v = views.current.get(sessionId);
-    const last = v ? lastUserBlock(v.blocks) : null;
-    if (!last) return;
+    const block = from?.block ?? (v ? lastUserBlock(v.blocks) : null);
+    if (!block) return;
+    const back = from?.back ?? 0;
     try {
-      // Le serveur ne retire le message que s'il est bien le dernier enregistré (un envoi refusé
-      // d'emblée ne l'est pas : rien à retirer, on renvoie simplement).
-      await api.rewindSession(sessionId, last.text);
+      // Le serveur ne retire le message que s'il est bien celui enregistré à cette place. Pour le
+      // dernier, un envoi refusé d'emblée ne l'est pas : rien à retirer, on renvoie simplement.
+      const removed = await api.rewindSession(sessionId, block.text, back);
+      if (!removed && back > 0) throw "Ce message n'est plus à cette place dans la conversation enregistrée.";
     } catch (e) {
       showError("Impossible de revenir en arrière", e);
+      await reloadView(sessionId);
       return;
     }
     await reloadView(sessionId);
-    const msg = replacement ?? { text: last.text, attachments: last.attachments };
+    const msg = replacement ?? { text: block.text, attachments: block.attachments };
     await sendTo(sessionId, msg.text, msg.attachments);
+  }
+
+  /**
+   * Résume la session et renvoie sa suite, une session neuve qui part de ce résumé. Rien si le
+   * résumé a échoué : l'erreur est dans le fil.
+   */
+  async function continueIn(sessionId: string) {
+    const view = views.current.get(sessionId);
+    if (!view || view.running) return null;
+    view.running = true;
+    view.activity = { phase: "compacting", since: Date.now(), chars: 0, sub: false };
+    rerender();
+    try {
+      return await api.continueSession(sessionId);
+    } catch (e) {
+      view.running = false;
+      view.activity = null;
+      view.blocks.push({ kind: "error", message: String(e) });
+      rerender();
+      return null;
+    }
   }
 
   function cancelQueued(sessionId: string) {
@@ -160,5 +187,5 @@ export function useAgentEvents({
     rerender();
   }
 
-  return { queued, sendTo, runCommand, rewindAndSend, cancelQueued };
+  return { queued, sendTo, runCommand, rewindAndSend, continueIn, cancelQueued };
 }
