@@ -4,6 +4,15 @@
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.5.0",
+    changes: [
+      "Longs contextes : épingle un passage pour qu'il survive aux résumés, corrige un résumé, ou continue dans une session neuve qui part du résumé.",
+      "Modifier n'importe quel message : la conversation reprend de là, avec au choix les fichiers remis dans leur état d'avant, ou une variante dans une nouvelle session.",
+      "Instructions : WILLY.md par projet et pour tous tes projets, /init pour l'écrire, et envoi d'un fichier sans texte.",
+      "⌘K cherche aussi dans le texte des conversations ; « Répondre » cite un passage sélectionné.",
+    ],
+  },
+  {
     version: "0.4.0",
     changes: [
       "Skills : des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête ou que tu appelles avec /nom.",

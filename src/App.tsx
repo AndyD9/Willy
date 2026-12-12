@@ -15,6 +15,8 @@ import { SidePanel } from "./components/SidePanel";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsPage } from "./components/SettingsPage";
 import { ChangesDialog } from "./components/ChangesDialog";
+import { RestoreDialog } from "./components/RestoreDialog";
+import { SummaryDialog } from "./components/SummaryDialog";
 import { DocsDialog } from "./components/DocsDialog";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
@@ -62,7 +64,7 @@ export default function App() {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | null>(null);
+  const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
@@ -128,7 +130,7 @@ export default function App() {
   /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
-  const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued } = useAgentEvents({
+  const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued, reloadView } = useAgentEvents({
     views,
     rerender,
     sessionsRef,
@@ -242,6 +244,22 @@ export default function App() {
     setRestorable([]);
     // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
     api.restorableFiles(active.id, block.text, back).then(setRestorable, () => {});
+  }
+
+  /** Ouvre une session neuve qui reprend la conversation jusqu'au message en cours de modification. */
+  async function fork() {
+    if (!active || !editing) return;
+    const back = userBlocksAfter(views.current.get(active.id)?.blocks ?? [], editing);
+    if (back === null) return;
+    try {
+      const forked = await api.forkSession(active.id, editing.text, back);
+      stopEditing();
+      await refreshSessions(forked.session.project_id);
+      await selectSession(forked.session);
+      setDraft({ text: forked.text, attachments: forked.attachments, nonce: Date.now() });
+    } catch (e) {
+      showError("Impossible de reprendre dans une nouvelle session", e);
+    }
   }
 
   function editLast() {
@@ -648,6 +666,7 @@ export default function App() {
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEdit: view.running || byAgent ? undefined : edit,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
+                      onEditSummary: view.running || byAgent ? undefined : () => setDialog("summary"),
                     }}
                   >
                     <BlockList blocks={view.blocks} running={view.running} />
@@ -682,6 +701,8 @@ export default function App() {
                   restorable={restorable}
                   restore={restore}
                   onRestore={setRestore}
+                  onPreviewRestore={() => setDialog("restore")}
+                  onFork={active.worktree ? undefined : fork}
                 />
                 <Composer
                   key={active.id}
@@ -808,6 +829,17 @@ export default function App() {
             refreshChanges(active.id);
           }}
         />
+      )}
+      {dialog === "restore" && active && editing && (
+        <RestoreDialog
+          sessionId={active.id}
+          expected={editing.text}
+          back={userBlocksAfter(view?.blocks ?? [], editing) ?? 0}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "summary" && active && (
+        <SummaryDialog sessionId={active.id} onSaved={() => reloadView(active.id)} onClose={() => setDialog(null)} />
       )}
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />

@@ -178,8 +178,17 @@ const HEADER_END: &str = "]\n\n";
 const FACTS_MARK: &str = "\n\n---\nFaits suivis par Willy";
 const PINS_MARK: &str = "\n\n---\nPassages épinglés par l'utilisateur";
 
+/// Le contenu d'un résumé avec `text` à la place du texte écrit par le modèle : l'en-tête, les
+/// faits suivis par Willy et les passages épinglés restent.
+pub fn replace_summary(content: &str, text: &str) -> String {
+    let (header, body) = content.split_once(HEADER_END).unwrap_or(("", content));
+    let tail = [FACTS_MARK, PINS_MARK].iter().filter_map(|mark| body.find(mark)).min().map_or("", |at| &body[at..]);
+    let header = if header.is_empty() { String::new() } else { format!("{header}{HEADER_END}") };
+    format!("{header}{}{tail}", text.trim())
+}
+
 /// Retire l'en-tête et les faits ajoutés par Willy d'un message de résumé.
-fn strip_summary_header(content: &str) -> String {
+pub fn strip_summary_header(content: &str) -> String {
     let body = content.split_once(HEADER_END).map(|x| x.1).unwrap_or(content);
     let body = body.split(FACTS_MARK).next().unwrap_or(body);
     body.split(PINS_MARK).next().unwrap_or(body).trim().to_string()
@@ -358,6 +367,18 @@ mod tests {
         // Des épingles sans autre fait suivi : le résumé se retrouve quand même.
         let only_pins = Facts { pins: vec!["À garder.".into()], ..Default::default() };
         assert_eq!(strip_summary_header(&summary_message("Le résumé.", &facts_text(&only_pins), 4, None).content), "Le résumé.");
+    }
+
+    #[test]
+    fn the_text_of_a_summary_is_replaced_without_touching_the_rest() {
+        let f = Facts { files_changed: vec!["a.rs".into()], pins: vec!["Épingle.".into()], ..Default::default() };
+        let content = summary_message("Le résumé.", &facts_text(&f), 4, None).content;
+        let edited = replace_summary(&content, "  Corrigé à la main.\n");
+        assert_eq!(strip_summary_header(&edited), "Corrigé à la main.");
+        assert_eq!(edited.replace("Corrigé à la main.", "Le résumé."), content);
+        // Sans fait ni épingle.
+        let bare = summary_message("Le résumé.", "", 4, None).content;
+        assert_eq!(replace_summary(&bare, "Autre."), bare.replace("Le résumé.", "Autre."));
     }
 
     #[test]

@@ -9,7 +9,7 @@ interface FileDiff {
 }
 
 /** Découpe un diff unifié en un bloc par fichier. */
-function parseDiff(diff: string): FileDiff[] {
+export function parseDiff(diff: string): FileDiff[] {
   const files: FileDiff[] = [];
   let cur: FileDiff | null = null;
   for (const line of diff.split("\n")) {
@@ -25,6 +25,30 @@ function parseDiff(diff: string): FileDiff[] {
     cur.lines.push(line);
   }
   return files;
+}
+
+/** Les lignes d'un diff, ajouts en vert et retraits en rouge. */
+export function DiffLines({ lines }: { lines: string[] }) {
+  return (
+    <pre className="selectable font-mono text-xs leading-5 py-2">
+      {lines.map((l, i) => (
+        <div
+          key={i}
+          className={`px-3 ${
+            l.startsWith("@@")
+              ? "text-link/80 bg-hover mt-2"
+              : l.startsWith("+")
+                ? "bg-ok/10 text-ok"
+                : l.startsWith("-")
+                  ? "bg-bad/10 text-bad"
+                  : "text-muted"
+          }`}
+        >
+          {l || " "}
+        </div>
+      ))}
+    </pre>
+  );
 }
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -126,24 +150,7 @@ export function ChangesDialog({
             </div>
             <div className="flex-1 min-w-0 overflow-auto bg-bg">
               {current ? (
-                <pre className="selectable font-mono text-xs leading-5 py-2">
-                  {current.lines.map((l, i) => (
-                    <div
-                      key={i}
-                      className={`px-3 ${
-                        l.startsWith("@@")
-                          ? "text-link/80 bg-hover mt-2"
-                          : l.startsWith("+")
-                            ? "bg-ok/10 text-ok"
-                            : l.startsWith("-")
-                              ? "bg-bad/10 text-bad"
-                              : "text-muted"
-                      }`}
-                    >
-                      {l || " "}
-                    </div>
-                  ))}
-                </pre>
+                <DiffLines lines={current.lines} />
               ) : (
                 <div className="p-4 text-xs text-faint">Sélectionne un fichier.</div>
               )}

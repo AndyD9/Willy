@@ -295,6 +295,9 @@ Points propres aux modèles locaux :
   déjà modifiés, pour un contexte propre au lieu de résumés empilés. La suite garde un lien vers sa
   session d'origine et ses fichiers dans « Résultats ». Pas pour une session isolée, qui garde sa
   branche.
+- **Corriger un résumé** : déplie « Contexte résumé » dans le fil, puis « Corriger le résumé ». Le
+  modèle lit ta version à la place ; le plan, les fichiers et les passages épinglés restent ajoutés
+  par Willy.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
@@ -317,10 +320,17 @@ Points propres aux modèles locaux :
   si ce n'est pas le dernier). « Réessayer » renvoie le message après une erreur. Dans tous les cas la
   suite de la conversation est retirée du fil. Les fichiers restent tels quels, sauf si tu coches
   « Remettre aussi les fichiers dans leur état d'avant » en modifiant un message : Willy garde l'état
-  de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et le remet, en supprimant
-  ceux qu'il avait créés. Ce qu'une commande `bash` a changé n'est pas couvert, pas plus que les
-  sessions d'un agent CLI ; tes propres retouches de ces fichiers sont écrasées.
-- **Raccourcis** : ⌘K cherche une session ou une action, ⌘N ouvre une session, ⌘, les réglages.
+  de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et, dans un dépôt git,
+  celui de tout le dossier avant la première commande `bash` du tour (sans toucher à ton index ni à
+  ton historique). « Voir ce qui change » montre le diff avant de cocher : tes propres retouches
+  depuis y figurent, et seraient écrasées. Limites : hors d'un dépôt git, `bash` n'est pas couvert ;
+  les fichiers ignorés par git ne le sont que pour `write_file` et `edit_file` ; les sessions d'un
+  agent CLI ne le sont pas ; au-delà de 200 Mo de copies par session, les tours les plus anciens
+  sont oubliés ; un `git gc` peut jeter l'état d'avant d'une commande vieille de plus de deux
+  semaines. « Reprendre dans une nouvelle session », dans la même bannière, garde au contraire la
+  conversation entière et ouvre une variante qui repart du message modifié.
+- **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
+  lettres, sans casse ni accents), ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
   dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient

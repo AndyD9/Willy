@@ -88,6 +88,16 @@ fn files(dir: &Path) -> Vec<std::fs::DirEntry> {
     std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default()
 }
 
+/// Copie les images d'une session vers une autre (une bifurcation cite les mêmes).
+pub fn copy_all(data_dir: &Path, from: &str, to: &str) {
+    let (src, dst) = (dir(data_dir, from), dir(data_dir, to));
+    for file in files(&src) {
+        if std::fs::create_dir_all(&dst).is_ok() {
+            std::fs::copy(file.path(), dst.join(file.file_name())).ok();
+        }
+    }
+}
+
 /// Supprime les images de la session que plus aucun message ne cite (messages retirés du fil).
 pub fn prune(data_dir: &Path, session_id: &str, cited: &HashSet<String>) {
     for file in files(&dir(data_dir, session_id)) {

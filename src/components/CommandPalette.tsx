@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Project, Session } from "../api";
+import { api, type Project, type Session } from "../api";
 import { Branch, Chat, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
@@ -8,6 +8,8 @@ export interface PaletteAction {
   label: string;
   icon: ReactNode;
   hint?: string;
+  /** Passage trouvé dans la conversation, à la suite du titre. */
+  detail?: string;
   run: () => void;
 }
 
@@ -52,6 +54,21 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
 
   useEffect(() => input.current?.focus(), []);
 
+  // Recherche dans le texte des conversations, un instant après la dernière frappe.
+  const [hits, setHits] = useState<{ session_id: string; snippet: string }[]>([]);
+  useEffect(() => {
+    if (query.trim().length < 3) {
+      setHits([]);
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(() => api.searchMessages(query).then((h) => !stale && setHits(h), () => {}), 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
   const items = useMemo(() => {
     const names = new Map(projects.map((p) => [p.id, p.name]));
     const all = Object.values(sessions)
@@ -71,9 +88,15 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         }),
       );
     const acts = actions.filter((a) => matches(query, a.label));
+    // Les sessions qui en parlent sans le dire dans leur titre.
+    const inText = hits.flatMap((h): PaletteAction[] => {
+      const s = all.find((s) => s.id === h.session_id);
+      if (!s || found.some((f) => f.id === s.id)) return [];
+      return [{ id: `text-${s.id}`, label: s.title, icon: <Search className="text-faint" />, detail: h.snippet, run: () => onSelectSession(s) }];
+    });
     // Sans recherche : les actions d'abord, puis les sessions récentes.
-    return query.trim() ? [...found, ...acts] : [...acts, ...found];
-  }, [query, projects, sessions, activeSession, actions]);
+    return query.trim() ? [...found, ...inText, ...acts] : [...acts, ...found];
+  }, [query, projects, sessions, activeSession, actions, hits]);
 
   useEffect(() => setSelected(0), [query]);
   useEffect(() => {
@@ -102,8 +125,8 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
             ref={input}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Chercher une session ou une action…"
-            aria-label="Chercher une session ou une action"
+            placeholder="Chercher une session, un passage ou une action…"
+            aria-label="Chercher une session, un passage ou une action"
             className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-sm placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
@@ -139,7 +162,8 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
               }`}
             >
               <span className="text-muted">{it.icon}</span>
-              <span className="truncate">{it.label}</span>
+              <span className={it.detail ? "shrink-0 max-w-48 truncate" : "truncate"}>{it.label}</span>
+              {it.detail && <span className="flex-1 min-w-0 truncate text-faint">{it.detail}</span>}
               {it.hint && <span className="ml-auto shrink-0 text-faint font-mono">{it.hint}</span>}
             </button>
           ))}

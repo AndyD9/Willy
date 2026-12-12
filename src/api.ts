@@ -456,6 +456,18 @@ export const api = {
       back,
       restore,
     }),
+  /** Ce que restaurer les fichiers changerait : un diff unifié, de l'état actuel vers l'état restauré. */
+  restorePreview: (sessionId: string, expected: string, back: number) =>
+    invoke<string>("restore_preview", { sessionId, expected, back }),
+  /** Session neuve qui reprend la conversation jusqu'à ce message, lui non compris ; l'original reste entier. */
+  forkSession: (sessionId: string, expected: string, back: number) =>
+    invoke<{ session: Session; text: string; attachments: string[] }>("fork_session", { sessionId, expected, back }),
+  /** Texte du dernier résumé de la session, sans ce que Willy y ajoute. */
+  summaryText: (sessionId: string) => invoke<string | null>("summary_text", { sessionId }),
+  editSummary: (sessionId: string, text: string) => invoke<void>("edit_summary", { sessionId, text }),
+  /** Sessions dont un message contient tous les mots cherchés, avec le passage trouvé. */
+  searchMessages: (query: string) =>
+    invoke<{ session_id: string; snippet: string; by_user: boolean }[]>("search_messages", { query }),
   /** Fichiers que Willy peut remettre dans leur état d'avant si la conversation reprend à ce message. */
   restorableFiles: (sessionId: string, expected: string, back: number) =>
     invoke<string[]>("restorable_files", { sessionId, expected, back }),

@@ -76,8 +76,9 @@ function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (
 /** `running` : un tour est en cours, ses étapes restent dépliées jusqu'à sa fin. */
 export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested?: boolean; running?: boolean }) {
   const lastUser = nested ? null : [...blocks].reverse().find((b) => b.kind === "user");
+  const lastSummary = nested ? null : [...blocks].reverse().find((b) => b.kind === "summary");
   const lastBlock = blocks.at(-1);
-  const isLast = (b: Block) => (b.kind === "user" ? b === lastUser : b === lastBlock);
+  const isLast = (b: Block) => (b.kind === "user" ? b === lastUser : b.kind === "summary" ? b === lastSummary : b === lastBlock);
   if (nested)
     return (
       <div className="space-y-2 text-sm">

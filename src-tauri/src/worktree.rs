@@ -7,7 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
+    run_git_env(dir, args, &[])
+}
+
+fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<std::process::Output> {
     let mut cmd = Command::new("git");
+    cmd.envs(env.iter().copied());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -22,11 +27,41 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = run_git(dir, args)?;
+    git_env(dir, args, &[])
+}
+
+/// `git` avec des variables d'environnement en plus (un index à part, par exemple).
+pub fn git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
+    let out = run_git_env(dir, args, env)?;
     if !out.status.success() {
         bail!("git {} : {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Diff unifié entre deux fichiers hors de tout dépôt (`None` : le fichier n'existe pas), présenté
+/// comme celui de `name`. Vide s'ils sont identiques.
+pub fn diff_files(name: &str, old: Option<&Path>, new: Option<&Path>) -> Result<String> {
+    let null = Path::new("/dev/null");
+    let (a, b) = (utf8(old.unwrap_or(null))?, utf8(new.unwrap_or(null))?);
+    // `git diff --no-index` sort avec le code 1 quand il y a des différences : c'est normal.
+    let out = run_git(&std::env::temp_dir(), &["diff", "--no-index", "--no-color", "--", a, b])?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Les en-têtes portent les chemins des fichiers comparés : on y remet le nom du fichier.
+    let mut lines = text.lines().skip_while(|l| !l.starts_with("@@") && !l.starts_with("Binary")).peekable();
+    if lines.peek().is_none() {
+        return Ok(String::new());
+    }
+    Ok(format!("diff --git a/{name} b/{name}\n{}\n", lines.collect::<Vec<_>>().join("\n")))
+}
+
+/// Sortie brute d'une commande git (le contenu d'un fichier, par exemple).
+pub fn git_raw(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = run_git(dir, args)?;
+    if !out.status.success() {
+        bail!("git {} : {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
 }
 
 pub fn is_repo(dir: &Path) -> bool {

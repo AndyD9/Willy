@@ -644,6 +644,33 @@ async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds()
 }
 
 #[tokio::test]
+async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "avant\n").unwrap();
+    // Ce dossier de test sert aussi de dossier de données à Willy : git ne doit pas les suivre.
+    std::fs::write(dir.join(".gitignore"), "*\n!a.txt\n!b.txt\n!.gitignore\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]] {
+        crate::worktree::git(&dir, args).unwrap();
+    }
+    let mock = MockLlm::start(|_req, n| match n {
+        0 => Reply::call("bash", serde_json::json!({"command": "echo après > a.txt && echo neuf > b.txt"})),
+        _ => Reply::text("Fini."),
+    })
+    .await;
+    let run = run_in(dir, &mock, 32768, "Change a.txt").await;
+    let (a, b) = (run.dir.join("a.txt"), run.dir.join("b.txt"));
+    assert!(std::fs::read_to_string(&a).unwrap().starts_with("après") && b.exists());
+
+    let turn = run.state.store.user_message(&run.session, 0, "Change a.txt").unwrap().unwrap().db_id.unwrap();
+    let restored = crate::checkpoint::restore_since(&run.state.data_dir, &run.session, turn);
+    assert_eq!((restored.files, restored.failed.len()), (vec![a.clone(), b.clone()], 0));
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "avant\n");
+    assert!(!b.exists());
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+#[tokio::test]
 async fn files_sent_without_a_message_reach_the_model_with_a_note() {
     let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
