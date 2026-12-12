@@ -69,18 +69,19 @@ tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mi
 Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
 soient prêts) :
 
-1. Écris les nouveautés de la version dans `src/changelog.ts` (une à quatre lignes, affichées au
-   clic sur la version dans l'app) et commite-les.
-2. Puis :
-
 ```bash
 npm version patch
 git push --follow-tags
 ```
 
-`npm version` change la version de `package.json` (que reprend l'app), la reporte dans
-`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête si `changelog.ts` n'a pas
-d'entrée pour la nouvelle version.
+`npm version` change la version de `package.json` (que reprend l'app), fait des nouveautés en
+attente (`UPCOMING`, dans `src/changelog.ts`) l'entrée de cette version, reporte le numéro dans
+`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête s'il n'y a rien en attente.
+
+Le numéro ne change qu'à ce moment-là, jamais dans une PR : chaque changement visible ajoute
+seulement sa ligne à `UPCOMING`. Le choix du numéro suit un semver lent : `patch` par défaut
+(corrections et petits ajouts), `minor` pour une version qui apporte une capacité marquante, `major`
+quand une mise à jour casse quelque chose pour qui l'installe (données, réglages).
 Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
 `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
 elle, les Willy installés ne pourront plus accepter de mise à jour.
