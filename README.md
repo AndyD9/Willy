@@ -296,7 +296,7 @@ Points propres aux modèles locaux :
   par le modèle. Si le fichier a changé sur le disque entre-temps (l'agent, un autre éditeur), Willy
   le dit et laisse choisir entre recharger et écraser. Fichiers texte du dossier de la session, 2 Mo
   au plus.
-- **Citer et épingler** : « Citer », sous une réponse ou au survol d'un de tes messages, le reprend
+- **Citer et épingler** : l'icône « Citer », sous une réponse (au survol) ou sous un de tes messages, le reprend
   en citation dans la zone de saisie (les 1 200 premiers caractères). Sélectionner un passage du fil
   fait apparaître « Citer », pour ce passage seulement, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
   (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral,
@@ -327,11 +327,17 @@ Points propres aux modèles locaux :
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
-- **Modifier, réessayer, copier** : « Modifier » existe sur chacun de tes messages, et ↑ dans la zone
-  de saisie vide reprend le dernier ; à l'envoi, la conversation reprend de là (avec une confirmation
-  si ce n'est pas le dernier). « Réessayer » renvoie le message après une erreur. Dans tous les cas la
-  suite de la conversation est retirée du fil. Les fichiers restent tels quels, sauf si tu coches
-  « Remettre aussi les fichiers dans leur état d'avant » en modifiant un message : Willy garde l'état
+- **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
+  « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
+  conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone
+  de saisie. « Modifier » le remet dans la zone de saisie, et ↑ dans la zone de saisie vide reprend le
+  dernier ; à l'envoi, la conversation reprend de là. « Réessayer » renvoie le message après une
+  erreur. Dans tous les cas la suite de la conversation est retirée du fil : Willy demande
+  confirmation si le message n'est pas le dernier, et « Rejouer » aussi dès que des fichiers peuvent
+  être remis en état. « Rejouer » et « Modifier » ne sont proposés ni pendant un tour, ni sur les
+  messages du superviseur, ni dans un fil où un agent CLI a répondu. Les fichiers restent tels quels,
+  sauf si tu coches « Remettre aussi les fichiers dans leur état d'avant » en rejouant ou en modifiant
+  un message : Willy garde l'état
   de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et, dans un dépôt git,
   celui de tout le dossier avant la première commande `bash` du tour (sans toucher à ton index ni à
   ton historique). « Voir ce qui change » montre le diff avant de cocher : tes propres retouches
@@ -340,7 +346,8 @@ Points propres aux modèles locaux :
   agent CLI ne le sont pas ; au-delà de 200 Mo de copies par session, les tours les plus anciens
   sont oubliés ; un `git gc` peut jeter l'état d'avant d'une commande vieille de plus de deux
   semaines. « Reprendre dans une nouvelle session », dans la même bannière, garde au contraire la
-  conversation entière et ouvre une variante qui repart du message modifié.
+  conversation entière et ouvre une variante qui repart du message modifié ; en rejouant, c'est le
+  bouton « Dans une nouvelle session », et le message y part aussitôt.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
   lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).

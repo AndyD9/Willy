@@ -102,6 +102,20 @@ export function later(n: number) {
   return n === 1 ? "le message envoyé depuis et ses réponses" : `les ${n} messages envoyés depuis et leurs réponses`;
 }
 
+/**
+ * Rejouer un message demande-t-il un choix avant d'agir ? Oui dès qu'il y a quelque chose à perdre
+ * ou à décider : des échanges plus récents, ou des fichiers que Willy peut remettre en état. Rejouer
+ * le dernier message sans fichier touché se refait, comme « Réessayer ».
+ */
+export function replayNeedsChoice(back: number, restorable: string[]) {
+  return back > 0 || restorable.length > 0;
+}
+
+/** Ce que rejouer un message retire du fil, `back` messages plus haut que le dernier. */
+export function replayLoss(back: number) {
+  return back === 0 ? "Willy retire du fil la réponse à ce message." : `Willy retire du fil ${later(back)}.`;
+}
+
 /** Longueur maximale d'un passage cité : le modèle a déjà la réponse entière dans son contexte. */
 const QUOTE_MAX = 1200;
 

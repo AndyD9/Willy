@@ -16,6 +16,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SettingsPage } from "./components/SettingsPage";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { FileEditor } from "./components/FileEditor";
+import { ReplayDialog } from "./components/ReplayDialog";
 import { RestoreDialog } from "./components/RestoreDialog";
 import { SummaryDialog } from "./components/SummaryDialog";
 import { DocsDialog } from "./components/DocsDialog";
@@ -40,6 +41,7 @@ import { useServer } from "./hooks/useServer";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
 import { useAgentEvents } from "./hooks/useAgentEvents";
+import { useReplay } from "./hooks/useReplay";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useStickToBottom } from "./hooks/useStickToBottom";
 import {
@@ -250,6 +252,19 @@ export default function App() {
     // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
     api.restorableFiles(active.id, block.text, back).then(setRestorable, () => {});
   }
+
+  const replay = useReplay({
+    active,
+    views,
+    rewindAndSend,
+    sendTo,
+    refreshSessions,
+    selectSession,
+    showError,
+    onRewind: () => {
+      if (editing) stopEditing();
+    },
+  });
 
   /** Ouvre une session neuve qui reprend la conversation jusqu'au message en cours de modification. */
   async function fork() {
@@ -683,6 +698,7 @@ export default function App() {
                       loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEdit: view.running || byAgent ? undefined : edit,
+                      onReplay: view.running || byAgent ? undefined : replay.replay,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                       onEditSummary: view.running || byAgent ? undefined : () => setDialog("summary"),
                     }}
@@ -864,6 +880,14 @@ export default function App() {
           expected={editing.text}
           back={userBlocksAfter(view?.blocks ?? [], editing) ?? 0}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {replay.pending && active && (
+        <ReplayDialog
+          replay={replay.pending}
+          onConfirm={replay.confirm}
+          onFork={active.worktree ? undefined : replay.fork}
+          onClose={replay.cancel}
         />
       )}
       {dialog === "summary" && active && (

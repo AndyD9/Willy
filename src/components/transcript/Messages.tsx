@@ -1,5 +1,5 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import type { Block } from "../../blocks";
 import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spinner } from "../icons";
 import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
@@ -10,16 +10,21 @@ import { ToolCard } from "./ToolCard";
 import { Pictures } from "./ToolImages";
 import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
+/** Action sur un message, en icône sous celui-ci : son nom est dans l'infobulle. */
+function IconAction({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className="flex items-center h-6 px-1 text-faint hover:text-fg hover:bg-hover" aria-label={label} title={title} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
 /** « Citer » : reprend le message en citation dans la zone de saisie, pour y répondre point par point. */
 function QuoteButton({ onClick }: { onClick: () => void }) {
   return (
-    <button
-      className="flex items-center gap-1 h-6 px-1 text-xs text-faint hover:text-fg hover:bg-hover"
-      title="Citer ce message dans ton prochain message (pour un passage seulement, sélectionne-le)"
-      onClick={onClick}
-    >
-      <Quote /> Citer
-    </button>
+    <IconAction label="Citer" title="Citer ce message dans ton prochain message (pour un passage seulement, sélectionne-le)" onClick={onClick}>
+      <Quote />
+    </IconAction>
   );
 }
 
@@ -42,7 +47,7 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
       </div>
       {!streaming && (
         <div className="flex gap-1 mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
-          <CopyButton get={() => text} label="Copier" />
+          <CopyButton get={() => text} />
           {onQuote && <QuoteButton onClick={() => onQuote(text)} />}
         </div>
       )}
@@ -88,28 +93,10 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
   switch (block.kind) {
     case "user":
       return (
-        <div className="group space-y-2">
+        <div className="space-y-2">
           <div className="flex items-center gap-3 h-6">
             <span className="label">{block.origin ? `Superviseur · ${block.origin}` : "Toi"}</span>
             <span className="flex-1 border-t border-line" />
-            {block.text && actions.onQuote && (
-              <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                <QuoteButton onClick={() => actions.onQuote?.(block.text)} />
-              </span>
-            )}
-            {!block.origin && actions.onEdit && (
-              <button
-                className="flex items-center gap-1 h-6 text-xs text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-fg"
-                title={
-                  last
-                    ? "Modifier ce message et relancer (↑ dans la zone de saisie vide)"
-                    : "Modifier ce message et reprendre la conversation d'ici : la suite est retirée du fil"
-                }
-                onClick={() => actions.onEdit?.(block)}
-              >
-                <Pencil className="w-3 h-3" /> Modifier
-              </button>
-            )}
           </div>
           <div
             className={`border px-4 py-3 text-sm ${
@@ -135,6 +122,36 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
               </div>
             )}
             <Pictures names={block.images ?? []} className="mt-2" />
+          </div>
+          <div className="flex justify-end gap-1">
+            {!block.origin && actions.onReplay && (
+              <IconAction
+                label="Rejouer"
+                title={
+                  last
+                    ? "Rejouer : renvoyer ce message tel quel, sa réponse est remplacée"
+                    : "Rejouer : reprendre la conversation d'ici en renvoyant ce message tel quel (confirmation avant de retirer la suite)"
+                }
+                onClick={() => actions.onReplay?.(block)}
+              >
+                <Refresh />
+              </IconAction>
+            )}
+            {!block.origin && actions.onEdit && (
+              <IconAction
+                label="Modifier"
+                title={
+                  last
+                    ? "Modifier ce message et relancer (↑ dans la zone de saisie vide)"
+                    : "Modifier ce message et reprendre la conversation d'ici : la suite est retirée du fil"
+                }
+                onClick={() => actions.onEdit?.(block)}
+              >
+                <Pencil />
+              </IconAction>
+            )}
+            {block.text && actions.onQuote && <QuoteButton onClick={() => actions.onQuote?.(block.text)} />}
+            {block.text && <CopyButton get={() => block.text} />}
           </div>
         </div>
       );

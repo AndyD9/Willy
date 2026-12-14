@@ -3,7 +3,9 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "« Rejouer » sous chacun de tes messages : la conversation reprend à ce message, renvoyé tel quel. Les actions d'un message (Rejouer, Modifier, Citer, Copier) sont des icônes toujours visibles sous celui-ci.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
