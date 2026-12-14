@@ -16,7 +16,7 @@ fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> R
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::tools::CREATE_NO_WINDOW);
     }
     cmd.arg("-C")
         .arg(dir)

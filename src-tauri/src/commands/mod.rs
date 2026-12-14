@@ -11,6 +11,7 @@ pub(crate) mod index;
 pub(crate) mod mcp;
 pub(crate) mod projects;
 pub(crate) mod sessions;
+pub(crate) mod servers;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod supervise;

@@ -4,6 +4,8 @@
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
 export const UPCOMING: string[] = [
+  "Serveurs : l'agent lance un serveur de développement qui reste allumé (server_start), et son adresse s'affiche au-dessus de la zone de saisie ; un clic l'ouvre dans ton navigateur, un autre l'arrête. Il s'arrête avec la session ou à la fermeture de Willy.",
+  "Les liens des réponses s'ouvrent dans ton navigateur.",
   "« Rejouer » sous chacun de tes messages : la conversation reprend à ce message, renvoyé tel quel. Les actions d'un message (Rejouer, Modifier, Citer, Copier) sont des icônes toujours visibles sous celui-ci.",
 ];
 

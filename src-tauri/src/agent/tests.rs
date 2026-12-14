@@ -837,3 +837,76 @@ async fn a_slash_skill_message_carries_the_instructions_without_showing_them() {
     assert!(msgs[0].message.context.as_deref().unwrap().contains("Skill: haiku"));
     std::fs::remove_dir_all(&run.dir).ok();
 }
+
+// --- Serveurs lancés par l'agent ---
+
+use serde_json::json;
+
+/// Un tour dans un projet vide, sans modèle : pour appeler les outils directement.
+fn server_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathBuf) {
+    let dir = state.data_dir.clone();
+    let project = state.store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let mut settings = test_settings();
+    settings.permission_mode = mode.into();
+    state.store.save_settings(&settings).unwrap();
+    let state = Arc::new(state);
+    let signals: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = signals.clone();
+    let _ = state.ui.set(crate::state::UiSink {
+        agent: Arc::new(|_| {}),
+        signal: Arc::new(move |name, payload| sink.lock().unwrap().push(format!("{name}:{payload}"))),
+    });
+    let ctx = Ctx {
+        emitter: Arc::new(|_| {}),
+        state,
+        session_id: session.id,
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    (ctx, signals, dir)
+}
+
+fn temp_state(headless: bool) -> AppState {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    if headless { AppState::headless(store, dir) } else { AppState::new(store, dir) }
+}
+
+async fn call(ctx: &Ctx, name: &str, args: Value) -> Result<String> {
+    let call = ToolCall { id: "c".into(), name: name.into(), arguments: args.to_string() };
+    run_tool(ctx, None, &call, None, PlanPolicy::Keep).await.map(|o| o.text)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_agent_starts_lists_and_stops_a_server_and_the_ui_follows() {
+    let (ctx, signals, dir) = server_ctx(temp_state(false), "full");
+    let tools = with_extensions(&ctx, tools::specs(true), false);
+    assert!(tools.iter().any(|t| t["function"]["name"] == "server_start"));
+    let research = with_extensions(&ctx, tools::read_only_specs(), true);
+    assert!(!research.iter().any(|t| t["function"]["name"].as_str().unwrap().starts_with("server_")), "pas pour la recherche");
+
+    let text = call(&ctx, "server_start", json!({ "command": "sleep 30", "name": "web", "wait_secs": 1 })).await.unwrap();
+    assert!(text.contains("still starting"), "{text}");
+    let list = call(&ctx, "server_logs", json!({})).await.unwrap();
+    assert!(list.contains("web · running"), "{list}");
+    call(&ctx, "server_stop", json!({ "name": "web" })).await.unwrap();
+    assert!(ctx.state.servers.list(&ctx.session_id).is_empty());
+    let expected = format!("servers:{}", ctx.session_id);
+    assert!(signals.lock().unwrap().iter().filter(|s| **s == expected).count() >= 2, "lancé puis arrêté : la barre est relue");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn starting_a_server_needs_the_same_permission_as_a_command() {
+    let (ctx, _, dir) = server_ctx(temp_state(true), "manual");
+    let err = call(&ctx, "server_start", json!({ "command": "sleep 30" })).await.unwrap_err().to_string();
+    assert!(err.contains("refusée"), "{err}");
+    assert!(ctx.state.servers.list(&ctx.session_id).is_empty(), "rien n'est lancé");
+    // Lire la sortie ne demande rien.
+    assert!(call(&ctx, "server_logs", json!({})).await.unwrap().contains("No server"));
+    std::fs::remove_dir_all(&dir).ok();
+}

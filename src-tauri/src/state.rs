@@ -84,6 +84,8 @@ pub struct AppState {
     pub supervise: crate::supervise::Service,
     /// Navigateurs sans fenêtre des outils `browser_*`, un par session.
     pub browsers: crate::browser::Browsers,
+    /// Serveurs lancés par l'outil `server_start`, par session.
+    pub servers: crate::servers::Servers,
     /// CLI des agents en route dans un terminal, un par session.
     pub agent_runs: crate::agents::Runs,
     /// Agents CLI ouverts par ACP, un processus par session (voir `agents/acp.rs`).
@@ -105,6 +107,7 @@ impl AppState {
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
             browsers: Default::default(),
+            servers: Default::default(),
             agent_runs: crate::agents::Runs::default(),
             acp: Default::default(),
         }
@@ -126,6 +129,12 @@ impl AppState {
         if let Some(ui) = self.ui.get() {
             (ui.signal)(name, payload);
         }
+    }
+
+    /// Prévient l'interface qu'un serveur de la session a changé (barre des serveurs à relire).
+    pub fn servers_notify(self: &Arc<Self>, session_id: &str) -> crate::servers::Notify {
+        let (state, id) = (self.clone(), session_id.to_string());
+        Arc::new(move || state.signal("servers", &id))
     }
 
     /// Pour `willy run` : personne ne répond aux demandes d'autorisation.
@@ -170,6 +179,7 @@ impl AppState {
         self.journal.forget(id);
         crate::images::forget(&self.data_dir, id);
         self.browsers.forget(&self.data_dir, id);
+        self.servers.forget(id);
         crate::checkpoint::forget(&self.data_dir, id);
     }
 }

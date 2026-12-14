@@ -54,6 +54,9 @@ pub(crate) async fn run_tool(
     if crate::browser::is_tool(&call.name) {
         return run_browser(ctx, parent, &call.name, &args).await;
     }
+    if crate::servers::is_tool(&call.name) {
+        return Ok(run_server(ctx, parent, &call.name, &args).await?.into());
+    }
     if call.name == "read_file"
         && let Some(path) = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p))
         && let Some(mime) = crate::images::mime_of(&path)
@@ -101,6 +104,25 @@ async fn run_browser(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) 
     let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &shot.picture.into_iter().collect::<Vec<_>>());
     let mention = if images.is_empty() { "" } else { "\n\n[image image/png]" };
     Ok(ToolOutput { text: format!("{}{mention}", shot.text), handoff: None, images })
+}
+
+/// Outil de serveur. En lancer un demande l'autorisation, comme une commande ; l'arrêter ou lire
+/// sa sortie, non. L'interface est prévenue de chaque changement pour mettre à jour la barre des
+/// serveurs.
+async fn run_server(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<String> {
+    let servers = &ctx.state.servers;
+    let notify = ctx.state.servers_notify(&ctx.session_id);
+    match name {
+        "server_start" => {
+            if needs_permission(ctx, name) {
+                let title = format!("Lancer le serveur « {} »", crate::servers::clean_name(args["name"].as_str()));
+                ask_permission(ctx, parent, name, title, args["command"].as_str().unwrap_or_default().to_string()).await?;
+            }
+            servers.start(&ctx.state.data_dir, &ctx.root, &ctx.session_id, args, &ctx.cancel, notify).await
+        }
+        "server_stop" => servers.stop(&ctx.session_id, args["name"].as_str().unwrap_or_default(), &notify).await,
+        _ => servers.logs(&ctx.session_id, args),
+    }
 }
 
 /// Outil d'un connecteur MCP : ses images sont gardées pour le fil.

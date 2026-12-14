@@ -260,8 +260,11 @@ src-tauri/src/           Cœur en Rust
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
+  servers.rs             Serveurs lancés par l'agent (outils server_*) : sortie gardée, adresse trouvée, arrêt
+                         avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
+                         laissés par un Willy tué)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal
+                         mcp, skills, index, terminal, servers
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -389,6 +392,15 @@ Points propres aux modèles locaux :
   se ferme avec la session, à la fermeture de Willy, ou après dix minutes sans usage ; si Willy est
   tué sans pouvoir le fermer, il l'est au lancement suivant. Les sous-agents
   de recherche ne l'ont pas.
+- **Serveurs** : `server_start` lance un serveur de développement (`npm run dev`, `python -m http.server`…)
+  ou toute commande qui ne s'arrête pas d'elle-même, dans le dossier de la session ; `bash`, lui, attend la
+  fin d'une commande puis l'arrête. Willy garde sa sortie et attend qu'il serve une adresse de ce poste
+  (lue dans sa sortie, ou le port que le modèle donne). Ses serveurs s'affichent au-dessus de la zone de
+  saisie : un clic sur l'adresse l'ouvre dans ton navigateur, et tu peux l'arrêter. Le modèle relit leur
+  sortie avec `server_logs` et les arrête avec `server_stop`. Lancer un serveur demande l'autorisation,
+  comme une commande. Un serveur s'arrête, avec tout ce qu'il a lancé, à la suppression de sa session et à
+  la fermeture de Willy ; si Willy est tué, il l'est au lancement suivant. Les liens des réponses
+  s'ouvrent aussi dans ton navigateur.
 - **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
   « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
   à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un

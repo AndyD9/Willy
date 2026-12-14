@@ -25,6 +25,7 @@ import { useUpdater } from "./updates";
 import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
+import { ServersBar } from "./components/ServersBar";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
 import { EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
@@ -38,6 +39,7 @@ import { EnginesDialog } from "./components/EnginesDialog";
 import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
+import { useDevServers } from "./hooks/useDevServers";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
 import { useAgentEvents } from "./hooks/useAgentEvents";
@@ -137,6 +139,7 @@ export default function App() {
   /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
+  const devServers = useDevServers(active?.id);
   const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued, reloadView } = useAgentEvents({
     views,
     rerender,
@@ -719,6 +722,12 @@ export default function App() {
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
                 </div>
+                <ServersBar
+                  servers={devServers}
+                  onStop={(name) =>
+                    api.stopServer(active.id, name).catch((e) => showError(`Impossible d'arrêter le serveur ${name}`, e))
+                  }
+                />
                 <SessionBanners
                   supervision={view.supervision}
                   onSetSupervision={(on) =>

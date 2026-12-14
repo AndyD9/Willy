@@ -31,7 +31,7 @@ pub enum Access {
 pub fn access(name: &str) -> Access {
     match name {
         "write_file" | "edit_file" => Access::Edit,
-        "bash" => Access::Exec,
+        "bash" | "server_start" => Access::Exec,
         // Une page de ce poste s'ouvre sans demander (voir `agent::dispatch`) ; hors de là, et pour
         // les sous-agents de recherche, le navigateur compte comme une action.
         name if crate::browser::is_tool(name) => Access::Exec,
@@ -39,7 +39,8 @@ pub fn access(name: &str) -> Access {
     }
 }
 
-fn spec(name: &str, description: &str, parameters: Value) -> Value {
+/// Définition d'un outil au format OpenAI.
+pub(crate) fn spec(name: &str, description: &str, parameters: Value) -> Value {
     json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
 }
 
@@ -103,7 +104,7 @@ pub fn specs(main_agent: bool) -> Vec<Value> {
         ),
         spec(
             "bash",
-            "Run a shell command in the project folder and return its output.",
+            "Run a shell command in the project folder and return its output. Waits for the command to end: for a server or any other long-running process, use server_start.",
             json!({"type": "object", "properties": {
                 "command": {"type": "string"},
                 "timeout_secs": {"type": "integer", "description": "Default 120, max 600"}

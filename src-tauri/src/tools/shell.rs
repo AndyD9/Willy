@@ -27,6 +27,10 @@ pub fn willy_dir() -> PathBuf {
     }
 }
 
+/// Drapeau de création d'un processus Windows : pas de fenêtre de console.
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Bash de Git for Windows, s'il est installé.
 #[cfg(windows)]
 pub(super) fn git_bash() -> Option<PathBuf> {
@@ -69,7 +73,7 @@ pub fn shell_command(command: &str) -> tokio::process::Command {
                 c
             }
         };
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(CREATE_NO_WINDOW);
         c
     }
     #[cfg(not(windows))]

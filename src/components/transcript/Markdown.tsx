@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Copy } from "../icons";
 
 async function copyText(text: string) {
@@ -52,7 +53,28 @@ function CodeBlock({ children, node: _node, ...rest }: ComponentProps<"pre"> & {
   );
 }
 
-const MD_COMPONENTS = { pre: CodeBlock };
+/**
+ * Lien Markdown : une adresse web s'ouvre dans le navigateur de l'utilisateur ; aucun lien ne
+ * remplace la page de Willy (un clic sur un chemin relatif la vidait).
+ */
+function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & { node?: unknown }) {
+  const external = !!href && /^(https?|mailto):/i.test(href);
+  return (
+    <a
+      {...rest}
+      href={href}
+      title={external ? href : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        if (external) openUrl(href).catch(() => {});
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock, a: Link };
 
 export function Markdown({ text }: { text: string }) {
   return (

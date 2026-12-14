@@ -133,6 +133,13 @@
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
       ];
+      // Serveurs lancés par l'agent (server_start), dans la session « Arrondi des températures ».
+      let devServers = {
+        arrondi: [
+          { name: "dev", command: "npm run dev", url: "http://localhost:5173/", exit: null },
+          { name: "api", command: "python -m meteo.api --port 8000", url: null, exit: "code de sortie 1" },
+        ],
+      };
       const handlers = {};
       const table = {
         get_settings: () => settings,
@@ -248,6 +255,12 @@
           demoFiles[a.path] = a.text;
           return a.text;
         },
+        list_servers: (a) => devServers[a.sessionId] ?? [],
+        stop_server: (a) => {
+          devServers[a.sessionId] = (devServers[a.sessionId] ?? []).filter((s) => s.name !== a.name);
+          (handlers.servers ?? []).forEach((id) => window["_" + id]({ event: "servers", id, payload: a.sessionId }));
+          return null;
+        },
         mcp_status: connectorsOverview,
         mcp_restart: connectorsOverview,
         mcp_add: (a) => {
@@ -293,6 +306,7 @@
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        servers: async () => { await click("Arrondi des températures"); },
         permission: async () => {
           await click("Export CSV par semaine");
           // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à
