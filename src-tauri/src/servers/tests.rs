@@ -1,11 +1,14 @@
 use super::*;
 
+// Les tests qui lancent un vrai serveur ne tournent que sous Unix : leurs aides aussi.
+#[cfg(unix)]
 fn data_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("willy-servers-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
+#[cfg(unix)]
 fn quiet() -> Notify {
     Arc::new(|| {})
 }
