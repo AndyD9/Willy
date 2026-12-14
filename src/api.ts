@@ -477,6 +477,9 @@ export const api = {
   removeDocSource: (projectId: string, path: string) => invoke<void>("remove_doc_source", { projectId, path }),
   searchDocs: (projectId: string, query: string) => invoke<DocHit[]>("search_docs", { projectId, query }),
   canvasList: (sessionId: string) => invoke<CanvasOverview>("canvas_list", { sessionId }),
+  /** Enregistre un cadre retouché, s'il est encore à la version `base` ; renvoie sa nouvelle version. */
+  canvasSave: (sessionId: string, canvas: string, id: string, html: string, base: number) =>
+    invoke<number>("canvas_save", { sessionId, canvas, id, html, base }),
   /** Enregistre la place d'un cadre que l'utilisateur a déplacé ou redimensionné. */
   canvasPlace: (sessionId: string, canvas: string, id: string, place: { x: number; y: number; width: number; height: number }) =>
     invoke<void>("canvas_place", { sessionId, canvas, id, place }),

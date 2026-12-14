@@ -261,7 +261,8 @@ src-tauri/src/           Cœur en Rust
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
   canvas.rs              Canevas de design (outils canvas_*) : cadres HTML/CSS dans design/<canevas>/ du projet ;
-                         canvas/server.rs (serveur local des cadres, derrière un jeton)
+                         canvas/server.rs (serveur local des cadres, derrière un jeton) · inspect.js (script
+                         de retouche glissé dans la page sur demande)
   servers.rs             Serveurs lancés par l'agent (outils server_*) : sortie gardée, adresse trouvée, arrêt
                          avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
                          laissés par un Willy tué)
@@ -410,8 +411,13 @@ Points propres aux modèles locaux :
   modifier un cadre avec `edit_file`, le regarder tel qu'il s'affiche avec `canvas_look` (navigateur intégré)
   et le retirer avec `canvas_remove`. Sur le canevas, on le fait glisser (molette, ou glisser le fond) et on
   zoome (Ctrl ou ⌘ + molette, ou en pinçant le pavé) ; un clic choisit un cadre, qu'on déplace ou redimensionne,
-  qu'on cite dans son message ou qu'on ouvre dans son navigateur ; un double clic permet d'interagir avec sa
-  page. Les cadres sont servis par un petit serveur de Willy, sur `127.0.0.1` derrière un jeton tiré au
+  qu'on cite dans son message ou qu'on ouvre dans son navigateur ; l'œil permet d'interagir avec sa page.
+  **Retouche à la Figma** : un double clic (ou « Retoucher » dans le panneau de droite) ouvre les calques de la
+  page et les propriétés de l'élément qu'on y clique : texte, taille, disposition (flex, écart, alignements),
+  marges, fond, opacité, bordure, couleur et typo. Chaque retouche s'applique dans la page puis s'enregistre
+  dans `<cadre>.html` en style en ligne ; ⌘Z (Ctrl+Z) annule, Échap termine. L'agent travaille sur les mêmes
+  fichiers : il relit un cadre avant de le changer. Une maquette qui a ses propres scripts ne se retouche pas
+  (l'enregistrer figerait ce qu'ils construisent). Les cadres sont servis par un petit serveur de Willy, sur `127.0.0.1` derrière un jeton tiré au
   lancement ; ils s'affichent dans une iframe isolée de l'app. Un cadre modifié hors de Willy se recharge aussi.
 - **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
   « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins

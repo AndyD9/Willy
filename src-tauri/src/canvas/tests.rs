@@ -113,7 +113,10 @@ async fn frames_are_served_to_the_session_with_their_styles() {
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
     let page = reqwest::get(&url).await.unwrap();
     assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
-    assert!(page.text().await.unwrap().contains("<h1>Accueil</h1>"));
+    let text = page.text().await.unwrap();
+    assert!(text.contains("<h1>Accueil</h1>") && !text.contains(server::INSPECT_ID));
+    let inspected = reqwest::get(format!("{url}?v=3&inspect=1")).await.unwrap().text().await.unwrap();
+    assert!(inspected.contains(server::INSPECT_ID), "script de retouche sur demande");
     let css = reqwest::get(url.replace("home.html", "styles.css")).await.unwrap();
     assert_eq!(css.headers()["content-type"], "text/css; charset=utf-8");
 
@@ -121,5 +124,29 @@ async fn frames_are_served_to_the_session_with_their_styles() {
     let wrong_token = format!("{}/nope/{}/main/home.html", base.rsplit_once('/').unwrap().0, session.id);
     assert_eq!(reqwest::get(&wrong_token).await.unwrap().status(), 404);
     assert_eq!(reqwest::get(url.replace(&session.id, "inconnue")).await.unwrap().status(), 404);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn the_retouch_script_is_added_only_where_asked_and_never_saved() {
+    let page = "<!DOCTYPE html><html><body><p>a</p></BODY></html>";
+    let with = server::with_inspector(page);
+    assert!(with.contains(&format!("<script id=\"{}\">", server::INSPECT_ID)));
+    assert!(with.find(server::INSPECT_ID).unwrap() < with.find("</BODY>").unwrap(), "avant la fin du body");
+    assert!(server::with_inspector("<p>sans body</p>").ends_with("</script>"));
+
+    let root = project();
+    put_frame(&root, &json!({ "id": "home", "html": "<p>a</p>" })).unwrap();
+    let base = version(&frame_path(&root, "main", "home"));
+    let page = "<!DOCTYPE html>\n<html><body><p style=\"color: red\">a</p></body></html>\n";
+    let saved = save_retouched(&root, "main", "home", page, base).unwrap();
+    assert!(saved >= base);
+    assert!(read(&root, "design/main/home.html").contains("color: red"));
+    assert!(save_retouched(&root, "main", "home", &with, saved).is_err(), "jamais avec le script");
+    assert!(save_retouched(&root, "main", "absent", "<p/>", saved).is_err());
+    assert!(save_retouched(&root, "main", "home", &"x".repeat(SAVED_MAX + 1), saved).is_err());
+    // L'agent a réécrit le cadre pendant la retouche : elle ne l'écrase pas.
+    assert!(save_retouched(&root, "main", "home", "<p>vieux</p>", saved.wrapping_sub(1)).is_err());
+    assert!(read(&root, "design/main/home.html").contains("color: red"));
     std::fs::remove_dir_all(&root).ok();
 }

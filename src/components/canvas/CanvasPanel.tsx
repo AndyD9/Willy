@@ -1,11 +1,14 @@
 // Canevas de design, à côté du fil : les cadres HTML/CSS que l'agent dessine (`canvas_frame`),
 // posés sur un plan qu'on fait glisser et qu'on zoome. Un clic choisit un cadre, qu'on déplace ou
-// redimensionne ; un double clic permet d'interagir avec sa page.
+// redimensionne ; un double clic le retouche, à la manière de Figma : on choisit un élément de sa
+// page (ou un calque) et le panneau de droite change ses propriétés (voir useRetouch).
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type CanvasFrame, type CanvasOverview } from "../../api";
-import { Cross, External, Frames, Quote } from "../icons";
+import { Cross, External, Eye, Frames, Quote } from "../icons";
 import { fit, toScreen, zoomAt, type Box, type View } from "./geometry";
+import { Inspector } from "./Inspector";
+import { useRetouch } from "./useRetouch";
 
 interface Props {
   sessionId: string;
@@ -45,10 +48,26 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
   const drag = useRef<Drag | null>(null);
   /** Vue de chaque canevas, et nombre de cadres au dernier ajustement. */
   const views = useRef(new Map<string, { view: View; count: number }>());
+  const iframes = useRef(new Map<string, HTMLIFrameElement>());
+  /** Version de la page affichée par chaque cadre. */
+  const shown = useRef<Record<string, number>>({});
 
   const canvas = overview && (overview.canvases.find((c) => c.name === chosen) ?? latest(overview));
   const frames = canvas?.frames ?? [];
   const boxOf = (f: CanvasFrame) => placed[f.id] ?? box(f);
+  const retouch = useRetouch({
+    sessionId,
+    canvas: canvas?.name,
+    frameOf: (id) => iframes.current.get(id),
+    versionOf: (id) => frames.find((f) => f.id === id)?.version,
+    onError,
+  });
+  const current = frames.find((f) => f.id === selected);
+  const retouchRef = useRef(retouch);
+  retouchRef.current = retouch;
+
+  // Une page se recharge quand son fichier change, sauf si c'est la retouche qui vient de l'écrire.
+  for (const f of frames) if (retouch.savedVersion(f.id) !== f.version) shown.current[f.id] = f.version;
 
   // Taille du panneau, pour ajuster la vue.
   useLayoutEffect(() => {
@@ -99,8 +118,20 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
+  // Échap quitte l'interaction ou la retouche ; ⌘Z (Ctrl+Z) annule la dernière retouche, hors d'un champ.
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setInteracting(null);
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      const r = retouchRef.current;
+      if (e.key === "Escape" && !typing) {
+        setInteracting(null);
+        r.stop();
+      }
+      if (r.active && !typing && e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+        e.preventDefault();
+        r.undo();
+      }
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
@@ -130,17 +161,14 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
     drag.current = null;
     if (!d || d.kind === "pan" || !d.moved || !canvas) return;
     const at = placed[d.id];
-    if (!at) return;
-    api.canvasPlace(sessionId, canvas.name, d.id, at).then(onPlaced, (e) => {
-      setPlaced(({ [d.id]: _, ...rest }) => rest);
-      onError("Impossible de déplacer le cadre", e);
-    });
+    if (at) place(d.id, at);
   }
 
   function startPan(e: ReactPointerEvent) {
     if (e.button !== 0) return;
     setSelected(null);
     setInteracting(null);
+    retouch.stop();
     drag.current = { kind: "pan", startX: e.clientX, startY: e.clientY, view };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
@@ -150,6 +178,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
     e.stopPropagation();
     setSelected(f.id);
     if (interacting !== f.id) setInteracting(null);
+    if (retouch.active && retouch.active !== f.id) retouch.stop();
     // Capturé seulement une fois le glissé commencé : un double clic doit encore atteindre le cadre.
     drag.current = { kind, id: f.id, startX: e.clientX, startY: e.clientY, box: boxOf(f), moved: false };
   }
@@ -165,6 +194,15 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+  }
+
+  function place(id: string, at: Box) {
+    if (!canvas) return;
+    setPlaced((p) => ({ ...p, [id]: at }));
+    api.canvasPlace(sessionId, canvas.name, id, at).then(onPlaced, (e) => {
+      setPlaced(({ [id]: _, ...rest }) => rest);
+      onError("Impossible de déplacer le cadre", e);
+    });
   }
 
   const zoomBy = (factor: number) => setView((v) => zoomAt(v, v.zoom * factor, size.width / 2, size.height / 2));
@@ -210,9 +248,10 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
         </span>
       </div>
 
+      <div className="flex-1 min-h-0 flex">
       <div
         ref={viewport}
-        className="relative flex-1 min-h-0 overflow-hidden select-none"
+        className="relative flex-1 min-w-0 overflow-hidden select-none"
         style={{
           backgroundImage: "radial-gradient(var(--color-line-strong) 1px, transparent 1px)",
           backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
@@ -234,10 +273,14 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
               return (
                 <iframe
                   key={f.id}
+                  ref={(el) => {
+                    if (el) iframes.current.set(f.id, el);
+                    else iframes.current.delete(f.id);
+                  }}
                   title={f.title || f.id}
-                  src={`${url(f)}?v=${f.version}`}
+                  src={`${url(f)}?v=${shown.current[f.id]}${retouch.active === f.id ? "&inspect=1" : ""}`}
                   sandbox="allow-scripts allow-forms"
-                  className={`absolute bg-white border-0 ${interacting === f.id ? "pointer-events-auto" : ""}`}
+                  className={`absolute bg-white border-0 ${interacting === f.id || retouch.active === f.id ? "pointer-events-auto" : ""}`}
                   style={{ left: b.x, top: b.y, width: b.width, height: b.height }}
                 />
               );
@@ -249,11 +292,12 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
           frames.map((f) => {
             const s = toScreen(view, boxOf(f));
             const isSelected = selected === f.id;
-            const live = interacting === f.id;
+            const live = interacting === f.id || retouch.active === f.id;
             return (
-              <div key={f.id} className="absolute" style={{ left: s.x, top: s.y, width: s.width, height: s.height }}>
+              // Sur une page active, le calque laisse passer les clics vers elle ; titre et poignée restent prenables.
+              <div key={f.id} className="absolute pointer-events-none" style={{ left: s.x, top: s.y, width: s.width, height: s.height }}>
                 <div
-                  className="absolute bottom-full left-0 mb-1 flex items-center gap-1 text-xs whitespace-nowrap"
+                  className="absolute bottom-full left-0 mb-1 flex items-center gap-1 text-xs whitespace-nowrap pointer-events-auto"
                   style={{ maxWidth: Math.max(s.width, 160) }}
                   onPointerDown={(e) => startFrame(e, f, "move")}
                 >
@@ -273,6 +317,18 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
                       </button>
                       <button
                         className="btn-icon btn-icon-sm"
+                        title="Interagir avec la page (cliquer, remplir)"
+                        aria-label="Interagir avec la page"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          retouch.stop();
+                          setInteracting(f.id);
+                        }}
+                      >
+                        <Eye />
+                      </button>
+                      <button
+                        className="btn-icon btn-icon-sm"
                         title="Ouvrir dans ton navigateur"
                         aria-label="Ouvrir dans ton navigateur"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -284,14 +340,29 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
                   )}
                 </div>
                 <div
-                  className={`absolute inset-0 border ${isSelected ? "border-fg" : "border-line hover:border-line-strong"} ${live ? "pointer-events-none" : ""}`}
-                  title={isSelected && !live ? "Double-clic pour interagir avec la page" : undefined}
+                  className={`absolute inset-0 border ${isSelected ? "border-fg" : "border-line hover:border-line-strong"} ${live ? "" : "pointer-events-auto"}`}
+                  title={isSelected && !live ? "Double-clic pour retoucher la page" : undefined}
                   onPointerDown={(e) => startFrame(e, f, "move")}
-                  onDoubleClick={() => setInteracting(f.id)}
+                  onDoubleClick={() => {
+                    setInteracting(null);
+                    retouch.start(f.id);
+                  }}
                 />
+                {/* Élément survolé et élément choisi dans la page en retouche : l'accent, cerné de sombre, se voit sur toute page. */}
+                {retouch.active === f.id &&
+                  [retouch.hover, retouch.picked?.rect].map(
+                    (r, i) =>
+                      r && (
+                        <div
+                          key={i}
+                          className={`absolute pointer-events-none border ring-1 ring-black/40 ${i === 0 ? "border-accent/50" : "border-accent"}`}
+                          style={{ left: r.x * view.zoom, top: r.y * view.zoom, width: r.width * view.zoom, height: r.height * view.zoom }}
+                        />
+                      ),
+                  )}
                 {isSelected && (
                   <div
-                    className="absolute -right-1 -bottom-1 w-2 h-2 bg-fg cursor-nwse-resize"
+                    className="absolute -right-1 -bottom-1 w-2 h-2 bg-fg cursor-nwse-resize pointer-events-auto"
                     title="Glisser pour redimensionner"
                     onPointerDown={(e) => startFrame(e, f, "resize")}
                   />
@@ -312,6 +383,33 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             Tu interagis avec la page. Échap ou un clic à côté pour revenir.
           </div>
         )}
+        {retouch.active && !interacting && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised border border-line text-muted pointer-events-none">
+            Retouche : clique un élément de la page. Échap pour terminer.
+          </div>
+        )}
+      </div>
+      {current && canvas && (
+        <Inspector
+          frame={current}
+          box={boxOf(current)}
+          onPlace={(at) => place(current.id, at)}
+          retouching={retouch.active === current.id}
+          onRetouch={(on) => {
+            setInteracting(null);
+            if (on) retouch.start(current.id);
+            else retouch.stop();
+          }}
+          layers={retouch.layers}
+          scripted={retouch.scripted}
+          picked={retouch.picked}
+          onPick={retouch.pick}
+          onStyle={retouch.style}
+          onText={retouch.text}
+          canUndo={retouch.canUndo}
+          onUndo={retouch.undo}
+        />
+      )}
       </div>
     </div>
   );

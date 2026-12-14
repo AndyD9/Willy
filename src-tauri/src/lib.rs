@@ -166,6 +166,7 @@ pub fn run() {
             commands::agents::agent_open,
             commands::canvas::canvas_list,
             commands::canvas::canvas_place,
+            commands::canvas::canvas_save,
             commands::servers::list_servers,
             commands::servers::stop_server,
             commands::terminal::term_open,

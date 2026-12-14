@@ -3,11 +3,14 @@
 //! sur le poste ne peut pas deviner l'adresse). Les cadres y gardent leurs liens relatifs
 //! (`styles.css`, images) ; l'interface les affiche, le navigateur intégré les photographie, et
 //! l'utilisateur peut en ouvrir un dans son navigateur. Lancé au premier besoin, il vit avec l'app.
+//!
+//! Demandée avec `?inspect=1`, une page reçoit en plus le script de retouche (`inspect.js`) : le
+//! canevas s'en sert pour choisir un élément et le modifier (voir `CanvasPanel`).
 
 use super::DIR;
 use crate::state::AppState;
 use anyhow::Result;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, RawQuery, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -51,7 +54,16 @@ async fn start(state: Weak<AppState>) -> Result<String> {
     Ok(format!("http://127.0.0.1:{port}/{token}"))
 }
 
-async fn serve_file(State(served): State<Arc<Served>>, UrlPath((token, session, path)): UrlPath<(String, String, String)>) -> Response {
+/// Script de retouche, glissé dans une page demandée avec `?inspect=1`.
+const INSPECT_JS: &str = include_str!("inspect.js");
+/// Repère du script dans la page : il en est retiré avant l'enregistrement.
+pub const INSPECT_ID: &str = "__willy_inspect";
+
+async fn serve_file(
+    State(served): State<Arc<Served>>,
+    UrlPath((token, session, path)): UrlPath<(String, String, String)>,
+    RawQuery(query): RawQuery,
+) -> Response {
     let not_found = || StatusCode::NOT_FOUND.into_response();
     if token != served.token {
         return not_found();
@@ -59,10 +71,22 @@ async fn serve_file(State(served): State<Arc<Served>>, UrlPath((token, session, 
     let Some(state) = served.state.upgrade() else { return not_found() };
     let Ok(root) = state.store.session_root(&session) else { return not_found() };
     let Some(file) = resolve(&root.join(DIR), &path) else { return not_found() };
-    match tokio::fs::read(&file).await {
-        // Pas de cache : un cadre se recharge à chaque modification.
-        Ok(bytes) => ([(header::CONTENT_TYPE, mime(&file)), (header::CACHE_CONTROL, "no-store")], bytes).into_response(),
-        Err(_) => not_found(),
+    let Ok(mut bytes) = tokio::fs::read(&file).await else { return not_found() };
+    let mime = mime(&file);
+    let inspect = query.is_some_and(|q| q.split('&').any(|p| p == "inspect=1"));
+    if inspect && mime.starts_with("text/html") {
+        bytes = with_inspector(&String::from_utf8_lossy(&bytes)).into_bytes();
+    }
+    // Pas de cache : un cadre se recharge à chaque modification.
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store")], bytes).into_response()
+}
+
+/// La page avec le script de retouche, juste avant `</body>` (ou à la fin s'il n'y en a pas).
+pub(super) fn with_inspector(html: &str) -> String {
+    let script = format!("<script id=\"{INSPECT_ID}\">{INSPECT_JS}</script>");
+    match html.to_ascii_lowercase().rfind("</body>") {
+        Some(at) => format!("{}{script}{}", &html[..at], &html[at..]),
+        None => format!("{html}{script}"),
     }
 }
 

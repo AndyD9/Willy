@@ -268,6 +268,14 @@
           if (frame) Object.assign(frame, a.place);
           return null;
         },
+        // Les pages de démo sont statiques : la retouche est gardée en mémoire, pour l'inspecter.
+        canvas_save: (a) => {
+          const frame = (canvases[a.sessionId] ?? []).find((c) => c.name === a.canvas)?.frames.find((f) => f.id === a.id);
+          if (!frame) throw `aucun cadre « ${a.id} »`;
+          if (frame.version !== a.base) throw `le cadre « ${a.id} » a changé entre-temps`;
+          (window.__retouched ??= {})[a.id] = a.html;
+          return ++frame.version;
+        },
         list_servers: (a) => devServers[a.sessionId] ?? [],
         stop_server: (a) => {
           devServers[a.sessionId] = (devServers[a.sessionId] ?? []).filter((s) => s.name !== a.name);

@@ -205,6 +205,31 @@ pub fn place_frame(root: &Path, canvas: &str, id: &str, at: &Placement) -> Resul
     write_layout(root, &canvas, &layout)
 }
 
+/// Taille maximale d'une page retouchée à la main.
+const SAVED_MAX: usize = 2 * 1024 * 1024;
+
+/// L'utilisateur a retouché un cadre sur le canevas : la page modifiée remplace le fichier, s'il
+/// est encore à la version `base` sur laquelle la retouche a commencé (sinon l'agent l'a changé
+/// entre-temps, et l'enregistrer effacerait son travail). Renvoie la nouvelle version du fichier.
+pub fn save_retouched(root: &Path, canvas: &str, id: &str, html: &str, base: u64) -> Result<u64> {
+    let canvas = crate::tools::slug(Some(canvas), DEFAULT_CANVAS);
+    if !read_layout(root, &canvas)?.frames.iter().any(|f| f.id == id) {
+        bail!("aucun cadre « {id} » dans le canevas « {canvas} »");
+    }
+    if html.len() > SAVED_MAX {
+        bail!("page retouchée trop grande ({} Ko)", html.len() / 1024);
+    }
+    if html.contains(server::INSPECT_ID) {
+        bail!("la page retouchée contient encore le script de retouche");
+    }
+    let path = frame_path(root, &canvas, id);
+    if version(&path) != base {
+        bail!("le cadre « {id} » a changé entre-temps : la retouche repart de la nouvelle version");
+    }
+    std::fs::write(&path, html).with_context(|| format!("impossible d'écrire {DIR}/{canvas}/{id}.html"))?;
+    Ok(version(&path))
+}
+
 /// Les canevas du projet, pour l'interface : ceux dont le dossier a un `canvas.json`.
 pub fn list(root: &Path) -> Vec<CanvasView> {
     let Ok(entries) = std::fs::read_dir(root.join(DIR)) else { return vec![] };

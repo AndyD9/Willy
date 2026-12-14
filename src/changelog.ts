@@ -5,6 +5,7 @@
  */
 export const UPCOMING: string[] = [
   "Canevas de design : l'agent dessine ses maquettes en HTML/CSS, un cadre par écran ou par variante, sur un canevas à côté du fil (bouton Design). Tu les déplaces, les zoomes, les cites dans ton message ou les ouvres dans ton navigateur. Tout est rangé dans design/ du projet.",
+  "Retouche des maquettes à la Figma : double-clic sur un cadre, puis clique un élément de la page (ou un calque) pour changer son texte, sa taille, ses marges, ses couleurs, sa typo et son alignement. Willy enregistre la page ; ⌘Z annule.",
   "Serveurs : l'agent lance un serveur de développement qui reste allumé (server_start), et son adresse s'affiche au-dessus de la zone de saisie ; un clic l'ouvre dans ton navigateur, un autre l'arrête. Il s'arrête avec la session ou à la fermeture de Willy.",
   "Les liens des réponses s'ouvrent dans ton navigateur.",
   "« Rejouer » sous chacun de tes messages : la conversation reprend à ce message, renvoyé tel quel. Les actions d'un message (Rejouer, Modifier, Citer, Copier) sont des icônes toujours visibles sous celui-ci.",

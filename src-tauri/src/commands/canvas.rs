@@ -19,6 +19,14 @@ pub(crate) async fn canvas_list(state: S<'_>, session_id: String) -> Result<Canv
     Ok(CanvasOverview { base_url: format!("{base}/{session_id}"), canvases: canvas::list(&root) })
 }
 
+/// Enregistre un cadre retouché sur le canevas, s'il est encore à la version `base` ; renvoie la
+/// nouvelle version de son fichier.
+#[tauri::command]
+pub(crate) fn canvas_save(state: S, session_id: String, canvas: String, id: String, html: String, base: u64) -> Result<u64, String> {
+    let root = state.store.session_root(&session_id).map_err(e)?;
+    canvas::save_retouched(&root, &canvas, &id, &html, base).map_err(e)
+}
+
 #[tauri::command]
 pub(crate) fn canvas_place(state: S, session_id: String, canvas: String, id: String, place: Placement) -> Result<(), String> {
     let root = state.store.session_root(&session_id).map_err(e)?;

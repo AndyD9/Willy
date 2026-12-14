@@ -23,9 +23,11 @@ const OWN_TOOLS: &str = "- Work with the tools you are given and nothing else. N
     agent's tooling, to get a capability you lack (for example Orca, another agent's CLI, or skills found in another \
     agent's folder), unless the user names it. Say what is missing instead.\n";
 
-/// Une demande de maquette va sur le canevas, pas dans un fichier rangé n'importe où.
+/// Une demande de maquette va sur le canevas, pas dans un fichier rangé n'importe où. L'utilisateur
+/// retouche aussi les cadres à la main : les réécrire de mémoire effacerait ses retouches.
 const DESIGN: &str = "- For a design, mockup or UI exploration, draw it on the canvas with canvas_frame when it is listed: one \
-    frame per screen or variant, the shared look in the canvas styles.css.\n";
+    frame per screen or variant, the shared look in the canvas styles.css. The user also retouches frames by hand (inline \
+    styles, text): read a frame's file before changing it, and keep their changes.\n";
 
 /// Pour un modèle qui ne lit pas les images.
 const BLIND: &str = "- You cannot see images: an image returned by a tool is shown to the user, you only get its mention. To \
