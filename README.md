@@ -38,7 +38,8 @@ lancement) : les essais ne touchent pas aux vraies sessions.
 
 Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
-données de démo. `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
+données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
+retouche comme le ferait Willy). `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
 Chrome).
 
 Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
@@ -216,13 +217,15 @@ src/                     Interface React + Tailwind
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
-                         useChanges, useServer, useShortcuts
+                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas
   components/            Sidebar, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
                          pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil et session vide), UpdateCard,
-                         ChangelogDialog
+                         ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
+  components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
+                         Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
