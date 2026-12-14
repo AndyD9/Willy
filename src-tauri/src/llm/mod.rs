@@ -72,6 +72,42 @@ pub fn is_parse_failure(e: &anyhow::Error) -> bool {
     s.contains("does not match the expected") || s.contains("Failed to parse")
 }
 
+/// Note du message qui porte les images d'outils : seul un message de l'utilisateur peut en
+/// contenir dans l'API d'OpenAI comme dans celle d'Ollama.
+const PICTURES_NOTE: &str = "[Willy] Images returned by the tool calls above, in order:";
+
+/// Le contenu d'un message de l'utilisateur et de ses images, au format d'OpenAI.
+fn picture_parts(text: &str, pictures: &[&crate::images::Encoded]) -> Value {
+    let mut content = vec![serde_json::json!({ "type": "text", "text": text })];
+    content.extend(pictures.iter().map(|p| serde_json::json!({ "type": "image_url", "image_url": { "url": p.data_url() } })));
+    Value::Array(content)
+}
+
+/// Les messages au format du serveur. Après chaque suite de résultats d'outils qui ont des images
+/// à montrer au modèle, `pictures` fabrique le message qui les porte.
+fn wire_messages(
+    messages: &[Message],
+    message: impl Fn(&Message) -> Value,
+    pictures: impl Fn(&str, &[&crate::images::Encoded]) -> Value,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut pending: Vec<&crate::images::Encoded> = Vec::new();
+    for m in messages {
+        if m.role != "tool" && !pending.is_empty() {
+            out.push(pictures(PICTURES_NOTE, &std::mem::take(&mut pending)));
+        }
+        out.push(message(m));
+        // Les images jointes par l'utilisateur sont dans son message : chaque client les y met.
+        if m.role == "tool" {
+            pending.extend(&m.pictures);
+        }
+    }
+    if !pending.is_empty() {
+        out.push(pictures(PICTURES_NOTE, &pending));
+    }
+    out
+}
+
 fn new_call_id() -> String {
     format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
 }

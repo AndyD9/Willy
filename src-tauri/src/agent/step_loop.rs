@@ -70,6 +70,26 @@ impl LoopEnd {
     }
 }
 
+/// Charge les images que le modèle doit voir, juste avant l'envoi : l'historique n'en garde que les noms.
+/// Réduites à la finesse des réglages : décodage et écriture se font hors du fil asynchrone.
+async fn attach_pictures(ctx: &Ctx, msgs: &mut [Message]) {
+    let wanted: Vec<(usize, Vec<String>)> =
+        msgs.iter().enumerate().filter(|(_, m)| m.look == Some(true)).map(|(i, m)| (i, m.images.clone())).collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let (data_dir, session, max) = (ctx.state.data_dir.clone(), ctx.session_id.clone(), crate::images::max_side(&ctx.settings.image_detail));
+    let loaded = tokio::task::spawn_blocking(move || {
+        let encode = |names: Vec<String>| names.iter().filter_map(|n| crate::images::encoded(&data_dir, &session, n, max)).collect();
+        wanted.into_iter().map(|(i, names)| (i, encode(names))).collect::<Vec<(usize, Vec<crate::images::Encoded>)>>()
+    })
+    .await
+    .unwrap_or_default();
+    for (i, pictures) in loaded {
+        msgs[i].pictures = pictures;
+    }
+}
+
 pub(crate) async fn agent_loop(
     ctx: &Ctx,
     parent: Option<&str>,
@@ -107,8 +127,12 @@ pub(crate) async fn agent_loop(
         }
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
         let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;
+        compact::cap_seen_images(history);
         let mut msgs = vec![Message::system(system.clone())];
         msgs.extend(prepare_history(history));
+        if ep.vision {
+            attach_pictures(ctx, &mut msgs).await;
+        }
         if let Some(n) = nudge.take() {
             msgs.push(Message::user(n));
         }
@@ -286,6 +310,12 @@ pub(crate) async fn agent_loop(
                     }
                 }
                 let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
+                // Un modèle qui lit les images les reçoit avec le résultat.
+                msg.look = (ep.vision && !images.is_empty()).then_some(true);
+                if msg.look.is_some() {
+                    let max = crate::images::max_side(&ctx.settings.image_detail);
+                    msg.image_tokens = crate::images::cost(&ctx.state.data_dir, &ctx.session_id, &images, max);
+                }
                 msg.images = images.clone();
                 msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &msg)?);
                 history.push(msg);

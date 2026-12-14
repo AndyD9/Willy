@@ -3,7 +3,7 @@
 use super::*;
 use crate::images::Picture;
 
-/// Ce qu'un outil a renvoyé : le texte pour le modèle, et ses images pour le fil.
+/// Ce qu'un outil a renvoyé : le texte pour le modèle, et ses images (pour le fil, et pour un modèle qui les lit).
 #[derive(Debug)]
 pub struct Reply {
     pub text: String,

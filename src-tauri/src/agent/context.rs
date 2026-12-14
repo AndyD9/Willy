@@ -57,6 +57,8 @@ pub(super) struct Budget {
     window: f64,
     /// Caractères par token, calibré.
     ratio: f64,
+    /// Ce que le serveur compte vraiment pour un token d'image estimé, calibré.
+    image_factor: f64,
     /// Prompt système et définitions d'outils, envoyés à chaque appel.
     fixed_chars: usize,
     summaries: usize,
@@ -71,6 +73,7 @@ impl Budget {
         Budget {
             window: window as f64,
             ratio: 3.5,
+            image_factor: 1.0,
             fixed_chars,
             summaries: 0,
             last_summary_step: None,
@@ -80,7 +83,13 @@ impl Budget {
     }
 
     pub(super) fn tokens(&self, history: &[Message]) -> f64 {
-        (self.fixed_chars + compact::chars(history)) as f64 / self.ratio
+        let images = compact::seen_image_tokens(history);
+        self.text_chars(history, images) / self.ratio + images as f64 * self.image_factor
+    }
+
+    /// Les caractères de texte de la requête, hors l'équivalent en texte des images.
+    fn text_chars(&self, history: &[Message], images: usize) -> f64 {
+        (self.fixed_chars + compact::chars(history) - compact::image_chars(images)) as f64
     }
 
     pub(super) fn over(&self, history: &[Message], share: f64) -> bool {
@@ -92,13 +101,24 @@ impl Budget {
         (self.window * share * self.ratio) as usize
     }
 
-    /// Recale le ratio sur le nombre de tokens réellement envoyés. Les valeurs aberrantes
+    /// Recale le ratio, ou le coût des images, sur le nombre de tokens réellement envoyés. Les valeurs aberrantes
     /// (Ollama ne compte parfois que la partie hors cache) sont ignorées.
     pub(super) fn calibrate(&mut self, sent: &[Message], prompt_tokens: u64) {
         if prompt_tokens < 200 {
             return;
         }
-        let r = (self.fixed_chars + compact::chars(sent)) as f64 / prompt_tokens as f64;
+        let images = compact::seen_image_tokens(sent);
+        let text = self.text_chars(sent, images);
+        // Avec des images dans la requête, c'est leur coût qu'on recale : ce qui reste une fois
+        // le texte compté au ratio déjà connu.
+        if images > 0 {
+            let counted = prompt_tokens as f64 - text / self.ratio;
+            if counted > 0.0 {
+                self.image_factor = (counted / images as f64).clamp(0.05, 3.0);
+            }
+            return;
+        }
+        let r = text / prompt_tokens as f64;
         if (1.5..=8.0).contains(&r) {
             self.ratio = r.clamp(2.5, 5.0);
         }

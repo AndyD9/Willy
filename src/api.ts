@@ -21,6 +21,10 @@ export interface Role {
   max_tokens: number | null;
   /** Contexte du modèle de ce rôle s'il diffère de celui du serveur : lu par Willy, pas un réglage. */
   context_window?: number | null;
+  /** Images des outils envoyées au modèle : "" = selon ce que le serveur annonce (`vision`). */
+  images: "" | "on" | "off";
+  /** Le serveur annonce que ce modèle lit les images : lu par Willy, pas un réglage. */
+  vision?: boolean | null;
 }
 
 export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
@@ -34,6 +38,8 @@ export interface Settings {
   auto_split: boolean;
   /** Les images renvoyées par les outils (captures…) s'affichent dans le fil. */
   show_images: boolean;
+  /** Finesse des images envoyées à un modèle qui les lit : "" = normale. */
+  image_detail: "" | "low" | "high";
   /** Tokens ; 0 = toute la fenêtre du serveur. */
   useful_context: number;
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
@@ -314,6 +320,7 @@ export type AgentEvent =
   | { type: "assistant_end" }
   | { type: "tool_call"; id: string; name: string; arguments: string }
   | { type: "tool_result"; id: string; content: string; is_error: boolean; images?: string[] }
+  | { type: "user_images"; images: string[] }
   | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
   | { type: "user_message"; text: string; origin: string }

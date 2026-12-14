@@ -46,6 +46,11 @@ pub struct Role {
     /// ont un contexte par modèle). Lu sur le serveur avant chaque tour, pas un réglage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u32>,
+    /// Images envoyées au modèle : "" = selon ce que le serveur annonce (`vision`), "on", "off".
+    pub images: String,
+    /// Le serveur annonce que ce modèle lit les images. Lu avant chaque tour, pas un réglage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -104,6 +109,9 @@ pub struct Settings {
     pub auto_split: bool,
     /// Les images renvoyées par les outils (captures…) s'affichent dans le fil.
     pub show_images: bool,
+    /// Finesse des images envoyées à un modèle qui les lit : "low", "" (normale) ou "high".
+    /// Plus fines, elles coûtent plus de tokens (voir `images::max_side`).
+    pub image_detail: String,
     /// Contexte utile (tokens) : Willy gère l'historique comme si la fenêtre faisait au plus
     /// cette taille. Les petits modèles se dégradent (répétitions, boucles) bien avant la fin
     /// d'une grande fenêtre. 0 = toute la fenêtre du serveur.
@@ -125,6 +133,7 @@ impl Default for Settings {
             pin_slots: false,
             auto_split: true,
             show_images: true,
+            image_detail: String::new(),
             useful_context: DEFAULT_USEFUL_CONTEXT,
             supervise_enabled: false,
             supervise_port: DEFAULT_SUPERVISE_PORT,
@@ -172,6 +181,8 @@ pub struct Endpoint {
     pub thinking: Option<bool>,
     /// llama.cpp : slot imposé (`id_slot`).
     pub slot: Option<u32>,
+    /// Le modèle reçoit les images des outils (réglage du rôle, sinon ce que le serveur annonce).
+    pub vision: bool,
 }
 
 impl Settings {
@@ -291,6 +302,7 @@ impl Settings {
         }
         for role in RoleName::AGENTS {
             self.role_mut(role).context_window = live.role(role).context_window;
+            self.role_mut(role).vision = live.role(role).vision;
         }
     }
 
@@ -303,6 +315,18 @@ impl Settings {
         }
         let server = if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
         (server, r.model.clone())
+    }
+
+    /// Le modèle d'un rôle reçoit les images. Un rôle sans modèle suit l'agent principal, dont
+    /// il prend le modèle.
+    pub fn sees_images(&self, role: RoleName) -> bool {
+        let own = self.role(role);
+        let r = if own.model.trim().is_empty() { &self.roles.main } else { own };
+        match r.images.as_str() {
+            "on" => true,
+            "off" => false,
+            _ => r.vision.unwrap_or(false),
+        }
     }
 
     /// Le serveur, le modèle et les options d'un rôle. Un rôle sans modèle reprend l'agent
@@ -337,6 +361,7 @@ impl Settings {
             }),
             thinking,
             slot: None,
+            vision: self.sees_images(role),
         }
     }
 }
@@ -363,9 +388,20 @@ pub struct Message {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
-    /// Images renvoyées par l'outil, gardées par `images` (affichage ; le modèle n'en lit que la mention).
+    /// Images renvoyées par l'outil, gardées par `images` pour le fil.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// Le modèle reçoit ces images (il sait les lire) : `Some(true)` tant qu'elles lui sont envoyées,
+    /// `Some(false)` une fois retirées de ce qu'il voit pour faire de la place. Absent : il n'en
+    /// lit que la mention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<bool>,
+    /// Estimation des tokens que ces images coûtent au modèle, à la taille où elles lui partent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub image_tokens: u32,
+    /// Les images à joindre à la requête, chargées juste avant l'envoi (jamais enregistrées).
+    #[serde(skip)]
+    pub pictures: Vec<crate::images::Encoded>,
     /// Fichiers et dossiers joints par l'utilisateur (affichage).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
@@ -427,6 +463,10 @@ impl Message {
 
 /// Marque des messages du superviseur dans ce que lit le modèle local.
 pub const SUPERVISOR_TAG: &str = "[Supervisor]";
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 
 fn pending() -> String {
     "pending".into()
@@ -516,6 +556,9 @@ pub enum AgentEvent {
     /// Message envoyé par le superviseur (l'interface n'affiche d'elle-même que ceux de
     /// l'utilisateur).
     UserMessage { text: String, origin: String },
+    /// Images jointes au message que l'utilisateur vient d'envoyer, gardées par `images` : le fil
+    /// les montre sous ce message.
+    UserImages { images: Vec<String> },
     /// Un agent CLI (`by`) pilote la session ; `active` = false quand l'utilisateur a repris la main.
     Supervision { by: String, active: bool },
     Plan { items: Vec<TodoItem> },
@@ -567,16 +610,19 @@ pub struct EventEnvelope {
 }
 
 /// Réglages des tests d'intégration, modifiables par variables d'environnement :
-/// WILLY_TEST_PROVIDER (ollama|openai), WILLY_TEST_URL, WILLY_TEST_MODEL.
+/// WILLY_TEST_PROVIDER (ollama|openai), WILLY_TEST_URL, WILLY_TEST_MODEL, et WILLY_TEST_API_KEY
+/// pour un serveur lancé avec une clé.
 #[cfg(test)]
 pub fn test_settings() -> Settings {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
-    Settings::single(
+    let mut s = Settings::single(
         &env("WILLY_TEST_PROVIDER", "ollama"),
         &env("WILLY_TEST_URL", "http://localhost:11434"),
         &env("WILLY_TEST_MODEL", "llama3.2:latest"),
         16384,
-    )
+    );
+    s.servers[0].api_key = env("WILLY_TEST_API_KEY", "");
+    s
 }
 
 #[cfg(test)]

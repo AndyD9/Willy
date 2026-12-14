@@ -15,8 +15,9 @@ export function toolParts(tools: ToolBlock[]): string[] {
     plural(count("bash"), "commande", "commandes"),
     plural(count("edit_file", "write_file"), "modification", "modifications"),
     plural(count("task"), "sous-agent", "sous-agents"),
+    plural(tools.filter((t) => t.name.startsWith("browser_")).length, "action dans le navigateur", "actions dans le navigateur"),
     plural(tools.filter((t) => t.name.startsWith("mcp__")).length, "appel de connecteur", "appels de connecteur"),
-    plural(tools.filter((t) => !known.includes(t.name) && !t.name.startsWith("mcp__")).length, "autre outil", "autres outils"),
+    plural(tools.filter((t) => !known.includes(t.name) && !/^(mcp__|browser_)/.test(t.name)).length, "autre outil", "autres outils"),
   ].filter((p): p is string => p != null);
 }
 

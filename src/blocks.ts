@@ -15,7 +15,7 @@ export interface PermissionAsk {
 type Authored = { agent?: string | null };
 
 export type Block =
-  | { kind: "user"; text: string; attachments: string[]; origin?: string }
+  | { kind: "user"; text: string; attachments: string[]; origin?: string; /** Images jointes, gardées par Willy. */ images?: string[] }
   | ({ kind: "assistant"; text: string; reasoning: string; streaming: boolean } & Authored)
   | ({
       kind: "tool";
@@ -127,7 +127,7 @@ export function fromStored(data: SessionData): SessionView {
     if (m.is_summary) {
       list.push({ kind: "summary", text: m.content.replace(/^\[[^\]]*\]\s*/, ""), covered: 0, pending: false });
     } else if (m.role === "user") {
-      if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin });
+      if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin, images: m.images });
     } else if (m.role === "assistant") {
       const by = m.agent ? { agent: m.agent } : {};
       if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false, ...by });
@@ -276,6 +276,12 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
     case "user_message":
       view.blocks.push({ kind: "user", text: ev.text, attachments: [], origin: ev.origin });
       break;
+    case "user_images": {
+      // Le message vient d'être affiché par l'interface : ses images arrivent une fois gardées.
+      const last = view.blocks.filter((b) => b.kind === "user").pop();
+      if (last) last.images = ev.images;
+      break;
+    }
     case "supervision":
       view.supervision = { by: ev.by, active: ev.active };
       break;

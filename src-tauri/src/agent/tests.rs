@@ -447,6 +447,139 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Un modèle qui lit les images : une image jointe part avec le message, et `read_file` sur une
+/// capture la lui envoie avec la requête suivante, dans un message placé après le résultat de
+/// l'outil ; le fil la garde.
+#[tokio::test]
+async fn a_model_that_reads_images_gets_the_picture_it_opens() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        match req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").count() {
+            0 => Reply::call("read_file", serde_json::json!({"path": "shot.png"})),
+            _ => Reply::text("Un pixel."),
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    use base64::Engine;
+    std::fs::write(dir.join("shot.png"), base64::engine::general_purpose::STANDARD.decode(crate::images::PIXEL).unwrap()).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.roles.main.images = "on".into();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Que montre shot.png ?".into(), vec!["shot.png".into()]).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert!(reqs[0]["messages"][0]["content"].as_str().unwrap().contains("You can see images"));
+    // L'image jointe au message part avec lui, sans passer par un outil.
+    let asked = &reqs[0]["messages"][1]["content"];
+    assert!(asked[0]["text"].as_str().unwrap().contains("<image path=\"shot.png\" />"), "{asked}");
+    assert_eq!(asked[1]["image_url"]["url"], format!("data:image/png;base64,{}", crate::images::PIXEL));
+    let sent = reqs[1]["messages"].as_array().unwrap();
+    let tool = sent.iter().position(|m| m["role"] == "tool").unwrap();
+    assert_eq!(sent[tool]["content"], "shot.png\n[image image/png]");
+    assert_eq!(sent[tool + 1]["role"], "user");
+    assert_eq!(sent[tool + 1]["content"][1]["image_url"]["url"], format!("data:image/png;base64,{}", crate::images::PIXEL));
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    let stored = &msgs.iter().find(|m| m.message.role == "tool").unwrap().message;
+    assert_eq!((stored.images.len(), stored.look), (1, Some(true)));
+    assert!(crate::images::read(&dir, &session.id, &stored.images[0]).is_ok());
+    assert_eq!(msgs.last().unwrap().message.content, "Un pixel.");
+    // L'image jointe est gardée pour le fil, sous le message de l'utilisateur.
+    let asked = &msgs[0].message;
+    assert_eq!((asked.images.len(), asked.look), (1, Some(true)));
+    assert!(crate::images::read(&dir, &session.id, &asked.images[0]).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Le coût des images se recale sur ce que le serveur compte, sans fausser le ratio du texte.
+#[test]
+fn the_budget_learns_what_pictures_really_cost() {
+    let text = Message::user("x".repeat(35_000));
+    let shot = Message { look: Some(true), images: vec!["a.png".into()], image_tokens: 2000, ..Message::tool_result("c", "browser_open", String::new(), false) };
+    let mut b = Budget::new(100_000, "", &[]);
+    let before = b.tokens(&[text.clone(), shot.clone()]);
+    assert!((before - 12_000.0).abs() < 50.0, "{before}");
+    // Le serveur a compté 11 000 tokens : 10 000 de texte, donc 1 000 pour l'image, moitié moins qu'estimé.
+    b.calibrate(&[text.clone(), shot.clone()], 11_000);
+    let after = b.tokens(&[text.clone(), shot]);
+    assert!((after - 11_000.0).abs() < 50.0, "{after}");
+    assert!((b.tokens(std::slice::from_ref(&text)) - 10_000.0).abs() < 50.0);
+}
+
+/// Avec un vrai serveur dont le modèle lit les images (variables WILLY_TEST_*) : Willy le
+/// reconnaît tout seul, et le modèle lit ce qui est écrit sur une capture qu'il ouvre.
+/// `cargo test real_model_reads_a_screenshot -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn real_model_reads_a_screenshot() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images/permission.png"), dir.join("shot.png")).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let (ctx, _) = with_live_servers(ctx).await;
+    run_turn(ctx, "Open shot.png with read_file and look at it. Which two buttons does the dialog offer? Answer with their two labels only.".into(), vec![]).await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        println!("{} look={:?} {}", m.message.role, m.message.look, m.message.content.chars().take(300).collect::<String>());
+    }
+    let tool = &msgs.iter().find(|m| m.message.name.as_deref() == Some("read_file")).expect("read_file jamais appelé").message;
+    assert_eq!((tool.images.len(), tool.look), (1, Some(true)), "le serveur n'annonce pas la lecture d'images ?");
+    let answer = msgs.last().unwrap().message.content.to_lowercase();
+    assert!(answer.contains("autoriser") && answer.contains("refuser"), "{answer}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Avec un vrai serveur de modèles et un vrai navigateur : le modèle ouvre une page du projet
+/// dans le navigateur intégré, clique, et dit ce qu'il voit après le clic.
+/// `cargo test real_model_uses_the_browser -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn real_model_uses_the_browser() {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = r#"<!doctype html><title>Compteur</title><body style="font:40px sans-serif;background:#143;color:#fff">
+        <h1>Stock</h1><p id=n>Bananes : 3</p>
+        <button onclick="document.getElementById('n').textContent='Bananes : 4'; document.body.style.background='#a22'">Ajouter une banane</button>"#;
+    std::fs::write(dir.join("stock.html"), page).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let (ctx, _) = with_live_servers(ctx).await;
+    let ask = "Open stock.html in the browser, click the button once, then tell me how many bananas the page shows and what colour its background is now.";
+    run_turn(ctx, ask.into(), vec![]).await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        println!("{} {:?} look={:?} tokens={} {}", m.message.role, m.message.name, m.message.look, m.message.image_tokens, m.message.content.chars().take(240).collect::<String>());
+    }
+    let used: Vec<&str> = msgs.iter().filter_map(|m| m.message.name.as_deref()).collect();
+    assert!(used.contains(&"browser_open") && used.contains(&"browser_click"), "{used:?}");
+    let answer = msgs.last().unwrap().message.content.to_lowercase();
+    assert!(answer.contains('4'), "{answer}");
+    // Un modèle qui lit les images dit la couleur, qu'aucun texte de la page ne donne.
+    if msgs.iter().any(|m| m.message.look == Some(true)) {
+        assert!(answer.contains("red") || answer.contains("rouge"), "{answer}");
+    }
+    state.browsers.forget(&dir, &session.id);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn mcp_tools_are_found_with_tool_search_and_called() {
     let script = |req: &Value, _n: usize| -> Reply {
@@ -480,7 +613,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     let msgs = state.store.all_messages(&session.id).unwrap();
     let tool_out: Vec<&str> = msgs.iter().filter(|m| m.message.role == "tool").map(|m| m.message.content.as_str()).collect();
     assert!(tool_out[0].starts_with("mcp__fake__echo"), "{}", tool_out[0]);
-    // L'image renvoyée par l'outil : le modèle n'en lit que la mention, le fil peut la relire.
+    // L'image renvoyée par l'outil : ce modèle-ci n'en lit que la mention, le fil peut la relire.
     assert_eq!(tool_out[1], "salut MCP\n[image image/png]");
     assert_eq!(msgs.last().unwrap().message.content, "Réponse : salut MCP\n[image image/png]");
     let shown = &msgs.iter().filter(|m| m.message.role == "tool").nth(1).unwrap().message.images;

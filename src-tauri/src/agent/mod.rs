@@ -136,6 +136,26 @@ fn init_context(root: &std::path::Path) -> String {
 const FILES_ONLY_NOTE: &str = "\n\nThe user sent these files without a message. Say briefly what they are, \
     then ask what to do with them: do not start a task on your own.";
 
+/// Les images jointes par l'utilisateur sont gardées avec celles de la session, comme les images
+/// des outils : le fil les montre, et un modèle qui les lit les reçoit avec le message. Une image
+/// illisible ou trop lourde reste une simple mention dans le texte.
+fn attach_images(ctx: &Ctx, user: &mut Message) {
+    let pictures: Vec<crate::images::Picture> = user
+        .attachments
+        .iter()
+        .map(|a| tools::resolve(&ctx.root, a))
+        .filter(|path| path.is_file())
+        .filter_map(|path| crate::images::Picture::from_file(&path).ok())
+        .take(crate::images::MAX_PER_RESULT)
+        .collect();
+    user.images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
+    if !user.images.is_empty() && ctx.settings.sees_images(RoleName::Main) {
+        let max = crate::images::max_side(&ctx.settings.image_detail);
+        user.look = Some(true);
+        user.image_tokens = crate::images::cost(&ctx.state.data_dir, &ctx.session_id, &user.images, max);
+    }
+}
+
 async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
     // Des fichiers sans un mot : le modèle sait qu'il n'y a pas de demande à deviner.
@@ -164,9 +184,13 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
-    let user =
+    let mut user =
         Message { role: "user".into(), content: text.clone(), attachments, context, origin: origin.clone(), ..Default::default() };
+    attach_images(ctx, &mut user);
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
+    if !user.images.is_empty() {
+        ctx.emit(None, AgentEvent::UserImages { images: user.images.clone() });
+    }
     // L'interface affiche d'elle-même les messages de l'utilisateur, pas ceux du superviseur.
     if let Some(origin) = origin {
         ctx.emit(None, AgentEvent::UserMessage { text: text.clone(), origin });
@@ -268,9 +292,13 @@ fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
     ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
 }
 
-/// Ajoute ce qui dépend du projet : l'outil `skill` s'il a des skills, et les outils MCP (ou
-/// `tool_search` s'ils sont nombreux) ; en lecture seule, seulement ceux qui se déclarent sans effet.
+/// Ajoute ce qui dépend du poste et du projet : le navigateur intégré s'il y a un navigateur à
+/// piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search` s'ils sont
+/// nombreux) ; en lecture seule, pas de navigateur, et seulement les outils MCP sans effet.
 pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+    if !read_only && crate::browser::available() {
+        specs.extend(crate::browser::specs());
+    }
     specs.extend(crate::skills::spec(&skills(ctx)));
     let tools: Vec<_> = mcp_tools(ctx).into_iter().filter(|t| !read_only || t.read_only).collect();
     specs.extend(crate::mcp::specs_for(&tools));

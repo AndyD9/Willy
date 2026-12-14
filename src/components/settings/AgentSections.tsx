@@ -1,6 +1,6 @@
 // Sections sur le travail de l'agent : contexte utile, sous-agents en parallèle, fil de la session.
 import type { Server, Settings } from "../../api";
-import { SectionTitle, field } from "./fields";
+import { SectionTitle, field, label } from "./fields";
 
 /** « Contexte utile » : taille à laquelle Willy résume l'historique. */
 export function UsefulContextSection({ value, onChange }: { value: number; onChange: (patch: Partial<Settings>) => void }) {
@@ -103,13 +103,31 @@ export function TranscriptSection({ settings: s, onChange }: { settings: Setting
           onChange={(e) => onChange({ show_images: e.target.checked })}
         />
         <span>
-          Afficher les images des outils
+          Afficher les images dans le fil
           <span className="block text-xs text-faint leading-5 mt-1">
-            Quand un connecteur ou un agent CLI renvoie une image (une capture d'écran, un rendu Figma), elle
-            apparaît sous l'outil dès qu'il a fini. Décoché, le fil n'en garde que la mention en texte.
+            Une image renvoyée par un outil (capture du navigateur, rendu Figma) apparaît sous l'outil dès qu'il a
+            fini, et une image jointe à un message, sous ce message. Décoché, le fil n'en garde que la mention en
+            texte. Un modèle qui lit les images les reçoit dans les deux cas.
           </span>
         </span>
       </label>
+      <div className="space-y-1">
+        <label className={label}>Finesse des images envoyées au modèle</label>
+        <select
+          className={field}
+          value={s.image_detail}
+          onChange={(e) => onChange({ image_detail: e.target.value as Settings["image_detail"] })}
+        >
+          <option value="low">Économe · 1024 px, ≈ 800 tokens</option>
+          <option value="">Normale · 1568 px, ≈ 2 000 tokens</option>
+          <option value="high">Fine · 2576 px, ≈ 4 000 tokens</option>
+        </select>
+        <p className="text-xs text-faint leading-5">
+          Pour un modèle qui lit les images ; les tokens sont ceux d'une capture d'écran. Une image plus grande est réduite
+          à ce côté long avant l'envoi : plus fine,
+          le modèle lit mieux les petits textes, mais elle prend plus de contexte.
+        </p>
+      </div>
     </section>
   );
 }

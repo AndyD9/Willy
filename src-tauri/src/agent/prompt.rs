@@ -17,6 +17,23 @@ const SUPERVISED_NOTE: &str = "\n\nA supervisor agent oversees this session. Mes
     and may arrive while you work. Follow its corrections: they take precedence over your current plan, but not over \
     the user's own instructions. A tool call it refuses comes back with its reason: take it into account.\n";
 
+/// Où l'agent s'arrête : sans cela un modèle à qui il manque un outil (voir une capture, ouvrir
+/// une page) va chercher sur le poste de quoi s'en passer, jusqu'à lancer une autre application.
+const OWN_TOOLS: &str = "- Work with the tools you are given and nothing else. Never start or drive another app, or another \
+    agent's tooling, to get a capability you lack (for example Orca, another agent's CLI, or skills found in another \
+    agent's folder), unless the user names it. Say what is missing instead.\n";
+
+/// Pour un modèle qui ne lit pas les images.
+const BLIND: &str = "- You cannot see images: an image returned by a tool is shown to the user, you only get its mention. To \
+    look at a web page or at what the project renders, use browser_open when it is listed: you get the page as text \
+    (its elements and what it says), and the user sees the screenshot.\n";
+
+/// Pour un modèle qui lit les images.
+const SIGHTED: &str = "- You can see images: one attached by the user comes with their message; one returned by a tool, \
+    or an image file (PNG, JPEG, GIF, WebP) opened with read_file, is shown to you right after the tool results. Only \
+    the most recent ones stay visible: write down what you observe. To look at a web page or at what the project \
+    renders, use browser_open when it is listed: you get the page as text and its screenshot.\n";
+
 /// Noms reconnus pour le fichier d'instructions du projet, par ordre de préférence.
 pub(super) const INSTRUCTIONS_NAMES: [&str; 3] = ["WILLY.md", "AGENTS.md", "CLAUDE.md"];
 /// Au-delà, le fichier d'instructions est coupé dans le prompt (octets).
@@ -120,13 +137,15 @@ pub(super) fn system_text(
 ) -> String {
     let date = crate::clock::today();
     let root = root_path.display();
+    let role = if sub_agent { RoleName::Subagent } else { RoleName::Main };
+    let limits = format!("{OWN_TOOLS}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
     let mut p = if sub_agent {
         format!(
             "You are a sub-agent of Willy, a local coding and research assistant. \
              Project folder: {root}. Today: {date}. OS: {os}, shell for the bash tool: {shell}.\n\n\
              Complete the task you are given using the tools, then reply with a concise final report \
              containing everything the main agent needs (file paths, findings, what you changed). \
-             You cannot ask questions: make reasonable choices and state them.\n",
+             You cannot ask questions: make reasonable choices and state them.\n{limits}",
             os = std::env::consts::OS,
             shell = tools::shell_name()
         )
@@ -137,6 +156,7 @@ pub(super) fn system_text(
              Guidelines:\n\
              - Use the tools to look at files instead of guessing. Read a file before editing it.\n\
              - Paths are relative to the project folder.\n\
+             {limits}\
              - For tasks with 3 or more steps, keep a short plan with todo_write and update it as you go.\n\
              - Use task to hand a self-contained search or sub-task to a sub-agent; it only returns its final report.{par}\n\
              - Be concise. Answer in the user's language.\n\
@@ -187,6 +207,29 @@ mod tests {
         assert_eq!((state.clipped, state.global, state.global_clipped), (true, true, false));
         // Ce qui part au modèle est plafonné ; le fichier global d'un caractère part en entier.
         assert_eq!((state.sent, state.global_sent), (INSTRUCTIONS_MAX as u64, 1));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// L'agent principal et les sous-agents savent s'ils voient les images, et qu'ils ne doivent
+    /// pas lancer une autre application pour obtenir ce qui leur manque.
+    #[test]
+    fn both_prompts_state_what_the_agent_can_and_cannot_do() {
+        let dir = temp();
+        let mut settings = Settings::default();
+        for sub_agent in [false, true] {
+            let p = system_text(&dir, &[], &settings, sub_agent);
+            assert!(p.contains("You cannot see images") && p.contains("Never start or drive another app"), "{p}");
+            assert!(p.contains("browser_open") && !p.contains("{limits}"), "{p}");
+        }
+        // Le serveur annonce un modèle qui lit les images : le sous-agent, sans modèle à lui, suit.
+        settings.roles.main.vision = Some(true);
+        for sub_agent in [false, true] {
+            let p = system_text(&dir, &[], &settings, sub_agent);
+            assert!(p.contains("You can see images") && !p.contains("You cannot see images"), "{p}");
+        }
+        // Le réglage du rôle l'emporte sur ce que dit le serveur.
+        settings.roles.main.images = "off".into();
+        assert!(system_text(&dir, &[], &settings, false).contains("You cannot see images"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -183,6 +183,7 @@ impl Journal {
                 | AgentEvent::PromptProgress { .. }
                 | AgentEvent::Title { .. }
                 | AgentEvent::Compacting
+                | AgentEvent::UserImages { .. }
                 | AgentEvent::Supervision { .. } => return,
             }
         }

@@ -3,7 +3,11 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "Navigateur intégré : l'agent ouvre une page, clique, remplit un formulaire et la regarde, en taille bureau ou téléphone, avec le Chrome, Edge ou Brave du poste. Rien à installer.",
+  "Un modèle qui lit les images voit les captures, les images jointes à un message, et celles qu'il ouvre avec read_file. Réglages → Agent → « Finesse des images » règle leur coût en tokens.",
+  "Un modèle qui ne les lit pas le sait, et ne va plus chercher une autre application sur le poste (Orca) pour y arriver.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

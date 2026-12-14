@@ -32,6 +32,9 @@ pub fn access(name: &str) -> Access {
     match name {
         "write_file" | "edit_file" => Access::Edit,
         "bash" => Access::Exec,
+        // Une page de ce poste s'ouvre sans demander (voir `agent::dispatch`) ; hors de là, et pour
+        // les sous-agents de recherche, le navigateur compte comme une action.
+        name if crate::browser::is_tool(name) => Access::Exec,
         _ => Access::Read,
     }
 }

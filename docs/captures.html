@@ -75,13 +75,11 @@
         },
         arrondi: {
           messages: [
-            m({ role: "user", content: "Ouvre la page des prévisions et montre-moi le tableau des températures." }),
-            m({ role: "assistant", content: "J'ouvre la page, puis j'en prends une capture.", tool_calls: [
-              call("s0", "mcp__playwright__browser_navigate", { url: "http://localhost:8000/previsions" }),
-              call("s1", "mcp__playwright__browser_take_screenshot", { fullPage: false }),
+            m({ role: "user", content: "Ouvre la page des prévisions et compare le tableau des températures à cette maquette.", attachments: ["maquette.png"], images: ["maquette.png"] }),
+            m({ role: "assistant", content: "J'ouvre la page dans le navigateur.", tool_calls: [
+              call("s1", "browser_open", { url: "localhost:8000/previsions" }),
             ] }),
-            ok("s0", "Page ouverte : Prévisions"),
-            m({ role: "tool", tool_call_id: "s1", content: "[image image/png]", images: ["capture.png"] }),
+            m({ role: "tool", tool_call_id: "s1", content: "Page: Prévisions\nURL: http://localhost:8000/previsions\nViewport: 1280×800\n\n[image image/png]", images: ["capture.png"] }),
             m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
           ],
           plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), supervision: null, agent: null,
@@ -114,11 +112,11 @@
         " import requests", "+", "+from .cache import disk_cache", " ", "+@disk_cache(ttl=600)", " def fetch_forecast(city):",
         ...added("tests/test_cache.py", ["import time", "", "from meteo.cache import disk_cache"]),
       ].join("\n");
-      const role = (model) => ({ server: "srv", model, thinking: "", temperature: null, max_tokens: null });
+      const role = (model) => ({ server: "srv", model, thinking: "", temperature: null, max_tokens: null, images: "", vision: true });
       let settings = {
         servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
-        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, useful_context: 0,
+        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 0,
         supervise_enabled: false, supervise_port: 0, agents: [],
       };
       const connector = (name, transport, state, tools, extra = {}) => ({

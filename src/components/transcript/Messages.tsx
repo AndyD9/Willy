@@ -7,6 +7,7 @@ import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
 import { QUOTABLE } from "./SelectionReply";
 import { ToolCard } from "./ToolCard";
+import { Pictures } from "./ToolImages";
 import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 
 /** « Citer » : reprend le message en citation dans la zone de saisie, pour y répondre point par point. */
@@ -133,6 +134,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 {block.text}
               </div>
             )}
+            <Pictures names={block.images ?? []} className="mt-2" />
           </div>
         </div>
       );

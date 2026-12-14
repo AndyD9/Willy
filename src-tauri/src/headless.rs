@@ -278,6 +278,8 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     }
     let (ctx, _) = agent::with_live_servers(ctx).await;
     let summary = agent::run_script(&ctx, text).await;
+    // Le navigateur sans fenêtre de la session ne doit pas survivre à la commande.
+    state.browsers.close_all();
     if cancel.is_cancelled() {
         bail!("interrompu");
     }

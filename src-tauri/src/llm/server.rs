@@ -87,6 +87,8 @@ pub struct ServerInfo {
     /// Nombre de requêtes que le serveur traite en parallèle (--parallel).
     pub slots: Option<u64>,
     pub kind: Option<String>,
+    /// Le modèle lit les images, quand le serveur le dit.
+    pub vision: Option<bool>,
 }
 
 impl ServerInfo {
@@ -148,6 +150,8 @@ async fn llama_cpp_info(http: &reqwest::Client, s: &Server, root: &str) -> Optio
         context_window: settings["n_ctx"].as_u64(),
         slots: v["total_slots"].as_u64(),
         kind: Some("llama.cpp".into()),
+        // Vrai quand le serveur a été lancé avec le projecteur d'images du modèle (--mmproj).
+        vision: v["modalities"]["vision"].as_bool(),
         ..Default::default()
     })
 }
@@ -168,6 +172,7 @@ async fn lm_studio_info(http: &reqwest::Client, s: &Server, root: &str, model: &
         // Modèle pas encore chargé : LM Studio choisira le contexte au chargement.
         context_window: entry.and_then(|m| m["loaded_context_length"].as_u64()),
         kind: Some("LM Studio".into()),
+        vision: entry.and_then(|m| m["type"].as_str()).map(|t| t == "vlm"),
         ..Default::default()
     })
 }
@@ -193,6 +198,7 @@ async fn ollama_info(http: &reqwest::Client, s: &Server, model: &str) -> ServerI
             .as_object()
             .and_then(|o| o.iter().find(|(k, _)| k.ends_with(".context_length")))
             .and_then(|(_, n)| n.as_u64());
+        info.vision = v["capabilities"].as_array().map(|c| c.iter().any(|x| x == "vision"));
     }
     info
 }
@@ -202,34 +208,36 @@ async fn ollama_info(http: &reqwest::Client, s: &Server, model: &str) -> ServerI
 /// serveur tel qu'il tourne, pas tel qu'il était le jour des réglages. Renvoie true si les
 /// réglages ont changé.
 ///
+/// Chaque rôle retient aussi si son modèle lit les images, quand le serveur le dit.
+///
 /// Le contexte d'un serveur est celui du modèle de son premier rôle (l'agent principal d'abord).
 /// Un autre rôle qui y utilise un autre modèle garde le sien à part : LM Studio et Ollama ont un
 /// contexte par modèle.
 pub async fn sync_servers(http: &reqwest::Client, settings: &mut Settings) -> bool {
     // Par serveur : le modèle qui a fixé son contexte, et le contexte demandé avant cette lecture.
-    let mut first: HashMap<String, (String, u32)> = HashMap::new();
+    let mut first: HashMap<String, (String, u32, Option<bool>)> = HashMap::new();
     let mut changed = false;
     for role in RoleName::AGENTS {
         let (server, model) = settings.role_target(role);
-        let own = match first.get(&server.id) {
-            Some((primary, _)) if *primary == model => None,
-            Some((_, asked)) => {
+        let (own, vision) = match first.get(&server.id) {
+            Some((primary, _, vision)) if *primary == model => (None, *vision),
+            Some((_, asked, _)) => {
                 let info = server_info(http, &server, &model, false).await;
                 let shared = settings.server(&server.id).map_or(*asked, |s| s.context_window);
-                Some(info.context_for(*asked)).filter(|own| *own != shared)
+                (Some(info.context_for(*asked)).filter(|own| *own != shared), info.vision)
             }
             None => {
-                first.insert(server.id.clone(), (model.clone(), server.context_window));
                 let info = server_info(http, &server, &model, false).await;
+                first.insert(server.id.clone(), (model.clone(), server.context_window, info.vision));
                 if let Some(s) = settings.servers.iter_mut().find(|s| s.id == server.id) {
                     changed |= info.apply(s);
                 }
-                None
+                (None, info.vision)
             }
         };
-        let slot = &mut settings.role_mut(role).context_window;
-        changed |= *slot != own;
-        *slot = own;
+        let r = settings.role_mut(role);
+        changed |= (r.context_window, r.vision) != (own, vision);
+        (r.context_window, r.vision) = (own, vision);
     }
     changed
 }
@@ -281,10 +289,19 @@ mod tests {
 
     #[tokio::test]
     async fn llama_cpp_gives_context_and_slots() {
-        let url = serve(&[("/props", r#"{"default_generation_settings":{"n_ctx":32768},"total_slots":3}"#)]).await;
+        let url = serve(&[("/props", r#"{"default_generation_settings":{"n_ctx":32768},"total_slots":3,"modalities":{"vision":true}}"#)]).await;
         let mut s = openai_server(&url);
         let info = server_info(&reqwest::Client::new(), &s, "qwen", false).await;
         assert_eq!((info.context_window, info.slots, info.kind.as_deref()), (Some(32768), Some(3), Some("llama.cpp")));
+        assert_eq!(info.vision, Some(true));
+
+        // Avant un tour, chaque rôle d'agent retient que son modèle lit les images.
+        let mut settings = Settings::single("openai", &s.base_url, "qwen", 8192);
+        assert!(!settings.endpoint(RoleName::Main).vision);
+        assert!(sync_servers(&reqwest::Client::new(), &mut settings).await);
+        assert!(settings.endpoint(RoleName::Main).vision && settings.endpoint(RoleName::Subagent).vision);
+        settings.roles.main.images = "off".into();
+        assert!(!settings.endpoint(RoleName::Subagent).vision);
         assert!(is_llama_cpp(&s.base_url));
         assert!(info.apply(&mut s) && !info.apply(&mut s));
         assert_eq!((s.context_window, s.slots), (32768, 3));
