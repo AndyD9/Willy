@@ -1,5 +1,5 @@
 // Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
-import { Book, Bot, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
+import { Book, Bot, Eye, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
 
 export function parseArgs(raw: string): Record<string, unknown> {
   try {
@@ -24,6 +24,10 @@ export const TOOL_LABELS: Record<string, string> = {
   todo_write: "Plan",
   task: "Sous-agent",
   skill: "Skill",
+  browser_open: "Navigateur",
+  browser_click: "Clic dans la page",
+  browser_type: "Saisie dans la page",
+  browser_look: "Regard sur la page",
 };
 
 export function toolIcon(name: string) {
@@ -47,6 +51,11 @@ export function toolIcon(name: string) {
       return <Bot />;
     case "skill":
       return <Book />;
+    case "browser_open":
+    case "browser_click":
+    case "browser_type":
+    case "browser_look":
+      return <Eye />;
     default:
       return <Terminal />;
   }
@@ -74,6 +83,14 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
       return str(a.name);
     case "todo_write":
       return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
+    case "browser_open":
+      return `${str(a.url)}${a.width ? `  en ${str(a.width)} px de large` : ""}`;
+    case "browser_click":
+      return str(a.target);
+    case "browser_type":
+      return `${str(a.target)} : ${str(a.text)}`;
+    case "browser_look":
+      return [a.width && `${str(a.width)} px de large`, a.scroll && `défilement ${str(a.scroll)}`, a.full_page && "page entière"].filter(Boolean).join(", ");
     default:
       return "";
   }

@@ -3,7 +3,7 @@
 
 use super::server::is_llama_cpp;
 use super::stream::{collect, Accumulator};
-use super::{base, check_status, with_auth, Completion, Delta};
+use super::{base, check_status, picture_parts, wire_messages, with_auth, Completion, Delta};
 use crate::types::{Endpoint, Message};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -27,10 +27,13 @@ pub(super) async fn complete(
 }
 
 fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
-    let msgs: Vec<Value> = messages
-        .iter()
-        .map(|m| {
+    let msgs = wire_messages(
+        messages,
+        |m| {
             let mut o = json!({ "role": m.role, "content": m.wire_content() });
+            if m.role == "user" && !m.pictures.is_empty() {
+                o["content"] = picture_parts(&m.wire_content(), &m.pictures.iter().collect::<Vec<_>>());
+            }
             if !m.tool_calls.is_empty() {
                 o["tool_calls"] = m
                     .tool_calls
@@ -42,8 +45,9 @@ fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
                 o["tool_call_id"] = json!(id);
             }
             o
-        })
-        .collect();
+        },
+        |note, pictures| json!({ "role": "user", "content": picture_parts(note, pictures) }),
+    );
     let mut body = json!({
         "model": ep.model,
         "messages": msgs,
@@ -144,6 +148,29 @@ mod tests {
     use super::super::{complete, server, Looped};
     use super::*;
     use crate::mock_llm::{MockLlm, Reply};
+
+    /// Les images de deux résultats d'outils d'affilée partent dans un message de l'utilisateur
+    /// placé après eux : un message d'outil ne peut pas en porter.
+    #[test]
+    fn tool_pictures_follow_the_tool_results_in_a_user_message() {
+        let ep = crate::types::Settings::single("openai", "http://x/v1", "m", 8192).endpoint(crate::types::RoleName::Main);
+        let picture = |data: &str| crate::images::Encoded { mime: "image/png", data: data.into() };
+        let shot = |id: &str, data: &str| Message { pictures: vec![picture(data)], ..Message::tool_result(id, "read_file", "[image image/png]".into(), false) };
+        // Une image jointe par l'utilisateur reste dans son message.
+        let joined = Message { pictures: vec![picture("JJJJ")], ..Message::user("regarde".into()) };
+        let msgs = [joined, shot("a", "AAAA"), shot("b", "BBBB"), Message::user("et alors ?".into()), shot("c", "CCCC")];
+        let body = request(&ep, &msgs, &[]);
+        let sent = body["messages"].as_array().unwrap();
+        let roles: Vec<&str> = sent.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "tool", "tool", "user", "user", "tool", "user"]);
+        assert_eq!(sent[0]["content"][0]["text"], "regarde");
+        assert_eq!(sent[0]["content"][1]["image_url"]["url"], "data:image/png;base64,JJJJ");
+        assert_eq!(sent[1]["content"], "[image image/png]");
+        let urls: Vec<&str> = sent[3]["content"].as_array().unwrap().iter().filter_map(|p| p["image_url"]["url"].as_str()).collect();
+        assert_eq!(urls, ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]);
+        assert!(sent[3]["content"][0]["text"].as_str().unwrap().starts_with("[Willy] Images returned"));
+        assert_eq!(sent[6]["content"][1]["image_url"]["url"], "data:image/png;base64,CCCC");
+    }
 
     #[tokio::test]
     async fn asks_llama_cpp_for_prompt_progress() {

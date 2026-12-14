@@ -25,7 +25,7 @@ async fn stdio_server_lists_calls_and_restarts() {
     assert!(errors[0].starts_with("broken"));
 
     assert_eq!(m.call(&root, &tools[0], &json!({"text": "bonjour"})).await.unwrap().text, "bonjour");
-    // Une image : le modèle n'en lit que la mention, l'image elle-même est gardée pour le fil.
+    // Une image : le texte n'en porte que la mention, l'image elle-même est gardée à part.
     let shot = m.call(&root, &tools[0], &json!({"text": "capture", "picture": crate::images::PIXEL})).await.unwrap();
     assert_eq!(shot.text, "capture\n[image image/png]");
     assert_eq!(shot.pictures.len(), 1);

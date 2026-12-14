@@ -2,7 +2,7 @@
 //! mesures sur la dernière ligne (`done`).
 
 use super::stream::{collect, Accumulator};
-use super::{base, check_status, new_call_id, Completion, Delta};
+use super::{base, check_status, new_call_id, wire_messages, Completion, Delta};
 use crate::types::{Endpoint, Message, ToolCall};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -29,10 +29,13 @@ pub(super) async fn complete(
 }
 
 fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
-    let msgs: Vec<Value> = messages
-        .iter()
-        .map(|m| {
+    let msgs = wire_messages(
+        messages,
+        |m| {
             let mut o = json!({ "role": m.role, "content": m.wire_content() });
+            if m.role == "user" && !m.pictures.is_empty() {
+                o["images"] = m.pictures.iter().map(|p| json!(p.data)).collect();
+            }
             if !m.tool_calls.is_empty() {
                 o["tool_calls"] = m
                     .tool_calls
@@ -49,8 +52,12 @@ fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
                 o["tool_name"] = json!(n);
             }
             o
-        })
-        .collect();
+        },
+        |note, pictures| {
+            let images: Vec<&str> = pictures.iter().map(|p| p.data.as_str()).collect();
+            json!({ "role": "user", "content": note, "images": images })
+        },
+    );
     let mut body = json!({
         "model": ep.model,
         "messages": msgs,

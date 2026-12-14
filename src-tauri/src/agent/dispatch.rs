@@ -51,7 +51,56 @@ pub(crate) async fn run_tool(
     if call.name.starts_with("mcp__") {
         return run_mcp(ctx, parent, &call.name, args).await;
     }
+    if crate::browser::is_tool(&call.name) {
+        return run_browser(ctx, parent, &call.name, &args).await;
+    }
+    if call.name == "read_file"
+        && let Some(path) = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p))
+        && let Some(mime) = crate::images::mime_of(&path)
+        && ctx.settings.sees_images(if parent.is_some() { RoleName::Subagent } else { RoleName::Main })
+    {
+        return read_image(ctx, &path, mime);
+    }
     Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la
+/// session, montrée dans le fil et envoyée au modèle avec le résultat.
+fn read_image(ctx: &Ctx, path: &std::path::Path, mime: &str) -> Result<ToolOutput> {
+    let shown = tools::rel(&ctx.root, path);
+    let picture = crate::images::Picture::from_file(path).map_err(|e| anyhow!("impossible de lire {shown} : {e:#}"))?;
+    let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &[picture]);
+    if images.is_empty() {
+        bail!("impossible de garder {shown} : la place réservée aux images de cette session est pleine");
+    }
+    Ok(ToolOutput { text: format!("{shown}\n[image {mime}]"), handoff: None, images })
+}
+
+/// Outil du navigateur intégré. Une page de ce poste s'ouvre et se manipule sans demander ; une
+/// autre adresse demande l'autorisation, comme une commande. La capture est gardée pour le fil,
+/// et pour un modèle qui lit les images.
+async fn run_browser(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<ToolOutput> {
+    let browsers = &ctx.state.browsers;
+    let url = match (name, args["url"].as_str()) {
+        ("browser_open", Some(url)) => crate::browser::target_url(&ctx.root, url),
+        _ => browsers.current_url(&ctx.session_id).await.unwrap_or_default(),
+    };
+    let access = if name == "browser_look" || crate::browser::is_local(&url) { Access::Read } else { Access::Exec };
+    if needs_permission_for(ctx, name, access) {
+        let title = match name {
+            "browser_open" => format!("Ouvrir {url} dans le navigateur"),
+            "browser_type" => format!("Saisir du texte dans la page {url}"),
+            _ => format!("Cliquer dans la page {url}"),
+        };
+        ask_permission(ctx, parent, name, title, serde_json::to_string_pretty(args).unwrap_or_default()).await?;
+    }
+    let shot = tokio::select! {
+        shot = browsers.run(&ctx.state.data_dir, &ctx.root, &ctx.session_id, name, args) => shot?,
+        _ = ctx.cancel.cancelled() => bail!("interrompu"),
+    };
+    let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &shot.picture.into_iter().collect::<Vec<_>>());
+    let mention = if images.is_empty() { "" } else { "\n\n[image image/png]" };
+    Ok(ToolOutput { text: format!("{}{mention}", shot.text), handoff: None, images })
 }
 
 /// Outil d'un connecteur MCP : ses images sont gardées pour le fil.

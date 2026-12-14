@@ -82,6 +82,8 @@ pub struct AppState {
     pub journal: crate::supervise::Journal,
     /// Serveur MCP du superviseur.
     pub supervise: crate::supervise::Service,
+    /// Navigateurs sans fenêtre des outils `browser_*`, un par session.
+    pub browsers: crate::browser::Browsers,
     /// CLI des agents en route dans un terminal, un par session.
     pub agent_runs: crate::agents::Runs,
     /// Agents CLI ouverts par ACP, un processus par session (voir `agents/acp.rs`).
@@ -102,6 +104,7 @@ impl AppState {
             ui: OnceLock::new(),
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
+            browsers: Default::default(),
             agent_runs: crate::agents::Runs::default(),
             acp: Default::default(),
         }
@@ -166,6 +169,7 @@ impl AppState {
         }
         self.journal.forget(id);
         crate::images::forget(&self.data_dir, id);
+        self.browsers.forget(&self.data_dir, id);
         crate::checkpoint::forget(&self.data_dir, id);
     }
 }

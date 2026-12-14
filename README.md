@@ -255,7 +255,11 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets, sessions, messages, plan, réglages
-  images.rs              Images renvoyées par les outils, gardées par session pour le fil
+  images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
+                         (réduites avant l'envoi, coût estimé d'après la taille)
+  browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
+                         browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
+                         joués dans la page, texte rendu au modèle)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
@@ -367,6 +371,30 @@ Points propres aux modèles locaux :
   au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
   et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
   ou en supprimer.
+- **Navigateur intégré** : les outils `browser_open`, `browser_click`, `browser_type` et `browser_look`
+  pilotent sans fenêtre le Chrome, Edge, Brave ou Chromium déjà installé (rien d'autre à installer, ni
+  Node ni connecteur ; `WILLY_BROWSER` donne le chemin d'un autre). L'agent ouvre une adresse, le
+  serveur de développement du projet ou un fichier HTML, clique, remplit un formulaire, change la
+  taille de la page (390 px de large : rendu d'un téléphone) et reçoit à chaque fois la page en texte
+  (éléments cliquables numérotés, texte visible) et sa capture, affichée dans le fil. Le navigateur a
+  son propre profil, vide, par session : aucun de tes cookies. Une page de ton poste (`localhost`, un
+  fichier) s'ouvre sans demander ; toute autre adresse demande l'autorisation, comme une commande. Il
+  se ferme avec la session, à la fermeture de Willy, ou après dix minutes sans usage ; si Willy est
+  tué sans pouvoir le fermer, il l'est au lancement suivant. Les sous-agents
+  de recherche ne l'ont pas.
+- **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
+  « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
+  à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un
+  GIF ou un WebP : il regarde lui-même un
+  rendu. Willy suit ce que le serveur annonce ; Réglages → **Modèles** → Options → « Images des
+  outils » force oui ou non pour un rôle (un serveur qui n'annonce rien : vLLM et autres). Une image
+  est réduite avant l'envoi : Réglages → **Agent** → « Finesse des images » choisit son côté long
+  (1024, 1568 ou 2576 px, soit environ 800, 2 000 ou 4 000 tokens pour une capture d'écran). Son coût
+  est estimé d'après sa taille, puis recalé sur ce que le serveur compte. Le modèle ne garde sous les
+  yeux que les images des 5 à 8 derniers messages qui en portent, et les plus anciennes partent
+  d'abord quand le contexte se remplit. Un modèle qui ne lit pas les images le sait par son prompt
+  système : il travaille sur le texte des pages, et ne lance pas une autre application du poste pour
+  y arriver.
 - **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
   Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
   projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
@@ -383,8 +411,8 @@ Points propres aux modèles locaux :
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
   `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
-  Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil ; le modèle local
-  n'en lit que la mention. Réglages → **Agent** → « Afficher les images des outils » pour s'en passer.
+  Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil.
+  Réglages → **Agent** → « Afficher les images dans le fil » pour s'en passer.
 
 ## Tests
 
@@ -395,6 +423,10 @@ cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ol
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
   cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server
 ```
+
+`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
+demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
+`real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
 
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
 `real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :

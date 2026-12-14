@@ -62,7 +62,9 @@ function RoleRow({
   const [open, setOpen] = useState(false);
   const isMain = role.name === "main";
   const serverValue = isMain ? value.server || mainId : value.server;
-  const advanced = value.thinking !== "" || value.temperature != null || value.max_tokens != null;
+  const advanced = value.thinking !== "" || value.temperature != null || value.max_tokens != null || value.images !== "";
+  // Seuls les agents reçoivent les images des outils ; résumés et titres n'en lisent que la mention.
+  const agent = isMain || role.name === "subagent";
   return (
     <div className="space-y-2">
       <div className="flex items-baseline gap-2">
@@ -105,7 +107,7 @@ function RoleRow({
         {role.name !== "embed" ? (
           <button
             className={`btn gap-1 ${advanced ? "text-link" : ""}`}
-            title="Réflexion, température, longueur maximale"
+            title="Réflexion, température, longueur maximale, images"
             onClick={() => setOpen(!open)}
           >
             Options <Chevron open={open} />
@@ -115,7 +117,7 @@ function RoleRow({
         )}
       </div>
       {open && role.name !== "embed" && (
-        <div className="grid grid-cols-3 gap-2">
+        <div className={`grid items-end gap-2 ${agent ? "grid-cols-4" : "grid-cols-3"}`}>
           <div>
             <label className={label}>Réflexion</label>
             <select
@@ -153,10 +155,26 @@ function RoleRow({
               onChange={(e) => onChange({ max_tokens: e.target.value === "" ? null : Number(e.target.value) })}
             />
           </div>
-          <p className="col-span-3 text-xs text-faint leading-5">
+          {agent && (
+            <div>
+              <label className={label}>Images des outils</label>
+              <select
+                className={field}
+                value={value.images}
+                onChange={(e) => onChange({ images: e.target.value as Role["images"] })}
+              >
+                <option value="">{value.vision == null ? "Par défaut" : `Par défaut (${value.vision ? "oui" : "non"})`}</option>
+                <option value="on">Oui</option>
+                <option value="off">Non</option>
+              </select>
+            </div>
+          )}
+          <p className="col-span-full text-xs text-faint leading-5">
             La réflexion se coupe avec <span className="font-mono">enable_thinking</span> (llama.cpp avec{" "}
             <span className="font-mono">--jinja</span>, vLLM) ou <span className="font-mono">think</span> (Ollama), pour
             les modèles qui la gèrent (Qwen, DeepSeek…).
+            {agent &&
+              " Un modèle qui lit les images reçoit celles des outils (captures, fichiers image ouverts) ; par défaut, Willy suit ce que le serveur annonce."}
           </p>
         </div>
       )}

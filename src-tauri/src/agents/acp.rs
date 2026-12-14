@@ -69,7 +69,7 @@ pub enum Step {
     Emit(AgentEvent),
     /// Images d'un résultat d'outil, à garder avant d'afficher ce résultat.
     Keep(Vec<Picture>),
-    Store(Message),
+    Store(Box<Message>),
     Plan(Vec<TodoItem>),
 }
 
@@ -143,7 +143,7 @@ impl Translator {
         let mut steps = vec![Step::Emit(AgentEvent::AssistantEnd)];
         let text = std::mem::take(&mut self.text);
         if !text.trim().is_empty() {
-            steps.push(Step::Store(Message { role: "assistant".into(), content: text, ..Default::default() }));
+            steps.push(Step::Store(Box::new(Message { role: "assistant".into(), content: text, ..Default::default() })));
         }
         steps
     }
@@ -160,7 +160,7 @@ impl Translator {
         let mut steps = self.flush();
         steps.push(Step::Emit(AgentEvent::ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() }));
         let call = ToolCall { id, name, arguments };
-        steps.push(Step::Store(Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() }));
+        steps.push(Step::Store(Box::new(Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() })));
         steps
     }
 
@@ -184,7 +184,7 @@ impl Translator {
             steps.push(Step::Keep(pictures));
         }
         steps.push(Step::Emit(AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error, images: images.clone() }));
-        steps.push(Step::Store(Message { images, ..Message::tool_result(id, name, text, is_error) }));
+        steps.push(Step::Store(Box::new(Message { images, ..Message::tool_result(id, name, text, is_error) })));
         steps
     }
 
@@ -207,7 +207,7 @@ impl Translator {
             *done = true;
             let text = "interrompu".to_string();
             steps.push(Step::Emit(AgentEvent::ToolResult { id: id.clone(), content: text.clone(), is_error: true, images: vec![] }));
-            steps.push(Step::Store(Message::tool_result(id, name, text, true)));
+            steps.push(Step::Store(Box::new(Message::tool_result(id, name, text, true))));
         }
         steps
     }

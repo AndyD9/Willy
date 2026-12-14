@@ -36,7 +36,7 @@ pub(super) fn ensure_inside(root: &Path, p: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rel(root: &Path, p: &Path) -> String {
+pub fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().to_string()
 }
 
@@ -47,10 +47,25 @@ pub(super) fn walker(root: &Path) -> ignore::Walk {
         .build()
 }
 
+/// Une image, d'après son extension : `read_file` le dit au modèle au lieu d'échouer sur l'encodage.
+fn is_image(path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Celles que Willy sait montrer à un modèle, et celles qu'il ne sait que reconnaître.
+    crate::images::mime_of(path).is_some() || matches!(ext.as_str(), "bmp" | "ico" | "tiff" | "heic" | "avif")
+}
+
 pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
     let path = resolve(root, str_arg(args, "path")?);
     if path.is_dir() {
         bail!("{} est un dossier : utilise list_dir", rel(root, &path));
+    }
+    if is_image(&path) {
+        bail!(
+            "{} est une image que tu ne peux pas voir (modèle sans lecture d'images, ou format autre que PNG, JPEG, GIF et \
+             WebP). Ne cherche pas un autre moyen de l'afficher : décris ce que tu sais du rendu par le code ou le texte \
+             de la page, ou demande à l'utilisateur de regarder.",
+            rel(root, &path)
+        );
     }
     let text = if crate::index::is_document(&path) {
         let p = path.clone();
@@ -58,9 +73,10 @@ pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
             .await?
             .map_err(|e| anyhow!("impossible de lire {} : {e:#}", rel(root, &path)))?
     } else {
-        tokio::fs::read_to_string(&path)
-            .await
-            .map_err(|e| anyhow!("impossible de lire {} : {e}", rel(root, &path)))?
+        tokio::fs::read_to_string(&path).await.map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData => anyhow!("{} n'est pas un fichier texte : read_file ne lit que du texte, des PDF et des DOCX", rel(root, &path)),
+            _ => anyhow!("impossible de lire {} : {e}", rel(root, &path)),
+        })?
     };
     let offset = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = args["limit"].as_u64().unwrap_or(500).clamp(1, 2000) as usize;
@@ -245,6 +261,9 @@ pub async fn attachment_context(root: &Path, paths: &[String]) -> Option<String>
             .await
             .unwrap_or_default();
             let _ = writeln!(out, "<folder path=\"{label}\">\n{listing}\n</folder>");
+        } else if is_image(&path) {
+            // Pas de texte à en tirer : un modèle qui lit les images la reçoit avec le message.
+            let _ = writeln!(out, "<image path=\"{label}\" />");
         } else {
             let p = path.clone();
             let read = tokio::task::spawn_blocking(move || crate::index::extract_text(&p))
@@ -317,4 +336,25 @@ fn rank(paths: impl Iterator<Item = String>, query: &str) -> Vec<String> {
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     scored.into_iter().take(40).map(|(_, r)| r).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Une image ou un binaire donne au modèle une erreur qui dit quoi faire, pas une erreur d'encodage.
+    #[tokio::test]
+    async fn read_file_says_why_it_cannot_read_an_image_or_a_binary() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("shot.PNG"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
+        std::fs::write(dir.join("data.bin"), [0xff, 0xfe, 0x00]).unwrap();
+
+        let err = read_file(&json!({"path": "shot.PNG"}), &dir).await.unwrap_err().to_string();
+        assert!(err.contains("shot.PNG est une image que tu ne peux pas voir") && err.contains("Ne cherche pas un autre moyen"), "{err}");
+        let err = read_file(&json!({"path": "data.bin"}), &dir).await.unwrap_err().to_string();
+        assert!(err.contains("data.bin n'est pas un fichier texte"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

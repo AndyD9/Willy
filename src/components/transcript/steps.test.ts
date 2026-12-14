@@ -34,8 +34,8 @@ describe("étapes d'un tour fini", () => {
   });
 
   it("résume les outils par sorte", () => {
-    const tools = [tool("read_file"), tool("read_file"), tool("grep"), tool("bash"), tool("edit_file"), tool("write_file"), tool("mcp__figma__get_screenshot"), tool("skill"), tool("todo_write")];
-    expect(toolParts(tools)).toEqual(["2 fichiers lus", "1 recherche", "1 commande", "2 modifications", "1 appel de connecteur", "1 autre outil"]);
+    const tools = [tool("read_file"), tool("read_file"), tool("grep"), tool("bash"), tool("edit_file"), tool("write_file"), tool("mcp__figma__get_screenshot"), tool("skill"), tool("todo_write"), tool("browser_open"), tool("browser_click")];
+    expect(toolParts(tools)).toEqual(["2 fichiers lus", "1 recherche", "1 commande", "2 modifications", "2 actions dans le navigateur", "1 appel de connecteur", "1 autre outil"]);
   });
 
   it("rattache une réflexion seule à l'outil qui la suit", () => {

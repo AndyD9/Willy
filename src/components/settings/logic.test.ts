@@ -26,7 +26,7 @@ const server = (id: string, provider: Server["provider"] = "openai"): Server => 
   slots: 1,
 });
 
-const role = (server: string, model: string): Role => ({ server, model, thinking: "", temperature: null, max_tokens: null });
+const role = (server: string, model: string): Role => ({ server, model, thinking: "", temperature: null, max_tokens: null, images: "" });
 
 function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Settings {
   return {
@@ -46,6 +46,7 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     pin_slots: false,
     auto_split: false,
     show_images: true,
+    image_detail: "",
     useful_context: 0,
     agents: [],
   };

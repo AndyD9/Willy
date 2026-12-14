@@ -20,23 +20,59 @@ pub const HARD_LIMIT: f64 = 0.92;
 pub const MAX_PER_TURN: usize = 2;
 pub const MIN_GAP: usize = 3;
 
-/// Taille d'un message en caractères, telle qu'envoyée au modèle.
+/// Au-delà de ce nombre de résultats d'outils dont le modèle voit les images, les plus anciens
+/// ne lui sont plus envoyés.
+pub const MAX_SEEN: usize = 8;
+/// Les images sortent de ce que voit le modèle par blocs de cette taille : le début du prompt ne
+/// change pas à chaque nouvelle capture, le cache du serveur tient.
+const SEEN_BLOCK: usize = 4;
+
+/// Tokens estimés des images que le modèle reçoit avec ces messages.
+pub fn seen_image_tokens(msgs: &[Message]) -> usize {
+    msgs.iter().filter(|m| m.look == Some(true)).map(|m| m.image_tokens as usize).sum()
+}
+
+/// Ce que pèse un token d'image, en caractères de texte équivalents (le ratio de départ du budget).
+pub fn image_chars(tokens: usize) -> usize {
+    tokens * 7 / 2
+}
+
+/// Taille d'un message en caractères, telle qu'envoyée au modèle ; ses images comptent pour
+/// l'équivalent en texte de leurs tokens.
 pub fn chars(msgs: &[Message]) -> usize {
     msgs.iter()
         .map(|m| {
             let calls: usize = m.tool_calls.iter().map(|t| t.arguments.len() + t.name.len() + 16).sum();
-            m.wire_content().len() + calls + 16
+            m.wire_content().len() + calls + 16 + image_chars(seen_image_tokens(std::slice::from_ref(m)))
         })
         .sum()
 }
 
+/// Ne laisse au modèle que les images des derniers résultats d'outils (entre `MAX_SEEN` moins
+/// `SEEN_BLOCK` et `MAX_SEEN`). Déterministe : le rang d'un message compte les images déjà retirées.
+pub fn cap_seen_images(history: &mut [Message]) {
+    let total = history.iter().filter(|m| m.look.is_some()).count();
+    if total <= MAX_SEEN {
+        return;
+    }
+    let first_seen = (total - 1) / SEEN_BLOCK * SEEN_BLOCK - SEEN_BLOCK;
+    for m in history.iter_mut().filter(|m| m.look.is_some()).take(first_seen) {
+        m.look = Some(false);
+    }
+}
+
 /// Raccourcit les résultats d'outils anciens (tous sauf les `keep_last` derniers messages)
-/// à `max_chars`. Déterministe : refait à l'identique, le prompt reste stable pour le cache.
+/// à `max_chars`, et n'envoie plus leurs images au modèle. Déterministe : refait à l'identique, le prompt reste stable pour le cache.
 /// Renvoie le nombre de caractères économisés.
 pub fn shrink_old_tool_results(history: &mut [Message], keep_last: usize, max_chars: usize) -> usize {
     let n = history.len();
     let mut saved = 0;
     for m in history.iter_mut().take(n.saturating_sub(keep_last)) {
+        // Les images d'abord : ce sont les plus lourdes, et le texte du résultat reste.
+        saved += image_chars(seen_image_tokens(std::slice::from_ref(m)));
+        if m.look.is_some() {
+            m.look = Some(false);
+        }
         if m.role == "tool" && m.content.len() > max_chars {
             let before = m.content.len();
             m.content = tools::clip(&m.content, max_chars);
@@ -346,6 +382,31 @@ mod tests {
         assert!(saved > 1500);
         assert!(h[0].content.len() < 1200);
         assert_eq!(h[2].content.len(), 3000);
+    }
+
+    /// Une image vue par le modèle pèse dans le budget ; les plus anciennes sortent de ce qu'il
+    /// voit, par blocs, et les vieux résultats raccourcis perdent les leurs.
+    #[test]
+    fn seen_images_count_in_the_budget_and_the_oldest_leave() {
+        let shot = || Message { role: "tool".into(), images: vec!["a.png".into()], look: Some(true), image_tokens: 2000, ..Default::default() };
+        let seen = |h: &[Message]| h.iter().filter(|m| m.look == Some(true)).count();
+        let unseen = Message { look: None, ..shot() };
+        assert_eq!(chars(&[shot()]), chars(&[unseen]) + 7000);
+
+        let mut h: Vec<Message> = (0..MAX_SEEN).map(|_| shot()).collect();
+        cap_seen_images(&mut h);
+        assert_eq!(seen(&h), MAX_SEEN);
+        // La neuvième en fait sortir quatre ; les trois suivantes n'en font sortir aucune.
+        for expected in [5, 6, 7, 8, 5] {
+            h.push(shot());
+            cap_seen_images(&mut h);
+            assert_eq!(seen(&h), expected);
+        }
+        assert!(h[0].look == Some(false) && h.last().unwrap().look == Some(true));
+
+        let mut h = vec![shot(), m("assistant"), shot()];
+        assert_eq!(shrink_old_tool_results(&mut h, 1, 1000), 7000);
+        assert_eq!((h[0].look, h[2].look), (Some(false), Some(true)));
     }
 
     #[test]

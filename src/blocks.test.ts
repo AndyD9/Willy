@@ -86,6 +86,16 @@ describe("applyEvent", () => {
     expect(reread.blocks).toMatchObject([{ kind: "tool", images: ["a.png"] }]);
   });
 
+  it("montre les images jointes sous le message de l'utilisateur, en direct comme à la relecture", () => {
+    const sent: SessionView = { ...emptyView(), blocks: [{ kind: "user", text: "regarde", attachments: ["shot.png"] }] };
+    const live = play(sent, [{ type: "user_images", images: ["a.png"] }]);
+    expect(live.blocks).toMatchObject([{ kind: "user", images: ["a.png"] }]);
+    const reread = fromStored(
+      stored([{ parent: null, message: { role: "user", content: "regarde", attachments: ["shot.png"], images: ["a.png"] } }]),
+    );
+    expect(reread.blocks).toMatchObject([{ kind: "user", attachments: ["shot.png"], images: ["a.png"] }]);
+  });
+
   it("range les événements d'un sous-agent sous son appel d'outil", () => {
     const view = play(emptyView(), [
       { type: "tool_call", id: "t1", name: "task", arguments: "{}" },

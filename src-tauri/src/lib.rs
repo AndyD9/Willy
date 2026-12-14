@@ -1,6 +1,7 @@
 mod agent;
 mod agents;
 mod batch;
+mod browser;
 mod checkpoint;
 mod clock;
 mod commands;
@@ -82,7 +83,10 @@ pub fn run() {
                 }),
             });
             let started = state.clone();
-            tauri::async_runtime::spawn(async move { supervise::apply(&started).await });
+            tauri::async_runtime::spawn(async move {
+                browser::close_orphans(&started.data_dir).await;
+                supervise::apply(&started).await
+            });
             app.manage(state);
             app.manage(terminal::Terminals::default());
             commands::agents::watch_status(app.handle().clone());
@@ -162,6 +166,12 @@ pub fn run() {
             commands::terminal::term_resize,
             commands::terminal::term_close,
         ])
-        .run(tauri::generate_context!())
-        .expect("erreur au lancement de Willy");
+        .build(tauri::generate_context!())
+        .expect("erreur au lancement de Willy")
+        .run(|app, event| {
+            // Les navigateurs sans fenêtre ne doivent pas survivre à l'app.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Arc<AppState>>().browsers.close_all();
+            }
+        });
 }
