@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tauri::State;
 
 pub(crate) mod agents;
+pub(crate) mod canvas;
 pub(crate) mod files;
 pub(crate) mod index;
 pub(crate) mod mcp;

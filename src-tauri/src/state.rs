@@ -84,6 +84,8 @@ pub struct AppState {
     pub supervise: crate::supervise::Service,
     /// Navigateurs sans fenêtre des outils `browser_*`, un par session.
     pub browsers: crate::browser::Browsers,
+    /// Serveur local des cadres des canevas de design.
+    pub designs: crate::canvas::Designs,
     /// Serveurs lancés par l'outil `server_start`, par session.
     pub servers: crate::servers::Servers,
     /// CLI des agents en route dans un terminal, un par session.
@@ -107,6 +109,7 @@ impl AppState {
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
             browsers: Default::default(),
+            designs: Default::default(),
             servers: Default::default(),
             agent_runs: crate::agents::Runs::default(),
             acp: Default::default(),

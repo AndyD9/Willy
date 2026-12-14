@@ -1,19 +1,21 @@
 import type { Changes, Project, Session } from "../api";
 import { changeTotals } from "../appHelpers";
-import { Book, Branch, Columns, Diff, Terminal as TermIcon } from "./icons";
+import { Book, Branch, Columns, Diff, Frames, Terminal as TermIcon } from "./icons";
 
-/** Barre du haut de la session : titre, branche ou dossier, modifications, documents, terminal. */
+/** Barre du haut de la session : titre, branche ou dossier, modifications, documents, canevas, terminal. */
 export function SessionHeader(p: {
   session: Session;
   project: Project;
   changes: Changes | null;
   showTerminal: boolean;
+  showCanvas: boolean;
   /** La session fait partie d'une comparaison de ce nombre de moteurs. */
   compared?: number;
   onCompare: () => void;
   onOpenChanges: () => void;
   onOpenDocs: () => void;
   onToggleTerminal: () => void;
+  onToggleCanvas: () => void;
 }) {
   const { session, project, changes } = p;
   const total = changeTotals(changes);
@@ -55,6 +57,14 @@ export function SessionHeader(p: {
       )}
       <button onClick={p.onOpenDocs} className="cell border-l" title="Index des documents">
         <Book /> Documents
+      </button>
+      <button
+        onClick={p.onToggleCanvas}
+        className={`cell border-l ${p.showCanvas ? "cell-on" : ""}`}
+        aria-pressed={p.showCanvas}
+        title="Canevas de design : les maquettes que Willy dessine"
+      >
+        <Frames /> Design
       </button>
       <button
         onClick={p.onToggleTerminal}

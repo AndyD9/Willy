@@ -26,6 +26,7 @@ import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, s
 import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ServersBar } from "./components/ServersBar";
+import { CanvasPanel } from "./components/canvas/CanvasPanel";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
 import { EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
@@ -40,6 +41,7 @@ import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
 import { useDevServers } from "./hooks/useDevServers";
+import { useCanvas } from "./hooks/useCanvas";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
 import { useAgentEvents } from "./hooks/useAgentEvents";
@@ -59,6 +61,7 @@ import {
   Plus,
   Refresh,
   Search,
+  Frames,
   Terminal as TermIcon,
 } from "./components/icons";
 
@@ -71,6 +74,8 @@ export default function App() {
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
+  const [showCanvas, setShowCanvas] = useState(false);
+  const [canvasWidth, setCanvasWidth] = useState(() => Math.round(window.innerWidth * 0.5));
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
   const [ask, confirmNode] = useConfirm();
@@ -140,6 +145,8 @@ export default function App() {
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
   const devServers = useDevServers(active?.id);
+  // Le canevas s'ouvre de lui-même quand l'agent y dessine.
+  const canvas = useCanvas(active?.id, showCanvas, () => setShowCanvas(true));
   const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued, reloadView } = useAgentEvents({
     views,
     rerender,
@@ -582,6 +589,7 @@ export default function App() {
   if (active) {
     paletteActions.push(
       { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
+      { id: "canvas", label: showCanvas ? "Masquer le canevas de design" : "Afficher le canevas de design", icon: <Frames />, run: () => setShowCanvas((v) => !v) },
       { id: "changes", label: "Voir les modifications", icon: <Diff />, run: () => setDialog("changes") },
       { id: "rename", label: "Renommer la session", icon: <Pencil />, run: () => setRenaming(active.id) },
       { id: "docs", label: "Index des documents", icon: <Book />, run: () => setDialog("docs") },
@@ -645,6 +653,8 @@ export default function App() {
               project={project}
               changes={changes}
               showTerminal={showTerminal}
+              showCanvas={showCanvas}
+              onToggleCanvas={() => setShowCanvas(!showCanvas)}
               compared={batch.length}
               onCompare={() => setDialog("compare")}
               onOpenChanges={() => setDialog("changes")}
@@ -808,7 +818,20 @@ export default function App() {
               </div>
             )}
             </div>
-            {settings && project && (
+            {showCanvas && (
+              <CanvasPanel
+                sessionId={active.id}
+                overview={canvas.overview}
+                width={canvasWidth}
+                onResizeWidth={setCanvasWidth}
+                onClose={() => setShowCanvas(false)}
+                onQuote={quoteText}
+                onPlaced={canvas.reload}
+                onError={showError}
+              />
+            )}
+            {/* Le canevas prend la place du panneau de la session. */}
+            {!showCanvas && settings && project && (
               <SidePanel
                 view={view}
                 session={active}

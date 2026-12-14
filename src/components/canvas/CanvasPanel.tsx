@@ -1,0 +1,318 @@
+// Canevas de design, à côté du fil : les cadres HTML/CSS que l'agent dessine (`canvas_frame`),
+// posés sur un plan qu'on fait glisser et qu'on zoome. Un clic choisit un cadre, qu'on déplace ou
+// redimensionne ; un double clic permet d'interagir avec sa page.
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, type CanvasFrame, type CanvasOverview } from "../../api";
+import { Cross, External, Frames, Quote } from "../icons";
+import { fit, toScreen, zoomAt, type Box, type View } from "./geometry";
+
+interface Props {
+  sessionId: string;
+  overview: CanvasOverview | null;
+  width: number;
+  onResizeWidth: (w: number) => void;
+  onClose: () => void;
+  /** Cite un cadre dans la zone de saisie, pour en parler à l'agent. */
+  onQuote: (text: string) => void;
+  /** Un cadre a été déplacé ou redimensionné : relire le canevas. */
+  onPlaced: () => void;
+  onError: (title: string, e: unknown) => void;
+}
+
+/** Ce qu'un glissé en cours fait : déplacer la vue, un cadre, ou changer sa taille. */
+type Drag =
+  | { kind: "pan"; startX: number; startY: number; view: View }
+  | { kind: "move" | "resize"; id: string; startX: number; startY: number; box: Box; moved: boolean };
+
+/** Le canevas le plus récemment modifié : celui où l'agent travaille. */
+function latest(overview: CanvasOverview) {
+  const recent = (c: CanvasOverview["canvases"][number]) => Math.max(0, ...c.frames.map((f) => f.version));
+  return [...overview.canvases].sort((a, b) => recent(b) - recent(a))[0];
+}
+
+const box = (f: CanvasFrame): Box => ({ x: f.x, y: f.y, width: f.width, height: f.height });
+
+export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose, onQuote, onPlaced, onError }: Props) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ x: 48, y: 48, zoom: 1 });
+  const [selected, setSelected] = useState<string | null>(null);
+  const [interacting, setInteracting] = useState<string | null>(null);
+  /** Place d'un cadre en train d'être déplacé, ou en attente d'être relue du disque. */
+  const [placed, setPlaced] = useState<Record<string, Box>>({});
+  const drag = useRef<Drag | null>(null);
+  /** Vue de chaque canevas, et nombre de cadres au dernier ajustement. */
+  const views = useRef(new Map<string, { view: View; count: number }>());
+
+  const canvas = overview && (overview.canvases.find((c) => c.name === chosen) ?? latest(overview));
+  const frames = canvas?.frames ?? [];
+  const boxOf = (f: CanvasFrame) => placed[f.id] ?? box(f);
+
+  // Taille du panneau, pour ajuster la vue.
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Chaque canevas garde sa vue ; elle s'ajuste à son ouverture et quand un cadre arrive ou part.
+  useEffect(() => {
+    if (!canvas || size.width === 0) return;
+    const saved = views.current.get(canvas.name);
+    if (saved && saved.count === canvas.frames.length) {
+      setView(saved.view);
+      return;
+    }
+    const next = fit(canvas.frames.map(box), size.width, size.height);
+    views.current.set(canvas.name, { view: next, count: canvas.frames.length });
+    setView(next);
+  }, [canvas?.name, canvas?.frames.length, size.width > 0]);
+
+  // La vue suit les déplacements et zooms de l'utilisateur, une fois le canevas ajusté.
+  useEffect(() => {
+    const saved = canvas && views.current.get(canvas.name);
+    if (saved) saved.view = view;
+  }, [view, canvas]);
+
+  // Les places relues du disque remplacent celles gardées pendant l'enregistrement.
+  useEffect(() => setPlaced({}), [overview]);
+  useEffect(() => {
+    setSelected(null);
+    setInteracting(null);
+  }, [sessionId, canvas?.name]);
+
+  // Molette : défiler déplace la vue ; avec Ctrl ou ⌘ (ou en pinçant le pavé), elle zoome sous le curseur.
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) setView((v) => zoomAt(v, v.zoom * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top));
+      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setInteracting(null);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  function onPointerMove(e: ReactPointerEvent) {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (d.kind === "pan") {
+      setView({ ...d.view, x: d.view.x + dx, y: d.view.y + dy });
+      return;
+    }
+    if (!d.moved && Math.hypot(dx, dy) < 3) return;
+    if (!d.moved) viewport.current?.setPointerCapture(e.pointerId);
+    d.moved = true;
+    const k = 1 / view.zoom;
+    const next =
+      d.kind === "move"
+        ? { ...d.box, x: Math.round(d.box.x + dx * k), y: Math.round(d.box.y + dy * k) }
+        : { ...d.box, width: Math.max(120, Math.round(d.box.width + dx * k)), height: Math.max(120, Math.round(d.box.height + dy * k)) };
+    setPlaced((p) => ({ ...p, [d.id]: next }));
+  }
+
+  function onPointerUp() {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.kind === "pan" || !d.moved || !canvas) return;
+    const at = placed[d.id];
+    if (!at) return;
+    api.canvasPlace(sessionId, canvas.name, d.id, at).then(onPlaced, (e) => {
+      setPlaced(({ [d.id]: _, ...rest }) => rest);
+      onError("Impossible de déplacer le cadre", e);
+    });
+  }
+
+  function startPan(e: ReactPointerEvent) {
+    if (e.button !== 0) return;
+    setSelected(null);
+    setInteracting(null);
+    drag.current = { kind: "pan", startX: e.clientX, startY: e.clientY, view };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function startFrame(e: ReactPointerEvent, f: CanvasFrame, kind: "move" | "resize") {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    setSelected(f.id);
+    if (interacting !== f.id) setInteracting(null);
+    // Capturé seulement une fois le glissé commencé : un double clic doit encore atteindre le cadre.
+    drag.current = { kind, id: f.id, startX: e.clientX, startY: e.clientY, box: boxOf(f), moved: false };
+  }
+
+  function resizeStart(ev: ReactMouseEvent) {
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = width;
+    const move = (m: MouseEvent) => onResizeWidth(Math.min(Math.max(startW + startX - m.clientX, 320), window.innerWidth - 480));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
+  const zoomBy = (factor: number) => setView((v) => zoomAt(v, v.zoom * factor, size.width / 2, size.height / 2));
+  const url = (f: CanvasFrame) => `${overview!.base_url}/${canvas!.name}/${f.id}.html`;
+
+  return (
+    <div className="relative shrink-0 flex flex-col border-l border-line bg-bg" style={{ width }}>
+      <div className="absolute inset-y-0 -left-px w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={resizeStart} />
+      <div className="h-10 shrink-0 flex items-stretch border-b border-line text-xs">
+        <span className="flex items-center gap-2 px-4 text-muted">
+          <Frames /> Design
+        </span>
+        {overview && overview.canvases.length > 1 ? (
+          <select
+            aria-label="Canevas"
+            className="cell border-l bg-transparent max-w-48 truncate"
+            value={canvas?.name}
+            onChange={(e) => setChosen(e.target.value)}
+          >
+            {overview.canvases.map((c) => (
+              <option key={c.name}>{c.name}</option>
+            ))}
+          </select>
+        ) : (
+          canvas && <span className="cell border-l text-muted font-mono">{canvas.name}</span>
+        )}
+        <span className="ml-auto flex items-stretch">
+          <button className="cell border-l" title="Dézoomer (Ctrl + molette)" aria-label="Dézoomer" onClick={() => zoomBy(1 / 1.25)}>
+            −
+          </button>
+          <button className="cell border-l font-mono w-16 justify-center" title="Taille réelle" onClick={() => setView((v) => zoomAt(v, 1, size.width / 2, size.height / 2))}>
+            {Math.round(view.zoom * 100)} %
+          </button>
+          <button className="cell border-l" title="Zoomer (Ctrl + molette)" aria-label="Zoomer" onClick={() => zoomBy(1.25)}>
+            +
+          </button>
+          <button className="cell border-l" disabled={frames.length === 0} onClick={() => setView(fit(frames.map(boxOf), size.width, size.height))}>
+            Ajuster
+          </button>
+          <button className="cell border-l" title="Masquer le canevas" aria-label="Masquer le canevas" onClick={onClose}>
+            <Cross />
+          </button>
+        </span>
+      </div>
+
+      <div
+        ref={viewport}
+        className="relative flex-1 min-h-0 overflow-hidden select-none"
+        style={{
+          backgroundImage: "radial-gradient(var(--color-line-strong) 1px, transparent 1px)",
+          backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
+          backgroundPosition: `${view.x}px ${view.y}px`,
+        }}
+        onPointerDown={startPan}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        {/* Les pages des cadres, à leur taille réelle, mises à l'échelle avec la vue. */}
+        <div
+          className="absolute left-0 top-0 origin-top-left pointer-events-none"
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+        >
+          {canvas &&
+            frames.map((f) => {
+              const b = boxOf(f);
+              return (
+                <iframe
+                  key={f.id}
+                  title={f.title || f.id}
+                  src={`${url(f)}?v=${f.version}`}
+                  sandbox="allow-scripts allow-forms"
+                  className={`absolute bg-white border-0 ${interacting === f.id ? "pointer-events-auto" : ""}`}
+                  style={{ left: b.x, top: b.y, width: b.width, height: b.height }}
+                />
+              );
+            })}
+        </div>
+
+        {/* Par-dessus, à l'échelle de l'écran : titres, sélection, poignées. */}
+        {canvas &&
+          frames.map((f) => {
+            const s = toScreen(view, boxOf(f));
+            const isSelected = selected === f.id;
+            const live = interacting === f.id;
+            return (
+              <div key={f.id} className="absolute" style={{ left: s.x, top: s.y, width: s.width, height: s.height }}>
+                <div
+                  className="absolute bottom-full left-0 mb-1 flex items-center gap-1 text-xs whitespace-nowrap"
+                  style={{ maxWidth: Math.max(s.width, 160) }}
+                  onPointerDown={(e) => startFrame(e, f, "move")}
+                >
+                  <span className={`truncate cursor-default ${isSelected ? "text-fg" : "text-muted"}`} title={`design/${canvas.name}/${f.id}.html · ${f.width}×${f.height}`}>
+                    {f.title || f.id}
+                  </span>
+                  {isSelected && (
+                    <>
+                      <button
+                        className="btn-icon btn-icon-sm"
+                        title="Citer ce cadre dans ton message"
+                        aria-label="Citer ce cadre"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => onQuote(`Cadre « ${f.title || f.id} » : design/${canvas.name}/${f.id}.html`)}
+                      >
+                        <Quote />
+                      </button>
+                      <button
+                        className="btn-icon btn-icon-sm"
+                        title="Ouvrir dans ton navigateur"
+                        aria-label="Ouvrir dans ton navigateur"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => openUrl(url(f)).catch((e) => onError("Impossible d'ouvrir le cadre", e))}
+                      >
+                        <External />
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div
+                  className={`absolute inset-0 border ${isSelected ? "border-fg" : "border-line hover:border-line-strong"} ${live ? "pointer-events-none" : ""}`}
+                  title={isSelected && !live ? "Double-clic pour interagir avec la page" : undefined}
+                  onPointerDown={(e) => startFrame(e, f, "move")}
+                  onDoubleClick={() => setInteracting(f.id)}
+                />
+                {isSelected && (
+                  <div
+                    className="absolute -right-1 -bottom-1 w-2 h-2 bg-fg cursor-nwse-resize"
+                    title="Glisser pour redimensionner"
+                    onPointerDown={(e) => startFrame(e, f, "resize")}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+        {frames.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">
+            <p className="max-w-80 text-center text-sm text-muted">
+              Aucun cadre pour l'instant. Demande une maquette à Willy : il la dessine ici, un cadre par écran ou par variante.
+            </p>
+          </div>
+        )}
+        {interacting && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised border border-line text-muted pointer-events-none">
+            Tu interagis avec la page. Échap ou un clic à côté pour revenir.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -260,11 +260,13 @@ src-tauri/src/           Cœur en Rust
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
+  canvas.rs              Canevas de design (outils canvas_*) : cadres HTML/CSS dans design/<canevas>/ du projet ;
+                         canvas/server.rs (serveur local des cadres, derrière un jeton)
   servers.rs             Serveurs lancés par l'agent (outils server_*) : sortie gardée, adresse trouvée, arrêt
                          avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
                          laissés par un Willy tué)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal, servers
+                         mcp, skills, index, terminal, servers, canvas
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -401,6 +403,16 @@ Points propres aux modèles locaux :
   comme une commande. Un serveur s'arrête, avec tout ce qu'il a lancé, à la suppression de sa session et à
   la fermeture de Willy ; si Willy est tué, il l'est au lancement suivant. Les liens des réponses
   s'ouvrent aussi dans ton navigateur.
+- **Canevas de design** : pour une maquette, l'agent dessine des cadres en HTML/CSS (un écran, un composant,
+  une variante) avec `canvas_frame`, sur un canevas qui s'ouvre à côté du fil (bouton **Design** de la barre du
+  haut). Tout est dans le projet : `design/<canevas>/canvas.json` (place et taille des cadres), un fichier
+  `<cadre>.html` par cadre, et `styles.css`, le style commun (couleurs, typo, composants). L'agent peut aussi
+  modifier un cadre avec `edit_file`, le regarder tel qu'il s'affiche avec `canvas_look` (navigateur intégré)
+  et le retirer avec `canvas_remove`. Sur le canevas, on le fait glisser (molette, ou glisser le fond) et on
+  zoome (Ctrl ou ⌘ + molette, ou en pinçant le pavé) ; un clic choisit un cadre, qu'on déplace ou redimensionne,
+  qu'on cite dans son message ou qu'on ouvre dans son navigateur ; un double clic permet d'interagir avec sa
+  page. Les cadres sont servis par un petit serveur de Willy, sur `127.0.0.1` derrière un jeton tiré au
+  lancement ; ils s'affichent dans une iframe isolée de l'app. Un cadre modifié hors de Willy se recharge aussi.
 - **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
   « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
   à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un

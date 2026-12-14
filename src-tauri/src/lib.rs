@@ -2,6 +2,7 @@ mod agent;
 mod agents;
 mod batch;
 mod browser;
+mod canvas;
 mod checkpoint;
 mod clock;
 mod commands;
@@ -163,6 +164,8 @@ pub fn run() {
             commands::agents::set_session_agent,
             commands::agents::agent_attach,
             commands::agents::agent_open,
+            commands::canvas::canvas_list,
+            commands::canvas::canvas_place,
             commands::servers::list_servers,
             commands::servers::stop_server,
             commands::terminal::term_open,

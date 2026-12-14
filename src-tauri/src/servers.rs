@@ -17,6 +17,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio_util::sync::CancellationToken;
+use crate::tools::number;
 
 mod process;
 #[cfg(test)]
@@ -159,22 +160,9 @@ pub fn close_orphans(data_dir: &Path) {
     }
 }
 
-/// Nom de serveur utilisable dans un nom de fichier : lettres, chiffres, tirets.
+/// Nom de serveur utilisable dans un nom de fichier (sa fiche), « dev » par défaut.
 pub fn clean_name(name: Option<&str>) -> String {
-    let name: String = name
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
-        .take(40)
-        .collect();
-    let name = name.trim_matches('-').to_string();
-    if name.is_empty() { "dev".into() } else { name }
-}
-
-/// Un nombre, même écrit entre guillemets (un petit modèle le fait).
-fn number(v: &Value) -> Option<u64> {
-    v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    crate::tools::slug(name, "dev")
 }
 
 /// Une ligne de sortie telle qu'un terminal l'afficherait : sans couleurs, et seulement ce qui

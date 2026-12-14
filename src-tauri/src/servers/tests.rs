@@ -143,7 +143,15 @@ async fn a_server_left_by_a_killed_willy_is_stopped_at_the_next_launch() {
     close_orphans(&data);
     assert!(record.exists() && child.try_wait().unwrap().is_none());
     drop(held);
-    close_orphans(&data);
+    // Un autre test qui lance un processus au même moment duplique un instant nos descripteurs
+    // (entre fork et exec) : le verrou peut survivre quelques millisecondes à `drop`.
+    for _ in 0..40 {
+        close_orphans(&data);
+        if !record.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(!record.exists());
     let status = child.wait().unwrap();
     assert!(!status.success(), "le serveur laissé est arrêté");

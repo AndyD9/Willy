@@ -54,6 +54,9 @@ pub(crate) async fn run_tool(
     if crate::browser::is_tool(&call.name) {
         return run_browser(ctx, parent, &call.name, &args).await;
     }
+    if crate::canvas::is_tool(&call.name) {
+        return run_canvas(ctx, parent, &call.name, &args).await;
+    }
     if crate::servers::is_tool(&call.name) {
         return Ok(run_server(ctx, parent, &call.name, &args).await?.into());
     }
@@ -104,6 +107,42 @@ async fn run_browser(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) 
     let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &shot.picture.into_iter().collect::<Vec<_>>());
     let mention = if images.is_empty() { "" } else { "\n\n[image image/png]" };
     Ok(ToolOutput { text: format!("{}{mention}", shot.text), handoff: None, images })
+}
+
+/// Outil du canevas de design. Dessiner ou retirer un cadre écrit dans le projet : autorisé comme
+/// une modification de fichier, avec l'état d'avant gardé pour un retour en arrière, et
+/// l'interface prévenue pour afficher le canevas. Regarder un cadre passe par le navigateur intégré.
+async fn run_canvas(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<ToolOutput> {
+    let (state, root) = (&ctx.state, &ctx.root);
+    if name == "canvas_look" {
+        let (canvas, frame) = crate::canvas::frame_of(root, args)?;
+        let url = state.designs.frame_url(state, &ctx.session_id, &canvas, &frame.id).await?;
+        let look = serde_json::json!({ "url": url, "width": frame.width, "height": frame.height });
+        return run_browser(ctx, parent, "browser_open", &look).await;
+    }
+    let touched = crate::canvas::touched(root, args)?;
+    if needs_permission(ctx, name) {
+        let id = args["id"].as_str().unwrap_or_default();
+        let (title, detail) = match name {
+            "canvas_frame" => (format!("Dessiner le cadre « {id} »"), tools::clip(args["html"].as_str().unwrap_or_default(), 4000)),
+            _ => (format!("Retirer le cadre « {id} »"), String::new()),
+        };
+        ask_permission(ctx, parent, name, title, detail).await?;
+    }
+    for path in &touched {
+        snapshot(ctx, parent, Some(path));
+    }
+    let text = if name == "canvas_frame" {
+        let (canvas, frame) = crate::canvas::put_frame(root, args)?;
+        // Le modèle peut ensuite modifier le cadre avec edit_file sans le relire.
+        remember_file(ctx, &crate::canvas::frame_path(root, &canvas, &frame.id));
+        let url = state.designs.frame_url(state, &ctx.session_id, &canvas, &frame.id).await?;
+        crate::canvas::saved_text(&canvas, &frame, &url)
+    } else {
+        crate::canvas::remove_frame(root, args)?
+    };
+    state.signal("canvas", &ctx.session_id);
+    Ok(text.into())
 }
 
 /// Outil de serveur. En lancer un demande l'autorisation, comme une commande ; l'arrêter ou lire
@@ -207,6 +246,12 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
             if let (Some(path), "read_file" | "edit_file" | "write_file") = (&target, name) {
                 remember_file(ctx, path);
+            }
+            // Un cadre modifié à la main par le modèle : le canevas se recharge.
+            if let (Some(path), "edit_file" | "write_file") = (&target, name)
+                && crate::canvas::is_design_path(&ctx.root, path)
+            {
+                ctx.state.signal("canvas", &ctx.session_id);
             }
             Ok(out)
         }
