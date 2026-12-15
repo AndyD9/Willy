@@ -3,16 +3,20 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "Pilotage depuis n'importe quelle app MCP (Claude Desktop, ChatGPT, Gemini CLI, VS Code…) : Réglages → Pilotage donne l'entrée de chacune, et `willy mcp` relaie sans jeton dans leur config.",
-  "Codex se lance aussi depuis l'app ChatGPT, et une installation npm incomplète est reconnue.",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
  * Court et concret : 1 à 4 lignes par version.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.6.1",
+    changes: [
+      "Pilotage depuis n'importe quelle app MCP (Claude Desktop, ChatGPT, Gemini CLI, VS Code…) : Réglages → Pilotage donne l'entrée de chacune, et « willy mcp » relaie sans jeton dans leur config.",
+      "Codex se lance aussi depuis l'app ChatGPT, et une installation npm incomplète est reconnue.",
+    ],
+  },
   {
     version: "0.6.0",
     changes: [
