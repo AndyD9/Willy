@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
 import {
+  clockOrAgo,
+  dayGroup,
   agentChats, agentName,
   badgeCount,
   batchOf,
@@ -323,5 +325,22 @@ describe("formatWork", () => {
     expect(formatWork(12 * 60_000 + 30_000)).toBe("12 min");
     expect(formatWork(65 * 60_000)).toBe("1 h 05");
     expect(formatWork(10 * 3_600_000)).toBe("10 h 00");
+  });
+});
+
+describe("dayGroup", () => {
+  const now = new Date(2026, 11, 15, 15, 0).getTime();
+  it("range les sessions par jour", () => {
+    expect(dayGroup(new Date(2026, 11, 15, 0, 1).getTime(), now)).toBe("Aujourd'hui");
+    expect(dayGroup(new Date(2026, 11, 14, 23, 59).getTime(), now)).toBe("Hier");
+    expect(dayGroup(new Date(2026, 11, 9, 8, 0).getTime(), now)).toBe("Cette semaine");
+    expect(dayGroup(new Date(2026, 11, 8, 23, 0).getTime(), now)).toBe("Plus ancien");
+  });
+});
+
+describe("clockOrAgo", () => {
+  const now = new Date(2026, 11, 15, 15, 0).getTime();
+  it("donne l'heure pour aujourd'hui", () => {
+    expect(clockOrAgo(new Date(2026, 11, 15, 9, 5).getTime(), now)).toBe("09:05");
   });
 });

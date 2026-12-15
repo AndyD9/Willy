@@ -37,10 +37,10 @@ export function AgentIcon({ agent, tinted }: { agent: string; tinted?: boolean }
 
 /** Pastille de celui qui parle, en tête de ses réponses. */
 export function SpeakerBadge({ speaker }: { speaker: Speaker }) {
-  const box = "size-6 shrink-0 flex items-center justify-center rounded-sm";
+  const box = "size-7 shrink-0 flex items-center justify-center rounded-md";
   if (!speaker.agent)
     return (
-      <span className={`brand size-6 text-xs`} aria-hidden="true">
+      <span className="brand size-7 rounded-md text-xs" aria-hidden="true">
         W
       </span>
     );

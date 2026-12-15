@@ -7,7 +7,7 @@ import { AgentHeader, BlockView } from "./transcript/Messages";
 import { attachReasoning, splitBrief, splitTurn } from "./transcript/steps";
 import { Fold, ReadGroup } from "./transcript/ToolCard";
 import { ToolImages } from "./transcript/ToolImages";
-import { BriefCard, FilesRead } from "./transcript/TurnSummary";
+import { BriefLead, ChangesCard, FilesRead } from "./transcript/TurnSummary";
 import { READ_TOOLS } from "./transcript/tools";
 
 /** `reasoning` : réflexion sans texte qui précédait ce bloc (un outil), rattachée à lui. */
@@ -64,8 +64,9 @@ function StepsFold({ items }: { items: Item[] }) {
 }
 
 /**
- * Les réponses d'un auteur entre deux messages. Une fois le tour fini, ses étapes se replient et la
- * réponse finale vient après son « En bref » (s'il y en a un) et la liste des fichiers lus.
+ * Les réponses d'un auteur entre deux messages. Une fois le tour fini, ses étapes se replient ; la
+ * réponse finale s'ouvre sur son « En bref » (s'il y en a un), et les fichiers modifiés puis lus
+ * viennent sous elle.
  */
 function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (b: Block) => boolean }) {
   if (live) return <Rows items={items} isLast={isLast} />;
@@ -80,9 +81,10 @@ function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (
   return (
     <>
       {steps.length > 0 && <StepsFold items={steps} />}
-      {brief && <BriefCard title={brief.title} detail={brief.detail} />}
-      {steps.length > 0 && <FilesRead tools={tools} />}
+      {brief && <BriefLead title={brief.title} detail={brief.detail} />}
       <Rows items={visible} isLast={(b) => isLast(b === rest && answer ? answer : b)} />
+      {steps.length > 0 && <ChangesCard tools={tools} />}
+      {steps.length > 0 && <FilesRead tools={tools} />}
     </>
   );
 }
@@ -107,7 +109,7 @@ export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested
         g.kind === "agent" ? (
           <div key={g.items[0].key} className="space-y-2">
             <AgentHeader agent={g.agent} />
-            <div className="pl-8 space-y-2">
+            <div className="pl-10 space-y-4">
               <Turn items={g.items} live={!!running && i === groups.length - 1} isLast={isLast} />
             </div>
           </div>

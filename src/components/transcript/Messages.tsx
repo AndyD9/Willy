@@ -99,7 +99,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           <div
             // Pièces jointes et images arrondies à 4, à 12 px du bord : 16.
             className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
-              block.origin ? "border border-line-strong bg-panel" : "bg-fg text-bg"
+              block.origin ? "border border-line-strong bg-panel" : "bg-raised text-fg"
             }`}
           >
             {block.attachments.length > 0 && (
@@ -190,7 +190,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
 export function AgentHeader({ agent }: { agent: string | null }) {
   const speaker = useSpeakerOf(agent);
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-3">
       <SpeakerBadge speaker={speaker} />
       <span className="text-sm font-semibold">{speaker.name}</span>
     </div>

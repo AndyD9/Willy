@@ -18,7 +18,7 @@ L'**Accueil** lance une session dans un dossier, avec son mode d'autorisation, e
 de modèles ; `⌘K` cherche sessions, fichiers, passages et actions. L'interface suit le thème clair ou sombre
 du système, ou celui choisi dans Réglages → **Apparence**.
 
-![Une session de Willy : la liste des sessions et l'occupation du contexte à gauche, le fil de l'agent avec exploration, sous-agent, écritures et tests, puis son plan](docs/images/session.png)
+![Une session de Willy : la barre latérale et sa jauge de contexte, la liste des sessions groupées par jour, puis le fil de l'agent avec exploration, sous-agent, écritures et tests, et son plan](docs/images/session.png)
 
 ## En images
 
@@ -347,8 +347,8 @@ src/                     Interface React + Tailwind
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
-  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils), Home (accueil), SessionsColumn
-                         (liste des sessions) et ContextCard (contexte), PageHeader, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
+                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
@@ -508,12 +508,14 @@ Points propres aux modèles locaux :
   reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
   l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil. Sous les
-  étapes repliées, la liste des fichiers lus, avec les lignes lues ; une réponse longue commence par
-  « En bref : » et sa conclusion, mise en avant dans une carte avec un bouton pour la copier.
-- **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
+  étapes repliées, une réponse longue s'ouvre sur « En bref : » et sa conclusion, marquée en tête
+  avec un bouton pour la copier ; sous la réponse, les fichiers modifiés pendant le tour (lignes
+  ajoutées et retirées, un clic ouvre le diff), puis les fichiers lus, avec les lignes lues.
+- **Temps de travail** : au survol d'une session de la liste, sur l'Accueil et dans le panneau de la
+  session (Environnement ; menu « ⋯ » de l'en-tête),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
   à la fin de chaque tour.
-- **Sessions** : classées par date ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+- **Sessions** : groupées par jour (aujourd'hui, hier, cette semaine, plus ancien) ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
   ouverte, et devient le mode des prochaines sessions.

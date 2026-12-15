@@ -127,7 +127,7 @@ export function Home(p: {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="flex flex-wrap items-start gap-6 px-1 pt-2 pb-1">
+      <div className="flex flex-wrap items-start gap-6 p-6">
         <div className="flex-[999_1_32rem] min-w-0 flex flex-col gap-6">
           <Launcher projects={p.projects} initial={p.folder} defaultMode={p.defaultMode} onLaunch={p.onLaunch} onAddProject={p.onAddProject} />
 

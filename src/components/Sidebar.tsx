@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
 import type { ServerStatus } from "../hooks/useServer";
 import { APP_NAME } from "../appId";
-import { isMac } from "./Kbd";
+import { isMac, MOD } from "./Kbd";
+import { FOLDER_DOTS } from "./SessionsColumn";
 import {
   Bot,
   Branch,
@@ -16,6 +17,7 @@ import {
   Plug,
   Plus,
   Refresh,
+  Search,
   Server,
   Sliders,
   Spark,
@@ -45,7 +47,7 @@ interface Props {
   space: Space;
   /** L'Assistant est possible ici : sans lui, Willy n'a que Code. */
   assistant: boolean;
-  /** Dossier choisi dans la liste des sessions (filtre « Ce dossier »). */
+  /** Dossier choisi dans la liste des sessions (la liste ne montre alors que lui). */
   folder: string | null;
   projects: Project[];
   sessions: Record<string, Session[]>;
@@ -73,12 +75,16 @@ interface Props {
   /** Version de Willy (vide tant qu'elle n'est pas lue). */
   version?: string;
   onOpenChangelog: () => void;
+  /** Ouvre la palette de commandes (recherche). */
+  onSearch: () => void;
+  /** Au-dessus du modèle : la jauge de contexte de la session ouverte. */
+  context?: ReactNode;
 }
 
 const COLLAPSED_KEY = "willy.sidebar.collapsed";
 
-/** Carte de la barre latérale : serveur en haut, modèle en bas. */
-const CARD = "flex items-center gap-3 w-full p-2 rounded-xl bg-bg text-left shadow-[0_0_0_1px_var(--color-edge),0_1px_3px_rgb(0_0_0/0.06)]";
+/** Carte de la barre latérale (serveur) : tuile arrondie à 8 à 8 px du bord, d'où 16. */
+const CARD = "flex items-center gap-3 w-full p-2 rounded-xl border border-edge bg-bg text-left hover:border-line-strong";
 
 /** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un agent CLI. */
 function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agents: AgentInfo[]; onPick: (isolated: boolean, agent?: string) => void; onClose: () => void }) {
@@ -119,7 +125,7 @@ function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agen
 }
 
 /** Un dossier de la section Dossiers : il filtre la liste des sessions ; au survol, ses actions. */
-function FolderRow({ proj, p, collapsed }: { proj: Project; p: Props; collapsed: boolean }) {
+function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; collapsed: boolean; dot: string }) {
   const [menu, setMenu] = useState<"new" | "more" | null>(null);
   const list = p.sessions[proj.id] ?? [];
   const waiting = list.some((s) => p.attention.has(s.id));
@@ -153,17 +159,17 @@ function FolderRow({ proj, p, collapsed }: { proj: Project; p: Props; collapsed:
         title={proj.path}
         onClick={() => p.onFolder(proj.id)}
       >
-        <Folder className="text-faint" />
+        {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
         {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
         {!collapsed && (
-          <span className="flex items-center gap-2 text-xs text-faint font-normal group-hover:invisible group-has-[:focus-visible]:invisible">
+          <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:invisible group-has-[:focus-visible]:invisible">
             {waiting && <span className="mark bg-accent dot-pulse" title="Une session attend ta réponse" />}
             {list.length > 0 && list.length}
           </span>
         )}
       </button>
       {!collapsed && (
-        <div className="absolute right-1 top-1 flex opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+        <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
           <button
             title="Plus d'actions"
             aria-label={`Actions pour ${proj.name}`}
@@ -263,25 +269,37 @@ export function Sidebar(p: Props) {
   const inSessions = p.page === "sessions";
   const tool = p.page === "settings" && TOOLS.some((t) => t.tab === p.settingsTab) ? p.settingsTab : null;
   const label = (text: string) => !collapsed && <span className="flex-1 truncate">{text}</span>;
-  const count = (n: number) => !collapsed && n > 0 && <span className="text-xs text-faint font-normal">{n}</span>;
+  const count = (n: number) => !collapsed && n > 0 && <span className="font-mono text-xs text-faint font-normal">{n}</span>;
+  const heading = (text: string, action?: ReactNode) =>
+    collapsed ? (
+      <div className="my-2 border-t border-line" />
+    ) : (
+      <div className="flex items-center h-7 mt-4 pl-3 pr-1">
+        <span className="flex-1 text-xs text-faint">{text}</span>
+        {action}
+      </div>
+    );
 
   return (
-    <aside className={`${collapsed ? "w-16" : "w-64"} shrink-0 h-full flex flex-col gap-1 px-1 pb-2 overflow-y-auto overflow-x-hidden`}>
+    <aside className={`${collapsed ? "w-14" : "w-62"} shrink-0 h-full flex flex-col gap-1 overflow-y-auto overflow-x-hidden`}>
       {/* Zone de déplacement de la fenêtre ; sur macOS, les boutons de la fenêtre sont posés à gauche. */}
       <div
         data-tauri-drag-region
-        className={`shrink-0 flex items-center gap-3 pb-4 ${collapsed ? "flex-col pt-10" : `h-14 ${isMac ? "pl-18" : "pl-2"}`}`}
+        className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? "flex-col pt-10" : `h-12 ${isMac ? "pl-18" : "pl-2"}`}`}
       >
-        <span data-tauri-drag-region className="brand size-8 text-base" aria-hidden="true">
+        <span data-tauri-drag-region className="brand size-7 rounded-md text-sm" aria-hidden="true">
           W
         </span>
         {!collapsed && (
-          <span data-tauri-drag-region className="flex-1 text-lg font-semibold tracking-tight">
+          <span data-tauri-drag-region className="flex-1 text-base font-semibold tracking-tight">
             {APP_NAME}
           </span>
         )}
+        <button className="btn-icon rounded-md" onClick={p.onSearch} aria-label="Chercher" title={`Chercher sessions, dossiers, fichiers (${MOD}K)`}>
+          <Search />
+        </button>
         <button
-          className="btn-icon"
+          className="btn-icon rounded-md"
           onClick={() => setCollapsed(!collapsed)}
           aria-label={collapsed ? "Déplier la barre latérale" : "Replier la barre latérale"}
           title={collapsed ? "Déplier la barre latérale" : "Replier la barre latérale"}
@@ -292,7 +310,7 @@ export function Sidebar(p: Props) {
 
       {p.server && <ServerCard server={p.server} collapsed={collapsed} onOpen={p.onOpenSettings} onRetry={p.onRetryServer} />}
 
-      <nav aria-label="Navigation" className="mt-4 flex flex-col gap-1">
+      <nav aria-label="Navigation" className="mt-3 flex flex-col gap-1">
         <button className="nav" aria-current={p.page === "home" ? "page" : undefined} onClick={p.onHome} title="Accueil">
           <Home className="text-faint" />
           {label("Accueil")}
@@ -320,18 +338,23 @@ export function Sidebar(p: Props) {
           </button>
         )}
 
-        {!collapsed && <div className="label px-3 pt-4 pb-1">Dossiers</div>}
-        {collapsed && <div className="my-2 border-t border-line" />}
-        {p.projects.map((proj) => (
-          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} />
+        {heading(
+          "Dossiers",
+          <button className="btn-icon btn-icon-sm rounded-md border border-line-strong bg-bg" onClick={p.onAddProject} aria-label="Ajouter un dossier" title="Ajouter un dossier">
+            <Plus />
+          </button>,
+        )}
+        {p.projects.map((proj, i) => (
+          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} />
         ))}
-        <button className="nav text-faint" onClick={p.onAddProject} title="Ajouter un dossier">
-          <Plus />
-          {label("Ajouter un dossier")}
-        </button>
+        {(collapsed || p.projects.length === 0) && (
+          <button className="nav text-faint" onClick={p.onAddProject} title="Ajouter un dossier">
+            <Plus />
+            {label("Ajouter un dossier")}
+          </button>
+        )}
 
-        {!collapsed && <div className="label px-3 pt-4 pb-1">Outils</div>}
-        {collapsed && <div className="my-2 border-t border-line" />}
+        {heading("Outils")}
         {TOOLS.map((t) => (
           <button
             key={t.tab}
@@ -348,34 +371,39 @@ export function Sidebar(p: Props) {
 
       <div className="flex-1 min-h-6" />
       {!collapsed && p.notice}
-      <button
-        className="nav"
-        aria-current={p.page === "settings" && !tool ? "page" : undefined}
-        onClick={p.onOpenSettings}
-        title="Réglages"
-      >
-        <Sliders className="text-faint" />
-        {label("Réglages")}
-      </button>
-      {p.model && (
-        <button
-          onClick={p.onOpenChangelog}
-          className={`${CARD} mt-2`}
-          title={p.version ? `Willy ${p.version} : voir les nouveautés` : "Modèle de l'agent principal"}
-        >
-          <span className="tile">
-            <Chip />
-          </span>
-          {!collapsed && (
-            <span className="flex-1 min-w-0 flex flex-col">
-              <span className="font-mono text-xs font-medium truncate">{p.model}</span>
-              <span className="text-xs text-faint truncate">
-                Modèle principal{p.version && ` · v${p.version}`}
-              </span>
+      {/* Fenêtre basse : la jauge laisse la place au modèle ; le compteur reste sous la zone de saisie. */}
+      {!collapsed && p.context && <div className="[@media(max-height:47.5rem)]:hidden">{p.context}</div>}
+      {/* Le modèle (un clic : les nouveautés), puis les réglages. */}
+      <div className={`flex items-center gap-2 mt-2 ${collapsed ? "flex-col" : "pl-1"}`}>
+        {p.model && (
+          <button
+            onClick={p.onOpenChangelog}
+            className="flex-1 min-w-0 flex items-center gap-3 p-1 rounded-md text-left hover:bg-fg/4"
+            title={p.version ? `Willy ${p.version} : voir les nouveautés` : "Modèle de l'agent principal"}
+          >
+            <span className="flex items-center justify-center size-9 shrink-0 rounded-full border border-edge bg-bg text-faint">
+              <Chip />
             </span>
-          )}
+            {!collapsed && (
+              <span className="flex-1 min-w-0 flex flex-col">
+                <span className="font-mono text-xs font-medium truncate">{p.model}</span>
+                <span className="text-xs text-faint truncate">
+                  Modèle principal{p.version && ` · v${p.version}`}
+                </span>
+              </span>
+            )}
+          </button>
+        )}
+        <button
+          className={`btn-icon size-9 rounded-md ${p.page === "settings" && !tool ? "bg-fg/7 text-fg" : ""}`}
+          aria-current={p.page === "settings" && !tool ? "page" : undefined}
+          onClick={p.onOpenSettings}
+          aria-label="Réglages"
+          title="Réglages"
+        >
+          <Sliders />
         </button>
-      )}
+      </div>
     </aside>
   );
 }

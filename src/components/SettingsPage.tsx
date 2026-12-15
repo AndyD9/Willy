@@ -217,7 +217,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, assistant, o
   const activeRoles = Object.values(s.roles).filter((r) => r.model).length;
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-canvas">
+    <div className="absolute inset-0 z-20 flex flex-col bg-bg">
       <PageHeader over="Réglages" title={current.label}>
         {dirty ? (
           <span className="hidden lg:flex items-center gap-2 text-xs text-muted" role="status">
@@ -240,7 +240,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, assistant, o
 
       {/* key : chaque section repart du haut. */}
       <div key={tab} className="flex-1 min-h-0 overflow-y-auto">
-        <div className="px-1 pt-2 pb-1 flex flex-col gap-6">
+        <div className="p-6 flex flex-col gap-6">
           <nav role="tablist" aria-label="Sections des réglages" className="seg overflow-x-auto">
             {tabs.map((t) => (
               <button

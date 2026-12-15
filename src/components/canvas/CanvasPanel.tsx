@@ -209,7 +209,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
   const url = (f: CanvasFrame) => `${overview!.base_url}/${canvas!.name}/${f.id}.html`;
 
   return (
-    <div className="relative shrink-0 min-h-0 flex flex-col card overflow-hidden" style={{ width }}>
+    <div className="relative shrink-0 min-h-0 flex flex-col border-l border-line bg-bg overflow-hidden" style={{ width }}>
       <div className="absolute inset-y-0 left-0 w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={resizeStart} />
       <div className="h-12 shrink-0 flex items-center gap-1 px-2 border-b border-line text-xs">
         <span className="flex items-center gap-2 px-2 text-muted">

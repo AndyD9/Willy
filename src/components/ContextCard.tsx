@@ -20,8 +20,9 @@ function ago(t: number) {
 }
 
 /**
- * Le contexte de la session ouverte, sous la liste des sessions : la part utilisée, la jauge par
- * poste, la distance au résumé automatique, et les deux façons de faire de la place.
+ * Le contexte de la session ouverte, en bas de la barre latérale : la part utilisée et sa jauge par
+ * poste (le détail au survol), la distance au résumé automatique, et les deux façons de faire de la
+ * place. Arrondi 16 ; le bouton Compacter, arrondi 8, à 8 px du coin.
  */
 export function ContextCard({
   usage,
@@ -48,22 +49,14 @@ export function ContextCard({
     return () => clearInterval(id);
   }, []);
 
-  const head = (
-    <div className="flex items-center justify-between">
-      <h2 className="text-base font-semibold">Contexte</h2>
-      {usage && !agent && (
-        <button disabled={busy} onClick={onCompact} className="btn btn-sm btn-ghost absolute top-3 right-3 text-fg" title="Résumer l'historique maintenant">
-          <Shrink /> Compacter
-        </button>
-      )}
-    </div>
-  );
+  const box = "relative flex flex-col gap-2 pl-4 pr-2 pt-2 pb-4 rounded-xl border border-edge bg-bg";
+  const title = <h2 className="flex-1 text-sm font-semibold">Contexte</h2>;
   if (agent || !usage)
     return (
-      <div className="relative card mt-3 p-5 flex flex-col gap-2">
-        {head}
-        <div className="text-sm text-faint">{agent ? `Géré par ${agent}.` : "Pas encore mesuré."}</div>
-      </div>
+      <section className={box}>
+        <div className="flex items-center h-8">{title}</div>
+        <p className="pr-2 text-xs text-faint">{agent ? `Géré par ${agent}.` : "Pas encore mesuré."}</p>
+      </section>
     );
 
   const win = usage.context_window;
@@ -71,31 +64,35 @@ export function ContextCard({
   const free = Math.max(win - used, 0);
   const before = Math.max(Math.round(win * usage.threshold) - used, 0);
   const ratio = used / Math.max(win, 1);
-  const rows: [string, number][] = [...PARTS.filter((p) => usage[p.key] > 0).map((p): [string, number] => [p.label, usage[p.key]]), ["Espace libre", free]];
+  const detail = [...PARTS.filter((p) => usage[p.key] > 0).map((p) => `${p.label} ${fmt(usage[p.key])} (${pct(usage[p.key], win)})`), `Espace libre ${fmt(free)}`].join("\n");
 
   return (
-    <div className="relative card mt-3 p-5 flex flex-col gap-3">
-      {head}
-      <div className="flex items-baseline justify-between">
-        <span className={`text-2xl font-semibold tracking-tight ${ratio > usage.threshold ? "text-warn" : ""}`}>
-          {Math.round(ratio * 100)} %
-        </span>
-        <span className="font-mono text-xs text-muted" title={usage.estimated ? "Estimé : le serveur n'a pas encore répondu" : undefined}>
+    <section className={box}>
+      <div className="flex items-center gap-2 h-8">
+        {title}
+        <span
+          className={`font-mono text-xs ${ratio > usage.threshold ? "text-warn" : "text-faint"}`}
+          title={usage.estimated ? "Estimé : le serveur n'a pas encore répondu" : undefined}
+        >
           {usage.estimated && "≈ "}
           {fmt(used)} / {fmt(win)}
         </span>
+        <button disabled={busy} onClick={onCompact} className="btn-icon rounded-md" aria-label="Compacter" title="Résumer l'historique maintenant">
+          <Shrink />
+        </button>
       </div>
       <div
-        className="relative flex h-2 rounded-full bg-raised"
+        className="relative flex h-1 mr-2 rounded-full bg-raised"
         role="meter"
         aria-label="Contexte utilisé"
         aria-valuemin={0}
         aria-valuemax={win}
         aria-valuenow={used}
+        title={detail}
       >
         <div className="flex w-full rounded-full overflow-hidden">
           {PARTS.map((p) => (
-            <span key={p.key} title={p.label} style={{ width: `${(usage[p.key] / Math.max(win, 1)) * 100}%`, background: p.color }} />
+            <span key={p.key} style={{ width: `${(usage[p.key] / Math.max(win, 1)) * 100}%`, background: p.color }} />
           ))}
         </div>
         <span
@@ -104,38 +101,20 @@ export function ContextCard({
           title={`Résumé automatique à ${Math.round(usage.threshold * 100)} %`}
         />
       </div>
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-faint">
-            <th scope="col" className="py-1 text-left font-medium">Poste</th>
-            <th scope="col" className="py-1 text-right font-medium">Tokens</th>
-            <th scope="col" className="py-1 text-right font-medium w-16">Part</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([label, n]) => (
-            <tr key={label}>
-              <th scope="row" className="py-1 text-left font-normal">{label}</th>
-              <td className="py-1 text-right font-mono">{fmt(n)}</td>
-              <td className="py-1 text-right font-mono text-muted">{pct(n, win)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <span className="text-xs text-faint" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
+      <p className="pr-2 text-xs text-faint" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
         {before > 0 ? `Résumé automatique dans ${fmt(before)} tokens` : "Résumé au prochain appel"}
         {lastCompaction && ` · dernier ${ago(lastCompaction)}`}
-      </span>
+      </p>
       {onContinue && (
         <button
           disabled={busy}
           onClick={onContinue}
-          className="btn btn-sm -mx-2 -mb-2"
+          className="self-start text-xs text-muted underline underline-offset-4 hover:text-fg disabled:opacity-50"
           title="Résume cette session et ouvre une session neuve qui part de ce résumé, du plan et des passages épinglés : un contexte propre au lieu de résumés empilés"
         >
           Continuer dans une nouvelle session
         </button>
       )}
-    </div>
+    </section>
   );
 }
