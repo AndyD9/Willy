@@ -6,8 +6,8 @@
 export const UPCOMING: string[] = [
   "WillyAgent : Willy 0.5.2 sous son propre nom, installable à côté de Willy, avec ses données, ses réglages et ses mises à jour à lui.",
   "Une icône à lui (point jaune) et son nom dans la barre latérale, pour ne pas le confondre avec Willy.",
-  "L'Assistant : en haut de la barre latérale, une bascule entre l'Assistant, un chat pour le quotidien, et Code, Willy tel quel. L'Assistant répond pour l'instant sans outils.",
-  "La machine : Réglages → Machine crée un ordinateur Linux à WillyAgent (Debian 13, bureau Xfce), le démarre et l'éteint, avec un dossier d'échange ~/WillyAgent/Échange. L'agent ne s'en sert pas encore.",
+  "L'Assistant : en haut de la barre latérale, une bascule entre l'Assistant, un chat pour le quotidien, et Code, Willy tel quel. L'Assistant travaille dans sa machine : commandes, fichiers, Chromium, écran, clavier et souris, sans jamais toucher à ton Mac.",
+  "La machine : Réglages → Machine crée un ordinateur Linux à WillyAgent (Debian 13, bureau Xfce, dans la langue du Mac), le démarre et l'éteint, avec un dossier d'échange ~/WillyAgent/Échange. L'Assistant l'allume lui-même quand il en a besoin.",
 ];
 
 /**

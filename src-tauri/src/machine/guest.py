@@ -30,6 +30,16 @@ LOOK_VISITS = 4000
 LOOK_LINES = 400
 LOOK_DEPTH = 40
 
+# Un service systemd ne reçoit pas la langue de la machine : les programmes lancés d'ici la prennent
+# dans /etc/default/locale, comme la session du bureau.
+try:
+    with open("/etc/default/locale") as f:
+        for line in f:
+            key, _, value = line.strip().partition("=")
+            if key.startswith(("LANG", "LC_")) and value:
+                os.environ.setdefault(key, value.strip('"'))
+except OSError:
+    pass
 os.environ.setdefault("DISPLAY", ":0")
 os.environ.setdefault("XAUTHORITY", os.path.join(HOME, ".Xauthority"))
 os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
@@ -210,9 +220,7 @@ def point(req):
 
 def op_input(conn, req):
     action = req["action"]
-    if action == "move":
-        xdotool("mousemove", *point(req))
-    elif action == "click":
+    if action == "click":
         x, y = point(req)
         xdotool("mousemove", x, y, "click", "--repeat", req.get("count", 1), req.get("button", 1))
     elif action == "scroll":

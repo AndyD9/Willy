@@ -10,6 +10,7 @@
 mod config;
 pub mod guest;
 mod image;
+pub mod tools;
 mod seed;
 #[cfg(target_os = "macos")]
 mod vz;
@@ -43,6 +44,10 @@ const STOP_GRACE: Duration = Duration::from_secs(30);
 /// À la fermeture de l'app, moins longtemps : l'utilisateur attend.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
+/// Attente du bureau quand un outil de l'Assistant allume la machine : plus long au premier
+/// démarrage, qui installe le bureau.
+const BOOT_WAIT: Duration = Duration::from_secs(180);
+const INSTALL_WAIT: Duration = Duration::from_secs(30 * 60);
 /// Taille de l'écran de la machine.
 const SCREEN: (u32, u32) = (1440, 900);
 
@@ -331,8 +336,55 @@ impl Machine {
         self.lock().vm.clone()
     }
 
+    /// `willy-guest` prêt à répondre, pour un outil de l'Assistant : la machine est allumée ou
+    /// sortie de pause s'il le faut, puis on attend son bureau. `notice` dit à l'utilisateur ce
+    /// qu'on attend.
+    pub async fn ready_guest(state: &Arc<AppState>, notice: impl Fn(&str)) -> Result<guest::Guest> {
+        let status = state.machine.status(&state.data_dir);
+        match status.state {
+            "absent" => bail!(
+                "ta machine n'est pas encore préparée : l'utilisateur doit la préparer dans Réglages → Machine (une fois, quelques minutes)"
+            ),
+            "preparing" => bail!("ta machine est en cours de préparation (Réglages → Machine) : réessaie quand elle sera prête"),
+            "running" if status.ready => {}
+            "paused" => {
+                notice("Reprise de la machine…");
+                Self::resume(state).await?;
+            }
+            "running" | "starting" => notice("Démarrage de la machine…"),
+            _ => {
+                notice(if status.installed { "Démarrage de la machine…" } else { "Premier démarrage de la machine : installation du bureau, plusieurs minutes…" });
+                Self::start(state).await?;
+            }
+        }
+        let wait = if status.installed { BOOT_WAIT } else { INSTALL_WAIT };
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let s = state.machine.status(&state.data_dir);
+            if let Some(e) = s.error {
+                bail!("la machine n'a pas démarré : {e}");
+            }
+            if s.ready {
+                break;
+            }
+            if tokio::time::Instant::now() > until {
+                bail!("la machine n'a pas fini de démarrer à temps ({} s)", wait.as_secs());
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        // Le service démarre avec le bureau, parfois juste après.
+        let g = state.machine.guest()?;
+        for _ in 0..20 {
+            if g.hello().await.is_ok() {
+                return Ok(g);
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        g.hello().await.map_err(|e| anyhow!("willy-guest ne répond pas dans la machine : {e:#}"))?;
+        Ok(g)
+    }
+
     /// `willy-guest` de la machine allumée.
-    #[cfg_attr(not(test), expect(dead_code, reason = "branché sur les outils à l'étape 4"))]
     pub fn guest(&self) -> Result<guest::Guest> {
         match self.vm() {
             Some(vm) if vm.state() == vz::State::Running => Ok(guest::Guest::new(vm)),
@@ -518,6 +570,37 @@ impl Machine {
     pub fn shutdown(&self) {}
 }
 
+/// Pour un essai sur la vraie machine : l'état de l'app sur ses vraies données (là où est sa
+/// machine, ou `WILLYAGENT_DATA_DIR`), avec une base neuve hors de ces données, effacée à la fin.
+#[cfg(test)]
+pub struct RealMachine {
+    pub state: Arc<AppState>,
+    pub data: PathBuf,
+    db: PathBuf,
+}
+
+#[cfg(test)]
+impl RealMachine {
+    pub fn open() -> RealMachine {
+        let data = std::env::var_os("WILLYAGENT_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willyagent.app"));
+        std::fs::create_dir_all(&data).unwrap();
+        let db = std::env::temp_dir().join(format!("willyagent-essai-{}.db", uuid::Uuid::new_v4()));
+        let store = crate::store::Store::open(&db).unwrap();
+        RealMachine { state: Arc::new(AppState::new(store, data.clone())), data, db }
+    }
+}
+
+#[cfg(test)]
+impl Drop for RealMachine {
+    fn drop(&mut self) {
+        for ext in ["", "-wal", "-shm"] {
+            std::fs::remove_file(format!("{}{ext}", self.db.display())).ok();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,8 +694,9 @@ mod tests {
         std::fs::write(&file, &shot.png).unwrap();
         eprintln!("capture : {}", file.display());
         // Viser un élément de l'arbre par son numéro, cliquer, faire glisser, défiler.
-        g.input(&Gesture::Move { at: Target::Element { element: 1 } }).await.unwrap();
-        assert!(g.input(&Gesture::Move { at: Target::Element { element: 100_000 } }).await.is_err());
+        g.input(&Gesture::Click { at: Target::Element { element: 1 }, button: 1, count: 1 }).await.unwrap();
+        g.input(&Gesture::Key { keys: "Escape".into() }).await.unwrap();
+        assert!(g.input(&Gesture::Click { at: Target::Element { element: 100_000 }, button: 1, count: 1 }).await.is_err());
         g.input(&Gesture::Click { at: Target::Point { x: 720, y: 450 }, button: 1, count: 1 }).await.unwrap();
         g.input(&Gesture::Drag { at: Target::Point { x: 700, y: 440 }, to_x: 740, to_y: 460 }).await.unwrap();
         g.input(&Gesture::Scroll { at: Target::Point { x: 720, y: 450 }, dy: 2 }).await.unwrap();
@@ -624,19 +708,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "télécharge Debian et démarre une VM : plusieurs minutes"]
     async fn real_machine_boots_to_desktop_and_answers_through_willy_guest() {
-        let dir = std::env::var_os("WILLYAGENT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| {
-            crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willyagent.app")
-        });
-        std::fs::create_dir_all(&dir).unwrap();
-        // La base de l'essai reste hors des données de l'app.
-        let db = std::env::temp_dir().join(format!("willyagent-machine-{}.db", uuid::Uuid::new_v4()));
-        let store = crate::store::Store::open(&db).unwrap();
-        let state = Arc::new(AppState::new(store, dir.clone()));
+        let real = RealMachine::open();
+        let (state, dir) = (&real.state, &real.data);
         let wait = async |what: &str, minutes: u64, done: &dyn Fn(&Status) -> bool| {
             let until = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
             let mut last = String::new();
             loop {
-                let s = state.machine.status(&dir);
+                let s = state.machine.status(dir);
                 let line = format!("{} {:?} {:?} prête={} installée={}", s.state, s.step, s.progress.map(|(d, t)| d * 100 / t.max(1)), s.ready, s.installed);
                 if line != last {
                     eprintln!("[{what}] {line}");
@@ -650,13 +728,13 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
         };
-        Machine::prepare(&state).unwrap();
+        Machine::prepare(state).unwrap();
         wait("préparation", 20, &|s| s.state != "preparing").await;
-        Machine::start(&state).await.unwrap();
+        Machine::start(state).await.unwrap();
         let s = wait("démarrage", 40, &|s| s.ready && s.installed).await;
         eprintln!("disque : {} Mo écrits", s.disk_used >> 20);
         check_guest(&state.machine.guest().unwrap()).await;
-        Machine::stop(&state).await.unwrap();
+        Machine::stop(state).await.unwrap();
         wait("arrêt", 2, &|s| s.state == "stopped").await;
     }
 }

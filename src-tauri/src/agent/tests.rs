@@ -838,9 +838,10 @@ async fn a_slash_skill_message_carries_the_instructions_without_showing_them() {
     std::fs::remove_dir_all(&run.dir).ok();
 }
 
-/// Une conversation de l'Assistant part avec son propre prompt et sans outils, même en Yolo.
+/// Une conversation de l'Assistant part avec son propre prompt et les outils de sa machine (pas
+/// ceux de Code), sans consigne de code même en Yolo.
 #[tokio::test]
-async fn an_assistant_conversation_gets_its_prompt_and_no_tools() {
+async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
     let mock = MockLlm::start(|req: &Value, _| {
         let system = req["messages"][0]["content"].as_str().unwrap_or("");
         if system.starts_with("Write a short title") { Reply::text("Courses") } else { Reply::text("Voilà une liste.") }
@@ -861,9 +862,68 @@ async fn an_assistant_conversation_gets_its_prompt_and_no_tools() {
     let reqs = mock.requests.lock().unwrap();
     let turn = reqs.iter().find(|r| r["messages"][0]["content"].as_str().is_some_and(|s| s.contains("everyday assistant")));
     let turn = turn.expect("pas de requête avec le prompt de l'Assistant");
-    assert!(turn.get("tools").is_none_or(|t| t.as_array().is_some_and(|a| a.is_empty())), "outils envoyés : {}", turn["tools"]);
+    let names: Vec<&str> = turn["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+    assert!(names.contains(&"computer_look") && names.contains(&"bash"), "outils : {names:?}");
+    assert!(!names.iter().any(|n| ["task", "todo_write", "search_docs"].contains(n)), "outils de Code envoyés : {names:?}");
     let user = last_user_text(turn);
     assert!(!user.contains("Autonomous mode") && !user.contains("starts with /init"), "consigne de code ajoutée : {user}");
     assert_eq!(final_text(&run), "Voilà une liste.");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Avec un vrai modèle et la vraie machine : une conversation de l'Assistant allume la machine,
+/// y écrit un fichier dans le dossier d'échange et regarde l'écran. Réglages du modèle :
+/// `test_settings` (WILLY_TEST_*) ; machine : celle de l'app, ou `WILLYAGENT_DATA_DIR`.
+/// `cargo test --lib real_model_uses_its_computer -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_uses_its_computer() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    let sink = events.clone();
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    let shared = crate::machine::exchange_dir().join("essai-assistant.txt");
+    std::fs::remove_file(&shared).ok();
+    run_turn(
+        ctx,
+        "Dans ton ordinateur, écris le mot « pamplemousse » dans le fichier ~/Échange/essai-assistant.txt. Ensuite, \
+         ouvre un terminal (xfce4-terminal), regarde ton écran avec computer_look, et dis-moi le titre de sa fenêtre."
+            .into(),
+        vec![],
+    )
+    .await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(400).collect::<String>());
+    }
+    for e in events.lock().unwrap().iter() {
+        if let AgentEvent::Notice { message } = &e.event {
+            println!("[notice] {message}");
+        }
+    }
+    let called = |name: &str| msgs.iter().any(|m| m.message.tool_calls.iter().any(|t| t.name == name));
+    assert!(called("computer_look"), "computer_look jamais appelé");
+    let written = std::fs::read_to_string(&shared).unwrap_or_default();
+    assert!(written.contains("pamplemousse"), "fichier d'échange : {written:?}");
+    let answer = msgs.last().unwrap().message.content.to_lowercase();
+    assert!(answer.contains("terminal"), "réponse : {answer}");
+    std::fs::remove_file(&shared).ok();
+    crate::images::forget(&data, &session.id);
+    crate::machine::Machine::stop(&state).await.unwrap();
 }

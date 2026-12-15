@@ -117,7 +117,9 @@ pub(super) fn repair_json(raw: &str) -> String {
 /// Vérifie les arguments contre le schéma de l'outil et corrige les types évidents
 /// ("5" pour un entier, "true" pour un booléen, un nombre pour une chaîne).
 pub fn validate_args(name: &str, args: &mut Value) -> Result<()> {
-    let Some(spec) = specs(true).into_iter().find(|s| s["function"]["name"] == name) else { return Ok(()) };
+    // Les outils de Code, puis ceux qui n'existent que dans la machine de l'Assistant.
+    let known = specs(true).into_iter().chain(crate::machine::tools::specs());
+    let Some(spec) = known.into_iter().find(|s| s["function"]["name"] == name) else { return Ok(()) };
     let schema = &spec["function"]["parameters"];
     let Some(obj) = args.as_object_mut() else { bail!("les arguments doivent être un objet JSON") };
     let props = schema["properties"].as_object().cloned().unwrap_or_default();

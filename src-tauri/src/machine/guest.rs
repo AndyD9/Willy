@@ -4,10 +4,6 @@
 //! la machine installe ses paquets s'il en manque et le lance comme service sous `willy`. Il
 //! écoute sur vsock, port `PORT`. Une connexion = une demande : une ligne JSON envoyée, des
 //! lignes JSON reçues, la dernière avec `ok`. Fermer la connexion arrête la commande en cours.
-// Les outils de l'Assistant (étape 4 du plan) s'en serviront ; d'ici là, seul l'essai sur la
-// vraie machine l'utilise. `expect` rappellera de retirer cette ligne.
-#![cfg_attr(not(test), expect(dead_code, reason = "branché sur les outils à l'étape 4"))]
-
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -19,8 +15,10 @@ pub const PORT: u32 = 7322;
 /// Nom du script dans le dossier partagé de la machine.
 pub const SCRIPT_NAME: &str = "willy-guest.py";
 pub const SCRIPT: &str = include_str!("guest.py");
-/// Paquets Debian dont il a besoin : gestes (xdotool), captures (Pillow), accessibilité (AT-SPI).
-pub const PACKAGES: [&str; 3] = ["xdotool", "python3-pil", "python3-pyatspi"];
+/// Paquets Debian installés au démarrage s'il en manque : ceux de willy-guest (gestes par
+/// xdotool, captures par Pillow, accessibilité par AT-SPI), et les traductions de Chromium, que
+/// l'agent utilise pour le web.
+pub const PACKAGES: [&str; 4] = ["xdotool", "python3-pil", "python3-pyatspi", "chromium-l10n"];
 
 /// Résultat d'une commande lancée dans la machine.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,10 +64,6 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Gesture {
-    Move {
-        #[serde(flatten)]
-        at: Target,
-    },
     Click {
         #[serde(flatten)]
         at: Target,
@@ -289,7 +283,7 @@ mod tests {
         for op in ["hello", "exec", "read", "write", "list", "screenshot", "input", "look"] {
             assert!(SCRIPT.contains(&format!("\"{op}\": op_{op}")), "opération {op}");
         }
-        for action in ["move", "click", "scroll", "drag", "type", "key"] {
+        for action in ["click", "scroll", "drag", "type", "key"] {
             assert!(SCRIPT.contains(&format!("action == \"{action}\"")), "geste {action}");
         }
     }

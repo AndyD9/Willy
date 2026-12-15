@@ -2,8 +2,9 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 (le fork), 1 (la machine), 2 (le mode Assistant) et 3
-(`willy-guest`) faites. Prochaine : l'étape 4, les outils de l'Assistant dans la machine.
+**État (15 décembre 2026)** : étapes 0 à 4 faites : le fork, la machine, le mode Assistant,
+`willy-guest` et les outils de l'Assistant dans la machine. Prochaine : l'étape 5, l'écran de la
+machine dans l'Assistant.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -107,7 +108,7 @@ l'éteint et la supprime.
   absent de la liste des projets : pas de changement de schéma, et le stockage, le contexte, les
   résumés et les titres servent tels quels.
 - **Côté agent** (`store.is_assistant`) : prompt d'assistant du quotidien (`prompt::assistant_text`),
-  aucun outil, ni skills, ni `/init`, ni `/plan`, ni consigne du mode Yolo ; la jauge de contexte
+  ni skills, ni `/init`, ni `/plan`, ni consigne du mode Yolo (ses outils : étape 4) ; la jauge de contexte
   compte ce prompt-là.
 - **Côté interface** : pas de panneau latéral, de terminal, d'en-tête de projet, de mode
   d'autorisation, de « @ » ni de commandes ; le moteur reste le modèle local (pas d'agent CLI).
@@ -130,7 +131,7 @@ l'éteint et la supprime.
   connexion tue la commande et sa descendance (groupe de processus). Côté Mac, `Vm::connect`
   passe par `VZVirtioSocketDevice` et rend un descripteur dupliqué.
 - **Opérations** : `hello`, `exec` (délai possible), `read`, `write` (atomique), `list`,
-  `screenshot` (PNG par Pillow, réduite à une largeur), `input` (déplacer, cliquer, défiler,
+  `screenshot` (PNG par Pillow, réduite à une largeur), `input` (cliquer, défiler,
   glisser, taper, touches ; par xdotool plutôt que XTest à la main, plus sûr pour l'Unicode), `look`
   (arbre AT-SPI des fenêtres affichées, éléments numérotés ; un geste peut viser un numéro).
 - **Essai** sur la vraie machine passé le 15 décembre : terminal ouvert, vu dans l'arbre, commande
@@ -143,20 +144,33 @@ l'éteint et la supprime.
   protocole DevTools pour le web), et l'installation des paquets par cloud-init sur une machine
   neuve (le script de démarrage les installe de toute façon s'ils manquent).
 
-## Étape 4 : les outils de l'Assistant (M)
+## Étape 4 : les outils de l'Assistant (M), faite
 
-- **Où s'exécutent les outils** : `tools::execute` reçoit un exécuteur (`Hôte` ou `Machine`) au lieu
-  d'un simple dossier racine. Dans une conversation de l'Assistant, `bash`, `read_file`, `write_file`, `edit_file`,
-  `grep`, `find_files`, `list_dir` et `server_*` visent la machine. Le dossier de travail par défaut
-  est `/home/willy`.
-- **Le navigateur** : Chromium tourne dans la machine ; `browser.rs` s'y connecte par le protocole
-  DevTools, à travers vsock.
-- **Nouveaux outils `computer_*`** : `computer_look` (arbre d'accessibilité en texte et capture),
-  `computer_click` (par numéro d'élément ou par coordonnées), `computer_type`, `computer_key`,
-  `computer_scroll`, `computer_drag`. Le texte d'abord : il suffit à un modèle sans vision. La capture
-  est jointe quand le modèle lit les images (vérifier ce qu'en fait Qwen4 35B-A3B).
-- **Autorisations** : dans la machine, tout est permis sans demander (Yolo par défaut, puisqu'elle
-  est isolée). Le mode Manuel reste disponible. Les sessions Code gardent leurs outils sur le Mac.
+- **Où** : `src-tauri/src/machine/tools.rs`, plutôt qu'un exécuteur passé à `tools::execute` : le
+  chemin des outils de Code ne change pas (fusions avec Willy plus simples). `agent::dispatch`
+  envoie tout outil d'une conversation de l'Assistant à `run_in_machine`. Ce qui se partage avec
+  Code est sorti en fonctions pures dans `tools` : lignes numérotées, remplacement tolérant,
+  compte rendu d'une commande.
+- **Outils** : `bash`, `read_file`, `write_file`, `edit_file`, `list_dir`, `find_files`, `grep`
+  (mêmes arguments qu'en Code, chemins depuis `/home/willy`), et `computer_look`, `computer_click`,
+  `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`. Chaque geste rend l'écran
+  d'après : l'arbre numéroté en texte (suffit à un modèle sans vision) et la capture, gardée pour le
+  fil et montrée au modèle s'il lit les images. Pas de `server_*`, ni de `task` ou `todo_write`.
+- **Le web** : Chromium dans la machine, ouvert par `bash` avec `--force-renderer-accessibility` :
+  sa page entière est dans l'arbre (vérifié). Le passage par le protocole DevTools à travers vsock,
+  prévu ici, n'a pas été nécessaire ; à reconsidérer si l'arbre ne suffit pas.
+- **Machine à la demande** : `Machine::ready_guest` la démarre ou la sort de pause, attend le
+  bureau (3 min, 30 au premier démarrage) et `willy-guest`, avec un avis dans le fil. Machine non
+  préparée : l'outil le dit, l'utilisateur la prépare dans Réglages → Machine.
+- **Autorisations** : aucune demande dans la machine. Le mode Manuel n'y est pas proposé.
+- **Prompt** : il présente la machine, le dossier d'échange comme seul pont avec le Mac, bash
+  avant l'écran, `computer_look` avant d'agir, et l'interdiction de taper mots de passe ou moyens
+  de paiement.
+- **Essai** avec Qwen4 35B-A3B (llama.cpp) et la vraie machine, le 15 décembre : machine allumée par
+  l'outil, fichier écrit dans le dossier d'échange, terminal ouvert, titre de fenêtre lu dans
+  `computer_look`.
+- **En passant** : `willy-guest` donne aux programmes la langue de la machine, et les traductions
+  de Chromium sont installées.
 
 ## Étape 5 : l'écran dans l'Assistant (M)
 

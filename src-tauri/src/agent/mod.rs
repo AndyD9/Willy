@@ -224,9 +224,10 @@ pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<S
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
 async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
-    // L'Assistant répond sans outils : les siens viseront sa machine (étape 4 du plan).
+    // L'Assistant a ses propres outils, qui agissent dans sa machine ; ni plan, ni sous-agents.
     if ctx.state.store.is_assistant(&ctx.session_id) {
-        agent_loop(ctx, None, history, &[], &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
+        let specs = crate::machine::tools::specs();
+        agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
         return Ok(());
     }
     load_extensions(ctx).await;

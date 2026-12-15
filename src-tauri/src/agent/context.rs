@@ -31,7 +31,7 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
     let history = state.store.history(session_id)?;
     let ep = settings.endpoint(RoleName::Main);
     if state.store.is_assistant(session_id) {
-        return Ok(context_usage(&assistant_text(settings), &[], &history, None, ep.budget_window));
+        return Ok(context_usage(&assistant_text(settings), &crate::machine::tools::specs(), &history, None, ep.budget_window));
     }
     let skills = crate::skills::list(root);
     let mut specs = tools::specs(true);

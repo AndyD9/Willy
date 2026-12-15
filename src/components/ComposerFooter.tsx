@@ -22,7 +22,7 @@ export function ComposerFooter(p: {
   agent?: { id: string; name: string; onTerminal?: () => void };
   /** Un tour est en cours : le moteur ne change pas maintenant. */
   running: boolean;
-  /** Conversation de l'Assistant : sans outils pour l'instant, donc sans mode d'autorisation. */
+  /** Conversation de l'Assistant : ses outils agissent dans sa machine, sans autorisation à demander. */
   chat?: boolean;
   /**
    * La demande peut partir sur plusieurs moteurs à la fois (session encore vide, dépôt git).

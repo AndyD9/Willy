@@ -45,6 +45,9 @@ pub(crate) async fn run_tool(
 ) -> Result<ToolOutput> {
     let mut args = tools::parse_args(&call.arguments)?;
     tools::validate_args(&call.name, &mut args)?;
+    if ctx.state.store.is_assistant(&ctx.session_id) {
+        return run_in_machine(ctx, parent, &call.name, &args).await;
+    }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
     }
@@ -62,6 +65,43 @@ pub(crate) async fn run_tool(
         return read_image(ctx, &path, mime);
     }
     Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// Outil de l'Assistant : il agit dans sa machine, allumée s'il le faut, sans demander
+/// d'autorisation (elle est séparée du Mac). L'image rendue (capture, image lue) est gardée pour
+/// le fil, et pour un modèle qui lit les images.
+async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<ToolOutput> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine;
+        let role = if parent.is_some() { RoleName::Subagent } else { RoleName::Main };
+        let sees = ctx.settings.sees_images(role);
+        let run = async {
+            let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
+            let guest = crate::machine::Machine::ready_guest(&ctx.state, notice).await?;
+            crate::machine::tools::execute(&guest, name, args, sees).await
+        };
+        let out = tokio::select! {
+            out = run => out?,
+            _ = ctx.cancel.cancelled() => bail!("interrompu"),
+        };
+        let mut text = out.text;
+        let pictures: Vec<_> = out
+            .image
+            .and_then(|(mime, bytes)| crate::images::Picture::new(mime, &base64::engine::general_purpose::STANDARD.encode(bytes)))
+            .into_iter()
+            .collect();
+        let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
+        if !images.is_empty() && !text.contains("[image ") {
+            text.push_str("\n\n[image image/png]");
+        }
+        Ok(ToolOutput { text, handoff: None, images })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (ctx, parent, name, args);
+        bail!("la machine de l'Assistant ne tourne que sur macOS")
+    }
 }
 
 /// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la

@@ -39,7 +39,7 @@ pub fn access(name: &str) -> Access {
     }
 }
 
-fn spec(name: &str, description: &str, parameters: Value) -> Value {
+pub(crate) fn spec(name: &str, description: &str, parameters: Value) -> Value {
     json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
 }
 

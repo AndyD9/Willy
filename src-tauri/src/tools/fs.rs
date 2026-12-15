@@ -78,11 +78,17 @@ pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
             _ => anyhow!("impossible de lire {} : {e}", rel(root, &path)),
         })?
     };
+    Ok(numbered(&text, args))
+}
+
+/// Lignes numérotées d'un texte, de `offset` (1 par défaut) sur `limit` lignes (500 par défaut),
+/// comme les rend `read_file` : ici et dans la machine de l'Assistant.
+pub fn numbered(text: &str, args: &Value) -> String {
     let offset = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = args["limit"].as_u64().unwrap_or(500).clamp(1, 2000) as usize;
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
-        return Ok("(fichier vide)".into());
+        return "(fichier vide)".into();
     }
     let mut out = String::new();
     for (i, l) in lines.iter().enumerate().skip(offset - 1).take(limit) {
@@ -93,7 +99,7 @@ pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
     if shown_end < lines.len() {
         let _ = writeln!(out, "… {} lignes de plus (utilise offset pour continuer)", lines.len() - shown_end);
     }
-    Ok(out)
+    out
 }
 
 pub(super) fn list_dir(args: &Value, root: &Path) -> Result<String> {
@@ -201,30 +207,34 @@ pub(super) async fn write_file(args: &Value, root: &Path) -> Result<String> {
 pub(super) async fn edit_file(args: &Value, root: &Path) -> Result<String> {
     let path = resolve(root, str_arg(args, "path")?);
     ensure_inside(root, &path)?;
+    let text = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| anyhow!("impossible de lire {} : {e}", rel(root, &path)))?;
+    let (updated, how) = edited(&text, args, &rel(root, &path))?;
+    tokio::fs::write(&path, updated).await?;
+    Ok(format!("Modifié {} ({how})", rel(root, &path)))
+}
+
+/// Le texte modifié par `edit_file` (old_string, new_string, replace_all), et ce qui a été fait.
+/// `shown` : le fichier, tel que le modèle le nomme dans les messages d'erreur.
+pub fn edited(text: &str, args: &Value, shown: &str) -> Result<(String, String)> {
     let old = str_arg(args, "old_string")?;
     let new = str_arg(args, "new_string")?;
     if old.is_empty() {
         bail!("old_string est vide : utilise write_file pour créer un fichier");
     }
-    let text = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|e| anyhow!("impossible de lire {} : {e}", rel(root, &path)))?;
     let count = text.matches(old).count();
     let replace_all = args["replace_all"].as_bool().unwrap_or(false);
     if count == 0 {
         // Les petits modèles se trompent souvent d'indentation ou d'espaces en fin de ligne.
-        return match loose_replace(&text, old, new) {
-            Loose::Done(updated) => {
-                tokio::fs::write(&path, updated).await?;
-                Ok(format!("Modifié {} (texte trouvé en ignorant l'indentation)", rel(root, &path)))
-            }
+        return match loose_replace(text, old, new) {
+            Loose::Done(updated) => Ok((updated, "texte trouvé en ignorant l'indentation".into())),
             Loose::Ambiguous(n) => bail!(
                 "old_string introuvable tel quel, et {n} passages correspondent en ignorant l'indentation : ajoute du contexte pour le rendre unique"
             ),
             Loose::NotFound => bail!(
-                "old_string introuvable dans {}. Lignes les plus proches :\n{}\nRelis ces lignes avec read_file et copie le texte exact.",
-                rel(root, &path),
-                closest_lines(&text, old)
+                "old_string introuvable dans {shown}. Lignes les plus proches :\n{}\nRelis ces lignes avec read_file et copie le texte exact.",
+                closest_lines(text, old)
             ),
         };
     }
@@ -232,8 +242,7 @@ pub(super) async fn edit_file(args: &Value, root: &Path) -> Result<String> {
         bail!("old_string apparaît {count} fois : ajoute du contexte pour le rendre unique, ou mets replace_all à true");
     }
     let updated = if replace_all { text.replace(old, new) } else { text.replacen(old, new, 1) };
-    tokio::fs::write(&path, updated).await?;
-    Ok(format!("Modifié {} ({} remplacement{})", rel(root, &path), count, if count > 1 { "s" } else { "" }))
+    Ok((updated, format!("{count} remplacement{}", if count > 1 { "s" } else { "" })))
 }
 
 /// Contenu des fichiers et dossiers joints par l'utilisateur.

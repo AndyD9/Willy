@@ -72,7 +72,7 @@ export function EmptyChat() {
       <div className="label mb-3">Assistant</div>
       <h1 className="text-2xl font-medium tracking-tight mb-2">Qu'est-ce qu'on fait aujourd'hui ?</h1>
       <div className="text-sm text-muted">
-        Il n'a pas encore d'outils : pas de web ni de fichiers. Sa machine arrive bientôt.
+        Il travaille dans son propre ordinateur, avec le web. Pour lui passer des fichiers : ~/WillyAgent/Échange.
       </div>
     </div>
   );

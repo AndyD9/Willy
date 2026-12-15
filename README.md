@@ -10,8 +10,8 @@ choisit en haut de la barre latérale :
 - **Code** : Willy tel quel, l'agent dans tes dossiers de projet.
 
 Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
-répond sans outils (ni web ni fichiers), et la machine se crée, démarre jusqu'à son bureau et
-s'éteint, mais l'agent ne s'en sert pas encore.
+travaille dans sa machine (commandes, fichiers, écran, clavier et souris), mais tu ne vois son
+écran que par les captures du fil : le voir en direct et prendre la main viendront ensuite.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -34,8 +34,20 @@ La bulle en haut de la barre latérale ouvre l'Assistant, les chevrons `</>` ouv
 choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
 sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
 mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
-quotidien, pas d'outils, ni commandes, ni skills, ni agent CLI. Pas de panneau latéral, de terminal
-ni de mode d'autorisation autour du fil.
+quotidien, et des outils qui agissent dans **sa machine**, jamais sur ton Mac : `bash`, les outils
+de fichiers (mêmes noms qu'en Code, chemins depuis `/home/willy`) et `computer_look`,
+`computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag` (arbre
+d'accessibilité numéroté et capture d'écran, rendus après chaque geste). Le web passe par Chromium,
+dans la machine. Le premier outil allume la machine si elle est éteinte (ou la sort de pause) et
+attend son bureau ; elle doit avoir été préparée une fois dans Réglages → Machine. Rien n'y demande
+d'autorisation : elle est séparée de ton Mac, dont elle ne voit que le dossier d'échange. Ni
+commandes, ni skills, ni agent CLI, ni panneau latéral, terminal ou mode d'autorisation autour du fil.
+
+Essai avec un vrai modèle (un serveur compatible OpenAI, réglé par `WILLY_TEST_*`) et la vraie machine :
+
+```bash
+cd src-tauri && WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091 cargo test --lib real_model_uses_its_computer -- --ignored --nocapture
+```
 
 ## La machine
 
@@ -57,8 +69,8 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   démarrage ; il écoute sur vsock (port 7322) et sait lancer des commandes (sortie au fil de
   l'eau), lire, écrire et lister des fichiers, faire une capture de l'écran, lire l'arbre
   d'accessibilité des fenêtres (éléments numérotés) et jouer clavier et souris avec xdotool.
-  L'Assistant s'en servira à l'étape 4 du plan ; ses paquets (xdotool, Pillow, AT-SPI) s'installent
-  d'eux-mêmes au démarrage s'il en manque.
+  Les outils de l'Assistant passent par lui ; ses paquets (xdotool, Pillow, AT-SPI, et les traductions
+  de Chromium) s'installent d'eux-mêmes au démarrage s'il en manque.
 - Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
   ne démarre pas.
 
@@ -332,6 +344,7 @@ src-tauri/src/           Cœur en Rust
                          (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
                          (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
+                         · tools.rs (outils de l'Assistant, qui agissent dans la machine)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, machine
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
