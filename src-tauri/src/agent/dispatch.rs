@@ -120,6 +120,7 @@ async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Valu
 }
 
 /// `request_internet` : l'agent demande à l'utilisateur de rebrancher Internet dans sa machine.
+#[cfg(target_os = "macos")]
 async fn request_internet(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result<ToolOutput> {
     let dir = crate::machine::Paths::new(&ctx.state.data_dir);
     let text = if crate::machine::Config::load(&dir.config()).internet {
@@ -157,11 +158,6 @@ async fn request_folder(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result
     ctx.state.machine.folder_settled(&folder.name).await;
     ctx.state.signal("machine", "");
     Ok(format!("L'utilisateur t'a donné {} : ~/Mac/{} ({mode}, {when}).", folders::shown(&real, &home), folder.name).into())
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn request_folder(_: &Ctx, _: Option<&str>, _: &Value) -> Result<ToolOutput> {
-    bail!("la machine de l'Assistant ne tourne que sur macOS")
 }
 
 /// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la
