@@ -10,8 +10,11 @@
 mod config;
 pub mod guest;
 mod image;
-pub mod tools;
+#[cfg(target_os = "macos")]
+pub mod screen;
 mod seed;
+pub mod snapshots;
+pub mod tools;
 #[cfg(target_os = "macos")]
 mod vz;
 
@@ -71,6 +74,9 @@ pub struct Status {
     pub exchange: String,
     /// Virtualisation possible sur ce Mac.
     pub supported: bool,
+    /// L'utilisateur a la main sur la machine : l'agent attend qu'il la rende.
+    pub control: bool,
+    pub snapshots: Vec<snapshots::Snapshot>,
 }
 
 #[derive(Default)]
@@ -81,13 +87,24 @@ struct Inner {
     stopping: bool,
     error: Option<String>,
     cancel: Option<CancellationToken>,
+    /// Instantané en cours : la machine est en pause pour lui, sans que l'utilisateur l'ait voulu.
+    snapshotting: bool,
+    /// Ce que l'utilisateur a dit en rendant la main, pour la prochaine action de l'agent.
+    handback: Option<String>,
     #[cfg(target_os = "macos")]
     vm: Option<Arc<vz::Vm>>,
 }
 
-#[derive(Default)]
 pub struct Machine {
     inner: Mutex<Inner>,
+    /// L'utilisateur a la main ; l'agent attend que ça repasse à false.
+    control: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Machine { inner: Mutex::default(), control: tokio::sync::watch::channel(false).0 }
+    }
 }
 
 /// Chemins de la machine.
@@ -192,7 +209,39 @@ impl Machine {
             config,
             exchange: exchange_dir().to_string_lossy().into_owned(),
             supported: supported(),
+            control: *self.control.borrow(),
+            snapshots: snapshots::list(&paths.dir),
         }
+    }
+
+    /// La main revient à l'agent sans message (la machine s'est arrêtée).
+    fn release(&self) {
+        self.control.send_replace(false);
+    }
+
+    /// L'utilisateur prend la main : l'agent attendra avant sa prochaine action.
+    pub fn take_control(&self) {
+        self.control.send_replace(true);
+        self.lock().handback = None;
+    }
+
+    /// L'utilisateur rend la main, avec ce qu'il a fait (peut être vide). Sans effet s'il ne
+    /// l'avait pas.
+    pub fn give_back(&self, note: &str) {
+        if self.control.send_replace(false) {
+            self.lock().handback = Some(note.trim().to_string());
+        }
+    }
+
+    /// Pour une action de l'agent : attend que l'utilisateur ait rendu la main (`notice` le dit
+    /// dans le fil), puis rend ce que l'utilisateur a dit en la rendant, une seule fois.
+    pub async fn await_control(&self, notice: impl Fn(&str)) -> Option<String> {
+        let mut rx = self.control.subscribe();
+        if *rx.borrow_and_update() {
+            notice("Tu as la main sur la machine : Willy attend que tu la rendes.");
+            while rx.changed().await.is_ok() && *rx.borrow_and_update() {}
+        }
+        self.lock().handback.take()
     }
 
     /// Change le nombre de cœurs et la mémoire. Pris en compte au prochain démarrage.
@@ -340,6 +389,10 @@ impl Machine {
     /// sortie de pause s'il le faut, puis on attend son bureau. `notice` dit à l'utilisateur ce
     /// qu'on attend.
     pub async fn ready_guest(state: &Arc<AppState>, notice: impl Fn(&str)) -> Result<guest::Guest> {
+        // Un instantané met la machine en pause un instant : ce n'est pas à l'agent de la reprendre.
+        while state.machine.lock().snapshotting {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
         let status = state.machine.status(&state.data_dir);
         match status.state {
             "absent" => bail!(
@@ -415,6 +468,14 @@ impl Machine {
             config.installed = true;
             config.save(&paths.config())?;
         }
+        // Un instantané par jour, pris machine éteinte : le disque y est dans un état propre.
+        if config.installed && snapshots::auto_due(&paths.dir) {
+            let dir = paths.dir.clone();
+            match tokio::task::spawn_blocking(move || snapshots::take(&dir, true)).await? {
+                Ok(_) => state.signal("machine", ""),
+                Err(e) => eprintln!("instantané automatique impossible : {e:#}"),
+            }
+        }
         std::fs::create_dir_all(paths.system())?;
         std::fs::create_dir_all(exchange_dir())?;
         for name in [STATE_SEEN, STATE_BOOTED] {
@@ -467,6 +528,96 @@ impl Machine {
         if !matches!(vm.state(), vz::State::Stopped | vz::State::Error) {
             vm.force_stop().await?;
         }
+        Ok(())
+    }
+
+    /// La machine allumée, pour l'écran : sinon une erreur qui dit quoi faire.
+    fn running_vm(&self) -> Result<Arc<vz::Vm>> {
+        match self.vm() {
+            Some(vm) if vm.state() == vz::State::Running => Ok(vm),
+            _ => bail!("la machine n'est pas allumée"),
+        }
+    }
+
+    /// Ouvre la fenêtre de l'écran en direct.
+    pub fn show_screen(&self) -> Result<()> {
+        screen::show(self.running_vm()?, *self.control.borrow());
+        Ok(())
+    }
+
+    /// L'utilisateur prend la main, dans la fenêtre de l'écran.
+    pub fn take_control_on_screen(&self) -> Result<()> {
+        let vm = self.running_vm()?;
+        self.take_control();
+        screen::show(vm, true);
+        Ok(())
+    }
+
+    /// L'utilisateur rend la main ; la fenêtre repasse en « regarder ».
+    pub fn give_back_on_screen(&self, note: &str) {
+        self.give_back(note);
+        screen::set_control(false);
+    }
+
+    /// Mémoire et disque de la machine allumée.
+    pub async fn stats(&self) -> Result<guest::Stats> {
+        self.guest()?.stats(false).await
+    }
+
+    /// Prend un instantané. Machine allumée : ses écritures sont vidées, elle est mise en pause le
+    /// temps de la copie (instantanée), puis reprend.
+    pub async fn snapshot(state: &Arc<AppState>) -> Result<snapshots::Snapshot> {
+        let status = state.machine.status(&state.data_dir);
+        match status.state {
+            "absent" | "preparing" => bail!("la machine n'est pas encore préparée"),
+            "starting" | "stopping" => bail!("la machine démarre ou s'arrête : réessaie dans un instant"),
+            _ if !status.installed => bail!("attends la fin du premier démarrage de la machine"),
+            _ => {}
+        }
+        let vm = state.machine.vm().filter(|vm| vm.state() == vz::State::Running);
+        {
+            let mut inner = state.machine.lock();
+            if inner.snapshotting {
+                bail!("un instantané est déjà en cours");
+            }
+            inner.snapshotting = true;
+        }
+        let result = async {
+            if let Some(vm) = &vm {
+                if let Ok(g) = state.machine.guest() {
+                    g.stats(true).await.ok();
+                }
+                vm.pause().await?;
+            }
+            let dir = Paths::new(&state.data_dir).dir;
+            let taken = tokio::task::spawn_blocking(move || {
+                // Ce que macOS garde encore en mémoire pour le disque part d'abord sur le disque.
+                std::fs::File::open(dir.join(snapshots::FILES[0]))?.sync_all()?;
+                snapshots::take(&dir, false)
+            })
+            .await
+            .map_err(|e| anyhow!("{e}"))
+            .and_then(|r| r);
+            if let Some(vm) = &vm {
+                vm.resume().await?;
+            }
+            taken
+        }
+        .await;
+        state.machine.lock().snapshotting = false;
+        state.signal("machine", "");
+        result
+    }
+
+    /// Ramène la machine à un instantané : elle est éteinte d'abord.
+    pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<()> {
+        if state.machine.lock().preparing.is_some() {
+            bail!("préparation en cours");
+        }
+        Self::stop(state).await?;
+        let (dir, id) = (Paths::new(&state.data_dir).dir, id.to_string());
+        tokio::task::spawn_blocking(move || snapshots::restore(&dir, &id)).await??;
+        state.signal("machine", "");
         Ok(())
     }
 
@@ -547,6 +698,10 @@ async fn watch(state: Arc<AppState>, vm: Arc<vz::Vm>) {
                 inner.stopping = false;
             }
             drop(inner);
+            if current {
+                state.machine.release();
+                screen::close();
+            }
             state.signal("machine", "");
             return;
         }
@@ -554,9 +709,12 @@ async fn watch(state: Arc<AppState>, vm: Arc<vz::Vm>) {
 }
 
 #[cfg(not(target_os = "macos"))]
+const MAC_ONLY: &str = "la machine de WillyAgent ne tourne que sur macOS";
+
+#[cfg(not(target_os = "macos"))]
 impl Machine {
     pub async fn start(_: &Arc<AppState>) -> Result<()> {
-        bail!("la machine de WillyAgent ne tourne que sur macOS")
+        bail!(MAC_ONLY)
     }
     pub async fn stop(_: &Arc<AppState>) -> Result<()> {
         Ok(())
@@ -568,6 +726,24 @@ impl Machine {
         Ok(())
     }
     pub fn shutdown(&self) {}
+    pub fn show_screen(&self) -> Result<()> {
+        bail!(MAC_ONLY)
+    }
+    pub fn take_control_on_screen(&self) -> Result<()> {
+        self.show_screen()
+    }
+    pub fn give_back_on_screen(&self, note: &str) {
+        self.give_back(note);
+    }
+    pub async fn stats(&self) -> Result<guest::Stats> {
+        bail!(MAC_ONLY)
+    }
+    pub async fn snapshot(_: &Arc<AppState>) -> Result<snapshots::Snapshot> {
+        bail!(MAC_ONLY)
+    }
+    pub async fn restore(_: &Arc<AppState>, _: &str) -> Result<()> {
+        bail!(MAC_ONLY)
+    }
 }
 
 /// Pour un essai sur la vraie machine : l'état de l'app sur ses vraies données (là où est sa
@@ -604,6 +780,25 @@ impl Drop for RealMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L'agent attend que l'utilisateur rende la main, et apprend une seule fois ce qu'il a dit.
+    #[tokio::test]
+    async fn the_agent_waits_while_the_user_has_control() {
+        let m = Machine::default();
+        assert_eq!(m.await_control(|_: &str| panic!("personne n'a la main")).await, None);
+        m.take_control();
+        let told = std::sync::Mutex::new(Vec::new());
+        let waiting = m.await_control(|n: &str| told.lock().unwrap().push(n.to_string()));
+        tokio::pin!(waiting);
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut waiting).await.is_err(), "l'agent n'a pas attendu");
+        assert_eq!(told.lock().unwrap().len(), 1);
+        m.give_back(" j'ai accepté les cookies ");
+        assert_eq!(waiting.await, Some("j'ai accepté les cookies".into()));
+        assert_eq!(m.await_control(|_: &str| {}).await, None);
+        // Rendre la main qu'on n'avait pas ne dit rien à l'agent.
+        m.give_back("rien");
+        assert_eq!(m.await_control(|_: &str| {}).await, None);
+    }
 
     #[test]
     fn mac_address_is_locally_administered_unicast() {
@@ -654,6 +849,8 @@ mod tests {
             version = g.hello().await;
         }
         eprintln!("willy-guest {}", version.unwrap());
+        let stats = g.stats(true).await.unwrap();
+        assert!(stats.mem_used > 0 && stats.mem_used < stats.mem_total && stats.disk_used < stats.disk_total, "{stats:?}");
         // Une commande à lancer dans la machine pour l'examiner : `WILLYAGENT_PROBE='locale'`.
         if let Ok(probe) = std::env::var("WILLYAGENT_PROBE") {
             let r = g.exec(&probe, None, None, |_| {}).await.unwrap();

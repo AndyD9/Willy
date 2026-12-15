@@ -148,6 +148,13 @@ pub fn specs() -> Vec<Value> {
     ]
 }
 
+/// Ce que l'agent apprend quand l'utilisateur lui rend la main, en tête du résultat de son
+/// action suivante.
+pub fn handback_text(note: &str) -> String {
+    let said = if note.is_empty() { String::new() } else { format!(" Il dit : « {note} ».") };
+    format!("[L'utilisateur avait pris la main sur ta machine ; il te l'a rendue.{said} L'écran a pu changer : regarde-le avant d'y agir.]\n\n")
+}
+
 /// Entre apostrophes pour bash.
 fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -339,6 +346,12 @@ mod tests {
             let of = |list: &[Value]| list.iter().find(|s| s["function"]["name"] == name).unwrap()["function"]["parameters"]["required"].clone();
             assert_eq!(of(&specs()), of(&code), "{name}");
         }
+    }
+
+    #[test]
+    fn the_handback_says_what_the_user_did() {
+        assert!(handback_text("").contains("rendue. L'écran"));
+        assert!(handback_text("j'ai accepté les cookies").contains("Il dit : « j'ai accepté les cookies »."));
     }
 
     #[test]

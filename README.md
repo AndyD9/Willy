@@ -10,8 +10,9 @@ choisit en haut de la barre latérale :
 - **Code** : Willy tel quel, l'agent dans tes dossiers de projet.
 
 Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
-travaille dans sa machine (commandes, fichiers, écran, clavier et souris), mais tu ne vois son
-écran que par les captures du fil : le voir en direct et prendre la main viendront ensuite.
+travaille dans sa machine (commandes, fichiers, écran, clavier et souris), et tu peux regarder son
+écran en direct, y prendre la main et revenir à un instantané. Le journal du réseau et l'autonomie
+viendront ensuite.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -71,6 +72,15 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   d'accessibilité des fenêtres (éléments numérotés) et jouer clavier et souris avec xdotool.
   Les outils de l'Assistant passent par lui ; ses paquets (xdotool, Pillow, AT-SPI, et les traductions
   de Chromium) s'installent d'eux-mêmes au démarrage s'il en manque.
+- **L'écran** : dans une conversation de l'Assistant, la barre de l'en-tête donne l'état de la
+  machine, sa mémoire et son disque. « Voir l'écran » ouvre une fenêtre avec l'écran en direct
+  (`VZVirtualMachineView`) : tu regardes, ta souris et ton clavier n'y passent pas. « Prendre la
+  main » te les donne ; l'agent attend alors avant sa prochaine action. « Rendre la main » (ou
+  fermer la fenêtre) le relance, avec ce que tu as écrit pour lui sur ce que tu as fait.
+- **Instantanés** : copies du disque par `clonefile` (APFS : instantanées, sans place au départ).
+  Une par jour se prend au démarrage, machine encore éteinte ; les sept dernières sont gardées.
+  Réglages → Machine en prend une à la main (machine allumée : écritures vidées, pause le temps
+  de la copie) et y revient (la machine est éteinte d'abord).
 - Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
   ne démarre pas.
 
@@ -345,6 +355,7 @@ src-tauri/src/           Cœur en Rust
                          (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
                          · tools.rs (outils de l'Assistant, qui agissent dans la machine)
+                         · screen.rs (fenêtre de l'écran en direct) et snapshots.rs (instantanés)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, machine
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt

@@ -29,6 +29,26 @@ export interface MachineStatus {
   /** Dossier d'échange sur le Mac. */
   exchange: string;
   supported: boolean;
+  /** L'utilisateur a la main : l'agent attend qu'il la rende. */
+  control: boolean;
+  /** Du plus récent au plus ancien. */
+  snapshots: Snapshot[];
+}
+
+export interface Snapshot {
+  id: string;
+  /** Secondes depuis 1970. */
+  created: number;
+  /** Pris de lui-même au démarrage (un par jour), ou à la main. */
+  auto: boolean;
+}
+
+/** Mémoire et disque vus de l'intérieur de la machine, en octets. */
+export interface MachineStats {
+  mem_total: number;
+  mem_used: number;
+  disk_total: number;
+  disk_used: number;
 }
 
 /** Bornes acceptées par le backend (Config::CPUS, Config::MEMORY_GB). */
@@ -46,7 +66,34 @@ export const machineApi = {
   remove: () => invoke<void>("machine_delete"),
   setResources: (cpus: number, memoryGb: number) => invoke<MachineConfig>("machine_set_resources", { cpus, memoryGb }),
   openExchange: () => invoke<void>("machine_open_exchange"),
+  showScreen: () => invoke<void>("machine_show_screen"),
+  takeControl: () => invoke<void>("machine_take_control"),
+  giveBack: (note: string) => invoke<void>("machine_give_back", { note }),
+  stats: () => invoke<MachineStats>("machine_stats"),
+  snapshot: () => invoke<Snapshot>("machine_snapshot"),
+  restore: (id: string) => invoke<void>("machine_restore", { id }),
+  deleteSnapshot: (id: string) => invoke<void>("machine_delete_snapshot", { id }),
 };
+
+/** Couleur de la pastille d'état. */
+export function stateDot(s: MachineStatus): string {
+  if (s.state === "error" || s.error) return "bg-bad";
+  if (s.state === "running" && s.ready) return "bg-ok";
+  if (s.state === "absent" || s.state === "stopped") return "bg-faint";
+  return "bg-accent";
+}
+
+/** « 1,2 / 4,0 Go », « 512 Mo / 4,0 Go » : ce qui est pris sur ce qu'il y a. */
+export function usage(used: number, total: number): string {
+  const [u, t] = [size(used), size(total)];
+  // L'unité n'est dite qu'une fois quand c'est la même.
+  return u.endsWith(" Go") && t.endsWith(" Go") ? `${u.slice(0, -3)} / ${t}` : `${u} / ${t}`;
+}
+
+/** Date d'un instantané : « 15 déc., 14:02 ». */
+export function snapshotDate(s: Snapshot): string {
+  return new Date(s.created * 1000).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
 
 /** Libellé de l'état, pour l'utilisateur. */
 export function stateLabel(s: MachineStatus): string {

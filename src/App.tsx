@@ -23,6 +23,7 @@ import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
 import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
+import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
@@ -539,6 +540,8 @@ export default function App() {
 
   /** La session ouverte est une conversation de l'Assistant : pas d'outils de code autour. */
   const chat = active?.project_id === ASSISTANT_PROJECT;
+  /** La machine de l'Assistant, pour sa barre dans l'en-tête. */
+  const machine = useMachine();
   const project = active ? (chat ? (assistant ?? undefined) : projects.find((p) => p.id === active.project_id)) : undefined;
 
   // Skills du projet ouvert, pour les proposer après « / ».
@@ -670,6 +673,9 @@ export default function App() {
               </span>
             </div>
           )}
+          {active && chat && machine.status && (
+            <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
+          )}
           {active && project && !chat && (
             <SessionHeader
               session={active}
@@ -684,6 +690,7 @@ export default function App() {
             />
           )}
         </header>
+        {chat && machine.status?.control && <HandBack />}
 
         {active && view && project ? (
           <>

@@ -43,6 +43,15 @@ pub struct Screenshot {
     pub height: u32,
 }
 
+/// Mémoire et disque vus de l'intérieur de la machine, en octets.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+pub struct Stats {
+    pub mem_total: u64,
+    pub mem_used: u64,
+    pub disk_total: u64,
+    pub disk_used: u64,
+}
+
 /// Arbre d'accessibilité du bureau rendu en texte : une ligne par élément, numérotée.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
@@ -205,6 +214,11 @@ mod client {
             req["op"] = json!("input");
             self.request(req, |_| {}).await?;
             Ok(())
+        }
+
+        /// Mémoire et disque ; `sync` : vider d'abord les écritures en attente sur le disque.
+        pub async fn stats(&self, sync: bool) -> Result<Stats> {
+            Ok(serde_json::from_value(self.request(json!({"op": "stats", "sync": sync}), |_| {}).await?)?)
         }
 
         /// Les fenêtres affichées et leurs éléments, numérotés pour `Target::Element`.

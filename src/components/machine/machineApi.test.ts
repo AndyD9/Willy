@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percent, size, stateLabel, type MachineStatus } from "./machineApi";
+import { percent, size, stateLabel, usage, type MachineStatus } from "./machineApi";
 
 const base: MachineStatus = {
   state: "absent",
@@ -12,6 +12,8 @@ const base: MachineStatus = {
   config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "", installed: false },
   exchange: "/Users/demo/WillyAgent/Échange",
   supported: true,
+  control: false,
+  snapshots: [],
 };
 
 describe("machine", () => {
@@ -26,5 +28,7 @@ describe("machine", () => {
     expect(percent(base)).toBeNull();
     expect(percent({ ...base, progress: [150, 300] })).toBe(50);
     expect(percent({ ...base, progress: [5, 0] })).toBeNull();
+    expect(usage(1.2 * (1 << 30), 4 * (1 << 30))).toBe("1,2 / 4,0 Go");
+    expect(usage(512 << 20, 4 * (1 << 30))).toBe("512 Mo / 4,0 Go");
   });
 });

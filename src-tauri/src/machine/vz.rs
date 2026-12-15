@@ -306,6 +306,11 @@ impl Vm {
         rx.await.map_err(|_| anyhow!("la machine n'a pas répondu"))?
     }
 
+    /// Montre la machine dans `view`, sur le fil principal (voir `screen.rs`).
+    pub fn attach(&self, view: &VZVirtualMachineView) {
+        unsafe { view.setVirtualMachine(Some(&self.vm.0)) };
+    }
+
     /// Demande au système invité de s'éteindre (bouton d'alimentation).
     pub fn request_stop(&self) -> Result<()> {
         self.on_queue(|vm| unsafe { vm.requestStopWithError() }.map_err(|e| ns_error(&e)))

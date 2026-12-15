@@ -68,24 +68,29 @@ pub(crate) async fn run_tool(
 }
 
 /// Outil de l'Assistant : il agit dans sa machine, allumée s'il le faut, sans demander
-/// d'autorisation (elle est séparée du Mac). L'image rendue (capture, image lue) est gardée pour
-/// le fil, et pour un modèle qui lit les images.
+/// d'autorisation (elle est séparée du Mac). Si l'utilisateur a la main sur la machine, l'outil
+/// attend qu'il la rende, et le résultat commence par ce qu'il a dit en la rendant. L'image rendue
+/// (capture, image lue) est gardée pour le fil, et pour un modèle qui lit les images.
 async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<ToolOutput> {
     #[cfg(target_os = "macos")]
     {
         use base64::Engine;
         let role = if parent.is_some() { RoleName::Subagent } else { RoleName::Main };
         let sees = ctx.settings.sees_images(role);
+        let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
         let run = async {
-            let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
+            let handback = ctx.state.machine.await_control(notice).await;
             let guest = crate::machine::Machine::ready_guest(&ctx.state, notice).await?;
-            crate::machine::tools::execute(&guest, name, args, sees).await
+            let out = crate::machine::tools::execute(&guest, name, args, sees).await;
+            Ok::<_, anyhow::Error>((handback, out))
         };
-        let out = tokio::select! {
-            out = run => out?,
+        let (handback, out) = tokio::select! {
+            r = run => r?,
             _ = ctx.cancel.cancelled() => bail!("interrompu"),
         };
-        let mut text = out.text;
+        let before = handback.map(|note| crate::machine::tools::handback_text(&note)).unwrap_or_default();
+        let out = out.map_err(|e| anyhow!("{before}{e:#}"))?;
+        let mut text = format!("{before}{}", out.text);
         let pictures: Vec<_> = out
             .image
             .and_then(|(mime, bytes)| crate::images::Picture::new(mime, &base64::engine::general_purpose::STANDARD.encode(bytes)))

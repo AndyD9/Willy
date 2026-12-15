@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 
-VERSION = "1"
+VERSION = "2"
 PORT = 7322
 HOME = os.path.expanduser("~")
 # Au-delà, read refuse : un fichier plus gros se lit par morceaux avec une commande.
@@ -319,6 +319,26 @@ def op_look(conn, req):
 # ---------- serveur ----------
 
 
+def op_stats(conn, req):
+    """Mémoire et disque de la machine, pour la barre de l'Assistant ; `sync` vide d'abord les
+    écritures en attente sur le disque (avant un instantané)."""
+    if req.get("sync"):
+        os.sync()
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            key, _, value = line.partition(":")
+            mem[key] = int(value.split()[0]) * 1024
+    disk = os.statvfs("/")
+    send(conn, {
+        "ok": True,
+        "mem_total": mem.get("MemTotal", 0),
+        "mem_used": mem.get("MemTotal", 0) - mem.get("MemAvailable", 0),
+        "disk_total": disk.f_blocks * disk.f_frsize,
+        "disk_used": (disk.f_blocks - disk.f_bfree) * disk.f_frsize,
+    })
+
+
 def op_hello(conn, req):
     send(conn, {"ok": True, "version": VERSION, "user": os.environ.get("USER", ""), "home": HOME})
 
@@ -332,6 +352,7 @@ OPS = {
     "screenshot": op_screenshot,
     "input": op_input,
     "look": op_look,
+    "stats": op_stats,
 }
 
 

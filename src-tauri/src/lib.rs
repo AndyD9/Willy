@@ -88,6 +88,15 @@ pub fn run() {
                 browser::close_orphans(&started.data_dir).await;
                 supervise::apply(&started).await
             });
+            // Fermer la fenêtre de l'écran de la machine rend la main à l'agent.
+            #[cfg(target_os = "macos")]
+            {
+                let s = state.clone();
+                machine::screen::init(app.handle().clone(), move || {
+                    s.machine.give_back("");
+                    s.signal("machine", "");
+                });
+            }
             app.manage(state);
             app.manage(terminal::Terminals::default());
             commands::agents::watch_status(app.handle().clone());
@@ -177,6 +186,13 @@ pub fn run() {
             commands::machine::machine_delete,
             commands::machine::machine_set_resources,
             commands::machine::machine_open_exchange,
+            commands::machine::machine_show_screen,
+            commands::machine::machine_take_control,
+            commands::machine::machine_give_back,
+            commands::machine::machine_stats,
+            commands::machine::machine_snapshot,
+            commands::machine::machine_restore,
+            commands::machine::machine_delete_snapshot,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")

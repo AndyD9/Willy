@@ -4,15 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { useConfirm } from "../Confirm";
 import { SectionTitle, field } from "../settings/fields";
-import { CPUS, MEMORY_GB, machineApi, percent, size, stateLabel, type MachineStatus } from "./machineApi";
-
-/** Couleur de la pastille d'état. */
-function dot(s: MachineStatus): string {
-  if (s.state === "error" || s.error) return "bg-bad";
-  if (s.state === "running" && s.ready) return "bg-ok";
-  if (s.state === "absent" || s.state === "stopped") return "bg-faint";
-  return "bg-accent";
-}
+import { CPUS, MEMORY_GB, machineApi, percent, size, snapshotDate, stateDot, stateLabel, type MachineStatus, type Snapshot } from "./machineApi";
 
 export function MachineSection() {
   const [status, setStatus] = useState<MachineStatus | null>(null);
@@ -50,11 +42,21 @@ export function MachineSection() {
     const ok = await confirm({
       title: "Supprimer la machine",
       message:
-        "Son disque est effacé, avec tout ce que l'agent y a installé ou écrit. Ça ne se rattrape pas. Le dossier d'échange reste, avec ses fichiers.",
+        "Son disque et ses instantanés sont effacés, avec tout ce que l'agent y a installé ou écrit. Ça ne se rattrape pas. Le dossier d'échange reste, avec ses fichiers.",
       confirmLabel: "Supprimer",
       danger: true,
     });
     if (ok) run(machineApi.remove);
+  }
+
+  async function restore(snap: Snapshot) {
+    const ok = await confirm({
+      title: "Revenir à cet instantané",
+      message: `La machine est éteinte, puis son disque revient à son état du ${snapshotDate(snap)}. Ce qui a changé depuis dans la machine est perdu, sauf si tu prends un instantané avant. Le dossier d'échange n'est pas touché.`,
+      confirmLabel: "Revenir",
+      danger: true,
+    });
+    if (ok) run(() => machineApi.restore(snap.id));
   }
 
   if (!status) return null;
@@ -76,7 +78,7 @@ export function MachineSection() {
         ) : (
           <div className="border border-line bg-panel px-3 py-3 space-y-3">
             <div className="flex items-center gap-3">
-              <span className={`mark ${dot(s)}`} aria-hidden="true" />
+              <span className={`mark ${stateDot(s)}`} aria-hidden="true" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm">{stateLabel(s)}</div>
                 {s.step && <div className="text-xs text-muted truncate">{s.step}</div>}
@@ -119,6 +121,40 @@ export function MachineSection() {
               </button>
             </div>
           </section>
+
+          {s.installed && s.state !== "absent" && (
+            <section className="space-y-3">
+              <SectionTitle hint="Copies du disque de la machine, prises en un instant et sans place au départ. Une par jour se prend au démarrage ; les sept dernières sont gardées.">
+                Instantanés
+              </SectionTitle>
+              {s.snapshots.length > 0 && (
+                <ul className="border border-line divide-y divide-line">
+                  {s.snapshots.map((snap) => (
+                    <li key={snap.id} className="flex items-center gap-2 px-3 py-2">
+                      <span className="flex-1 min-w-0 text-sm">
+                        {snapshotDate(snap)}
+                        <span className="text-xs text-faint"> · {snap.auto ? "automatique" : "à la main"}</span>
+                      </span>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => restore(snap)}>
+                        Revenir…
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        disabled={busy}
+                        aria-label={`Supprimer l'instantané du ${snapshotDate(snap)}`}
+                        onClick={() => run(() => machineApi.deleteSnapshot(snap.id))}
+                      >
+                        Supprimer
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button className="btn btn-sm" disabled={busy || s.state === "starting" || s.state === "stopping"} onClick={() => run(machineApi.snapshot)}>
+                Prendre un instantané
+              </button>
+            </section>
+          )}
 
           {s.state !== "absent" && (
             <section className="space-y-3">

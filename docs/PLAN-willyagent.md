@@ -2,9 +2,9 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 à 4 faites : le fork, la machine, le mode Assistant,
-`willy-guest` et les outils de l'Assistant dans la machine. Prochaine : l'étape 5, l'écran de la
-machine dans l'Assistant.
+**État (15 décembre 2026)** : étapes 0 à 5 faites : le fork, la machine, le mode Assistant,
+`willy-guest`, les outils de l'Assistant dans la machine et son écran. Prochaine : l'étape 6, le
+réseau.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -172,17 +172,27 @@ l'éteint et la supprime.
 - **En passant** : `willy-guest` donne aux programmes la langue de la machine, et les traductions
   de Chromium sont installées.
 
-## Étape 5 : l'écran dans l'Assistant (M)
+## Étape 5 : l'écran dans l'Assistant (M), faite
 
-- **Regarder** : une fenêtre native avec `VZVirtualMachineView`, l'écran de la machine en direct, à la
-  bonne cadence. Dans le fil, chaque `computer_look` garde sa capture comme aujourd'hui.
-- **Reprendre la main** : la même fenêtre transmet ton clavier et ta souris. Tant que tu as la main,
-  l'agent attend (sa prochaine action est mise en pause) ; « Rendre la main » le relance, avec un
-  message disant ce que tu as fait.
-- **État** : barre de la machine (allumée, en pause, RAM, disque, réseau) dans le panneau de droite.
-- **Instantanés** : copie du disque par `clonefile` (APFS : instantanée, sans place prise au départ),
-  machine en pause. Un instantané automatique par jour et avant chaque objectif, « Revenir à… » pour
-  restaurer.
+- **Regarder** : `machine/screen.rs`, une fenêtre AppKit avec `VZVirtualMachineView`, ouverte par
+  « Voir l'écran ». La vue marche avec la file propre de la VM (pas besoin de la file principale :
+  vérifié). Un calque vide posé dessus arrête souris et clavier tant que l'utilisateur regarde.
+- **Reprendre la main** : « Prendre la main » efface le calque. L'agent attend avant toute action
+  dans la machine (`Machine::await_control`, avec un avis dans le fil). « Rendre la main », avec
+  un mot facultatif sur ce que l'utilisateur a fait, ou fermer la fenêtre, le relance ; son action
+  suivante commence par ce mot.
+- **État** : pas de panneau de droite dans l'Assistant ; la barre est dans l'en-tête de la
+  conversation : état, RAM et disque vus de la machine (`stats` de willy-guest, toutes les 5 s),
+  Internet, et les boutons. La coupure du réseau viendra à l'étape 6.
+- **Instantanés** : `machine/snapshots.rs`, `clonefile` du disque et des variables EFI. Un par jour,
+  pris au démarrage machine éteinte (état propre), sept gardés ; à la main machine allumée :
+  `sync` dans la machine, pause, `fsync` du disque, copie, reprise. « Revenir… » éteint la machine
+  puis remet les fichiers (clone à côté, puis renommage). L'instantané « avant chaque objectif »
+  attend les objectifs (étape 7). Une machine allumée plus d'un jour d'affilée n'a pas son
+  instantané du jour : à reprendre avec l'autonomie.
+- **Vérifié** dans l'app (`pnpm tauri dev`) : écran en direct, fenêtre « tu regardes » / « tu as
+  la main », l'agent qui attend puis repart à la fermeture de la fenêtre, instantané automatique
+  au démarrage et instantané machine allumée.
 
 ## Étape 6 : réseau (M)
 

@@ -1,7 +1,9 @@
 //! La machine de WillyAgent : état, préparation, démarrage, arrêt (voir `machine.rs`).
 
 use super::{S, e};
-use crate::machine::{Config, Machine, Status};
+use crate::machine::guest::Stats;
+use crate::machine::snapshots::{self, Snapshot};
+use crate::machine::{Config, Machine, Paths, Status};
 
 #[tauri::command]
 pub(crate) fn machine_status(state: S) -> Status {
@@ -57,5 +59,52 @@ pub(crate) fn machine_open_exchange() -> Result<(), String> {
     let dir = crate::machine::exchange_dir();
     std::fs::create_dir_all(&dir).map_err(e)?;
     std::process::Command::new("open").arg(&dir).spawn().map_err(e)?;
+    Ok(())
+}
+
+/// Ouvre la fenêtre de l'écran de la machine, en direct.
+#[tauri::command]
+pub(crate) fn machine_show_screen(state: S) -> Result<(), String> {
+    state.machine.show_screen().map_err(e)?;
+    state.signal("machine", "");
+    Ok(())
+}
+
+/// L'utilisateur prend la main : l'écran s'ouvre et transmet son clavier et sa souris.
+#[tauri::command]
+pub(crate) fn machine_take_control(state: S) -> Result<(), String> {
+    state.machine.take_control_on_screen().map_err(e)?;
+    state.signal("machine", "");
+    Ok(())
+}
+
+/// L'utilisateur rend la main, avec ce qu'il a fait pour l'agent (peut être vide).
+#[tauri::command]
+pub(crate) fn machine_give_back(state: S, note: String) {
+    state.machine.give_back_on_screen(&note);
+    state.signal("machine", "");
+}
+
+#[tauri::command]
+pub(crate) async fn machine_stats(state: S<'_>) -> Result<Stats, String> {
+    state.machine.stats().await.map_err(e)
+}
+
+#[tauri::command]
+pub(crate) async fn machine_snapshot(state: S<'_>) -> Result<Snapshot, String> {
+    Machine::snapshot(&state).await.map_err(e)
+}
+
+/// Ramène la machine à un instantané (elle est éteinte d'abord) ; l'interface a demandé
+/// confirmation.
+#[tauri::command]
+pub(crate) async fn machine_restore(state: S<'_>, id: String) -> Result<(), String> {
+    Machine::restore(&state, &id).await.map_err(e)
+}
+
+#[tauri::command]
+pub(crate) fn machine_delete_snapshot(state: S, id: String) -> Result<(), String> {
+    snapshots::delete(&Paths::new(&state.data_dir).dir, &id).map_err(e)?;
+    state.signal("machine", "");
     Ok(())
 }
