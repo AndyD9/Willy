@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Version du protocole proposée si le client n'en demande pas.
 const PROTOCOL_VERSION: &str = "2025-06-18";
-const SESSION_HEADER: &str = "mcp-session-id";
+pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 
 const INSTRUCTIONS: &str = "Willy runs a local LLM as a coding agent. Use these tools to delegate work to it and supervise \
 it: start a session with willy_start, follow it with willy_wait, correct it with willy_send, answer its permission \

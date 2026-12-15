@@ -46,7 +46,7 @@ const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "skills", label: "Skills", hint: "Des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête." },
   { id: "mcp", label: "Connecteurs", hint: "Les outils en plus : Figma, Notion, un navigateur… par des serveurs MCP." },
   { id: "cli", label: "Agents CLI", hint: "Les agents en ligne de commande qui peuvent mener une conversation." },
-  { id: "supervise", label: "Pilotage", hint: "Laisser un agent CLI piloter le modèle local." },
+  { id: "supervise", label: "Pilotage", hint: "Laisser une app qui parle MCP (Claude, ChatGPT…) piloter le modèle local." },
   { id: "machine", label: "Machine", hint: "L'ordinateur de l'Assistant : une machine Linux à lui, sur ton Mac." },
   { id: "network", label: "Réseau", hint: "Ce que la machine demande sur Internet, et l'interrupteur pour le couper." },
 ];

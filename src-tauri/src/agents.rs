@@ -73,9 +73,64 @@ fn find_in(command: &str, dirs: impl Iterator<Item = PathBuf>, extensions: &[&st
     dirs.filter(|d| !d.as_os_str().is_empty()).find_map(|dir| with_ext(&dir.join(command)))
 }
 
-/// Le programme d'un agent, s'il est installé.
+/// Le programme d'un agent, s'il est installé et complet : celui du PATH, sinon celui qu'une app
+/// embarque (`bundled`).
 pub fn find(command: &str) -> Option<PathBuf> {
+    complete_or_bundled(command, in_path(command))
+}
+
+fn complete_or_bundled(command: &str, from_path: Option<PathBuf>) -> Option<PathBuf> {
+    from_path.filter(|p| !incomplete_npm_codex(p)).or_else(|| bundled(command))
+}
+
+fn in_path(command: &str) -> Option<PathBuf> {
     find_in(command, std::env::split_paths(user_path()), EXTENSIONS)
+}
+
+/// Chemin, dans une app, d'un CLI qu'elle installe hors du PATH : l'app ChatGPT embarque Codex.
+const BUNDLED: &[(&str, &str)] = &[("codex", "ChatGPT.app/Contents/Resources/codex-cli/bin/codex")];
+
+/// Le CLI qu'une app embarque, dans /Applications ou ~/Applications (macOS).
+fn bundled(command: &str) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let roots = [Some(PathBuf::from("/Applications")), crate::tools::home_dir().map(|h| h.join("Applications"))];
+    bundled_in(command, roots.into_iter().flatten())
+}
+
+fn bundled_in(command: &str, roots: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let (_, rel) = BUNDLED.iter().find(|(name, _)| *name == command)?;
+    roots.map(|root| root.join(rel)).find(|p| p.is_file())
+}
+
+/// Codex installé par npm sans son programme natif (installation ou mise à jour interrompue) :
+/// son lanceur `@openai/codex/bin/codex.js` est là mais échoue aussitôt (« spawn … ENOENT »). Le
+/// programme natif est dans `vendor/<cible>/bin/` (`vendor/<cible>/codex/` jusqu'à la 0.116), chez le
+/// paquet ou chez son paquet de plateforme `@openai/codex-<os>-<arch>`, imbriqué ou à côté.
+fn incomplete_npm_codex(path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else { return false };
+    let Some(pkg) = real.parent().and_then(Path::parent) else { return false };
+    if real.file_name().is_none_or(|n| n != "codex.js") || !pkg.ends_with("@openai/codex") {
+        return false;
+    }
+    let platform_vendors = |dir: PathBuf| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("codex-"))
+            .map(|e| e.path().join("vendor"))
+    };
+    let mut vendors = std::iter::once(pkg.join("vendor"))
+        .chain(platform_vendors(pkg.join("node_modules/@openai")))
+        .chain(pkg.parent().map(Path::to_path_buf).into_iter().flat_map(platform_vendors));
+    !vendors.any(|vendor| {
+        std::fs::read_dir(vendor).into_iter().flatten().flatten().any(|target| {
+            let target = target.path();
+            ["bin", "codex"].iter().any(|dir| ["codex", "codex.exe"].iter().any(|exe| target.join(dir).join(exe).is_file()))
+        })
+    })
 }
 
 /// Le PATH du terminal de l'utilisateur. Une app lancée du Dock ou du Finder n'a qu'un PATH
@@ -162,13 +217,23 @@ pub(crate) fn relative_to(roots: &[PathBuf], raw: &str) -> String {
 }
 
 fn launch(agent: &ExternalAgent, args: Vec<String>) -> Result<Program> {
-    let found = find(&agent.command).ok_or_else(|| {
-        anyhow!("{} est introuvable : le programme « {} » n'est pas dans ton PATH.", agent.name, agent.command)
+    let from_path = in_path(&agent.command);
+    let found = complete_or_bundled(&agent.command, from_path.clone()).ok_or_else(|| match &from_path {
+        Some(p) => anyhow!(
+            "{} est installé mais incomplet (« {} » : il lui manque son programme). Réinstalle-le, ou installe l'app ChatGPT, qui en embarque un.",
+            agent.name,
+            p.display()
+        ),
+        None => anyhow!("{} est introuvable : le programme « {} » n'est pas dans ton PATH.", agent.name, agent.command),
     })?;
     Ok(Program {
-        // Sous Windows, le chemin complet (un `.cmd` ne se lance pas par son nom seul). Ailleurs,
-        // le nom tel quel : c'est le shell de connexion qui le trouve.
-        program: if cfg!(windows) { found.to_string_lossy().to_string() } else { agent.command.clone() },
+        // Le nom tel quel quand c'est celui du PATH : le shell de connexion le trouve. Sinon (sous
+        // Windows, où un `.cmd` ne se lance pas par son nom seul, ou pris dans une app), le chemin.
+        program: if cfg!(windows) || from_path.as_ref() != Some(&found) {
+            found.to_string_lossy().to_string()
+        } else {
+            agent.command.clone()
+        },
         args,
         unset: if agent.keep_api_keys { vec![] } else { API_KEY_VARS.iter().map(|k| k.to_string()).collect() },
     })
@@ -395,6 +460,60 @@ mod tests {
         let full = b.join("claude");
         assert_eq!(find_in(full.to_str().unwrap(), std::iter::empty(), &[""]), Some(full));
         for d in [a, b] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    #[test]
+    fn an_npm_codex_without_its_native_program_is_incomplete() {
+        let root = temp_dir();
+        let pkg = root.join("lib/node_modules/@openai/codex");
+        std::fs::create_dir_all(pkg.join("bin")).unwrap();
+        std::fs::write(pkg.join("bin/codex.js"), "").unwrap();
+        let platform = pkg.join("node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin");
+        std::fs::create_dir_all(platform.join("path")).unwrap();
+        std::fs::write(platform.join("path/rg"), "").unwrap();
+        #[cfg(unix)]
+        let launcher = {
+            let link = root.join("codex");
+            std::os::unix::fs::symlink(pkg.join("bin/codex.js"), &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
+        let launcher = pkg.join("bin/codex.js");
+        assert!(incomplete_npm_codex(&launcher), "seul rg est là");
+        std::fs::create_dir_all(platform.join("bin")).unwrap();
+        std::fs::write(platform.join("bin/codex"), "").unwrap();
+        assert!(!incomplete_npm_codex(&launcher));
+        // Rangement d'avant la 0.117.
+        std::fs::remove_dir_all(platform.join("bin")).unwrap();
+        std::fs::create_dir_all(platform.join("codex")).unwrap();
+        std::fs::write(platform.join("codex/codex"), "").unwrap();
+        assert!(!incomplete_npm_codex(&launcher));
+        // Paquet de plateforme à côté du paquet, et non dedans.
+        std::fs::remove_dir_all(pkg.join("node_modules")).unwrap();
+        assert!(incomplete_npm_codex(&launcher));
+        let beside = root.join("lib/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::write(beside.join("codex"), "").unwrap();
+        assert!(!incomplete_npm_codex(&launcher));
+        // Un autre programme n'est jamais concerné.
+        std::fs::write(root.join("claude"), "").unwrap();
+        assert!(!incomplete_npm_codex(&root.join("claude")));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn codex_can_come_from_the_chatgpt_app() {
+        let (empty, apps) = (temp_dir(), temp_dir());
+        let inside = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("codex"), "").unwrap();
+        let roots = || vec![empty.clone(), apps.clone()].into_iter();
+        assert_eq!(bundled_in("codex", roots()), Some(inside.join("codex")));
+        assert_eq!(bundled_in("claude", roots()), None);
+        assert_eq!(bundled_in("codex", std::iter::once(empty.clone())), None);
+        for d in [empty, apps] {
             std::fs::remove_dir_all(d).ok();
         }
     }

@@ -138,21 +138,34 @@ sessions gardent le mode par défaut.
 Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
 l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
 
-## Piloter Willy depuis un agent CLI
+## Piloter Willy depuis Claude, ChatGPT ou une autre app MCP
 
-Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) peut faire travailler le modèle local
-de Willy et le superviser : il lance une session, regarde ce que fait le modèle, le recadre en cours de
-route, répond aux demandes d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le
-diff. Le gros du travail se fait en local ; le CLI passe par son propre compte, sans clé d'API.
+Toute app qui parle MCP (Claude Code, Claude Desktop, l'app ChatGPT, Codex, Gemini CLI, OpenCode,
+VS Code, Cursor, LM Studio…) peut faire travailler le modèle local de Willy et le superviser : elle
+lance une session, regarde ce que fait le modèle, le recadre en cours de route, répond aux demandes
+d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le diff. Le gros du travail
+se fait en local ; l'app passe par son propre compte, sans clé d'API.
 
-Réglages → **Pilotage par un agent CLI** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement,
-avec un jeton), puis copier la commande affichée, par exemple pour Claude Code :
+Réglages → **Pilotage** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement, avec un jeton),
+choisir l'app et copier l'entrée affichée. L'app lance `willy mcp`, une passerelle stdio qui relit
+port et jeton dans les réglages de Willy : rien de secret dans sa config. Par exemple :
 
 ```bash
-claude mcp add --transport http willy http://127.0.0.1:47321/mcp --header "Authorization: Bearer <jeton>"
+claude mcp add --scope user willy -- "/Applications/Willy.app/Contents/MacOS/willy" mcp
 ```
 
-Ensuite, dans le CLI : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
+Pour l'app ChatGPT sur Mac (et Codex), dans `~/.codex/config.toml`, puis relancer ChatGPT :
+
+```toml
+[mcp_servers.willy]
+command = "/Applications/Willy.app/Contents/MacOS/willy"
+args = ["mcp"]
+```
+
+Une app qui ne lance pas de programme se branche en HTTP : `http://127.0.0.1:<port>/mcp`, en-tête
+`Authorization: Bearer <jeton>` (choix « HTTP » dans les réglages).
+
+Ensuite, dans l'app : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
 suivent une session (`willy_start`, `willy_wait`), la recadrent (`willy_send`), répondent aux demandes
 (`willy_permission`) et montrent le diff (`willy_changes`). Pas de fusion ni de suppression : elles
 restent à toi. La session s'affiche en direct dans l'app, les messages du superviseur marqués comme
@@ -260,7 +273,8 @@ cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --noc
 Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
 la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
 OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
-quand le projet est un dépôt git.
+quand le projet est un dépôt git. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui l'embarque,
+quand il n'est pas dans le PATH ou que son installation npm est incomplète.
 
 L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
@@ -353,8 +367,9 @@ src-tauri/src/           Cœur en Rust
                          (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
   objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
-  supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
-                         (outils willy_*) · journal.rs (événements condensés de chaque session)
+  supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
+                         (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
+                         (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
                          et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
   secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
