@@ -23,7 +23,7 @@ async fn mcp_overview(state: &AppState, root: &Path) -> McpOverview {
         errors,
         global_config: mcp::global_config_path().display().to_string(),
         project_config: root.join(".mcp.json").display().to_string(),
-        oauth_callback: format!("http://127.0.0.1:{}/callback", mcp::DEFAULT_CALLBACK_PORT),
+        oauth_callback: format!("http://127.0.0.1:{}/callback", crate::app_id::DEFAULT_CALLBACK_PORT),
     }
 }
 

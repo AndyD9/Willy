@@ -12,6 +12,7 @@
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
 use crate::agent::{ask_permission, in_turn, Ctx};
+use crate::app_id;
 use crate::images::Picture;
 use crate::terminal;
 use crate::types::*;
@@ -20,7 +21,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdin, Command};
@@ -31,9 +32,13 @@ pub const CLAUDE: &str = "claude";
 
 /// Outils retirés au CLI dans ce mode :
 /// - `AskUserQuestion` : ses questions à choix n'ont pas d'écran ici, il les pose en texte ;
-/// - ceux du serveur MCP de Willy (`claude mcp add … willy`, voir `supervise/`), s'il est déclaré
-///   chez l'utilisateur : l'agent que Willy lance ne pilote pas Willy.
-const DISALLOWED_TOOLS: &str = "AskUserQuestion,mcp__willy";
+/// - ceux du serveur MCP de l'app (`claude mcp add … willy`, voir `supervise/`) et de ses sœurs
+///   installées à côté (`app_id`), s'ils sont déclarés chez l'utilisateur : l'agent que l'app
+///   lance ne la pilote pas.
+static DISALLOWED_TOOLS: LazyLock<String> = LazyLock::new(|| {
+    let servers = std::iter::once(&app_id::MCP_NAME).chain(app_id::SIBLING_MCP_NAMES);
+    std::iter::once("AskUserQuestion".to_string()).chain(servers.map(|n| format!("mcp__{n}"))).collect::<Vec<_>>().join(",")
+});
 /// Taille maximale d'un résultat d'outil gardé pour l'affichage.
 const RESULT_CHARS: usize = 20_000;
 /// Ce que Willy garde de ce que le CLI écrit hors JSON (sortie d'erreur, lignes parasites), pour
@@ -456,7 +461,7 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, resume: bool) -> Result<Comma
         "--permission-mode",
         mode,
         "--disallowedTools",
-        DISALLOWED_TOOLS,
+        DISALLOWED_TOOLS.as_str(),
     ];
     let (found, sid) = (agent.clone(), ctx.session_id.clone());
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.

@@ -212,6 +212,7 @@ Dans les deux cas, le diff se relit dans la fenêtre des modifications. Concepti
 src/                     Interface React + Tailwind
   App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
+  appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
@@ -224,6 +225,8 @@ src/                     Interface React + Tailwind
                          pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil et session vide), UpdateCard,
                          ChangelogDialog
 src-tauri/src/           Cœur en Rust
+  app_id.rs              Identité de l'app : identifiant, nom, ~/.willy, trousseau, ports par défaut, nom MCP.
+                         Un fork la change ici, dans src/appId.ts et tauri.conf.json (un test les compare)
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
                          contexte, résumés) · prompt.rs (prompt système)

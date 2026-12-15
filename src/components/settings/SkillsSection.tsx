@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Skill, type SkillsOverview } from "../../api";
+import { HOME_DIR } from "../../appId";
 import { useConfirm } from "../Confirm";
 import { Chevron, Eye, Folder, Plus, Trash } from "../icons";
 import { field, label, ScopeToggle, SectionTitle } from "./fields";
@@ -131,7 +132,7 @@ export function SkillsSection({ projectId, onChange }: { projectId: string | nul
               commence par <span className="font-mono">name</span> et <span className="font-mono">description</span>,
               et à côté les fichiers dont il parle. Les skills d'un projet vivent dans{" "}
               <span className="font-mono">.willy/skills</span> (et <span className="font-mono">.claude/skills</span>,
-              lu aussi) ; les autres dans <span className="font-mono">~/.willy/skills</span>.
+              lu aussi) ; les autres dans <span className="font-mono">{HOME_DIR}/skills</span>.
             </>
           }
         >

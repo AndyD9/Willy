@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AgentInfo, Project, Session } from "../api";
 import { ago, agentChats, agentName, formatWork } from "../appHelpers";
+import { APP_NAME } from "../appId";
 import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Search, Spinner, Terminal, Trash } from "./icons";
 import { AgentIcon } from "../speaker";
 import { Kbd, MOD } from "./Kbd";
@@ -127,7 +128,7 @@ export function Sidebar(p: Props) {
           W
         </span>
         <span data-tauri-drag-region className="label text-fg">
-          Willy
+          {APP_NAME}
         </span>
       </div>
 

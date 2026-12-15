@@ -44,6 +44,7 @@ export interface Settings {
   useful_context: number;
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
   supervise_enabled: boolean;
+  /** Port de ce serveur ; DEFAULT_SUPERVISE_PORT (appId.ts) au départ. */
   supervise_port: number;
   /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
   agents: ExternalAgent[];
