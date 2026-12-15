@@ -32,6 +32,11 @@ const DESIGN: &str = "- For a design, mockup or UI exploration, draw it on the c
     frame per screen or variant, the shared look in the canvas styles.css. The user also retouches frames by hand (inline \
     styles, text): read a frame's file before changing it, and keep their changes.\n";
 
+/// Les réponses longues commencent par leur conclusion, que l'interface met en avant (carte « En bref »).
+const BRIEF: &str = "- When your final answer is longer than a short paragraph, start it with a line `En bref : ` followed by \
+    the conclusion in one sentence (`In short: ` if the user writes in English), optionally one more sentence of \
+    detail on the next line, then a blank line and the rest.\n";
+
 /// Pour un modèle qui ne lit pas les images.
 const BLIND: &str = "- You cannot see images: an image returned by a tool is shown to the user, you only get its mention. To \
     look at a web page or at what the project renders, use browser_open when it is listed: you get the page as text \
@@ -258,7 +263,8 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
          If you need it, ask with request_internet and say why.\n\
          - Never type the user's passwords or payment details; ask them to do it.\n\
          - Be concise and warm. Answer in the user's language. When you are done, say what you did and where the \
-         result is.\n"
+         result is.\n\
+         {BRIEF}"
     )
 }
 
@@ -293,6 +299,7 @@ pub(super) fn system_text(
              - For tasks with 3 or more steps, keep a short plan with todo_write and update it as you go.\n\
              - Use task to hand a self-contained search or sub-task to a sub-agent; it only returns its final report.{par}\n\
              - Be concise. Answer in the user's language.\n\
+             {BRIEF}\
              - When you are done, give a short summary of what you did.\n",
             os = std::env::consts::OS,
             shell = tools::shell_name(),
@@ -353,6 +360,8 @@ mod tests {
             let p = system_text(&dir, &[], &settings, sub_agent);
             assert!(p.contains("You cannot see images") && p.contains("Never start or drive another app"), "{p}");
             assert!(p.contains("browser_open") && !p.contains("{limits}"), "{p}");
+            // Seul l'agent principal répond à l'utilisateur : lui seul ouvre ses réponses par « En bref ».
+            assert_eq!(p.contains("En bref : "), !sub_agent, "{p}");
         }
         // Le serveur annonce un modèle qui lit les images : le sous-agent, sans modèle à lui, suit.
         settings.roles.main.vision = Some(true);

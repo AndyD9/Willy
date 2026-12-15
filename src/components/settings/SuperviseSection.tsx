@@ -73,7 +73,7 @@ function Copyable({ text }: { text: string }) {
   }
   return (
     <div className="flex items-start gap-2">
-      <pre className="selectable flex-1 min-w-0 font-mono text-xs whitespace-pre-wrap break-all border border-line bg-panel px-3 py-2">
+      <pre className="selectable flex-1 min-w-0 font-mono text-xs whitespace-pre-wrap break-all rounded-lg border border-line bg-panel px-3 py-2">
         {text}
       </pre>
       <button className="btn btn-sm shrink-0" onClick={copy}>

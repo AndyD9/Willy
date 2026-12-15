@@ -3,7 +3,11 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "Nouveau design : un Accueil pour lancer une session, la liste des sessions à côté du fil, des réglages par onglets, et un thème clair, sombre ou celui du système (Réglages → Apparence).",
+  "Une réponse longue s'ouvre sur son « En bref », mis en avant avec un bouton Copier, et la liste des fichiers lus suit les étapes ; le lanceur de l'accueil choisit aussi le mode d'autorisation.",
+  "Démarrage plus léger : terminaux, réglages, canevas et dialogues se chargent à leur première ouverture.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

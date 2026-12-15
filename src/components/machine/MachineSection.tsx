@@ -82,7 +82,7 @@ export function MachineSection() {
             Ce Mac ne peut pas faire tourner de machine virtuelle : il faut un Mac Apple Silicon et macOS 14 au moins.
           </p>
         ) : (
-          <div className="border border-line bg-panel px-3 py-3 space-y-3">
+          <div className="rounded-xl border border-line bg-panel p-3 space-y-3">
             <div className="flex items-center gap-3">
               <span className={`mark ${stateDot(s)}`} aria-hidden="true" />
               <div className="flex-1 min-w-0">
@@ -135,7 +135,7 @@ export function MachineSection() {
             {s.config.folders.length === 0 ? (
               <p className="text-xs text-faint">Aucun : la machine ne voit que le dossier d'échange.</p>
             ) : (
-              <ul className="border border-line divide-y divide-line">
+              <ul className="rounded-xl overflow-hidden border border-line divide-y divide-line">
                 {s.config.folders.map((f) => (
                   <li key={f.name} className="flex items-center gap-3 px-3 py-2 text-sm">
                     <div className="flex-1 min-w-0">
@@ -170,7 +170,7 @@ export function MachineSection() {
                 Instantanés
               </SectionTitle>
               {s.snapshots.length > 0 && (
-                <ul className="border border-line divide-y divide-line">
+                <ul className="rounded-xl overflow-hidden border border-line divide-y divide-line">
                   {s.snapshots.map((snap) => (
                     <li key={snap.id} className="flex items-center gap-2 px-3 py-2">
                       <span className="flex-1 min-w-0 text-sm">

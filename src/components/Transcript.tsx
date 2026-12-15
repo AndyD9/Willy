@@ -4,9 +4,10 @@
 import { groupBlocks, type Block, type ToolBlock } from "../blocks";
 import { ListCheck } from "./icons";
 import { AgentHeader, BlockView } from "./transcript/Messages";
-import { attachReasoning, splitTurn } from "./transcript/steps";
+import { attachReasoning, splitBrief, splitTurn } from "./transcript/steps";
 import { Fold, ReadGroup } from "./transcript/ToolCard";
 import { ToolImages } from "./transcript/ToolImages";
+import { BriefCard, FilesRead } from "./transcript/TurnSummary";
 import { READ_TOOLS } from "./transcript/tools";
 
 /** `reasoning` : réflexion sans texte qui précédait ce bloc (un outil), rattachée à lui. */
@@ -62,13 +63,26 @@ function StepsFold({ items }: { items: Item[] }) {
   );
 }
 
-/** Les réponses d'un auteur entre deux messages : repliées sous la réponse finale une fois le tour fini. */
+/**
+ * Les réponses d'un auteur entre deux messages. Une fois le tour fini, ses étapes se replient et la
+ * réponse finale vient après son « En bref » (s'il y en a un) et la liste des fichiers lus.
+ */
 function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (b: Block) => boolean }) {
-  const { steps, shown } = live ? { steps: [], shown: items } : splitTurn(items);
+  if (live) return <Rows items={items} isLast={isLast} />;
+  const { steps, shown } = splitTurn(items);
+  const at = shown.findIndex((i) => i.block.kind === "assistant");
+  const answer = shown[at]?.block;
+  const brief = answer?.kind === "assistant" ? splitBrief(answer.text) : null;
+  // La réponse s'affiche sans son « En bref », repris dans la carte ; `isLast` la reconnaît toujours.
+  const rest = brief && answer?.kind === "assistant" ? { ...answer, text: brief.rest } : null;
+  const visible = rest ? shown.flatMap((i, n) => (n !== at ? [i] : rest.text ? [{ ...i, block: rest }] : [])) : shown;
+  const tools = steps.map((i) => i.block).filter((b): b is ToolBlock => b.kind === "tool");
   return (
     <>
       {steps.length > 0 && <StepsFold items={steps} />}
-      <Rows items={shown} isLast={isLast} />
+      {brief && <BriefCard title={brief.title} detail={brief.detail} />}
+      {steps.length > 0 && <FilesRead tools={tools} />}
+      <Rows items={visible} isLast={(b) => isLast(b === rest && answer ? answer : b)} />
     </>
   );
 }

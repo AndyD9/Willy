@@ -1,8 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, serverOf, type ServerInfo, type Settings } from "../api";
+import { api, serverOf, type Provider, type ServerInfo, type Settings } from "../api";
 import { hostOf } from "../appHelpers";
-import type { ServerStatus } from "../components/Sidebar";
+
+/** État du serveur de modèles principal, affiché dans la barre latérale et l'accueil. */
+export interface ServerStatus {
+  ok: boolean;
+  /** Moteur annoncé par le serveur (llama.cpp, Ollama…), sinon son hôte. */
+  name: string;
+  /** Hôte et port (localhost:8080). */
+  address: string;
+  /** Adresse complète de l'API. */
+  url: string;
+  provider: Provider;
+  contextWindow: number;
+  slots: number;
+  /** Vérification en cours. */
+  checking: boolean;
+}
 
 /** Réglages, et état du serveur de l'agent principal (modèles, infos, vérifications régulières). */
 export function useServer() {
@@ -80,6 +95,9 @@ export function useServer() {
     ok: serverOk,
     checking,
     name: serverInfo?.kind ?? (mainServer.provider === "ollama" ? "Ollama" : hostOf(mainServer.base_url)),
+    address: hostOf(mainServer.base_url),
+    url: mainServer.base_url,
+    provider: mainServer.provider,
     contextWindow: serverInfo?.context_window ?? mainServer.context_window,
     slots: serverInfo?.slots ?? mainServer.slots,
   };

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
-import { Check } from "./icons";
-import { Kbd } from "./Kbd";
+import { themeChoice, setThemeChoice, type ThemeChoice } from "../theme";
+import { Check, Info } from "./icons";
+import { PageHeader } from "./PageHeader";
 import { MachineSection } from "./machine/MachineSection";
 import { NetworkSection } from "./machine/NetworkSection";
 import { ParallelSection, TranscriptSection, UsefulContextSection } from "./settings/AgentSections";
@@ -36,9 +37,13 @@ interface Props {
   /** Des modifications ne sont pas enregistrées : l'application prévient avant de quitter la page. */
   onDirty: (dirty: boolean) => void;
   onClose: () => void;
+  /** Onglet affiché : choisi ici, ou depuis la barre latérale (Outils). */
+  tab: SettingsTab;
+  onTab: (tab: SettingsTab) => void;
 }
 
-type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network";
+export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look";
+type TabId = SettingsTab;
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "models", label: "Modèles", hint: "Les serveurs qui font tourner tes modèles, et le modèle de chaque rôle." },
@@ -49,6 +54,7 @@ const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "supervise", label: "Pilotage", hint: "Laisser une app qui parle MCP (Claude, ChatGPT…) piloter le modèle local." },
   { id: "machine", label: "Machine", hint: "L'ordinateur de l'Assistant : une machine Linux à lui, sur ton Mac." },
   { id: "network", label: "Réseau", hint: "Ce que la machine demande sur Internet, et l'interrupteur pour le couper." },
+  { id: "look", label: "Apparence", hint: "Clair, sombre, ou comme le système." },
 ];
 const ASSISTANT_TABS: TabId[] = ["machine", "network"];
 
@@ -56,12 +62,11 @@ const ASSISTANT_TABS: TabId[] = ["machine", "network"];
  * Réglages, en page pleine à la place de la session : sections à gauche, contenu au centre,
  * Enregistrer dans la barre du haut. La barre latérale de l'application reste utilisable.
  */
-export function SettingsPage({ settings, projectId, onSkillsChange, assistant, onSave, onDirty, onClose }: Props) {
+export function SettingsPage({ settings, projectId, onSkillsChange, assistant, onSave, onDirty, onClose, tab, onTab: setTab }: Props) {
   /** Machine et Réseau ne servent qu'à l'Assistant : absents là où il ne tourne pas. */
   const tabs = assistant ? TABS : TABS.filter((t) => !ASSISTANT_TABS.includes(t.id));
   const [s, setS] = useState<Settings>(settings);
   const [probes, setProbes] = useState<Record<string, Probe>>({});
-  const [tab, setTab] = useState<TabId>("models");
   /** L'utilisateur a modifié quelque chose (les valeurs reprises du serveur ne comptent pas). */
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -206,68 +211,130 @@ export function SettingsPage({ settings, projectId, onSkillsChange, assistant, o
     supervise: <SuperviseSection settings={s} onChange={patch} />,
     machine: <MachineSection />,
     network: <NetworkSection />,
+    look: <LookSection />,
   };
+  const mainServer = s.servers.find((x) => x.id === mainId);
+  const activeRoles = Object.values(s.roles).filter((r) => r.model).length;
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-bg">
-      <header data-tauri-drag-region className="h-10 shrink-0 flex items-stretch border-b border-line">
-        <button className="cell border-r" onClick={onClose} title="Revenir à la session">
-          <span aria-hidden="true">←</span> Retour <Kbd>Échap</Kbd>
-        </button>
-        <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center gap-3 px-4">
-          <h1 data-tauri-drag-region className="text-sm font-medium">
-            Réglages
-          </h1>
-          {dirty ? (
-            <span className="flex items-center gap-2 text-xs text-muted" role="status">
-              <span className="mark bg-fg" /> Modifications non enregistrées
+    <div className="absolute inset-0 z-20 flex flex-col bg-canvas">
+      <PageHeader over="Réglages" title={current.label}>
+        {dirty ? (
+          <span className="hidden lg:flex items-center gap-2 text-xs text-muted" role="status">
+            <span className="mark bg-accent" /> Non enregistré
+          </span>
+        ) : (
+          saved && (
+            <span className="hidden lg:flex items-center gap-2 text-xs text-muted" role="status">
+              <Check className="text-ok" /> Enregistré
             </span>
-          ) : (
-            saved && (
-              <span className="flex items-center gap-2 text-xs text-muted" role="status">
-                <Check className="text-ok" /> Enregistré
-              </span>
-            )
-          )}
-        </div>
-        <button className="cell border-l" disabled={!dirty || saving} onClick={reset} title="Revenir aux réglages enregistrés">
-          Annuler les modifications
+          )
+        )}
+        <button className="btn btn-lg" onClick={dirty ? reset : onClose} disabled={saving} title={dirty ? "Revenir aux réglages enregistrés" : "Revenir à la session (Échap)"}>
+          {dirty ? "Annuler les modifications" : "Fermer"}
         </button>
-        <button
-          className="flex items-center px-4 text-xs font-semibold bg-accent text-accent-fg hover:bg-accent-hover disabled:bg-raised disabled:text-faint"
-          disabled={!dirty || saving}
-          onClick={save}
-        >
-          Enregistrer
+        <button className="btn btn-primary btn-lg" disabled={!dirty || saving} onClick={save}>
+          <Check /> Enregistrer
         </button>
-      </header>
+      </PageHeader>
 
-      <div className="flex-1 min-h-0 flex">
-        <nav className="w-56 shrink-0 py-2 border-r border-line bg-panel overflow-y-auto" aria-label="Sections des réglages">
-          {tabs.map((t, i) => (
-            <button
-              key={t.id}
-              aria-current={t.id === tab ? "page" : undefined}
-              className={`w-full h-8 flex items-center gap-3 pl-3 pr-4 border-l-4 text-xs text-left ${
-                t.id === tab ? "border-fg bg-raised text-fg" : "border-transparent text-muted hover:bg-hover hover:text-fg"
-              }`}
-              onClick={() => setTab(t.id)}
-            >
-              <span className="font-mono text-faint">{String(i + 1).padStart(2, "0")}</span>
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        {/* key : chaque section repart du haut. */}
-        <div key={tab} className="flex-1 min-w-0 overflow-y-auto">
-          <div className="max-w-2xl mx-auto px-8 py-8">
-            <div className="label mb-2">Réglages · {String(tabs.indexOf(current) + 1).padStart(2, "0")}</div>
-            <h2 className="text-lg font-medium tracking-tight">{current.label}</h2>
-            <p className="mt-1 mb-8 pb-8 border-b border-line text-sm text-muted">{current.hint}</p>
-            <div className="space-y-8">{sections[current.id]}</div>
+      {/* key : chaque section repart du haut. */}
+      <div key={tab} className="flex-1 min-h-0 overflow-y-auto">
+        <div className="px-1 pt-2 pb-1 flex flex-col gap-6">
+          <nav role="tablist" aria-label="Sections des réglages" className="seg overflow-x-auto">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={t.id === tab}
+                title={t.hint}
+                className="seg-item"
+                onClick={() => setTab(t.id)}
+              >
+                {t.id === tab && <span className="mark bg-accent" />}
+                {t.label}
+              </button>
+            ))}
+          </nav>
+          <div className="flex flex-wrap items-start gap-6">
+            <div className="flex-[999_1_32rem] min-w-0">
+              <p className="mb-6 text-sm text-muted">{current.hint}</p>
+              <div className="space-y-8">{sections[current.id]}</div>
+            </div>
+            <aside className="flex-[1_1_16rem] max-w-xs flex flex-col gap-4">
+              <section className="card p-5 flex flex-col gap-2">
+                <h2 className="text-base font-semibold mb-1">En un coup d'œil</h2>
+                <Glance label="Serveurs">{s.servers.length}</Glance>
+                <Glance label="Modèle">
+                  <span className="font-mono text-xs">{s.roles.main.model || "aucun"}</span>
+                </Glance>
+                {mainServer && <Glance label="Contexte">{mainServer.context_window.toLocaleString("fr-FR")}</Glance>}
+                {mainServer && <Glance label="Slots">{mainServer.slots}</Glance>}
+                <div className="flex items-baseline justify-between pt-3 mt-1 border-t border-line">
+                  <span className="text-sm font-medium" title="Rôles qui ont un modèle">Rôles actifs</span>
+                  <span className="text-xl font-semibold tracking-tight">
+                    {activeRoles} sur {Object.keys(s.roles).length}
+                  </span>
+                </div>
+              </section>
+              {dirty && (
+                <section className="flex gap-3 p-4 rounded-xl border border-accent-line bg-accent-soft text-accent-ink" role="status">
+                  <span className="h-5 flex items-center"><Info /></span>
+                  <div className="text-sm">
+                    <div className="font-semibold">Modifications non enregistrées</div>
+                    <div className="mt-1 opacity-90">Les sessions en cours gardent l'ancien réglage jusqu'à ce que tu enregistres.</div>
+                  </div>
+                </section>
+              )}
+            </aside>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function Glance({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 h-7 text-sm">
+      <span className="text-muted">{label}</span>
+      <span className="truncate">{children}</span>
+    </div>
+  );
+}
+
+const LOOKS: { id: ThemeChoice; label: string; hint: string }[] = [
+  { id: "system", label: "Système", hint: "Suit macOS : clair le jour, sombre le soir si tu l'as réglé ainsi." },
+  { id: "light", label: "Clair", hint: "Papier chaud et cartes blanches." },
+  { id: "dark", label: "Sombre", hint: "Fond presque noir, mêmes repères jaunes." },
+];
+
+/** Thème de l'interface : s'applique tout de suite, sans passer par Enregistrer. */
+function LookSection() {
+  const [choice, setChoice] = useState<ThemeChoice>(themeChoice);
+  return (
+    <section className="card p-5 flex flex-col gap-3">
+      <h3 className="text-base font-semibold">Thème</h3>
+      <div role="radiogroup" aria-label="Thème" className="grid grid-cols-3 gap-3">
+        {LOOKS.map((l) => (
+          <button
+            key={l.id}
+            role="radio"
+            aria-checked={choice === l.id}
+            onClick={() => {
+              setThemeChoice(l.id);
+              setChoice(l.id);
+            }}
+            className={`flex flex-col gap-1 p-4 rounded-lg border text-left ${
+              choice === l.id ? "border-accent-edge shadow-[0_0_0_4px_var(--color-accent-soft)]" : "border-line hover:border-line-strong"
+            }`}
+          >
+            <span className="text-sm font-semibold">{l.label}</span>
+            <span className="text-xs text-faint">{l.hint}</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-faint">S'applique tout de suite, sans enregistrer.</p>
+    </section>
   );
 }

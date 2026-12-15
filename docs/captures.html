@@ -53,6 +53,8 @@
       }];
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
       const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
+      // Résultat d'un read_file : lignes numérotées comme les rend Willy (tools/fs.rs, numbered).
+      const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${String(from + i).padStart(5)}\t…`).join("\n");
       const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
       const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
@@ -72,7 +74,7 @@
               call("r3", "grep", { pattern: "fetch_forecast", path: "src" }), call("r4", "list_dir", { path: "src/meteo" }),
               call("k1", "task", { description: "Repérer les autres appels réseau", prompt: "Liste les fonctions de src/meteo qui appellent le réseau." }),
             ] }),
-            ok("r1"), ok("r2"), ok("r3"), ok("r4"),
+            ok("r1", lines(1, 64)), ok("r2", lines(1, 38)), ok("r3"), ok("r4"),
             m({ role: "assistant", content: "", tool_calls: [call("k1a", "grep", { pattern: "requests\\.", path: "src/meteo" }), call("k1b", "read_file", { path: "src/meteo/alerts.py" })] }, "k1"),
             m({ role: "tool", tool_call_id: "k1a", content: "2 résultats" }, "k1"), m({ role: "tool", tool_call_id: "k1b", content: "…" }, "k1"),
             ok("k1", "Deux appels réseau : `fetch_forecast` (client.py) et `fetch_alerts` (alerts.py)."),
@@ -84,7 +86,7 @@
               call("b1", "bash", { command: "uv run pytest -q" }),
             ] }),
             ok("p1"), ok("w1"), ok("e1"), ok("w2"), ok("b1", "14 passed in 0.42s"),
-            m({ role: "assistant", content: "C'est fait. Le cache est en place et les tests passent (14/14).\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
+            m({ role: "assistant", content: "En bref : les prévisions passent par un cache disque de 10 minutes par ville.\nLes 14 tests passent, dont 4 nouveaux pour le cache.\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
           ],
           plan: todos.map((content) => ({ content, status: "completed" })),
           running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), supervision: null, agent: null,
@@ -201,6 +203,7 @@
         list_agents: () => [],
         get_session_data: (a) => dataOf(a.id),
         create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
         // Un tour simulé : le message est enregistré, puis une courte réponse arrive par évènements.
         send_message: (a) => {
           const d = dataOf(a.sessionId);
@@ -420,7 +423,7 @@
         assistant: async () => { await click("Menus de la semaine"); },
         machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
         servers: async () => { await click("Arrondi des températures"); },
-        design: async () => { await click("Arrondi des températures"); await click("Design"); },
+        design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {
           await click("Export CSV par semaine");
           // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à

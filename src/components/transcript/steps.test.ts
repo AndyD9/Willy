@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ToolBlock } from "../../blocks";
-import { attachReasoning, splitTurn, toolParts } from "./steps";
+import { attachReasoning, filesRead, splitBrief, splitTurn, toolParts } from "./steps";
 
 const tool = (name: string, status: ToolBlock["status"] = "done"): ToolBlock => ({
   kind: "tool", id: name, name, args: "{}", result: "ok", images: [], isError: status === "error", status, permission: null, children: [],
@@ -43,5 +43,47 @@ describe("étapes d'un tour fini", () => {
     expect(kinds(merged)).toEqual(["grep", "assistant", "assistant", "assistant"]);
     expect(merged[0].reasoning).toBe("je cherche");
     expect(merged.slice(1).every((i) => i.reasoning === undefined)).toBe(true);
+  });
+});
+
+describe("« En bref » d'une réponse", () => {
+  it("sépare la conclusion, son détail et la suite", () => {
+    expect(splitBrief("En bref : la version vient du run.\nLe code reste en 0.3.0.\n\nDans `release.yml`…")).toEqual({
+      title: "la version vient du run.",
+      detail: "Le code reste en 0.3.0.",
+      rest: "Dans `release.yml`…",
+    });
+  });
+
+  it("accepte le gras et l'anglais", () => {
+    expect(splitBrief("**En bref :** c'est réglé.")?.title).toBe("c'est réglé.");
+    expect(splitBrief("**En bref : c'est réglé.**")?.title).toBe("c'est réglé.");
+    expect(splitBrief("In short: done.\n\nMore.")).toEqual({ title: "done.", detail: "", rest: "More." });
+  });
+
+  it("ignore une réponse qui ne commence pas ainsi", () => {
+    expect(splitBrief("Voici en bref : rien.")).toBeNull();
+    expect(splitBrief("En bref, rien.")).toBeNull();
+    expect(splitBrief("En bref :\n\nrien")).toBeNull();
+  });
+});
+
+describe("fichiers lus d'un tour", () => {
+  const read = (path: string, result: string, status: ToolBlock["status"] = "done"): ToolBlock => ({
+    ...tool("read_file", status), id: path + result.length, args: JSON.stringify({ path }), result,
+  });
+
+  it("donne les lignes rendues par chaque lecture", () => {
+    const rows = filesRead([
+      read("a.yml", "   98\tx\n   99\ty\n  108\tz\n… 40 lignes de plus"),
+      read("b.json", "    1\t{"),
+      read("c.txt", "(fichier vide)"),
+      tool("bash"),
+    ]);
+    expect(rows.map((r) => [r.path, r.lines])).toEqual([["a.yml", "98-108"], ["b.json", "1"], ["c.txt", "—"]]);
+  });
+
+  it("saute les lectures en erreur ou sans chemin", () => {
+    expect(filesRead([read("a", "introuvable", "error"), { ...tool("read_file"), args: "{" }])).toEqual([]);
   });
 });

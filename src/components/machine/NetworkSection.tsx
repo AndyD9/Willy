@@ -52,7 +52,7 @@ export function NetworkSection() {
         <SectionTitle hint="Couper Internet débranche la carte réseau de la machine et ferme le proxy de l'app. Sans Internet, Willy peut te demander de le rebrancher, en disant pourquoi.">
           Internet
         </SectionTitle>
-        <div className="flex items-center gap-3 border border-line bg-panel px-3 py-3">
+        <div className="flex items-center gap-3 rounded-lg border border-line bg-panel px-3 py-3">
           <span className={`mark ${on ? "bg-ok" : "bg-faint"}`} aria-hidden="true" />
           <span className="flex-1 text-sm">{on ? "Branché" : "Coupé"}</span>
           <button className={`btn btn-sm ${on ? "" : "btn-primary"}`} onClick={toggle}>
@@ -90,7 +90,7 @@ export function NetworkSection() {
             {byHour(shown).map(([hour, group]) => (
               <div key={hour} className="space-y-1">
                 <div className="text-xs text-muted">{hourLabel(hour)}</div>
-                <ul className="border border-line divide-y divide-line">
+                <ul className="rounded-lg overflow-hidden border border-line divide-y divide-line">
                   {group.map((r) => (
                     <li key={`${r.host} ${r.session}`} className="flex items-center gap-3 px-3 py-1 text-sm">
                       <span className="flex-1 min-w-0 truncate font-mono text-xs selectable">{r.host}</span>

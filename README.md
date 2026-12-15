@@ -6,15 +6,19 @@ et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa
 Une session peut aussi être confiée à un agent CLI que tu as déjà (Claude Code, Gemini CLI…), sur
 ton abonnement, et repasser au modèle local en cours de route.
 
-Deux parties, qu'on choisit en haut de la barre latérale. **Code**, l'agent dans tes dossiers de
-projet : tout ce qui suit. **Assistant** (macOS 14 et plus, Apple Silicon), un chat pour le
+Deux parties, qu'on ouvre depuis la barre latérale. **Code** (entrée **Sessions** et tes dossiers),
+l'agent dans tes dossiers de projet : tout ce qui suit. **Assistant** (macOS 14 et plus, Apple Silicon), un chat pour le
 quotidien où l'agent a son propre ordinateur : une machine Linux avec un bureau, lancée par l'app
 elle-même, où il installe, navigue, clique et laisse tourner ce qu'il veut sans toucher à ton Mac.
 Il garde une mémoire et mène seul des objectifs sur la durée (voir [L'Assistant](#lassistant) et
 [La machine](#la-machine) ; le plan est dans [docs/PLAN-assistant.md](docs/PLAN-assistant.md)).
 Sous Windows, sur un Mac Intel ou avant macOS 14, Willy n'a que Code.
 
-![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
+L'**Accueil** lance une session dans un dossier, avec son mode d'autorisation, et montre les sessions récentes et l'état du serveur
+de modèles ; `⌘K` cherche sessions, fichiers, passages et actions. L'interface suit le thème clair ou sombre
+du système, ou celui choisi dans Réglages → **Apparence**.
+
+![Une session de Willy : la liste des sessions et l'occupation du contexte à gauche, le fil de l'agent avec exploration, sous-agent, écritures et tests, puis son plan](docs/images/session.png)
 
 ## En images
 
@@ -174,7 +178,7 @@ Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
 ## L'Assistant
 
-La bulle en haut de la barre latérale ouvre l'Assistant, les chevrons `</>` ouvrent Code. La partie
+**Assistant**, dans la barre latérale, ouvre l'Assistant ; **Sessions** ou un dossier ouvrent Code. La partie
 choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
 sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
 mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
@@ -318,7 +322,7 @@ Changer de moteur, comparer et garder n'ont été vérifiés que par les tests e
 pas encore dans la fenêtre de Willy.
 
 **Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
-place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
+place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
 une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
 
@@ -335,16 +339,20 @@ src/                     Interface React + Tailwind
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
+  theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
+  lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
-                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas
+                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
+                         usePref (liste et panneau affichés, selon la largeur par défaut)
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
-  components/            Sidebar (bascule Assistant / Code), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
-                         ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils), Home (accueil), SessionsColumn
+                         (liste des sessions) et ContextCard (contexte), PageHeader, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+                         ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
-                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant et de Code, session vide), UpdateCard,
+                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant, session vide), UpdateCard,
                          ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
   components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
                          Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
@@ -499,7 +507,9 @@ Points propres aux modèles locaux :
   sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
   reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
   l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
-  pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil.
+  pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil. Sous les
+  étapes repliées, la liste des fichiers lus, avec les lignes lues ; une réponse longue commence par
+  « En bref : » et sa conclusion, mise en avant dans une carte avec un bouton pour la copier.
 - **Temps de travail** : sous chaque session de la liste et dans le panneau de droite (Environnement),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
   à la fin de chaque tour.

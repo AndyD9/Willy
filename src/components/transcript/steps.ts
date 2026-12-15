@@ -55,3 +55,47 @@ export function attachReasoning<T extends { block: Block }>(items: T[]): (T & { 
   });
   return out;
 }
+
+/** « En bref : … » en tête d'une réponse (le prompt le demande pour les réponses longues). */
+const BRIEF = /^(\*\*|__)?(en bref|in short|tl;?dr)(\s*[:：])?(\*\*|__)?(\s*[:：])?[ \t]*/i;
+
+/**
+ * Sépare le « En bref » d'une réponse : sa première ligne (la conclusion), le reste de son
+ * paragraphe (le détail), puis la suite de la réponse. Null si la réponse ne commence pas ainsi.
+ */
+export function splitBrief(text: string): { title: string; detail: string; rest: string } | null {
+  const start = text.trimStart();
+  const m = BRIEF.exec(start);
+  if (!m || !(m[3] || m[5])) return null;
+  const body = start.slice(m[0].length);
+  const end = body.search(/\n[ \t]*\n/);
+  const para = (end < 0 ? body : body.slice(0, end)).trim();
+  const [first = "", ...more] = para.split("\n");
+  const title = first.replace(/(\*\*|__)\s*$/, "").trim();
+  if (!title) return null;
+  return { title, detail: more.join("\n").trim(), rest: end < 0 ? "" : body.slice(end).trim() };
+}
+
+/** Lignes qu'une lecture a rendues (« 98-108 »), d'après les numéros de ligne de son résultat. */
+export function readLines(result: string | null): string {
+  const nums = [...(result ?? "").matchAll(/^ *(\d+)\t/gm)].map((m) => m[1]);
+  if (nums.length === 0) return "—";
+  return nums.length === 1 ? nums[0] : `${nums[0]}-${nums[nums.length - 1]}`;
+}
+
+/** Les fichiers lus d'un tour, dans l'ordre, avec les lignes rendues. Les lectures en erreur n'y sont pas. */
+export function filesRead(tools: ToolBlock[]): { id: string; path: string; lines: string }[] {
+  return tools
+    .filter((t) => t.name === "read_file" && t.status === "done" && !t.isError)
+    .map((t) => {
+      let path = "";
+      try {
+        const a = JSON.parse(t.args);
+        if (typeof a?.path === "string") path = a.path;
+      } catch {
+        /* arguments illisibles : la lecture est sautée */
+      }
+      return { id: t.id, path, lines: readLines(t.result) };
+    })
+    .filter((r) => r.path);
+}

@@ -64,8 +64,9 @@ function ServerCard({
 }) {
   const info = probe?.info;
   const detected = info?.context_window != null;
+  // Contrôles arrondis à 8, à 12 px des bords : 20.
   return (
-    <div className="border border-line p-4 space-y-3">
+    <div className="rounded-2xl border border-line p-3 space-y-3">
       <div className="flex items-center gap-2">
         <input
           className="h-7 bg-transparent text-xs font-medium outline-none border-b border-transparent focus:border-line"
@@ -73,7 +74,7 @@ function ServerCard({
           onChange={(e) => onChange({ name: e.target.value })}
         />
         {removable && (
-          <button className="ml-auto btn-icon hover:text-bad" title="Retirer ce serveur" aria-label="Retirer ce serveur" onClick={onRemove}>
+          <button className="ml-auto btn-icon rounded-md hover:text-bad" title="Retirer ce serveur" aria-label="Retirer ce serveur" onClick={onRemove}>
             <Trash className="w-4 h-4" />
           </button>
         )}

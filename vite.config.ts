@@ -33,6 +33,17 @@ function demoRetouch(): Plugin {
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss(), demoRetouch()],
   clearScreen: false,
+  build: {
+    rolldownOptions: {
+      output: {
+        // Bibliothèques du premier écran (React, Markdown, API Tauri) à part du code de l'app ; xterm
+        // reste avec les terminaux, chargés à la demande (src/lazy.tsx).
+        codeSplitting: {
+          groups: [{ name: (id: string) => (id.includes("node_modules") && !id.includes("@xterm") ? "vendor" : null) }],
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,
