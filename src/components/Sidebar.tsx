@@ -127,7 +127,7 @@ export function Sidebar(p: Props) {
           W
         </span>
         <span data-tauri-drag-region className="label text-fg">
-          Willy
+          WillyAgent
         </span>
       </div>
 

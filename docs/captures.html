@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings (rien : l'accueil).
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine (rien : l'accueil).
     -->
     <script>
       // Chrome sans fenêtre, en temps virtuel, ne sert pas requestAnimationFrame : l'interface, qui
@@ -134,6 +134,11 @@
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willyagent/skills/revue-de-pr" },
       ];
       const handlers = {};
+      const machine = {
+        state: "running", step: null, progress: null, installed: true, ready: true, error: null,
+        disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/WillyAgent/Échange", supported: true,
+        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true },
+      };
       const table = {
         get_settings: () => settings,
         save_settings: (a) => { settings = a.settings; return null; },
@@ -261,6 +266,17 @@
         skills_list: () => ({ skills, global_dir: "/Users/demo/.willyagent/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
         mcp_config_file: () => "~/.willyagent/mcp.json",
         supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
+        // Machine de WillyAgent : allumée, premier démarrage fini (src/components/machine/machineApi.ts).
+        machine_status: () => machine,
+        machine_set_resources: (a) => { Object.assign(machine.config, { cpus: a.cpus, memory_gb: a.memoryGb }); return machine.config; },
+        machine_stop: () => { Object.assign(machine, { state: "stopped", ready: false }); },
+        machine_start: () => { Object.assign(machine, { state: "running", ready: true }); },
+        machine_pause: () => { machine.state = "paused"; },
+        machine_resume: () => { machine.state = "running"; },
+        machine_prepare: () => { Object.assign(machine, { state: "preparing", step: "Téléchargement de Debian 13", progress: [96 << 20, 287 << 20] }); },
+        machine_cancel_prepare: () => { Object.assign(machine, { state: "absent", step: null, progress: null }); },
+        machine_delete: () => { Object.assign(machine, { state: "absent", installed: false, ready: false, disk_used: 0 }); },
+        machine_open_exchange: () => null,
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
         "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },
         "plugin:app|version": () => "0.2.3",
@@ -293,6 +309,7 @@
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
         permission: async () => {
           await click("Export CSV par semaine");
           // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à

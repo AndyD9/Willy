@@ -1,0 +1,228 @@
+// Réglages → Machine : la machine de WillyAgent, son état et ses commandes. Tout s'applique
+// tout de suite, sans passer par « Enregistrer ».
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState } from "react";
+import { useConfirm } from "../Confirm";
+import { SectionTitle, field } from "../settings/fields";
+import { CPUS, MEMORY_GB, machineApi, percent, size, stateLabel, type MachineStatus } from "./machineApi";
+
+/** Couleur de la pastille d'état. */
+function dot(s: MachineStatus): string {
+  if (s.state === "error" || s.error) return "bg-bad";
+  if (s.state === "running" && s.ready) return "bg-ok";
+  if (s.state === "absent" || s.state === "stopped") return "bg-faint";
+  return "bg-accent";
+}
+
+export function MachineSection() {
+  const [status, setStatus] = useState<MachineStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [confirm, confirmNode] = useConfirm();
+
+  const refresh = () => machineApi.status().then(setStatus, (e) => setFailure(String(e)));
+
+  useEffect(() => {
+    refresh();
+    const un = listen("machine", refresh);
+    // La place prise par le disque change sans signal : relue de temps en temps.
+    const timer = setInterval(refresh, 5000);
+    return () => {
+      un.then((f) => f());
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await action();
+    } catch (e) {
+      setFailure(String(e));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  async function remove() {
+    const ok = await confirm({
+      title: "Supprimer la machine",
+      message:
+        "Son disque est effacé, avec tout ce que l'agent y a installé ou écrit. Ça ne se rattrape pas. Le dossier d'échange reste, avec ses fichiers.",
+      confirmLabel: "Supprimer",
+      danger: true,
+    });
+    if (ok) run(machineApi.remove);
+  }
+
+  if (!status) return null;
+  const s = status;
+  const p = percent(s);
+  const stopped = s.state === "absent" || s.state === "stopped";
+  const error = failure ?? s.error;
+
+  return (
+    <>
+      <section className="space-y-3">
+        <SectionTitle hint="Un ordinateur à WillyAgent : Debian 13 avec le bureau Xfce, qui tourne sur ton Mac sans toucher à tes fichiers. Le dossier d'échange est le seul pont entre vous.">
+          La machine
+        </SectionTitle>
+        {!s.supported ? (
+          <p className="text-xs text-bad leading-5">
+            Ce Mac ne peut pas faire tourner de machine virtuelle : il faut un Mac Apple Silicon et macOS 14 au moins.
+          </p>
+        ) : (
+          <div className="border border-line bg-panel px-3 py-3 space-y-3">
+            <div className="flex items-center gap-3">
+              <span className={`mark ${dot(s)}`} aria-hidden="true" />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm">{stateLabel(s)}</div>
+                {s.step && <div className="text-xs text-muted truncate">{s.step}</div>}
+              </div>
+              <Actions status={s} busy={busy} run={run} />
+            </div>
+            {p !== null && (
+              <div className="space-y-1">
+                <div className="h-1 bg-raised" role="progressbar" aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-1 bg-accent" style={{ width: `${p}%` }} />
+                </div>
+                <div className="text-xs text-faint font-mono">
+                  {s.progress && `${size(s.progress[0])} / ${size(s.progress[1])}`} · {p} %
+                </div>
+              </div>
+            )}
+            {s.state === "absent" && (
+              <p className="text-xs text-faint leading-5">
+                La préparation télécharge l'image officielle de Debian 13 (300 Mo, vérifiée). Au premier démarrage, la
+                machine installe son bureau et Chromium (environ 1,5 Go, plusieurs minutes). Il faut 10 Go libres.
+              </p>
+            )}
+          </div>
+        )}
+        {error && <p className="text-xs text-bad leading-5 selectable">{error}</p>}
+      </section>
+
+      {s.supported && (
+        <>
+          <Resources status={s} disabled={!stopped || busy} onSaved={refresh} />
+
+          <section className="space-y-3">
+            <SectionTitle hint="Ce que tu y poses, la machine le voit dans ~/Échange, et inversement. Elle ne voit rien d'autre de ton Mac.">
+              Dossier d'échange
+            </SectionTitle>
+            <div className="flex items-center gap-2">
+              <span className="selectable flex-1 min-w-0 truncate font-mono text-xs">{s.exchange}</span>
+              <button className="btn btn-sm shrink-0" onClick={() => run(machineApi.openExchange)}>
+                Ouvrir dans le Finder
+              </button>
+            </div>
+          </section>
+
+          {s.state !== "absent" && (
+            <section className="space-y-3">
+              <SectionTitle>Disque</SectionTitle>
+              <p className="text-xs text-muted">
+                {size(s.disk_used)} écrits, sur {s.config.disk_gb} Go au plus.
+              </p>
+              {s.state === "stopped" && (
+                <button className="btn btn-sm border-bad/60 text-bad hover:text-bad hover:bg-bad/10" disabled={busy} onClick={remove}>
+                  Supprimer la machine…
+                </button>
+              )}
+            </section>
+          )}
+        </>
+      )}
+      {confirmNode}
+    </>
+  );
+}
+
+/** Les boutons qui conviennent à l'état de la machine. */
+function Actions({ status: s, busy, run }: { status: MachineStatus; busy: boolean; run: (a: () => Promise<unknown>) => void }) {
+  const button = (label: string, action: () => Promise<unknown>, primary = false) => (
+    <button key={label} className={`btn btn-sm ${primary ? "btn-primary" : ""}`} disabled={busy} onClick={() => run(action)}>
+      {label}
+    </button>
+  );
+  switch (s.state) {
+    case "absent":
+      return button("Préparer la machine", machineApi.prepare, true);
+    case "preparing":
+      return button("Arrêter", machineApi.cancelPrepare);
+    case "stopped":
+    case "error":
+      return button("Démarrer", machineApi.start, true);
+    case "running":
+      return (
+        <div className="flex gap-2">
+          {button("Pause", machineApi.pause)}
+          {button("Éteindre", machineApi.stop)}
+        </div>
+      );
+    case "paused":
+      return (
+        <div className="flex gap-2">
+          {button("Reprendre", machineApi.resume, true)}
+          {button("Éteindre", machineApi.stop)}
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
+/** Cœurs et mémoire, modifiables machine éteinte ; pris en compte au démarrage suivant. */
+function Resources({ status: s, disabled, onSaved }: { status: MachineStatus; disabled: boolean; onSaved: () => void }) {
+  const [cpus, setCpus] = useState(String(s.config.cpus));
+  const [memory, setMemory] = useState(String(s.config.memory_gb));
+  useEffect(() => {
+    setCpus(String(s.config.cpus));
+    setMemory(String(s.config.memory_gb));
+  }, [s.config.cpus, s.config.memory_gb]);
+
+  const save = () => {
+    const c = Number(cpus) || s.config.cpus;
+    const m = Number(memory) || s.config.memory_gb;
+    if (c === s.config.cpus && m === s.config.memory_gb) return;
+    machineApi.setResources(c, m).then(onSaved, onSaved);
+  };
+
+  return (
+    <section className="space-y-3">
+      <SectionTitle hint="Prise sur ton Mac, à côté du serveur de modèles. Modifiable machine éteinte, pris en compte au démarrage suivant.">
+        Ressources
+      </SectionTitle>
+      <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
+        <input
+          className={field}
+          type="number"
+          min={CPUS.min}
+          max={CPUS.max}
+          value={cpus}
+          disabled={disabled}
+          onChange={(e) => setCpus(e.target.value)}
+          onBlur={save}
+          aria-label="Cœurs"
+        />
+        <p className="text-xs text-faint">Cœurs ({CPUS.min} à {CPUS.max})</p>
+        <input
+          className={field}
+          type="number"
+          min={MEMORY_GB.min}
+          max={MEMORY_GB.max}
+          value={memory}
+          disabled={disabled}
+          onChange={(e) => setMemory(e.target.value)}
+          onBlur={save}
+          aria-label="Mémoire en Go"
+        />
+        <p className="text-xs text-faint">
+          Mémoire, en Go ({MEMORY_GB.min} à {MEMORY_GB.max})
+        </p>
+      </div>
+    </section>
+  );
+}

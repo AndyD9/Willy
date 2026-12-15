@@ -1,0 +1,5 @@
+# `cargo run` (donc `pnpm tauri dev`) et `cargo test` signent d'abord le programme avec
+# l'entitlement de virtualisation : sans lui, la machine de WillyAgent ne démarre pas.
+# Le build de l'app le reçoit par bundle.macOS.entitlements (tauri.conf.json).
+[target.aarch64-apple-darwin]
+runner = "../scripts/run-signed.sh"

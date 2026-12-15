@@ -88,6 +88,8 @@ pub struct AppState {
     pub agent_runs: crate::agents::Runs,
     /// Agents CLI ouverts par ACP, un processus par session (voir `agents/acp.rs`).
     pub acp: crate::agents::acp::Connections,
+    /// La machine de WillyAgent (voir `machine.rs`).
+    pub machine: crate::machine::Machine,
 }
 
 impl AppState {
@@ -107,6 +109,7 @@ impl AppState {
             browsers: Default::default(),
             agent_runs: crate::agents::Runs::default(),
             acp: Default::default(),
+            machine: Default::default(),
         }
     }
 

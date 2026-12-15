@@ -1,10 +1,12 @@
 # WillyAgent
 
-Fork de [Willy](https://github.com/AndyD9/Willy) (à partir de la 0.5.2) qui aura son propre
-ordinateur : une VM Linux avec un bureau, lancée par l'app elle-même, où l'agent installe, navigue,
+Fork de [Willy](https://github.com/AndyD9/Willy) (à partir de la 0.5.2) en deux parties : **Code**,
+Willy tel quel, et à venir **Assistant**, un chat pour le quotidien où l'agent a son propre
+ordinateur : une VM Linux avec un bureau, lancée par l'app elle-même, où il installe, navigue,
 clique et laisse tourner ce qu'il veut sans toucher à ton Mac. Le plan est dans
-[docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant, c'est Willy sous un autre
-nom** : la machine n'existe pas encore.
+[docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, la machine se crée, démarre
+jusqu'à son bureau et s'éteint, mais l'agent ne s'en sert pas encore : ses outils travaillent
+toujours sur ton Mac, comme dans Willy.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -20,6 +22,33 @@ git fetch upstream && git merge upstream/main
 Le code propre à WillyAgent va dans ses propres modules, pour que ces fusions restent simples.
 `src/changelog.ts` garde toujours notre version (`.gitattributes`) ; il faut une fois par clone
 `git config merge.ours.driver true`.
+
+## La machine
+
+Réglages → **Machine**. « Préparer la machine » télécharge l'image officielle de Debian 13 pour
+arm64 (300 Mo, version figée et vérifiée par sa somme SHA-512) et en fait le disque de la
+machine. « Démarrer » la lance avec Virtualization.framework, le framework d'Apple : rien à
+installer. Au premier démarrage, elle installe le bureau Xfce et Chromium (environ 1,5 Go depuis
+les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une dizaine de secondes.
+
+- **Où** : `~/Library/Application Support/dev.willyagent.app/machine/` (disque creux de 20 Go au plus,
+  environ 4 Go réellement écrits après l'installation). « Supprimer la machine » efface tout.
+- **Dedans** : l'utilisateur `willy`, sans mot de passe, administrateur (`sudo`), session ouverte
+  automatiquement ; la langue, le clavier et le fuseau du Mac. Internet par le NAT de macOS.
+- **Dossier d'échange** : `~/WillyAgent/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
+  seul dossier de ton Mac qu'elle voit.
+- **Ressources** : 4 cœurs et 4 Go de mémoire par défaut, modifiables machine éteinte.
+- Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
+  ne démarre pas.
+
+En développement, `cargo run`, `pnpm tauri dev` et `cargo test` signent le programme avec
+l'entitlement de virtualisation (`src-tauri/.cargo/config.toml`, `scripts/run-signed.sh`) ; l'app
+construite le reçoit de `src-tauri/WillyAgent.entitlements`. Essai de bout en bout, qui télécharge
+l'image et démarre la vraie machine :
+
+```bash
+cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
+```
 
 Ce qui suit est la documentation de Willy, adaptée aux noms de WillyAgent.
 
@@ -70,7 +99,7 @@ La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la 
 L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur WillyAgent.app →
 **Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
 
-Le plus simple est la dernière [release](https://github.com/AndyD9/WillyAgent/releases/latest) :
+Le plus simple est la dernière [release](https://github.com/AndyD9/WillyAgentic/releases/latest) :
 `WillyAgent_*_aarch64.dmg`.
 
 ### Mises à jour
@@ -232,6 +261,7 @@ src/                     Interface React + Tailwind
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts
+  components/machine/    Réglages → Machine (MachineSection) et ses commandes (machineApi.ts)
   components/            Sidebar, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
@@ -275,8 +305,11 @@ src-tauri/src/           Cœur en Rust
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
+  machine.rs             La machine de WillyAgent : préparation, démarrage, arrêt, état ; machine/vz.rs
+                         (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
+                         (cloud-init du premier démarrage) · config.rs (machine.json)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal
+                         mcp, skills, index, terminal, machine
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle

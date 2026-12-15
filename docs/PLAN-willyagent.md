@@ -2,10 +2,12 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étape 0 faite (dépôt, noms, données, ports, clé de mise à jour, CI et
-release macOS seulement). Prochaine : l'étape 1, la machine.
+**État (15 décembre 2026)** : étapes 0 (le fork) et 1 (la machine) faites. Prochaine : l'étape 2,
+le mode Assistant.
 
-**L'idée.** WillyAgent est un fork de Willy qui a sa propre machine : une VM Linux avec un bureau,
+**L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
+Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
+c'est un chat pour le quotidien, moins tourné vers le code, où l'agent a sa propre machine : une VM Linux avec un bureau,
 lancée par l'app elle-même. Dedans, il fait ce qu'il veut sans rien demander : installer des
 logiciels, naviguer, écrire, lancer des serveurs, cliquer dans des applications graphiques, laisser
 des tâches tourner. Ton Mac, lui, n'est pas touché. Tu regardes son écran quand tu veux, tu reprends
@@ -20,29 +22,35 @@ la main d'un clic, et le seul pont entre vous est un dossier d'échange.
 - **Fork** : dépôt séparé `WillyAgent`, avec Willy en remote `upstream`, refusionné régulièrement.
   App distincte, installable à côté de Willy.
 - **Internet** : ouvert, chaque connexion journalisée, interrupteur pour couper le réseau.
+- **Deux parties** : la partie agentique est un assistant de tous les jours, en mode chat, à part
+  de la partie Code (précisé par l'utilisateur le 15 décembre, avec la barre de titre de l'app
+  Claude pour exemple).
 
 | # | Étape | Taille | Dépend de |
 |---|-------|--------|-----------|
 | 0 | Le fork : dépôt, nom, identifiant, données, mises à jour | S | — |
 | 1 | La machine : créer, démarrer, arrêter une VM Debian avec bureau | L | 0 |
-| 2 | `willy-guest`, l'agent dans la machine : commandes, fichiers, écran, clavier, souris | L | 1 |
-| 3 | Les outils de l'agent visent la machine, et les outils `computer_*` | M | 2 |
-| 4 | L'écran de la machine dans l'app, prise en main, instantanés | M | 1, 2 |
-| 5 | Réseau : journal des connexions, interrupteur | M | 1 |
-| 6 | Autonomie : objectifs longs, réveils, mémoire, garde-fous | L | 3 |
+| 2 | Le mode Assistant : bascule Code / Assistant, conversations de l'assistant en chat | M | 0 |
+| 3 | `willy-guest`, l'agent dans la machine : commandes, fichiers, écran, clavier, souris | L | 1 |
+| 4 | Les outils de l'Assistant visent la machine, et les outils `computer_*` | M | 2, 3 |
+| 5 | L'écran de la machine dans l'Assistant, prise en main, instantanés | M | 2, 3 |
+| 6 | Réseau : journal des connexions, interrupteur | M | 1 |
+| 7 | Autonomie : objectifs longs, réveils, mémoire, garde-fous | L | 4 |
 
-Premier jalon utilisable : étapes 0 à 4. L'agent travaille dans sa machine, tu le regardes faire.
+Premier jalon utilisable : étapes 0 à 5. Dans l'Assistant, tu discutes avec l'agent, il travaille
+dans sa machine et tu le regardes faire. La partie Code ne change pas.
 
 ## Ce qui ne change pas
 
 La boucle d'agent reste sur le Mac, dans l'app : `agent/`, `llm/`, sous-agents, plan, contexte,
-résumés, sessions, MCP, superviseur. Seuls les outils s'exécutent dans la machine. Conséquence utile :
+résumés, sessions, MCP, superviseur. Dans l'Assistant, seuls les outils s'exécutent dans la machine ;
+dans Code, rien ne change. Conséquence utile :
 la clé de llama.cpp et les secrets de l'app ne vont jamais dans la VM ; la machine ne voit pas le
 serveur de modèles.
 
 ## Étape 0 : le fork (S), faite
 
-- Dépôt `AndyD9/WillyAgent` créé à partir de `main` (0.5.2), `upstream` → Willy. Refusion de `upstream/main`
+- Dépôt `AndyD9/WillyAgentic` (privé) à partir de `main` (0.5.2), `upstream` → Willy. Refusion de `upstream/main`
   à chaque release de Willy.
 - Pour limiter les conflits : tout le code neuf dans ses propres modules (`src-tauri/src/machine/`,
   `src/components/machine/`), et dans le code commun des points d'accroche courts plutôt que des
@@ -61,26 +69,51 @@ serveur de modèles.
 - macOS seulement : Virtualization.framework n'existe pas ailleurs. CI et release ne construisent
   plus pour Windows (Hyper-V, plus tard peut-être).
 
-## Étape 1 : la machine (L)
+## Étape 1 : la machine (L), faite
 
-`src-tauri/src/machine/` pilote Virtualization.framework par les crates `objc2-virtualization`.
+`src-tauri/src/machine.rs` et `machine/` pilotent Virtualization.framework par les crates
+`objc2-virtualization` ; Réglages → Machine (`src/components/machine/`) la prépare, la démarre,
+l'éteint et la supprime.
 
-- **Image** : Debian 13 arm64 « genericcloud » au format `.raw` (Virtualization.framework ne lit pas le
-  qcow2), téléchargée au premier lancement avec sa somme SHA-512 vérifiée, puis agrandie à 20 Go
-  (fichier creux : la place n'est prise que si elle sert).
-- **Premier démarrage** : cloud-init, avec une image de configuration faite par `hdiutil makehybrid`
-  (fourni par macOS). Il installe Xfce sur X11 (plus simple que Wayland pour injecter clavier et souris
-  et lire l'accessibilité), un utilisateur `willy` avec ouverture de session automatique, Chromium,
-  les outils de base, et `willy-guest` (étape 2).
-- **Matériel** : 4 cœurs, 4 Go de RAM au départ (réglable), réseau NAT, carte graphique virtio
-  1440×900, clavier et souris virtio, socket vsock pour parler à `willy-guest`, Rosetta pour les
-  binaires x86, et le dossier d'échange `~/WillyAgent/Échange` partagé en virtiofs.
-- **Cycle de vie** : la machine démarre avec la première session qui en a besoin, se met en pause
-  après un temps d'inactivité, s'arrête avec l'app. Son disque persiste : ce qu'il installe reste.
-- **Place** : vérifier la place libre avant le téléchargement et l'afficher (image de 2 Go, environ
-  8 Go après le premier démarrage).
+- **Image** : Debian 13 arm64 « generic » (noyau complet : la version « genericcloud » risquait de
+  ne pas avoir le pilote d'écran virtio), version 20261209 figée avec sa somme SHA-512 dans le code.
+  Archive `.tar.xz` de 300 Mo, décompressée sans outil externe en disque brut creux de 20 Go.
+- **Premier démarrage** : cloud-init, avec une ISO faite par `hdiutil makehybrid`. Utilisateur
+  `willy` (sudo sans mot de passe, pas de mot de passe), Xfce sur X11 avec ouverture de session
+  automatique par lightdm, Chromium, la langue, le clavier et le fuseau du Mac.
+- **Matériel** : 4 cœurs et 4 Go (réglables), NAT, écran virtio 1440×900, clavier et souris USB,
+  prise vsock (pour `willy-guest`), console série dans `console.log`.
+- **Dossiers partagés** (virtiofs) : `system/` (fichiers d'état et script de démarrage déposé par
+  l'app à chaque démarrage, modifiable sans réinstaller) et `~/WillyAgent/Échange`, vu comme
+  `~/Échange` dans la machine.
+- **États suivis** : démarrage vu, installation finie, bureau prêt (la session Xfce de `willy` est
+  ouverte). La machine s'éteint proprement avec l'app (10 s, puis de force).
+- **Essai de bout en bout** (`machine::tests::real_machine…`, ignoré par défaut), passé le 15
+  décembre : préparation et premier démarrage jusqu'au bureau en 4 min 36, 3,8 Go écrits ; ensuite
+  le bureau est prêt en moins de 10 s.
+- **Pas fait, reporté** : Rosetta pour les binaires x86 (l'enregistrement binfmt doit passer après
+  le montage du partage), la mise en pause quand l'agent ne s'en sert pas (étape 4, quand les outils
+  l'utiliseront), l'image gardée pour réinitialiser sans retélécharger. Le bureau n'a pas encore été
+  vu à l'écran : c'est l'étape 5.
 
-## Étape 2 : `willy-guest` (L)
+## Étape 2 : le mode Assistant (M)
+
+- **La bascule** : deux boutons dans la barre de titre, Assistant (bulle) et Code (`</>`), comme
+  dans l'app Claude. Le mode choisi est gardé d'un lancement à l'autre.
+- **Code** : l'app d'aujourd'hui (projets, sessions, worktrees, diff, comparaisons).
+- **Assistant** : une liste de conversations sans projet ni dossier, un fil de chat et la zone de
+  saisie. Même boucle d'agent et mêmes modèles locaux, mais un prompt d'assistant du quotidien
+  (organiser, chercher, écrire, surveiller, faire à ta place dans sa machine) plutôt que de
+  développeur, et pas de panneau de diff ni de plan de code. Les conversations sont des sessions
+  marquées « assistant » dans la base, pour réutiliser le stockage, le contexte et les résumés.
+- **La machine** apparaît dans l'Assistant : son état dans un coin (allumée, en pause), et
+  l'écran à l'étape 5. Les réglages de la machine restent dans Réglages → Machine.
+- Avant les outils de l'étape 4, l'Assistant répond sans outils de fichiers ni de commandes :
+  pas de travail sur le Mac par erreur.
+- Code neuf dans `src/components/assistant/` ; dans le code commun, un champ de session et la
+  bascule.
+
+## Étape 3 : `willy-guest` (L)
 
 Petit programme Rust, compilé pour `aarch64-unknown-linux-musl`, livré dans l'app et posé dans la
 machine par cloud-init. Il écoute sur vsock et répond à l'app :
@@ -94,10 +127,10 @@ machine par cloud-init. Il écoute sur vsock et répond à l'app :
   `browser/page.rs` fait pour une page web.
 - Version annoncée à la connexion : l'app remplace `willy-guest` s'il est plus ancien qu'elle.
 
-## Étape 3 : les outils de l'agent (M)
+## Étape 4 : les outils de l'Assistant (M)
 
 - **Où s'exécutent les outils** : `tools::execute` reçoit un exécuteur (`Hôte` ou `Machine`) au lieu
-  d'un simple dossier racine. Dans WillyAgent, `bash`, `read_file`, `write_file`, `edit_file`,
+  d'un simple dossier racine. Dans une conversation de l'Assistant, `bash`, `read_file`, `write_file`, `edit_file`,
   `grep`, `find_files`, `list_dir` et `server_*` visent la machine. Le dossier de travail par défaut
   est `/home/willy`.
 - **Le navigateur** : Chromium tourne dans la machine ; `browser.rs` s'y connecte par le protocole
@@ -107,9 +140,9 @@ machine par cloud-init. Il écoute sur vsock et répond à l'app :
   `computer_scroll`, `computer_drag`. Le texte d'abord : il suffit à un modèle sans vision. La capture
   est jointe quand le modèle lit les images (vérifier ce qu'en fait Qwen4 35B-A3B).
 - **Autorisations** : dans la machine, tout est permis sans demander (Yolo par défaut, puisqu'elle
-  est isolée). Le mode Manuel reste disponible.
+  est isolée). Le mode Manuel reste disponible. Les sessions Code gardent leurs outils sur le Mac.
 
-## Étape 4 : l'écran dans l'app (M)
+## Étape 5 : l'écran dans l'Assistant (M)
 
 - **Regarder** : une fenêtre native avec `VZVirtualMachineView`, l'écran de la machine en direct, à la
   bonne cadence. Dans le fil, chaque `computer_look` garde sa capture comme aujourd'hui.
@@ -121,7 +154,7 @@ machine par cloud-init. Il écoute sur vsock et répond à l'app :
   machine en pause. Un instantané automatique par jour et avant chaque objectif, « Revenir à… » pour
   restaurer.
 
-## Étape 5 : réseau (M)
+## Étape 6 : réseau (M)
 
 - **Journal** : un proxy HTTP(S) dans l'app (requêtes `CONNECT` : on voit le domaine, pas le contenu),
   que la machine utilise par défaut, et un journal DNS. Page « Réseau » : domaines contactés, par
@@ -132,7 +165,7 @@ machine par cloud-init. Il écoute sur vsock et répond à l'app :
 - **Interrupteur** : débrancher la carte réseau à chaud (la connexion de la carte se change machine
   allumée). Un clic dans la barre de la machine, et un outil pour qu'il te le demande.
 
-## Étape 6 : autonomie (L)
+## Étape 7 : autonomie (L)
 
 - **Objectifs** : une liste d'objectifs longs (« surveille tel site et résume chaque lundi »,
   « monte un serveur de notes »), chacun avec sa session, son état et son journal de bord.

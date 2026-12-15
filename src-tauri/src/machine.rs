@@ -1,0 +1,586 @@
+//! La machine de WillyAgent : une VM Linux (Debian, bureau Xfce) que l'app crée, démarre et
+//! arrête elle-même avec Virtualization.framework. Plan : `docs/PLAN-willyagent.md`, étape 1.
+//!
+//! Tout vit dans `<données de l'app>/machine/` : le disque (`disk.raw`, fichier creux), les
+//! variables EFI, l'identifiant de la machine, la configuration du premier démarrage, la console
+//! et `machine.json`. Deux dossiers sont partagés avec elle : `system/`, où elle écrit ses
+//! fichiers d'état, et le dossier d'échange `~/WillyAgent/Échange`, le seul pont avec tes fichiers.
+
+mod config;
+mod image;
+mod seed;
+#[cfg(target_os = "macos")]
+mod vz;
+
+pub use config::Config;
+
+use crate::state::AppState;
+use anyhow::{Result, anyhow, bail};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// Étiquettes des dossiers partagés, telles que la machine les monte.
+pub const TAG_SYSTEM: &str = "willyagent";
+pub const TAG_EXCHANGE: &str = "echange";
+/// Fichiers d'état écrits par la machine dans `system/` : démarrage vu (à chaque démarrage,
+/// tôt), installation finie (une fois), bureau prêt (à chaque démarrage, avec l'id du démarrage).
+pub const STATE_SEEN: &str = "vue";
+pub const STATE_INSTALLED: &str = "installee";
+pub const STATE_BOOTED: &str = "demarree";
+/// Script de démarrage que l'app dépose dans `system/` (voir `seed::boot_script`).
+pub const BOOT_SCRIPT: &str = "demarrage.sh";
+
+/// Place à garder libre avant de préparer la machine : l'archive, le disque décompressé et le
+/// bureau installé au premier démarrage.
+const SPACE_NEEDED: u64 = 10 << 30;
+/// Temps laissé au système invité pour s'éteindre proprement avant l'arrêt forcé.
+const STOP_GRACE: Duration = Duration::from_secs(30);
+/// À la fermeture de l'app, moins longtemps : l'utilisateur attend.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_secs(1);
+/// Taille de l'écran de la machine.
+const SCREEN: (u32, u32) = (1440, 900);
+
+/// Ce que l'interface affiche de la machine.
+#[derive(Serialize, Clone, Debug)]
+pub struct Status {
+    /// absent | preparing | stopped | starting | running | paused | stopping | error
+    pub state: &'static str,
+    /// Étape en cours de la préparation ou du premier démarrage.
+    pub step: Option<String>,
+    /// Avancement (fait, total) de l'étape.
+    pub progress: Option<(u64, u64)>,
+    /// Premier démarrage fini : le bureau est installé.
+    pub installed: bool,
+    /// Le bureau a démarré depuis le dernier démarrage de la machine.
+    pub ready: bool,
+    pub error: Option<String>,
+    /// Place prise par le disque de la machine (octets réellement écrits).
+    pub disk_used: u64,
+    pub config: Config,
+    pub exchange: String,
+    /// Virtualisation possible sur ce Mac.
+    pub supported: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Préparation en cours : étape et avancement.
+    preparing: Option<(String, Option<(u64, u64)>)>,
+    /// Arrêt demandé par l'app : la machine qui s'arrête n'est pas une erreur.
+    stopping: bool,
+    error: Option<String>,
+    cancel: Option<CancellationToken>,
+    #[cfg(target_os = "macos")]
+    vm: Option<Arc<vz::Vm>>,
+}
+
+#[derive(Default)]
+pub struct Machine {
+    inner: Mutex<Inner>,
+}
+
+/// Chemins de la machine.
+pub struct Paths {
+    pub dir: PathBuf,
+}
+
+impl Paths {
+    pub fn new(data_dir: &Path) -> Paths {
+        Paths { dir: data_dir.join("machine") }
+    }
+    fn config(&self) -> PathBuf {
+        self.dir.join("machine.json")
+    }
+    fn archive(&self) -> PathBuf {
+        self.dir.join("image.tar.xz")
+    }
+    fn disk(&self) -> PathBuf {
+        self.dir.join("disk.raw")
+    }
+    fn system(&self) -> PathBuf {
+        self.dir.join("system")
+    }
+    fn state_file(&self, name: &str) -> PathBuf {
+        self.system().join(name)
+    }
+}
+
+/// Le dossier d'échange, partagé avec la machine : `~/WillyAgent/Échange`.
+pub fn exchange_dir() -> PathBuf {
+    crate::tools::home_dir().unwrap_or_default().join("WillyAgent").join("Échange")
+}
+
+/// Place libre sur le volume qui contient `path`.
+fn free_space(path: &Path) -> Option<u64> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// Octets réellement écrits d'un fichier creux.
+fn allocated(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map(|m| m.blocks() * 512).unwrap_or(0)
+}
+
+/// Adresse MAC administrée localement, tirée au hasard.
+fn random_mac() -> String {
+    let b = uuid::Uuid::new_v4().into_bytes();
+    let first = (b[0] & 0xfc) | 0x02;
+    format!("{first:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", b[1], b[2], b[3], b[4], b[5])
+}
+
+impl Machine {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap()
+    }
+
+    pub fn status(&self, data_dir: &Path) -> Status {
+        let paths = Paths::new(data_dir);
+        let config = Config::load(&paths.config());
+        let inner = self.lock();
+        let disk = paths.disk();
+        #[cfg(target_os = "macos")]
+        let vm_state = inner.vm.as_ref().map(|vm| vm.state());
+        #[cfg(not(target_os = "macos"))]
+        let vm_state: Option<()> = None;
+        let state = match (&inner.preparing, vm_state) {
+            (Some(_), _) => "preparing",
+            #[cfg(target_os = "macos")]
+            (None, Some(s)) => match s {
+                vz::State::Running => "running",
+                vz::State::Starting | vz::State::Resuming => "starting",
+                vz::State::Paused | vz::State::Pausing => "paused",
+                vz::State::Stopping => "stopping",
+                vz::State::Stopped => "stopped",
+                vz::State::Error => "error",
+            },
+            _ if disk.exists() => "stopped",
+            _ => "absent",
+        };
+        let installed = config.installed || paths.state_file(STATE_INSTALLED).exists();
+        let ready = state == "running" && paths.state_file(STATE_BOOTED).exists();
+        let step = match (&inner.preparing, state) {
+            (Some((step, _)), _) => Some(step.clone()),
+            (None, "running" | "starting") if !installed => Some(if paths.state_file(STATE_SEEN).exists() {
+                "Premier démarrage : installation du bureau (plusieurs minutes)".into()
+            } else {
+                "Premier démarrage".into()
+            }),
+            (None, "running") if !ready => Some("Démarrage du bureau".into()),
+            _ => None,
+        };
+        Status {
+            state,
+            step,
+            progress: inner.preparing.as_ref().and_then(|(_, p)| *p),
+            installed,
+            ready,
+            error: inner.error.clone(),
+            disk_used: allocated(&disk),
+            config,
+            exchange: exchange_dir().to_string_lossy().into_owned(),
+            supported: supported(),
+        }
+    }
+
+    /// Change le nombre de cœurs et la mémoire. Pris en compte au prochain démarrage.
+    pub fn set_resources(&self, data_dir: &Path, cpus: u32, memory_gb: u32) -> Result<Config> {
+        let paths = Paths::new(data_dir);
+        std::fs::create_dir_all(&paths.dir)?;
+        let config = Config { cpus, memory_gb, ..Config::load(&paths.config()) }.clamped();
+        config.save(&paths.config())?;
+        Ok(config)
+    }
+
+    fn set_step(state: &AppState, step: &str, progress: Option<(u64, u64)>) {
+        let changed = {
+            let mut inner = state.machine.lock();
+            let percent = |p: Option<(u64, u64)>| p.map(|(d, t)| d * 100 / t.max(1));
+            let before = inner.preparing.as_ref().map(|(s, p)| (s.clone(), percent(*p)));
+            inner.preparing = Some((step.to_string(), progress));
+            before != Some((step.to_string(), percent(progress)))
+        };
+        if changed {
+            state.signal("machine", "");
+        }
+    }
+
+    /// Prépare la machine en tâche de fond : image téléchargée et vérifiée, disque, configuration
+    /// du premier démarrage. L'interface suit par le signal « machine ».
+    pub fn prepare(state: &Arc<AppState>) -> Result<()> {
+        if !supported() {
+            bail!("ce Mac ne peut pas faire tourner de machine virtuelle (Apple Silicon et macOS 14 au moins)");
+        }
+        let cancel = CancellationToken::new();
+        {
+            let mut inner = state.machine.lock();
+            if inner.preparing.is_some() {
+                return Ok(());
+            }
+            inner.preparing = Some(("Vérification de la place libre".into(), None));
+            inner.error = None;
+            inner.cancel = Some(cancel.clone());
+        }
+        state.signal("machine", "");
+        let state = state.clone();
+        tokio::spawn(async move {
+            let result = prepare_steps(&state, &cancel).await;
+            {
+                let mut inner = state.machine.lock();
+                inner.preparing = None;
+                inner.cancel = None;
+                inner.error = result.err().map(|e| format!("{e:#}"));
+            }
+            state.signal("machine", "");
+        });
+        Ok(())
+    }
+
+    /// Arrête une préparation en cours.
+    pub fn cancel_prepare(&self) {
+        if let Some(c) = &self.lock().cancel {
+            c.cancel();
+        }
+    }
+
+    /// Supprime la machine (disque, réglages, état). Le dossier d'échange reste : ce sont tes
+    /// fichiers.
+    pub async fn delete(state: &Arc<AppState>) -> Result<()> {
+        if state.machine.lock().preparing.is_some() {
+            bail!("préparation en cours : l'arrêter d'abord");
+        }
+        Self::stop(state).await?;
+        let dir = Paths::new(&state.data_dir).dir;
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        state.machine.lock().error = None;
+        state.signal("machine", "");
+        Ok(())
+    }
+}
+
+async fn prepare_steps(state: &Arc<AppState>, cancel: &CancellationToken) -> Result<()> {
+    let paths = Paths::new(&state.data_dir);
+    std::fs::create_dir_all(paths.system())?;
+    std::fs::create_dir_all(exchange_dir())?;
+    let disk = paths.disk();
+    if !disk.exists() {
+        if let Some(free) = free_space(&paths.dir)
+            && free < SPACE_NEEDED
+        {
+            bail!(
+                "pas assez de place : il faut {} Go libres, il en reste {}",
+                SPACE_NEEDED >> 30,
+                free >> 30
+            );
+        }
+        let archive = paths.archive();
+        if !archive.exists() {
+            Machine::set_step(state, "Téléchargement de Debian 13", Some((0, image::SIZE)));
+            let s = state.clone();
+            image::download(&state.http, &archive, cancel, move |done, total| {
+                Machine::set_step(&s, "Téléchargement de Debian 13", Some((done, total)));
+            })
+            .await?;
+        }
+        Machine::set_step(state, "Préparation du disque", Some((0, 1)));
+        let config = Config::load(&paths.config());
+        let (s, c) = (state.clone(), cancel.clone());
+        let (a, d) = (archive.clone(), disk.clone());
+        tokio::task::spawn_blocking(move || {
+            image::extract(&a, &d, config.disk_gb, &c, |done, total| {
+                Machine::set_step(&s, "Préparation du disque", Some((done, total)));
+            })
+        })
+        .await??;
+        std::fs::remove_file(&archive).ok();
+    }
+    Machine::set_step(state, "Configuration du premier démarrage", None);
+    let mut config = Config::load(&paths.config());
+    if config.mac.is_empty() {
+        config.mac = random_mac();
+    }
+    config.save(&paths.config())?;
+    let dir = paths.dir.clone();
+    tokio::task::spawn_blocking(move || seed::build_iso(&dir, &seed::Host::detect(), &format!("willyagent-{}", uuid::Uuid::new_v4())))
+        .await??;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn supported() -> bool {
+    vz::supported()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn supported() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+impl Machine {
+    fn vm(&self) -> Option<Arc<vz::Vm>> {
+        self.lock().vm.clone()
+    }
+
+    /// Démarre la machine (préparée). Une tâche suit ensuite son état jusqu'à son arrêt.
+    pub async fn start(state: &Arc<AppState>) -> Result<()> {
+        let paths = Paths::new(&state.data_dir);
+        if let Some(vm) = state.machine.vm() {
+            match vm.state() {
+                vz::State::Paused => return Self::resume(state).await,
+                vz::State::Stopped | vz::State::Error => {}
+                _ => return Ok(()),
+            }
+        }
+        if state.machine.lock().preparing.is_some() {
+            bail!("la machine est en cours de préparation");
+        }
+        if !paths.disk().exists() {
+            bail!("la machine n'est pas encore préparée");
+        }
+        let mut config = Config::load(&paths.config());
+        // L'installation a pu finir pendant que l'app était fermée.
+        if !config.installed && paths.state_file(STATE_INSTALLED).exists() {
+            config.installed = true;
+            config.save(&paths.config())?;
+        }
+        std::fs::create_dir_all(paths.system())?;
+        std::fs::create_dir_all(exchange_dir())?;
+        for name in [STATE_SEEN, STATE_BOOTED] {
+            std::fs::remove_file(paths.state_file(name)).ok();
+        }
+        std::fs::write(paths.state_file(BOOT_SCRIPT), seed::boot_script())?;
+        let seed = paths.dir.join("seed.iso");
+        let spec = vz::Spec {
+            cpus: config.cpus,
+            memory_gb: config.memory_gb,
+            disk: paths.disk(),
+            // Une fois installée, la machine n'en a plus besoin : cloud-init ne rejoue pas.
+            seed: (!config.installed && seed.exists()).then_some(seed),
+            efi_vars: paths.dir.join("efi-vars"),
+            machine_id: paths.dir.join("machine-id"),
+            mac: config.mac.clone(),
+            console: paths.dir.join("console.log"),
+            shares: vec![(TAG_SYSTEM, paths.system(), false), (TAG_EXCHANGE, exchange_dir(), false)],
+            screen: SCREEN,
+        };
+        let vm = Arc::new(vz::Vm::create(&spec)?);
+        {
+            let mut inner = state.machine.lock();
+            inner.vm = Some(vm.clone());
+            inner.error = None;
+            inner.stopping = false;
+        }
+        state.signal("machine", "");
+        if let Err(e) = vm.start().await {
+            state.machine.lock().vm = None;
+            state.signal("machine", "");
+            return Err(e.context("démarrage de la machine"));
+        }
+        tokio::spawn(watch(state.clone(), vm));
+        Ok(())
+    }
+
+    /// Éteint la machine proprement, puis de force si elle ne s'est pas éteinte à temps.
+    pub async fn stop(state: &Arc<AppState>) -> Result<()> {
+        let Some(vm) = state.machine.vm() else { return Ok(()) };
+        state.machine.lock().stopping = true;
+        state.signal("machine", "");
+        if vm.state() == vz::State::Paused {
+            vm.resume().await.ok();
+        }
+        if vm.request_stop().is_ok() && wait_stopped(&vm, STOP_GRACE).await {
+            return Ok(());
+        }
+        if !matches!(vm.state(), vz::State::Stopped | vz::State::Error) {
+            vm.force_stop().await?;
+        }
+        Ok(())
+    }
+
+    pub async fn pause(state: &Arc<AppState>) -> Result<()> {
+        let vm = state.machine.vm().ok_or_else(|| anyhow!("la machine est arrêtée"))?;
+        vm.pause().await?;
+        state.signal("machine", "");
+        Ok(())
+    }
+
+    pub async fn resume(state: &Arc<AppState>) -> Result<()> {
+        let vm = state.machine.vm().ok_or_else(|| anyhow!("la machine est arrêtée"))?;
+        vm.resume().await?;
+        state.signal("machine", "");
+        Ok(())
+    }
+
+    /// À la fermeture de l'app : la machine s'éteint proprement si elle le peut dans le temps
+    /// laissé, sinon elle est arrêtée de force. Bloquant.
+    pub fn shutdown(&self) {
+        let Some(vm) = self.vm() else { return };
+        self.lock().stopping = true;
+        if vm.state() == vz::State::Paused {
+            return;
+        }
+        let _ = vm.request_stop();
+        let until = std::time::Instant::now() + EXIT_GRACE;
+        while std::time::Instant::now() < until {
+            if matches!(vm.state(), vz::State::Stopped | vz::State::Error) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_stopped(vm: &vz::Vm, grace: Duration) -> bool {
+    let until = tokio::time::Instant::now() + grace;
+    while tokio::time::Instant::now() < until {
+        if matches!(vm.state(), vz::State::Stopped | vz::State::Error) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    false
+}
+
+/// Suit la machine démarrée : prévient l'interface quand son état change, note la fin de
+/// l'installation, et l'oublie une fois arrêtée.
+#[cfg(target_os = "macos")]
+async fn watch(state: Arc<AppState>, vm: Arc<vz::Vm>) {
+    let paths = Paths::new(&state.data_dir);
+    let mut last = None;
+    loop {
+        tokio::time::sleep(POLL).await;
+        let s = vm.state();
+        let files = [STATE_SEEN, STATE_INSTALLED, STATE_BOOTED].map(|f| paths.state_file(f).exists());
+        if files[1] {
+            let mut config = Config::load(&paths.config());
+            if !config.installed {
+                config.installed = true;
+                config.save(&paths.config()).ok();
+            }
+        }
+        if last != Some((s, files)) {
+            last = Some((s, files));
+            state.signal("machine", "");
+        }
+        if matches!(s, vz::State::Stopped | vz::State::Error) {
+            let mut inner = state.machine.lock();
+            let current = inner.vm.as_ref().is_some_and(|v| Arc::ptr_eq(v, &vm));
+            if current {
+                if s == vz::State::Error && !inner.stopping {
+                    inner.error = Some("la machine s'est arrêtée sur une erreur (voir console.log)".into());
+                }
+                inner.vm = None;
+                inner.stopping = false;
+            }
+            drop(inner);
+            state.signal("machine", "");
+            return;
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Machine {
+    pub async fn start(_: &Arc<AppState>) -> Result<()> {
+        bail!("la machine de WillyAgent ne tourne que sur macOS")
+    }
+    pub async fn stop(_: &Arc<AppState>) -> Result<()> {
+        Ok(())
+    }
+    pub async fn pause(_: &Arc<AppState>) -> Result<()> {
+        Ok(())
+    }
+    pub async fn resume(_: &Arc<AppState>) -> Result<()> {
+        Ok(())
+    }
+    pub fn shutdown(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_address_is_locally_administered_unicast() {
+        let mac = random_mac();
+        assert_eq!(mac.len(), 17);
+        let first = u8::from_str_radix(&mac[..2], 16).unwrap();
+        assert_eq!(first & 0x03, 0x02);
+        assert_ne!(random_mac(), mac);
+    }
+
+    #[test]
+    fn status_of_a_new_machine_is_absent() {
+        let dir = std::env::temp_dir().join(format!("willyagent-machine-{}", uuid::Uuid::new_v4()));
+        let m = Machine::default();
+        let s = m.status(&dir);
+        assert_eq!((s.state, s.installed, s.ready, s.disk_used), ("absent", false, false, 0));
+        assert_eq!(s.config, Config::default());
+        std::fs::create_dir_all(Paths::new(&dir).dir).unwrap();
+        std::fs::write(Paths::new(&dir).disk(), b"").unwrap();
+        assert_eq!(m.status(&dir).state, "stopped");
+        let c = m.set_resources(&dir, 2, 6).unwrap();
+        assert_eq!((c.cpus, c.memory_gb), (2, 6));
+        assert_eq!(m.status(&dir).config.memory_gb, 6);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn free_space_is_read() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|f| f > 0));
+    }
+
+    /// La vraie machine, de bout en bout : préparation (téléchargement de l'image, environ
+    /// 300 Mo), premier démarrage jusqu'au bureau (installation, environ 1,5 Go depuis les
+    /// dépôts Debian), arrêt propre. Elle est préparée dans les données de l'app, qui la
+    /// retrouve ensuite telle quelle (`WILLYAGENT_DATA_DIR` pour un autre dossier).
+    ///
+    /// `cargo test --lib machine::tests::real_machine -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "télécharge Debian et démarre une VM : plusieurs minutes"]
+    async fn real_machine_prepares_boots_to_desktop_and_stops() {
+        let dir = std::env::var_os("WILLYAGENT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| {
+            crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willyagent.app")
+        });
+        std::fs::create_dir_all(&dir).unwrap();
+        // La base de l'essai reste hors des données de l'app.
+        let db = std::env::temp_dir().join(format!("willyagent-machine-{}.db", uuid::Uuid::new_v4()));
+        let store = crate::store::Store::open(&db).unwrap();
+        let state = Arc::new(AppState::new(store, dir.clone()));
+        let wait = async |what: &str, minutes: u64, done: &dyn Fn(&Status) -> bool| {
+            let until = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
+            let mut last = String::new();
+            loop {
+                let s = state.machine.status(&dir);
+                let line = format!("{} {:?} {:?} prête={} installée={}", s.state, s.step, s.progress.map(|(d, t)| d * 100 / t.max(1)), s.ready, s.installed);
+                if line != last {
+                    eprintln!("[{what}] {line}");
+                    last = line;
+                }
+                assert!(s.error.is_none(), "{what} : {:?}", s.error);
+                if done(&s) {
+                    return s;
+                }
+                assert!(tokio::time::Instant::now() < until, "{what} : trop long");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        };
+        Machine::prepare(&state).unwrap();
+        wait("préparation", 20, &|s| s.state != "preparing").await;
+        Machine::start(&state).await.unwrap();
+        let s = wait("démarrage", 40, &|s| s.ready && s.installed).await;
+        eprintln!("disque : {} Mo écrits", s.disk_used >> 20);
+        Machine::stop(&state).await.unwrap();
+        wait("arrêt", 2, &|s| s.state == "stopped").await;
+    }
+}

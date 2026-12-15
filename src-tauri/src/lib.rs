@@ -12,6 +12,7 @@ mod images;
 mod index;
 mod llm;
 mod loopguard;
+mod machine;
 mod mcp;
 mod orchestrator;
 mod runner;
@@ -165,13 +166,26 @@ pub fn run() {
             commands::terminal::term_write,
             commands::terminal::term_resize,
             commands::terminal::term_close,
+            commands::machine::machine_status,
+            commands::machine::machine_prepare,
+            commands::machine::machine_cancel_prepare,
+            commands::machine::machine_start,
+            commands::machine::machine_stop,
+            commands::machine::machine_pause,
+            commands::machine::machine_resume,
+            commands::machine::machine_delete,
+            commands::machine::machine_set_resources,
+            commands::machine::machine_open_exchange,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
         .run(|app, event| {
             // Les navigateurs sans fenêtre ne doivent pas survivre à l'app.
             if let tauri::RunEvent::Exit = event {
-                app.state::<Arc<AppState>>().browsers.close_all();
+                let state = app.state::<Arc<AppState>>();
+                state.browsers.close_all();
+                // La machine s'éteint proprement avec l'app (WillyAgent).
+                state.machine.shutdown();
             }
         });
 }

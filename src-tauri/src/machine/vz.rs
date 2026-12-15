@@ -1,0 +1,276 @@
+//! Virtualization.framework : la configuration de la VM et ses commandes (démarrer, arrêter,
+//! mettre en pause). Le framework impose qu'une VM ne soit touchée que depuis sa file (dispatch
+//! queue) : tout passe par `on_queue`.
+
+use anyhow::{Result, anyhow};
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
+use objc2::AllocAnyThread;
+use objc2::rc::Retained;
+use objc2_foundation::{NSArray, NSData, NSError, NSString, NSURL};
+use objc2_virtualization::*;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
+
+const GIB: u64 = 1 << 30;
+
+/// Rappel de fin d'une opération du framework : l'erreur, ou null si elle a réussi.
+type Done = block2::DynBlock<dyn Fn(*mut NSError)>;
+
+/// Tout ce qu'il faut pour construire la VM.
+pub struct Spec {
+    pub cpus: u32,
+    pub memory_gb: u32,
+    pub disk: PathBuf,
+    /// Configuration du premier démarrage (cloud-init), en lecture seule.
+    pub seed: Option<PathBuf>,
+    pub efi_vars: PathBuf,
+    pub machine_id: PathBuf,
+    pub mac: String,
+    /// Fichier où va la console série (`hvc0`).
+    pub console: PathBuf,
+    /// Dossiers partagés : étiquette vue par la machine, dossier du Mac, lecture seule.
+    pub shares: Vec<(&'static str, PathBuf, bool)>,
+    pub screen: (u32, u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Stopped,
+    Starting,
+    Running,
+    Pausing,
+    Paused,
+    Resuming,
+    Stopping,
+    Error,
+}
+
+/// Un objet du framework, déplacé d'un fil à l'autre mais utilisé seulement sur la file de la VM.
+struct OnQueue<T>(T);
+unsafe impl<T> Send for OnQueue<T> {}
+unsafe impl<T> Sync for OnQueue<T> {}
+
+pub struct Vm {
+    queue: DispatchRetained<DispatchQueue>,
+    vm: Arc<OnQueue<Retained<VZVirtualMachine>>>,
+}
+
+/// La virtualisation est-elle possible ici (Apple Silicon, hyperviseur disponible) ?
+pub fn supported() -> bool {
+    unsafe { VZVirtualMachine::isSupported() }
+}
+
+fn url(p: &Path) -> Retained<NSURL> {
+    NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()))
+}
+
+fn ns_error(e: &NSError) -> anyhow::Error {
+    anyhow!("{}", e.localizedDescription())
+}
+
+/// Identifiant de la machine, tiré une fois et gardé : l'EFI et le système invité y tiennent.
+fn machine_id(path: &Path) -> Result<Retained<VZGenericMachineIdentifier>> {
+    if let Ok(bytes) = std::fs::read(path)
+        && let Some(id) = unsafe {
+            VZGenericMachineIdentifier::initWithDataRepresentation(VZGenericMachineIdentifier::alloc(), &NSData::with_bytes(&bytes))
+        }
+    {
+        return Ok(id);
+    }
+    let id = unsafe { VZGenericMachineIdentifier::new() };
+    std::fs::write(path, unsafe { id.dataRepresentation() }.to_vec())?;
+    Ok(id)
+}
+
+/// Variables EFI : créées au premier démarrage, gardées ensuite (ordre de démarrage).
+fn efi_vars(path: &Path) -> Result<Retained<VZEFIVariableStore>> {
+    unsafe {
+        if path.exists() {
+            Ok(VZEFIVariableStore::initWithURL(VZEFIVariableStore::alloc(), &url(path)))
+        } else {
+            VZEFIVariableStore::initCreatingVariableStoreAtURL_options_error(
+                VZEFIVariableStore::alloc(),
+                &url(path),
+                VZEFIVariableStoreInitializationOptions::empty(),
+            )
+            .map_err(|e| ns_error(&e))
+        }
+    }
+}
+
+fn block_device(path: &Path, read_only: bool) -> Result<Retained<VZStorageDeviceConfiguration>> {
+    unsafe {
+        // Mise en cache par macOS et écritures synchronisées : le réglage qui évite d'abîmer un
+        // système de fichiers ext4 si l'app s'arrête mal.
+        let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+            VZDiskImageStorageDeviceAttachment::alloc(),
+            &url(path),
+            read_only,
+            VZDiskImageCachingMode::Cached,
+            VZDiskImageSynchronizationMode::Full,
+        )
+        .map_err(|e| ns_error(&e))?;
+        let device = VZVirtioBlockDeviceConfiguration::initWithAttachment(VZVirtioBlockDeviceConfiguration::alloc(), &attachment);
+        Ok(Retained::into_super(device))
+    }
+}
+
+fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>> {
+    unsafe {
+        let c = VZVirtualMachineConfiguration::new();
+        c.setCPUCount(spec.cpus as usize);
+        c.setMemorySize(spec.memory_gb as u64 * GIB);
+
+        let platform = VZGenericPlatformConfiguration::new();
+        let id = machine_id(&spec.machine_id)?;
+        platform.setMachineIdentifier(&id);
+        c.setPlatform(&platform);
+
+        let boot = VZEFIBootLoader::new();
+        boot.setVariableStore(Some(&*efi_vars(&spec.efi_vars)?));
+        c.setBootLoader(Some(&boot));
+
+        let mut disks = vec![block_device(&spec.disk, false)?];
+        if let Some(seed) = &spec.seed {
+            disks.push(block_device(seed, true)?);
+        }
+        c.setStorageDevices(&NSArray::from_retained_slice(&disks));
+
+        let net = VZVirtioNetworkDeviceConfiguration::new();
+        net.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+        if let Some(mac) = VZMACAddress::initWithString(VZMACAddress::alloc(), &NSString::from_str(&spec.mac)) {
+            net.setMACAddress(&mac);
+        }
+        c.setNetworkDevices(&NSArray::from_retained_slice(&[Retained::into_super(net)]));
+
+        let gpu = VZVirtioGraphicsDeviceConfiguration::new();
+        let (w, h) = spec.screen;
+        let scanout = VZVirtioGraphicsScanoutConfiguration::initWithWidthInPixels_heightInPixels(
+            VZVirtioGraphicsScanoutConfiguration::alloc(),
+            w as isize,
+            h as isize,
+        );
+        gpu.setScanouts(&NSArray::from_retained_slice(&[scanout]));
+        c.setGraphicsDevices(&NSArray::from_retained_slice(&[Retained::into_super(gpu)]));
+        c.setKeyboards(&NSArray::from_retained_slice(&[Retained::into_super(VZUSBKeyboardConfiguration::new())]));
+        c.setPointingDevices(&NSArray::from_retained_slice(&[Retained::into_super(
+            VZUSBScreenCoordinatePointingDeviceConfiguration::new(),
+        )]));
+
+        let shares: Vec<Retained<VZDirectorySharingDeviceConfiguration>> = spec
+            .shares
+            .iter()
+            .map(|(tag, path, read_only)| {
+                let fs = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+                    VZVirtioFileSystemDeviceConfiguration::alloc(),
+                    &NSString::from_str(tag),
+                );
+                let dir = VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url(path), *read_only);
+                let share = VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &dir);
+                fs.setShare(Some(&share));
+                Retained::into_super(fs)
+            })
+            .collect();
+        c.setDirectorySharingDevices(&NSArray::from_retained_slice(&shares));
+
+        // La prise vsock servira à `willy-guest` (étape 2 du plan).
+        c.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioSocketDeviceConfiguration::new())]));
+        c.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioEntropyDeviceConfiguration::new())]));
+        c.setMemoryBalloonDevices(&NSArray::from_retained_slice(&[Retained::into_super(
+            VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new(),
+        )]));
+
+        let console = VZFileSerialPortAttachment::initWithURL_append_error(VZFileSerialPortAttachment::alloc(), &url(&spec.console), true)
+            .map_err(|e| ns_error(&e))?;
+        let port = VZVirtioConsoleDeviceSerialPortConfiguration::new();
+        port.setAttachment(Some(&console));
+        c.setSerialPorts(&NSArray::from_retained_slice(&[Retained::into_super(port)]));
+
+        c.validateWithError().map_err(|e| ns_error(&e))?;
+        Ok(c)
+    }
+}
+
+impl Vm {
+    /// Construit la VM, arrêtée.
+    pub fn create(spec: &Spec) -> Result<Vm> {
+        let config = OnQueue(configuration(spec)?);
+        let queue = DispatchQueue::new("dev.willyagent.machine", None);
+        let mut vm = None;
+        let q = queue.clone();
+        queue.exec_sync(|| {
+            let config = config;
+            let created = unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), &config.0, &q) };
+            vm = Some(OnQueue(created));
+        });
+        let vm = vm.ok_or_else(|| anyhow!("création de la machine impossible"))?;
+        Ok(Vm { queue, vm: Arc::new(vm) })
+    }
+
+    fn on_queue<R: Send>(&self, f: impl FnOnce(&VZVirtualMachine) -> R + Send) -> R {
+        let mut out = None;
+        let vm = &self.vm;
+        self.queue.exec_sync(|| out = Some(f(&vm.0)));
+        out.expect("la file de la machine a rendu la main sans résultat")
+    }
+
+    pub fn state(&self) -> State {
+        let s = self.on_queue(|vm| unsafe { vm.state() });
+        match s {
+            VZVirtualMachineState::Stopped => State::Stopped,
+            VZVirtualMachineState::Running => State::Running,
+            VZVirtualMachineState::Paused => State::Paused,
+            VZVirtualMachineState::Starting => State::Starting,
+            VZVirtualMachineState::Pausing => State::Pausing,
+            VZVirtualMachineState::Resuming => State::Resuming,
+            VZVirtualMachineState::Stopping => State::Stopping,
+            VZVirtualMachineState::Saving => State::Pausing,
+            VZVirtualMachineState::Restoring => State::Resuming,
+            _ => State::Error,
+        }
+    }
+
+    /// Lance une opération à rappel du framework et attend son résultat.
+    async fn call(&self, op: fn(&VZVirtualMachine, &Done)) -> Result<()> {
+        let (tx, rx) = oneshot::channel::<Result<()>>();
+        let tx = Mutex::new(Some(tx));
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || {
+            let block = RcBlock::new(move |err: *mut NSError| {
+                let result = match unsafe { err.as_ref() } {
+                    Some(e) => Err(ns_error(e)),
+                    None => Ok(()),
+                };
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(result);
+                }
+            });
+            op(&vm.0, &block);
+        });
+        rx.await.map_err(|_| anyhow!("la machine n'a pas répondu"))?
+    }
+
+    pub async fn start(&self) -> Result<()> {
+        self.call(|vm, done| unsafe { vm.startWithCompletionHandler(done) }).await
+    }
+
+    pub async fn pause(&self) -> Result<()> {
+        self.call(|vm, done| unsafe { vm.pauseWithCompletionHandler(done) }).await
+    }
+
+    pub async fn resume(&self) -> Result<()> {
+        self.call(|vm, done| unsafe { vm.resumeWithCompletionHandler(done) }).await
+    }
+
+    /// Arrêt brutal, comme une coupure de courant : en dernier recours.
+    pub async fn force_stop(&self) -> Result<()> {
+        self.call(|vm, done| unsafe { vm.stopWithCompletionHandler(done) }).await
+    }
+
+    /// Demande au système invité de s'éteindre (bouton d'alimentation).
+    pub fn request_stop(&self) -> Result<()> {
+        self.on_queue(|vm| unsafe { vm.requestStopWithError() }.map_err(|e| ns_error(&e)))
+    }
+}

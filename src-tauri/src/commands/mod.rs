@@ -8,6 +8,7 @@ use tauri::State;
 pub(crate) mod agents;
 pub(crate) mod files;
 pub(crate) mod index;
+pub(crate) mod machine;
 pub(crate) mod mcp;
 pub(crate) mod projects;
 pub(crate) mod sessions;

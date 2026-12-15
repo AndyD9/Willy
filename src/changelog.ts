@@ -5,6 +5,8 @@
  */
 export const UPCOMING: string[] = [
   "WillyAgent : Willy 0.5.2 sous son propre nom, installable à côté de Willy, avec ses données, ses réglages et ses mises à jour à lui.",
+  "Une icône à lui (point jaune) et son nom dans la barre latérale, pour ne pas le confondre avec Willy.",
+  "La machine : Réglages → Machine crée un ordinateur Linux à WillyAgent (Debian 13, bureau Xfce), le démarre et l'éteint, avec un dossier d'échange ~/WillyAgent/Échange. L'agent ne s'en sert pas encore.",
 ];
 
 /**
