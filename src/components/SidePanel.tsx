@@ -35,7 +35,7 @@ function shortPath(p: string) {
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="card px-4 py-3">
+    <section className="px-4 py-3 border-b border-line">
       <div className="flex items-center h-7">
         <h3 className="text-sm font-semibold">{title}</h3>
         {aside && <span className="ml-auto">{aside}</span>}
@@ -139,7 +139,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (
-    <aside aria-label="Panneau de la session" className="w-64 shrink-0 min-h-0 flex flex-col gap-3 overflow-y-auto">
+    <aside aria-label="Panneau de la session" className="w-64 shrink-0 min-h-0 flex flex-col border-l border-line bg-panel overflow-y-auto">
       <Section title="Environnement">
         <Row
           icon={<Laptop />}

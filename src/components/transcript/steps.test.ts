@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ToolBlock } from "../../blocks";
-import { attachReasoning, filesRead, splitBrief, splitTurn, toolParts } from "./steps";
+import { attachReasoning, changedFiles, filesRead, splitBrief, splitTurn, toolParts } from "./steps";
 
 const tool = (name: string, status: ToolBlock["status"] = "done"): ToolBlock => ({
   kind: "tool", id: name, name, args: "{}", result: "ok", images: [], isError: status === "error", status, permission: null, children: [],
@@ -85,5 +85,27 @@ describe("fichiers lus d'un tour", () => {
 
   it("saute les lectures en erreur ou sans chemin", () => {
     expect(filesRead([read("a", "introuvable", "error"), { ...tool("read_file"), args: "{" }])).toEqual([]);
+  });
+});
+
+describe("fichiers modifiés d'un tour", () => {
+  const write = (args: object, status: ToolBlock["status"] = "done"): ToolBlock => ({ ...tool("write_file", status), args: JSON.stringify(args) });
+  const edit = (args: object): ToolBlock => ({ ...tool("edit_file"), args: JSON.stringify(args) });
+
+  it("additionne les écritures par fichier", () => {
+    const rows = changedFiles([
+      write({ path: "a.py", content: "x\ny\nz\n" }),
+      edit({ path: "b.py", old_string: "1\n2", new_string: "1\n2\n3" }),
+      edit({ path: "a.py", old_string: "y", new_string: "y\nw" }),
+      tool("bash"),
+    ]);
+    expect(rows).toEqual([
+      { path: "a.py", added: 5, removed: 1 },
+      { path: "b.py", added: 3, removed: 2 },
+    ]);
+  });
+
+  it("saute les écritures en erreur ou illisibles", () => {
+    expect(changedFiles([write({ path: "a" }, "error"), { ...tool("edit_file"), args: "{" }, write({ content: "x" })])).toEqual([]);
   });
 });

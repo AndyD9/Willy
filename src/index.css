@@ -7,31 +7,31 @@
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
-  /* Thème clair (le sombre est plus bas, sous [data-theme="dark"]). Papier chaud, cartes
-     blanches arrondies, et un jaune soleil réservé aux actions principales, au focus et à ce
-     qui est sélectionné. */
-  --color-canvas: #f2f2ef; /* fond de la fenêtre, sous la barre latérale */
-  --color-bg: #ffffff; /* feuille principale et cartes */
-  --color-panel: #fafaf8; /* surface en retrait : tuile de session, en-tête de tableau, pied de saisie */
-  --color-raised: #f1f1ee; /* puce, piste d'onglets, code en ligne */
-  --color-hover: #f4f4f1;
-  --color-line: #efefeb; /* filets intérieurs */
-  --color-edge: #e8e8e4; /* bord des cartes */
-  --color-line-strong: #e2e2dd; /* bord des contrôles */
-  --color-fg: #1c1c1a;
-  --color-muted: #55554f;
-  --color-faint: #6b6b66;
-  --color-accent: #f7c716;
-  --color-accent-hover: #ffdb4d;
-  --color-accent-edge: #e6b700;
-  --color-accent-fg: #111110;
-  --color-accent-soft: #fef6d3; /* fond d'une puce ou d'une carte jaune */
-  --color-accent-line: #f6e3a1;
-  --color-accent-ink: #7a5c00; /* texte sur fond jaune pâle */
-  --color-brand: #1d1d1b; /* tuile du W */
-  --color-brand-fg: #facc15;
-  --color-link: #1c1c1a;
-  --color-ok: #1e7a3c;
+  /* Thème clair (le sombre est plus bas, sous [data-theme="dark"]). Piste « studio calme » :
+     un cadre gris très clair, un panneau blanc, des gris neutres, l'encre pour les actions
+     principales et un jaune réservé à la marque, à ce qui tourne et à la jauge. */
+  --color-canvas: #f5f5f4; /* cadre de la fenêtre, sous la barre latérale */
+  --color-bg: #ffffff; /* panneau principal et cartes */
+  --color-panel: #fafaf9; /* surface en retrait : liste des sessions, en-tête de tableau */
+  --color-raised: #f2f2f1; /* bulle, puce, piste d'onglets, code en ligne */
+  --color-hover: #efefee;
+  --color-line: #ececea; /* filets intérieurs */
+  --color-edge: #e5e5e3; /* bord des cartes et du panneau */
+  --color-line-strong: #d6d6d3; /* bord des contrôles */
+  --color-fg: #18181b;
+  --color-muted: #55555c;
+  --color-faint: #6b6b73;
+  --color-accent: #f2c230;
+  --color-accent-hover: #f6cf4f;
+  --color-accent-edge: #d9a91a;
+  --color-accent-fg: #18181b;
+  --color-accent-soft: #fbf1cf; /* fond d'une puce ou d'une carte jaune */
+  --color-accent-line: #f1dc91;
+  --color-accent-ink: #7a5b00; /* texte sur fond jaune pâle */
+  --color-brand: #f2c230; /* tuile du W */
+  --color-brand-fg: #18181b;
+  --color-link: #18181b;
+  --color-ok: #15803d;
   --color-ok-soft: #eaf6ec;
   --color-info: #1f5fbf;
   --color-info-soft: #eaf2fd;
@@ -41,12 +41,12 @@
   --color-claude: #d97757;
   --color-yolo: #9333ea;
   --color-yolo-2: #db2777;
-  --color-scroll: #d6d6d1;
+  --color-scroll: #d6d6d3;
   /* Parts du contexte (jauge de la colonne des sessions) */
-  --color-part-messages: #1c1c1a;
-  --color-part-summary: #6b6b66;
-  --color-part-tools: #f7c716;
-  --color-part-system: #a3a39c;
+  --color-part-messages: #18181b;
+  --color-part-summary: #6b6b73;
+  --color-part-tools: #f2c230;
+  --color-part-system: #a1a1aa;
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", "SF Mono", Menlo, monospace;
 
@@ -78,22 +78,21 @@
 /* Thème sombre : mêmes rôles, mêmes noms. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-canvas: #0b0b0a;
-  --color-bg: #171716;
-  --color-panel: #1d1d1b;
-  --color-raised: #252523;
-  --color-hover: #222220;
-  --color-line: #262624;
-  --color-edge: #2a2a28;
-  --color-line-strong: #363633;
-  --color-fg: #f2f2ef;
-  --color-muted: #b6b6af;
-  --color-faint: #a3a39c;
-  --color-accent-soft: rgb(250 204 21 / 0.14);
-  --color-accent-line: rgb(250 204 21 / 0.32);
-  --color-accent-ink: #facc15;
-  --color-brand: #2c2c29;
-  --color-link: #f2f2ef;
+  --color-canvas: #111112;
+  --color-bg: #19191b;
+  --color-panel: #151517;
+  --color-raised: #26262a;
+  --color-hover: #232326;
+  --color-line: #252528;
+  --color-edge: #2a2a2d;
+  --color-line-strong: #3a3a3e;
+  --color-fg: #f4f4f5;
+  --color-muted: #b4b4bb;
+  --color-faint: #a1a1aa;
+  --color-accent-soft: rgb(242 194 48 / 0.14);
+  --color-accent-line: rgb(242 194 48 / 0.32);
+  --color-accent-ink: #f2c230;
+  --color-link: #f4f4f5;
   --color-ok: #5ee08a;
   --color-ok-soft: rgb(34 197 94 / 0.14);
   --color-info: #8ab4f8;
@@ -102,10 +101,10 @@
   --color-bad: #f87171;
   --color-yolo: #c084fc;
   --color-yolo-2: #f472b6;
-  --color-scroll: #363633;
-  --color-part-messages: #f2f2ef;
-  --color-part-summary: #a3a39c;
-  --color-part-system: #5e5e59;
+  --color-scroll: #3a3a3e;
+  --color-part-messages: #f4f4f5;
+  --color-part-summary: #a1a1aa;
+  --color-part-system: #5e5e66;
 }
 
 html,
@@ -189,10 +188,9 @@ select {
   .btn-lg {
     @apply h-10 px-5;
   }
-  /* Action principale : le jaune, en léger dégradé. */
+  /* Action principale : à l'encre (noir en clair, blanc cassé en sombre). Le jaune reste à la marque. */
   .btn-primary {
-    @apply border-accent-edge text-accent-fg bg-linear-to-b from-accent-hover to-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.4)]
-      hover:brightness-105 hover:text-accent-fg;
+    @apply border-fg bg-fg text-bg hover:bg-fg/85 hover:text-bg;
   }
   .btn-ghost {
     @apply border-transparent bg-transparent text-muted hover:text-fg;
@@ -218,7 +216,7 @@ select {
   }
   /* Contrôle compact des barres d'outils (pied du compositeur, lanceur de l'accueil). */
   .ctl {
-    @apply h-9 px-3 rounded-md border border-line-strong bg-bg text-xs text-fg hover:bg-hover disabled:opacity-50;
+    @apply h-9 px-3 rounded-md bg-raised text-xs text-fg hover:bg-hover disabled:opacity-50;
   }
   .field {
     @apply w-full h-9 rounded-md bg-bg border border-line-strong px-3 text-sm outline-none focus:border-faint disabled:opacity-60;
@@ -226,9 +224,9 @@ select {
   .kbd {
     @apply inline-flex items-center h-5 px-1 rounded-sm bg-raised font-mono text-xs leading-5 text-muted;
   }
-  /* Intertitre de liste : capitales espacées. */
+  /* Intertitre de liste : capitales espacées, en mono. */
   .label {
-    @apply text-xs font-medium uppercase tracking-widest text-faint;
+    @apply font-mono text-xs uppercase tracking-wider text-faint;
   }
   /* Marque d'état ronde (en cours, en attente, terminé…) : la couleur vient d'un utilitaire bg-*. */
   .mark {
@@ -281,12 +279,12 @@ select {
   .brand {
     @apply flex items-center justify-center shrink-0 rounded-sm bg-brand text-brand-fg font-mono font-medium;
   }
-  /* Entrée de navigation de la barre latérale. */
+  /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */
   .nav {
-    @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-muted text-left hover:bg-fg/5 hover:text-fg;
+    @apply flex items-center gap-3 w-full h-9 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
   }
   .nav[aria-current="page"] {
-    @apply bg-bg text-fg font-medium shadow-[0_0_0_1px_var(--color-edge),0_1px_3px_rgb(0_0_0/0.06)];
+    @apply bg-fg/7 font-semibold;
   }
   /* Onglets en piste : le choisi est plein, à l'encre. */
   .seg {

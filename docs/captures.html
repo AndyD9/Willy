@@ -54,6 +54,8 @@
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
       const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
       // Résultat d'un read_file : lignes numérotées comme les rend Willy (tools/fs.rs, numbered).
+      // Contenu d'un fichier écrit par la démo : seul son nombre de lignes compte (carte « Modifications »).
+      const filler = (n) => Array.from({ length: n }, (_, i) => `# ligne ${i + 1}`).join("\n");
       const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${String(from + i).padStart(5)}\t…`).join("\n");
       const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
       const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
@@ -80,9 +82,9 @@
             ok("k1", "Deux appels réseau : `fetch_forecast` (client.py) et `fetch_alerts` (alerts.py)."),
             m({ role: "assistant", content: "Le cache se place dans `client.py`, autour de `fetch_forecast`. Plan :", tool_calls: [
               call("p1", "todo_write", { todos: todos.map((content) => ({ content, status: "pending" })) }),
-              call("w1", "write_file", { path: "src/meteo/cache.py", content: "…" }),
+              call("w1", "write_file", { path: "src/meteo/cache.py", content: filler(23) }),
               call("e1", "edit_file", { path: "src/meteo/client.py", old_string: "def fetch_forecast(city):", new_string: "@disk_cache(ttl=600)\ndef fetch_forecast(city):" }),
-              call("w2", "write_file", { path: "tests/test_cache.py", content: "…" }),
+              call("w2", "write_file", { path: "tests/test_cache.py", content: filler(54) }),
               call("b1", "bash", { command: "uv run pytest -q" }),
             ] }),
             ok("p1"), ok("w1"), ok("e1"), ok("w2"), ok("b1", "14 passed in 0.42s"),
@@ -281,7 +283,7 @@
           return next;
         },
         session_changes: (a) => (a.id === "cache" ? { branch: "willy/cache-previsions", base: "a41c9e2", commits: 0, files: [
-          { path: "src/meteo/cache.py", status: "A", added: 23, removed: 0 }, { path: "src/meteo/client.py", status: "M", added: 3, removed: 0 }, { path: "tests/test_cache.py", status: "A", added: 54, removed: 0 },
+          { path: "src/meteo/cache.py", status: "A", added: 23, removed: 0 }, { path: "src/meteo/client.py", status: "M", added: 2, removed: 1 }, { path: "tests/test_cache.py", status: "A", added: 54, removed: 0 },
         ] } : null),
         session_diff: () => diff,
         // Une fausse capture, dessinée sur place.
@@ -408,7 +410,7 @@
       /** Clique le plus petit élément dont le texte contient `text`. */
       async function click(text) {
         for (let i = 0; i < 50; i++) {
-          const hits = [...document.querySelectorAll("button, [role=button]")].filter((e) => e.textContent.includes(text));
+          const hits = [...document.querySelectorAll("button, [role=button]")].filter((e) => e.textContent.includes(text) || e.getAttribute("aria-label") === text);
           const el = hits.sort((a, b) => a.textContent.length - b.textContent.length)[0];
           if (el) { el.click(); await wait(300); return; }
           await wait(100);

@@ -1,0 +1,590 @@
+# Willy — documentation complète
+
+Le [README](../README.md) présente Willy en quelques lignes. Ici, tout le détail : installation depuis
+les sources, serveurs de modèles, mode script, pilotage par MCP, l'Assistant et sa machine, agents CLI,
+architecture, fonctions et tests.
+
+## Lancer
+
+```bash
+pnpm install
+pnpm tauri dev
+```
+
+Le mode développement a sa propre base (`willy-dev.db`, copiée de celle de l'app au premier
+lancement) : les essais ne touchent pas aux vraies sessions.
+
+Pour regarder l'interface sans Tauri, serveur de développement lancé :
+`http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
+données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
+retouche comme le ferait Willy). `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+Chrome).
+
+Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
+
+```bash
+TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/willy.key)" pnpm tauri build
+open src-tauri/target/release/bundle/dmg
+```
+
+La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la fin.
+
+L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
+**Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+
+Pour Windows et macOS, le plus simple est la dernière [release](https://github.com/AndyD9/Willy/releases/latest) :
+`Willy_*_x64-setup.exe` ou `Willy_*_aarch64.dmg`. L'installateur Windows n'est pas signé : SmartScreen
+demande « Informations complémentaires » → **Exécuter quand même**. Pour un build d'essai Windows sans
+publier : onglet **Actions** → « Build Windows » → **Run workflow**, puis l'artefact « Willy-windows ».
+Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
+PowerShell.
+
+### Mises à jour
+
+Willy vérifie au démarrage, puis toutes les 6 heures, s'il existe une release plus récente. Si oui, une
+carte en bas de la barre latérale propose **Installer et redémarrer** (sous Windows, l'installateur
+tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
+
+Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
+soient prêts) :
+
+```bash
+npm version patch
+git push --follow-tags
+```
+
+`npm version` change la version de `package.json` (que reprend l'app), fait des nouveautés en
+attente (`UPCOMING`, dans `src/changelog.ts`) l'entrée de cette version, reporte le numéro dans
+`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête s'il n'y a rien en attente.
+
+Le numéro ne change qu'à ce moment-là, jamais dans une PR : chaque changement visible ajoute
+seulement sa ligne à `UPCOMING`. Le choix du numéro suit un semver lent : `patch` par défaut
+(corrections et petits ajouts), `minor` pour une version qui apporte une capacité marquante, `major`
+quand une mise à jour casse quelque chose pour qui l'installe (données, réglages).
+Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
+`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
+elle, les Willy installés ne pourront plus accepter de mise à jour.
+
+Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
+
+Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
+réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
+`--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
+qui fixe combien de sous-agents tournent en même temps.
+
+Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
+avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
+chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
+le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
+travaille avec le contexte de son modèle.
+
+## Lancer Willy depuis un script
+
+Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un
+orchestrateur, une tâche planifiée) écrit un fichier d'instructions, lance Willy, et récupère
+un résumé quand c'est fini. Le modèle et le serveur sont ceux des réglages de l'app.
+
+```bash
+willy run tache.md --dir ~/code/mon-projet --mode auto --json
+```
+
+- **Avancement** sur la sortie d'erreur, **résultat** sur la sortie standard : le résumé de
+  l'agent, ou avec `--json` un objet `{status, summary, files_changed, plan, session_id}`.
+  `--out resultat.json` l'écrit aussi dans un fichier.
+- **Personne ne peut répondre** : l'agent ne pose pas de question et fait des choix raisonnables.
+  Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
+  `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
+  `full` (tout, shell compris).
+- **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
+- La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
+- `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
+
+Dans l'app, le mode **Yolo** (sélecteur sous la zone de saisie, en violet) fait la même chose dans
+une session : aucune question, tout est autorisé, plan et sous-agents enchaînés, vérifications, puis
+un résumé. Joins ton fichier d'instructions avec `@`. Yolo reste propre à la session : les nouvelles
+sessions gardent le mode par défaut.
+
+Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
+l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
+
+## Piloter Willy depuis Claude, ChatGPT ou une autre app MCP
+
+Toute app qui parle MCP (Claude Code, Claude Desktop, l'app ChatGPT, Codex, Gemini CLI, OpenCode,
+VS Code, Cursor, LM Studio…) peut faire travailler le modèle local de Willy et le superviser : elle
+lance une session, regarde ce que fait le modèle, le recadre en cours de route, répond aux demandes
+d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le diff. Le gros du travail
+se fait en local ; l'app passe par son propre compte, sans clé d'API.
+
+Réglages → **Pilotage** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement, avec un jeton),
+choisir l'app et copier l'entrée affichée. L'app lance `willy mcp`, une passerelle stdio qui relit
+port et jeton dans les réglages de Willy : rien de secret dans sa config. Par exemple :
+
+```bash
+claude mcp add --scope user willy -- "/Applications/Willy.app/Contents/MacOS/willy" mcp
+```
+
+Pour l'app ChatGPT sur Mac (et Codex), dans `~/.codex/config.toml`, puis relancer ChatGPT :
+
+```toml
+[mcp_servers.willy]
+command = "/Applications/Willy.app/Contents/MacOS/willy"
+args = ["mcp"]
+```
+
+Une app qui ne lance pas de programme se branche en HTTP : `http://127.0.0.1:<port>/mcp`, en-tête
+`Authorization: Bearer <jeton>` (choix « HTTP » dans les réglages).
+
+Ensuite, dans l'app : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
+suivent une session (`willy_start`, `willy_wait`), la recadrent (`willy_send`), répondent aux demandes
+(`willy_permission`) et montrent le diff (`willy_changes`). Pas de fusion ni de suppression : elles
+restent à toi. La session s'affiche en direct dans l'app, les messages du superviseur marqués comme
+tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
+Conception et suite : [docs/PLAN-superviseur.md](PLAN-superviseur.md).
+
+## L'Assistant
+
+**Assistant**, dans la barre latérale, ouvre l'Assistant ; **Sessions** ou un dossier ouvrent Code. La partie
+choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
+sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
+mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
+quotidien, et des outils qui agissent dans **sa machine**, jamais sur ton Mac : `bash`, les outils
+de fichiers (mêmes noms qu'en Code, chemins depuis `/home/willy`) et `computer_look`,
+`computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag` (arbre
+d'accessibilité numéroté et capture d'écran, rendus après chaque geste). Le web passe par Chromium,
+dans la machine. Le premier outil allume la machine si elle est éteinte (ou la sort de pause) et
+attend son bureau ; elle doit avoir été préparée une fois dans Réglages → Machine. Rien n'y demande
+d'autorisation : elle est séparée de ton Mac, dont elle ne voit que le dossier d'échange et les
+dossiers que tu lui as donnés. Ni
+commandes, ni skills, ni agent CLI, ni panneau latéral, terminal ou mode d'autorisation autour du fil.
+
+Essai avec un vrai modèle (un serveur compatible OpenAI, réglé par `WILLY_TEST_*`) et la vraie machine :
+
+```bash
+cd src-tauri && WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091 cargo test --lib real_model_uses_its_computer -- --ignored --nocapture
+```
+
+## La machine
+
+Réglages → **Machine**. « Préparer la machine » télécharge l'image officielle de Debian 13 pour
+arm64 (300 Mo, version figée et vérifiée par sa somme SHA-512) et en fait le disque de la
+machine. « Démarrer » la lance avec Virtualization.framework, le framework d'Apple : rien à
+installer. Au premier démarrage, elle installe le bureau Xfce et Chromium (environ 1,5 Go depuis
+les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une dizaine de secondes.
+
+- **Où** : `~/Library/Application Support/dev.willy.app/machine/` (disque creux de 20 Go au plus,
+  environ 4 Go réellement écrits après l'installation). « Supprimer la machine » efface tout.
+- **Dedans** : l'utilisateur `willy`, sans mot de passe, administrateur (`sudo`), session ouverte
+  automatiquement ; la langue, le clavier et le fuseau du Mac. Internet par le NAT de macOS.
+- **Dossier d'échange** : `~/Willy/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
+  seul dossier de ton Mac qu'elle voit d'office.
+- **Dossiers du Mac**, sur demande : l'agent en demande un avec `request_folder` (chemin, raison,
+  écriture ou non), tu réponds sur la carte d'autorisation, et il apparaît dans `~/Mac/<nom>`,
+  machine allumée. Lecture seule sauf accord pour écrire. Réglages → Machine → Dossiers du Mac :
+  la liste, les droits, en donner un toi-même, en retirer. Jamais ton dossier personnel entier,
+  `~/Library`, les dossiers cachés, ni rien hors de ton dossier personnel ou de `/Volumes`
+  (`machine/folders.rs`). Gardés dans `machine.json`.
+- **Ressources** : 4 cœurs et 4 Go de mémoire par défaut, modifiables machine éteinte.
+- **willy-guest** : l'agent dans la machine, par lequel l'app la pilote. Un script Python
+  (`src-tauri/src/machine/guest.py`, Python est déjà dans Debian) que l'app y dépose à chaque
+  démarrage ; il écoute sur vsock (port 7322) et sait lancer des commandes (sortie au fil de
+  l'eau), lire, écrire et lister des fichiers, faire une capture de l'écran, lire l'arbre
+  d'accessibilité des fenêtres (éléments numérotés) et jouer clavier et souris avec xdotool.
+  Les outils de l'Assistant passent par lui ; ses paquets (xdotool, Pillow, AT-SPI, et les traductions
+  de Chromium) s'installent d'eux-mêmes au démarrage s'il en manque.
+- **L'écran** : dans une conversation de l'Assistant, la barre de l'en-tête donne l'état de la
+  machine, sa mémoire et son disque. « Voir l'écran » ouvre une fenêtre avec l'écran en direct
+  (`VZVirtualMachineView`) : tu regardes, ta souris et ton clavier n'y passent pas. « Prendre la
+  main » te les donne ; l'agent attend alors avant sa prochaine action. « Rendre la main » (ou
+  fermer la fenêtre) le relance, avec ce que tu as écrit pour lui sur ce que tu as fait.
+- **Instantanés** : copies du disque par `clonefile` (APFS : instantanées, sans place au départ).
+  Une par jour se prend au démarrage, machine encore éteinte ; les sept dernières sont gardées.
+  Réglages → Machine en prend une à la main (machine allumée : écritures vidées, pause le temps
+  de la copie) et y revient (la machine est éteinte d'abord).
+- **Réseau** : tout ce qui, dans la machine, suit le proxy de son environnement (curl, apt,
+  Chromium, pip…) passe par `127.0.0.1:3128`, que willy-guest relaie par vsock à l'app. L'app note
+  le domaine demandé (des requêtes HTTPS, le domaine seulement, pas le contenu) et ouvre la
+  connexion elle-même ; elle refuse les adresses propres au Mac (`127.0.0.1`…). Réglages →
+  **Réseau** : le journal par heure, domaine et conversation (`reseau.jsonl`, dans le dossier de la
+  machine), et l'interrupteur. Couper Internet débranche la carte réseau de la machine (à chaud) et
+  ferme le proxy ; l'agent peut alors demander à le rebrancher (`request_internet`, avec sa
+  raison). Limite : l'agent est administrateur de sa machine et peut se passer du proxy tant
+  qu'Internet est branché.
+- **Mémoire** : `~/memoire` dans la machine, gardé sur le Mac (`machine/memoire`, monté à chaque
+  démarrage). L'app donne `MEMOIRE.md` au modèle au début de chaque conversation de l'Assistant,
+  sans démarrer la machine, avec le nom des autres fichiers. L'accueil de l'Assistant l'ouvre dans
+  le Finder (« Sa mémoire »).
+- **Objectifs** (« Nouvel objectif ») : une conversation que l'Assistant mène seul. Il a trois
+  outils de plus : `schedule_wake` (dans N minutes, à « HH:MM » ou à une date, répété chaque heure,
+  jour ou semaine), `objective_log` (journal de bord) et `objective_done`. L'app le relance à
+  l'heure dite tant qu'elle tourne : avec un réveil en attente, fermer la fenêtre la cache (le
+  Dock la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
+  retard. Budget de travail seul par jour (60 min par défaut) : le tour est arrêté au bout, et le
+  réveil suivant attend le lendemain. En tête de la conversation : état, prochain réveil, budget,
+  « Réveiller », « Pause » et le journal ; sur l'accueil, ce qui a été fait depuis ta dernière
+  visite, et l'arrêt d'urgence (objectifs en pause, tours arrêtés, machine en pause). Gardés dans
+  `assistant/objectifs.json`.
+- Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
+  ne démarre pas.
+
+En développement, `cargo run`, `pnpm tauri dev` et `cargo test` signent le programme avec
+l'entitlement de virtualisation (`src-tauri/.cargo/config.toml`, `scripts/run-signed.sh`) ; l'app
+construite le reçoit de `src-tauri/Willy.entitlements`. Essai de bout en bout, qui télécharge
+l'image, démarre la vraie machine et passe par chaque opération de willy-guest (sa capture d'écran
+est écrite dans le dossier temporaire ; `WILLY_MACHINE_PROBE='une commande'` y lance en plus une
+commande et affiche sa sortie, pour examiner la machine) :
+
+```bash
+cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
+```
+
+## Choisir qui travaille : le modèle local ou un agent CLI
+
+Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
+la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
+OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
+quand le projet est un dépôt git. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui l'embarque,
+quand il n'est pas dans le PATH ou que son installation npm est incomplète.
+
+L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
+Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
+un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
+
+Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, avec tes droits,
+comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
+le borne pas au dossier de la session.
+
+**Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
+mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
+toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
+continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
+le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
+`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Claude Code mène.
+
+**Changer de moteur en cours de conversation** : entre deux tours, choisis un modèle local dans le
+même menu et il reprend la conversation où Claude Code l'a laissée, avec tout ce qui a été lu et
+fait. Chaque réponse garde le nom et la pastille de celui qui l'a écrite.
+
+Dans l'autre sens, Claude Code peut prendre une conversation commencée ou continuée par le modèle
+local. Il garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message,
+Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils
+appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
+
+**Comparer plusieurs moteurs** : dans une session encore vide d'un projet git, « Comparer » (sous la
+zone de saisie) envoie ta prochaine demande en même temps aux moteurs que tu choisis (le modèle
+local, Claude Code, Gemini CLI), chacun dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
+ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le travail de la session
+choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
+et propose de supprimer les autres.
+
+**Gemini CLI** répond lui aussi dans le fil, par l'Agent Client Protocol (`gemini --acp`) : mêmes
+cartes, mêmes demandes d'autorisation, mêmes bascules et comparaisons que Claude Code. Son premier
+message met une dizaine de secondes à partir, le temps que le CLI démarre ; Willy le garde ensuite
+ouvert pour la session. **Pas encore essayé avec un vrai compte Gemini** : vérifié avec un faux
+agent et le démarrage du vrai CLI seulement.
+
+Changer de moteur, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
+pas encore dans la fenêtre de Willy.
+
+**Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
+place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
+redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
+une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
+
+Dans les deux cas, le diff se relit dans la fenêtre des modifications. Conception et suite :
+[docs/PLAN-agents-externes.md](PLAN-agents-externes.md).
+
+## Architecture
+
+```
+src/                     Interface React + Tailwind
+  App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
+  appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
+  appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
+  changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
+  blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
+  speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
+  theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
+  lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
+  hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
+                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
+                         usePref (liste et panneau affichés, selon la largeur par défaut)
+  components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
+                         (MachineBar) et ses commandes (machineApi.ts)
+  components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
+  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
+                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+                         ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
+                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
+                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant, session vide), UpdateCard,
+                         ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
+  components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
+                         Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
+src-tauri/src/           Cœur en Rust
+  app_id.rs              Identité de l'app : identifiant, nom, ~/.willy, trousseau, ports par défaut, nom MCP.
+                         Un fork la change ici, dans src/appId.ts et tauri.conf.json (un test les compare)
+  agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
+                         · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
+                         contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
+  headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
+  orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
+                         le terminal : statut (travaille, attend), sortie rejouée
+  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
+                         événements de Willy, ses demandes d'autorisation
+  agents/acp.rs          Gemini CLI dans le fil : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
+                         la sortie du CLI), un processus gardé ouvert par session
+  agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
+  batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
+                         (commit du travail en cours, fusion de la branche dans le projet)
+  runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
+  objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
+  supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
+                         (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
+                         (événements condensés de chaque session)
+  mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
+                         et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
+  secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
+  skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
+  llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
+                         · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
+  tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
+                         write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
+  compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
+  index/                 Index des documents : extract.rs (texte, PDF, DOCX, extraits) · embed.rs · sources.rs
+                         · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
+  worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
+  terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
+  store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
+  images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
+                         (réduites avant l'envoi, coût estimé d'après la taille)
+  browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
+                         browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
+                         joués dans la page, texte rendu au modèle)
+  machine.rs             La machine de l'Assistant : préparation, démarrage, arrêt, état ; machine/vz.rs
+                         (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
+                         (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
+                         · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
+                         · tools.rs (outils de l'Assistant, qui agissent dans la machine)
+                         · screen.rs (fenêtre de l'écran en direct) et snapshots.rs (instantanés)
+                         · network.rs (proxy journalisé de la machine, joint par vsock)
+                         · folders.rs (dossiers du Mac donnés sur demande)
+  canvas.rs              Canevas de design (outils canvas_*) : cadres HTML/CSS dans design/<canevas>/ du projet ;
+                         canvas/server.rs (serveur local des cadres, derrière un jeton) · inspect.js (script
+                         de retouche glissé dans la page sur demande)
+  servers.rs             Serveurs lancés par l'agent (outils server_*) : sortie gardée, adresse trouvée, arrêt
+                         avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
+                         laissés par un Willy tué)
+  commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
+                         mcp, skills, index, terminal, servers, canvas, machine, objectives
+  clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
+  lib.rs                 Lancement de l'app, liste des commandes enregistrées
+  mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
+```
+
+Points propres aux modèles locaux :
+
+- Appels d'outils écrits dans le texte (`<tool_call>` ou JSON brut) récupérés automatiquement.
+- Avec Ollama, la taille du contexte (`num_ctx`) est imposée à chaque appel ; avec llama.cpp, elle est lue sur le serveur.
+- L'historique envoyé reste identique d'un appel à l'autre tant que le contexte n'est pas presque plein,
+  pour que llama.cpp réutilise son cache au lieu de tout recalculer.
+- `parallel_tool_calls` est activé : le modèle peut lancer plusieurs sous-agents d'un coup.
+- Un appel d'outil répété à l'identique est bloqué ; après trois blocages, les outils sont retirés et
+  le modèle doit conclure.
+- `grep` ignore la casse quand le motif est tout en minuscules.
+- Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
+- Instructions lues à chaque tour : celles de tous tes projets (`~/.willy/WILLY.md`), puis celles du
+  projet (`WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier, le premier trouvé). Chaque
+  fichier est coupé au-delà de 6 000 caractères.
+
+## Fonctions
+
+- **Instructions** : le panneau latéral ouvre le fichier d'instructions du projet et celui de tous
+  tes projets (`~/.willy/WILLY.md`), ou les crée, et prévient quand l'un d'eux est trop long pour
+  partir en entier ; au survol, ce que chacun coûte en tokens à chaque tour. `/init` fait explorer le projet au modèle, puis écrire ou compléter le fichier du
+  projet.
+- **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
+  fichiers et demande quoi en faire.
+- **Modifier un fichier sans quitter Willy** : ⌘K, quelques lettres du nom, Entrée, et le fichier
+  s'ouvre dans un éditeur de texte simple (pas de coloration) ; ⌘S enregistre. Les fichiers que git
+  ignore sont trouvés aussi (`.env`), pas ceux des dossiers ignorés (`node_modules`). Rien ne passe
+  par le modèle. Si le fichier a changé sur le disque entre-temps (l'agent, un autre éditeur), Willy
+  le dit et laisse choisir entre recharger et écraser. Fichiers texte du dossier de la session, 2 Mo
+  au plus.
+- **Citer et épingler** : l'icône « Citer », sous une réponse (au survol) ou sous un de tes messages, le reprend
+  en citation dans la zone de saisie (les 1 200 premiers caractères). Sélectionner un passage du fil
+  fait apparaître « Citer », pour ce passage seulement, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
+  (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral,
+  avec ce qu'elle occupe). Si la session a déjà un résumé, une épingle ajoutée ou retirée y est
+  reportée tout de suite.
+- **Continuer dans une nouvelle session** (panneau latéral, section Contexte) : résume la session et
+  en ouvre une neuve qui part de ce résumé, du plan, des passages épinglés et de la liste des fichiers
+  déjà modifiés, pour un contexte propre au lieu de résumés empilés. La suite garde un lien vers sa
+  session d'origine et ses fichiers dans « Résultats ». Pas pour une session isolée, qui garde sa
+  branche.
+- **Corriger un résumé** : déplie « Contexte résumé » dans le fil, puis « Corriger le résumé ». Le
+  modèle lit ta version à la place ; le plan, les fichiers et les passages épinglés restent ajoutés
+  par Willy.
+
+- **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
+  worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
+  worktree mais garde la branche.
+- **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
+  point de départ de la session (ou au dernier commit).
+- **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
+  interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
+- **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
+- **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
+- **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
+  avancement sur llama.cpp, réflexion, rédaction, outil) et depuis combien de temps. Quand la fenêtre
+  n'est pas au premier plan, une notification prévient d'une demande d'autorisation ou de la fin d'un
+  tour, et le Dock affiche le nombre de sessions qui t'attendent.
+- **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
+  toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
+- **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
+- **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
+  « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
+  conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone
+  de saisie. « Modifier » le remet dans la zone de saisie, et ↑ dans la zone de saisie vide reprend le
+  dernier ; à l'envoi, la conversation reprend de là. « Réessayer » renvoie le message après une
+  erreur. Dans tous les cas la suite de la conversation est retirée du fil : Willy demande
+  confirmation si le message n'est pas le dernier, et « Rejouer » aussi dès que des fichiers peuvent
+  être remis en état. « Rejouer » et « Modifier » ne sont proposés ni pendant un tour, ni sur les
+  messages du superviseur, ni dans un fil où un agent CLI a répondu. Les fichiers restent tels quels,
+  sauf si tu coches « Remettre aussi les fichiers dans leur état d'avant » en rejouant ou en modifiant
+  un message : Willy garde l'état
+  de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et, dans un dépôt git,
+  celui de tout le dossier avant la première commande `bash` du tour (sans toucher à ton index ni à
+  ton historique). « Voir ce qui change » montre le diff avant de cocher : tes propres retouches
+  depuis y figurent, et seraient écrasées. Limites : hors d'un dépôt git, `bash` n'est pas couvert ;
+  les fichiers ignorés par git ne le sont que pour `write_file` et `edit_file` ; les sessions d'un
+  agent CLI ne le sont pas ; au-delà de 200 Mo de copies par session, les tours les plus anciens
+  sont oubliés ; un `git gc` peut jeter l'état d'avant d'une commande vieille de plus de deux
+  semaines. « Reprendre dans une nouvelle session », dans la même bannière, garde au contraire la
+  conversation entière et ouvre une variante qui repart du message modifié ; en rejouant, c'est le
+  bouton « Dans une nouvelle session », et le message y part aussitôt.
+- **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
+  lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
+- **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
+- **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
+  dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
+  sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
+  reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
+  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
+  pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil. Sous les
+  étapes repliées, une réponse longue s'ouvre sur « En bref : » et sa conclusion, marquée en tête
+  avec un bouton pour la copier ; sous la réponse, les fichiers modifiés pendant le tour (lignes
+  ajoutées et retirées, un clic ouvre le diff), puis les fichiers lus, avec les lignes lues.
+- **Temps de travail** : au survol d'une session de la liste, sur l'Accueil et dans le panneau de la
+  session (Environnement ; menu « ⋯ » de l'en-tête),
+  le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
+  à la fin de chaque tour.
+- **Sessions** : groupées par jour (aujourd'hui, hier, cette semaine, plus ancien) ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+  d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
+- **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
+  ouverte, et devient le mode des prochaines sessions.
+- **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et embeddings, chacun avec son
+  serveur, son modèle et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
+  l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.
+- **Plan** : `/plan <tâche>` fait écrire un plan au modèle (outils en lecture seule), puis Willy exécute
+  chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
+  étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
+  sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
+- **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
+  note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
+  `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description
+  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`
+  au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
+  et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
+  ou en supprimer.
+- **Navigateur intégré** : les outils `browser_open`, `browser_click`, `browser_type` et `browser_look`
+  pilotent sans fenêtre le Chrome, Edge, Brave ou Chromium déjà installé (rien d'autre à installer, ni
+  Node ni connecteur ; `WILLY_BROWSER` donne le chemin d'un autre). L'agent ouvre une adresse, le
+  serveur de développement du projet ou un fichier HTML, clique, remplit un formulaire, change la
+  taille de la page (390 px de large : rendu d'un téléphone) et reçoit à chaque fois la page en texte
+  (éléments cliquables numérotés, texte visible) et sa capture, affichée dans le fil. Le navigateur a
+  son propre profil, vide, par session : aucun de tes cookies. Une page de ton poste (`localhost`, un
+  fichier) s'ouvre sans demander ; toute autre adresse demande l'autorisation, comme une commande. Il
+  se ferme avec la session, à la fermeture de Willy, ou après dix minutes sans usage ; si Willy est
+  tué sans pouvoir le fermer, il l'est au lancement suivant. Les sous-agents
+  de recherche ne l'ont pas.
+- **Serveurs** : `server_start` lance un serveur de développement (`npm run dev`, `python -m http.server`…)
+  ou toute commande qui ne s'arrête pas d'elle-même, dans le dossier de la session ; `bash`, lui, attend la
+  fin d'une commande puis l'arrête. Willy garde sa sortie et attend qu'il serve une adresse de ce poste
+  (lue dans sa sortie, ou le port que le modèle donne). Ses serveurs s'affichent au-dessus de la zone de
+  saisie : un clic sur l'adresse l'ouvre dans ton navigateur, et tu peux l'arrêter. Le modèle relit leur
+  sortie avec `server_logs` et les arrête avec `server_stop`. Lancer un serveur demande l'autorisation,
+  comme une commande. Un serveur s'arrête, avec tout ce qu'il a lancé, à la suppression de sa session et à
+  la fermeture de Willy ; si Willy est tué, il l'est au lancement suivant. Les liens des réponses
+  s'ouvrent aussi dans ton navigateur.
+- **Canevas de design** : pour une maquette, l'agent dessine des cadres en HTML/CSS (un écran, un composant,
+  une variante) avec `canvas_frame`, sur un canevas qui s'ouvre à côté du fil (bouton **Design** de la barre du
+  haut). Tout est dans le projet : `design/<canevas>/canvas.json` (place et taille des cadres), un fichier
+  `<cadre>.html` par cadre, et `styles.css`, le style commun (couleurs, typo, composants). L'agent peut aussi
+  modifier un cadre avec `edit_file`, le regarder tel qu'il s'affiche avec `canvas_look` (navigateur intégré)
+  et le retirer avec `canvas_remove`. Sur le canevas, on le fait glisser (molette, ou glisser le fond) et on
+  zoome (Ctrl ou ⌘ + molette, ou en pinçant le pavé) ; un clic choisit un cadre, qu'on déplace ou redimensionne,
+  qu'on cite dans son message ou qu'on ouvre dans son navigateur ; l'œil permet d'interagir avec sa page.
+  **Retouche à la Figma** : un double clic (ou « Retoucher » dans le panneau de droite) ouvre les calques de la
+  page et les propriétés de l'élément qu'on y clique : texte, taille, disposition (flex, écart, alignements),
+  marges, fond, opacité, bordure, couleur et typo. Chaque retouche s'applique dans la page puis s'enregistre
+  dans `<cadre>.html` en style en ligne ; ⌘Z (Ctrl+Z) annule, Échap termine. L'agent travaille sur les mêmes
+  fichiers : il relit un cadre avant de le changer. Une maquette qui a ses propres scripts ne se retouche pas
+  (l'enregistrer figerait ce qu'ils construisent). Les cadres sont servis par un petit serveur de Willy, sur `127.0.0.1` derrière un jeton tiré au
+  lancement ; ils s'affichent dans une iframe isolée de l'app. Un cadre modifié hors de Willy se recharge aussi.
+- **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
+  « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
+  à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un
+  GIF ou un WebP : il regarde lui-même un
+  rendu. Willy suit ce que le serveur annonce ; Réglages → **Modèles** → Options → « Images des
+  outils » force oui ou non pour un rôle (un serveur qui n'annonce rien : vLLM et autres). Une image
+  est réduite avant l'envoi : Réglages → **Agent** → « Finesse des images » choisit son côté long
+  (1024, 1568 ou 2576 px, soit environ 800, 2 000 ou 4 000 tokens pour une capture d'écran). Son coût
+  est estimé d'après sa taille, puis recalé sur ce que le serveur compte. Le modèle ne garde sous les
+  yeux que les images des 5 à 8 derniers messages qui en portent, et les plus anciennes partent
+  d'abord quand le contexte se remplit. Un modèle qui ne lit pas les images le sait par son prompt
+  système : il travaille sur le texte des pages, et ne lance pas une autre application du poste pour
+  y arriver.
+- **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
+  Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
+  projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
+  le jeton va dans le trousseau du système (dans `~/.willy/secrets.json` s'il n'y en a pas, et en
+  développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
+  y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Sur un poste
+  qui n'a pas ce secret (un `.mcp.json` partagé par git), le connecteur le signale et le fait ressaisir ;
+  un secret écrit en clair à la main (en-tête, variable d'environnement d'un serveur local, secret de
+  client) est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
+  une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
+  son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
+  `clientSecret`, `callbackPort`). La configuration
+  est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
+  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
+  une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
+  `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
+  Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil.
+  Réglages → **Agent** → « Afficher les images dans le fil » pour s'en passer.
+
+## Tests
+
+```bash
+cd src-tauri
+cargo test                                # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
+cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ollama + llama3.2 par défaut
+WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
+  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server
+```
+
+`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
+demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
+`real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
+Sur un Mac Apple Silicon, ils lancent aussi ceux de la machine (`machine::tests::real_machine`,
+`real_model_uses_its_computer`, `real_model_asks_for_internet`, `real_model_pursues_an_objective`,
+`real_model_asks_for_a_folder`) : la première fois, ils préparent la machine (environ 2 Go
+téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_model_asks_for
+--skip real_model_pursues` les écarte.
+
+Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
+`real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :
+`cargo test real_claude_code_answers -- --ignored --nocapture`.

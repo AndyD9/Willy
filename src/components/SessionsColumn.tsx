@@ -1,20 +1,22 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
-import { ago, agentChats, agentName, formatWork } from "../appHelpers";
+import { agentChats, agentName, clockOrAgo, dayGroup, formatWork } from "../appHelpers";
 import { AgentIcon } from "../speaker";
-import { Branch, Chat, Clock, Terminal, Trash } from "./icons";
+import { Branch, Clock, Plus, Trash } from "./icons";
 
-/** Filtre de la liste : tout, le dossier choisi, ou les sessions isolées sur leur branche. */
-export type SessionFilter = "all" | "folder" | "branch";
+/** Filtre de la liste : tout, ou le dossier choisi dans la barre latérale. */
+export type SessionFilter = "all" | "folder";
 
 interface Props {
   space: Space;
   projects: Project[];
   sessions: Record<string, Session[]>;
-  /** Dossier du filtre « Ce dossier ». */
+  /** Dossier du filtre « folder ». */
   folder: string | null;
   filter: SessionFilter;
-  onFilter: (f: SessionFilter) => void;
+  /** « Nouvelle session » ou « Nouvelle conversation ». */
+  newLabel: string;
+  onNew: () => void;
   activeSession: string | null;
   running: Set<string>;
   waiting: Set<string>;
@@ -23,7 +25,7 @@ interface Props {
   agents: AgentInfo[];
   /** Conversations qui portent un objectif. */
   objectives: Set<string>;
-  /** Modèle local, montré sous le titre des sessions qu'il mène. */
+  /** Modèle local, montré au survol des sessions qu'il mène. */
   model: string | undefined;
   /** Session dont le titre est en cours de modification. */
   renaming: string | null;
@@ -32,18 +34,12 @@ interface Props {
   onRename: (s: Session, title: string | null) => void;
   onSelectSession: (s: Session) => void;
   onDeleteSession: (s: Session) => void;
-  /** Sous la liste : le contexte de la session ouverte. */
-  children?: ReactNode;
 }
 
-/** Couleur de tuile de chaque dossier, dans l'ordre de la barre latérale (le jaune reste à la session ouverte). */
-export const FOLDER_TILES = ["", "tile-b", "tile-g"];
-
-const FILTERS: { id: SessionFilter; label: string }[] = [
-  { id: "all", label: "Toutes" },
-  { id: "folder", label: "Ce dossier" },
-  { id: "branch", label: "Avec branche" },
-];
+/** Couleur de tuile de chaque dossier, dans l'ordre de la barre latérale. */
+export const FOLDER_TILES = ["tile-y", "tile-b", "tile-g"];
+/** La même, en point (barre latérale, en-tête de session). */
+export const FOLDER_DOTS = ["bg-accent", "bg-info", "bg-ok"];
 
 function RenameInput({ s, onRename }: { s: Session; onRename: Props["onRename"] }) {
   const [value, setValue] = useState(s.title);
@@ -70,8 +66,8 @@ function RenameInput({ s, onRename }: { s: Session; onRename: Props["onRename"] 
   );
 }
 
-/** Une session : son dossier et son âge, puis son titre, qui la mène, et son état. */
-function SessionCard({ s, p, tile, folderName }: { s: Session; p: Props; tile: string; folderName: string | null }) {
+/** Une session : son titre, puis en mono son dossier et son état (ou l'heure). */
+function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: string | null }) {
   const active = s.id === p.activeSession;
   const isRunning = p.running.has(s.id);
   const isUnread = !active && p.unread.has(s.id);
@@ -80,34 +76,15 @@ function SessionCard({ s, p, tile, folderName }: { s: Session; p: Props; tile: s
   const inChat = agentChats(p.agents, s.agent);
   const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent && !inChat);
   const engine = s.agent ? agentName(p.agents, s.agent) : (p.model ?? "Modèle local");
+  const state = isWaiting
+    ? "attend ta réponse"
+    : isRunning
+      ? "en cours"
+      : s.supervisor && !s.supervision_off
+        ? `pilotée par ${s.supervisor}`
+        : clockOrAgo(s.updated_at);
+  const meta = [folderName, s.agent ? engine : null, state].filter(Boolean).join(" · ");
   const work = formatWork(s.work_ms);
-
-  const icon = s.agent ? (
-    inChat ? <AgentIcon agent={s.agent} tinted /> : <Terminal />
-  ) : s.branch ? (
-    <Branch />
-  ) : p.objectives.has(s.id) ? (
-    <Clock />
-  ) : (
-    <Chat />
-  );
-  const status = isWaiting ? (
-    <span className="pill pill-y before:dot-pulse" title="Attend ta réponse">
-      À toi
-    </span>
-  ) : isRunning ? (
-    <span className="pill pill-g before:dot-pulse" title="En cours">
-      En cours
-    </span>
-  ) : s.branch ? (
-    <span className="pill pill-y" title={`Session isolée : branche ${s.branch}`}>
-      Branche
-    </span>
-  ) : work ? (
-    <span className="pill pill-g" title="Temps de travail de l'agent dans cette session (sans l'attente des autorisations)">
-      {work}
-    </span>
-  ) : null;
 
   return (
     <div
@@ -116,28 +93,33 @@ function SessionCard({ s, p, tile, folderName }: { s: Session; p: Props; tile: s
       aria-current={active ? "page" : undefined}
       onClick={() => p.onSelectSession(s)}
       onDoubleClick={() => p.onStartRename(s.id)}
-      title="Double-clic pour renommer"
+      title={`${engine}${work ? ` · ${work} de travail` : ""} · double-clic pour renommer`}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           p.onSelectSession(s);
         }
       }}
-      className={`group flex flex-col gap-3 p-3 rounded-xl border cursor-default ${
-        active
-          ? "bg-bg border-accent-edge shadow-[0_0_0_4px_var(--color-accent-soft)]"
-          : "bg-panel border-line hover:border-line-strong"
-      }`}
+      className={`group flex flex-col gap-1 px-3 py-2 rounded-md cursor-default ${active ? "bg-fg/7" : "hover:bg-fg/4"}`}
     >
-      <div className="flex items-center justify-between gap-2 h-4 text-xs">
-        <span className="font-mono text-muted truncate">{folderName ?? "Assistant"}</span>
-        <span className="text-faint shrink-0 group-hover:hidden group-has-[:focus-visible]:hidden" title="Dernière activité">
-          {ago(s.updated_at)}
-        </span>
+      <div className="flex items-center gap-2 min-h-5">
+        {s.agent ? (
+          <AgentIcon agent={s.agent} tinted />
+        ) : s.branch ? (
+          <Branch className="text-faint shrink-0" />
+        ) : (
+          p.objectives.has(s.id) && <Clock className="text-faint shrink-0" />
+        )}
+        {p.renaming === s.id ? (
+          <RenameInput s={s} onRename={p.onRename} />
+        ) : (
+          <span className={`flex-1 min-w-0 text-sm truncate ${active || isUnread ? "font-semibold" : "font-medium"}`}>{s.title}</span>
+        )}
+        {isWaiting && <span className="shrink-0 h-5 px-2 rounded-full bg-accent-soft text-accent-ink text-xs font-medium leading-5">À toi</span>}
         <button
           title="Supprimer la session"
           aria-label={`Supprimer « ${s.title} »`}
-          className="btn-icon btn-icon-sm -my-1 hidden group-hover:inline-flex group-has-[:focus-visible]:inline-flex hover:text-bad"
+          className="btn-icon btn-icon-sm -my-1 -mr-1 hidden group-hover:inline-flex group-has-[:focus-visible]:inline-flex hover:text-bad"
           onClick={(e) => {
             e.stopPropagation();
             p.onDeleteSession(s);
@@ -147,78 +129,62 @@ function SessionCard({ s, p, tile, folderName }: { s: Session; p: Props; tile: s
           <Trash />
         </button>
       </div>
-      <div className="flex items-center gap-3">
-        <span className={`tile rounded-sm ${active ? "tile-y" : tile}`}>{icon}</span>
-        <span className="flex-1 min-w-0 flex flex-col">
-          {p.renaming === s.id ? (
-            <RenameInput s={s} onRename={p.onRename} />
-          ) : (
-            <span className={`text-sm truncate ${isUnread ? "font-semibold" : "font-medium"}`}>{s.title}</span>
-          )}
-          <span className="text-xs text-faint truncate">
-            {s.supervisor && !s.supervision_off ? `Pilotée par ${s.supervisor}` : engine}
-          </span>
-        </span>
-        {status}
-      </div>
+      <span className="flex items-center gap-2 font-mono text-xs text-faint truncate">
+        {isRunning && <span className="mark bg-accent dot-pulse" />}
+        <span className="truncate">{meta}</span>
+      </span>
     </div>
   );
 }
 
-/** Colonne des sessions de la page Sessions (ou des conversations de l'Assistant), avec le contexte dessous. */
+/**
+ * Liste des sessions (ou des conversations de l'Assistant), à plat dans le panneau : le bouton de
+ * nouvelle session, puis les sessions groupées par jour. Marge de 8 : bouton et lignes arrondis à 8,
+ * pour le panneau arrondi à 16.
+ */
 export function SessionsColumn(p: Props) {
   const chat = p.space === "assistant";
-  const tileOf = new Map(p.projects.map((proj, i) => [proj.id, FOLDER_TILES[i % FOLDER_TILES.length]]));
   const nameOf = new Map(p.projects.map((proj) => [proj.id, proj.name]));
   const all = chat
     ? (p.sessions[ASSISTANT_PROJECT] ?? [])
     : p.projects.flatMap((proj) => p.sessions[proj.id] ?? []);
   const list = all
-    .filter((s) => chat || p.filter === "all" || (p.filter === "folder" ? s.project_id === p.folder : !!s.branch))
+    .filter((s) => chat || p.filter === "all" || s.project_id === p.folder)
     .sort((a, b) => b.updated_at - a.updated_at);
-  const noun = chat ? "conversation" : "session";
+  const groups: { label: string; items: Session[] }[] = [];
+  for (const s of list) {
+    const label = dayGroup(s.updated_at);
+    if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
+    groups.at(-1)!.items.push(s);
+  }
+  // Dans un dossier choisi, son nom est déjà en tête : inutile de le répéter sur chaque ligne.
+  const showFolder = !chat && p.filter === "all";
 
   return (
-    <section aria-label={chat ? "Conversations" : "Liste des sessions"} className="w-88 shrink-0 min-h-0 flex flex-col gap-3 overflow-y-auto">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">{chat ? "Conversations" : "Sessions"}</h2>
-        {list.length > 0 && (
-          <span className="pill pill-y">
-            {list.length} {list.length > 1 ? `${noun}s` : noun}
-          </span>
-        )}
-      </div>
-      {!chat && (
-        <div role="tablist" aria-label="Filtrer les sessions" className="seg mb-1">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              role="tab"
-              aria-selected={p.filter === f.id}
-              disabled={f.id === "folder" && !p.folder}
-              className="seg-item disabled:opacity-50"
-              title={f.id === "folder" && p.folder ? nameOf.get(p.folder) : undefined}
-              onClick={() => p.onFilter(f.id)}
-            >
-              {p.filter === f.id && <span className="mark bg-accent" />}
-              {f.label}
-            </button>
-          ))}
-        </div>
-      )}
+    <section
+      aria-label={chat ? "Conversations" : "Liste des sessions"}
+      className="w-68 shrink-0 min-h-0 flex flex-col gap-1 p-2 bg-panel border-r border-line overflow-y-auto"
+    >
+      <button className="btn h-10 shrink-0" onClick={p.onNew}>
+        <Plus /> {p.newLabel}
+      </button>
       {list.length === 0 && (
-        <div className="px-1 text-sm text-faint">
+        <p className="px-3 pt-4 text-sm text-faint">
           {chat
             ? "Demande ce que tu veux à l'Assistant : écrire, organiser, chercher une idée. Tes conversations s'affichent ici."
             : p.projects.length === 0
               ? "Ajoute un dossier de travail (un dépôt de code, un dossier de documents…) pour commencer."
               : "Aucune session ici pour l'instant."}
-        </div>
+        </p>
       )}
-      {list.map((s) => (
-        <SessionCard key={s.id} s={s} p={p} tile={tileOf.get(s.project_id) ?? ""} folderName={nameOf.get(s.project_id) ?? null} />
+      {groups.map((g) => (
+        <div key={g.label} role="group" aria-label={g.label} className="flex flex-col gap-1">
+          <h2 className="label px-3 pt-4 pb-1">{g.label}</h2>
+          {g.items.map((s) => (
+            <SessionRow key={s.id} s={s} p={p} folderName={showFolder ? (nameOf.get(s.project_id) ?? null) : null} />
+          ))}
+        </div>
       ))}
-      {p.children}
     </section>
   );
 }

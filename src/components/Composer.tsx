@@ -244,15 +244,11 @@ export function Composer({
     : [];
   const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
 
-  // Bas de la carte du fil, d'un bord à l'autre : ses contrôles des coins sont à 8 px des bords
-  // (arrondi 8 dans une carte à 16). Le contenu reste dans la colonne de lecture.
+  // Une carte dans la colonne de lecture (pr-3 : la piste de défilement réservée du fil). Ses
+  // contrôles, arrondis à 8, sont à 8 px de son bord : arrondi 16.
   return (
-    <div
-      className={`border-t transition-colors ${
-        dragging ? "border-faint bg-hover" : "border-line bg-panel focus-within:border-faint"
-      }`}
-    >
-    <div className="relative max-w-3xl mx-auto">
+    <div className="pr-3">
+    <div className="relative max-w-3xl mx-auto px-6 pb-6">
       {commandHints.length > 0 && (
         <div className="absolute bottom-full mb-2 left-0 right-0 menu p-1 z-20">
           {commandHints.map((c) => (
@@ -296,9 +292,13 @@ export function Composer({
         </div>
       )}
 
-      <div>
+      <div
+        className={`rounded-xl border p-2 transition-colors ${
+          dragging ? "border-faint bg-hover" : "border-line-strong bg-bg focus-within:border-faint"
+        }`}
+      >
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-4 pt-3">
+          <div className="flex flex-wrap gap-2 px-2 pt-1">
             {attachments.map((p) => (
               <span
                 key={p}
@@ -335,11 +335,11 @@ export function Composer({
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 120)}
           aria-label={`Message à ${speaker.name}`}
-          className="block w-full min-h-16 resize-none bg-transparent outline-none px-4 py-3 text-sm placeholder:text-faint"
+          className="block w-full min-h-14 resize-none bg-transparent outline-none px-2 py-2 text-sm placeholder:text-faint"
         />
         {/* Pied : joindre, moteur, mode, contexte, puis l'envoi à droite. */}
-        <div className="flex items-center gap-2 px-2 pb-2">
-          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-square size-9" onClick={attachFiles}>
+        <div className="flex items-center gap-2">
+          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-9 rounded-md" onClick={attachFiles}>
             <Paperclip />
           </button>
           <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
@@ -352,7 +352,7 @@ export function Composer({
               title="Envoyer (Entrée)"
               aria-label="Envoyer"
               disabled={!canSend}
-              className="btn btn-primary size-9 px-0 disabled:opacity-100 disabled:bg-none disabled:bg-raised disabled:border-line-strong disabled:text-faint disabled:shadow-none"
+              className="btn btn-primary size-9 px-0 disabled:opacity-100 disabled:bg-raised disabled:border-raised disabled:text-faint"
               onClick={send}
             >
               <ArrowUp />

@@ -15,7 +15,7 @@ import { SidePanel } from "./components/SidePanel";
 import { Sidebar } from "./components/Sidebar";
 import type { SettingsTab } from "./components/SettingsPage";
 import { lazyNamed } from "./lazy";
-import { SessionsColumn, type SessionFilter } from "./components/SessionsColumn";
+import { FOLDER_DOTS, SessionsColumn, type SessionFilter } from "./components/SessionsColumn";
 import { ContextCard } from "./components/ContextCard";
 import { PageHeader } from "./components/PageHeader";
 import { Home } from "./components/Home";
@@ -24,7 +24,7 @@ import { APP_NAME } from "./appId";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
 import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
-import { SessionHeader } from "./components/SessionHeader";
+import { PaneHeader, SessionHeader } from "./components/SessionHeader";
 import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
 import { ServersBar } from "./components/ServersBar";
@@ -100,7 +100,8 @@ export default function App() {
   const [filter, setFilter] = useState<SessionFilter>("all");
   // La liste des sessions et le panneau de la session se replient d'eux-mêmes quand la fenêtre est étroite.
   const [showList, toggleList] = usePref("willy.list", "(min-width: 75rem)");
-  const [showPanel, togglePanel] = usePref("willy.panel", "(min-width: 96rem)");
+  // Le panneau de la session ne s'ouvre qu'à la demande (menu de l'en-tête) : « not all » ne correspond à aucune largeur.
+  const [showPanel, togglePanel] = usePref("willy.panel", "not all");
   const [newObjective, setNewObjective] = useState(false);
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
   // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
@@ -741,7 +742,7 @@ export default function App() {
   const attention = new Set([...waiting, ...unread]);
   const listToggle = (
     <button
-      className="btn-icon"
+      className="btn-icon size-10 rounded-md"
       onClick={toggleList}
       aria-pressed={showList}
       aria-label={showList ? "Masquer la liste" : "Afficher la liste"}
@@ -765,7 +766,7 @@ export default function App() {
   const folderName = projects.find((p) => p.id === folder)?.name;
 
   return (
-    <div className="h-full flex gap-4 py-4 pr-4 pl-3">
+    <div className="h-full flex gap-3 p-3">
       <Sidebar
         page={showSettings ? "settings" : home ? "home" : "sessions"}
         settingsTab={settingsTab}
@@ -800,26 +801,29 @@ export default function App() {
         model={settings?.roles.main.model || undefined}
         version={updater.version}
         onOpenChangelog={() => setDialog("changelog")}
+        onSearch={() => setPalette(true)}
+        context={
+          !home && !showSettings && active && view ? (
+            <ContextCard
+              usage={view.usage ?? null}
+              agent={agent?.name}
+              lastCompaction={view.lastCompaction}
+              busy={view.running}
+              onCompact={() => runCommand("/compact")}
+              onContinue={view.blocks.length > 0 && !active.worktree && !chat ? continueSession : undefined}
+            />
+          ) : null
+        }
       />
 
-      {/* Pas de feuille autour : les cartes se posent sur le fond, sans arrondi imbriqué à accorder. */}
-      <main className="relative flex-1 min-w-0 flex flex-col">
+      {/* Le panneau blanc, à 12 px du bord de la fenêtre : liste des sessions, session ouverte, puis
+          canevas ou panneau de la session. L'accueil et les réglages se posent dessus. */}
+      <main className="relative flex-1 min-w-0 flex flex-col rounded-xl border border-edge bg-bg overflow-hidden">
         <SpeakerProvider value={speakers}>
-        <PageHeader
-          lead={listToggle}
-          over={space === "assistant" ? APP_NAME : (folderName ?? APP_NAME)}
-          title={space === "assistant" ? "Assistant" : "Sessions"}
-          onSearch={() => setPalette(true)}
-        >
-          <button className="btn btn-primary btn-lg" onClick={openNewSession}>
-            <Plus /> <span className="hidden lg:inline">{newLabel}</span>
-          </button>
-          {terminalToggle}
-        </PageHeader>
         {chat && machine.status?.control && <HandBack />}
         {objective && <ObjectiveBar objective={objective} />}
 
-        <div className="flex-1 min-h-0 flex gap-6 px-1 pt-2 pb-1">
+        <div className="flex-1 min-h-0 flex">
           {/* Le canevas a besoin de place : la liste se retire tant qu'il est ouvert. */}
           {showList && !(showCanvas && !chat && active) && (
             <SessionsColumn
@@ -828,7 +832,8 @@ export default function App() {
               sessions={sessions}
               folder={folder}
               filter={filter}
-              onFilter={setFilter}
+              newLabel={newLabel}
+              onNew={openNewSession}
               activeSession={active?.id ?? null}
               running={running}
               waiting={waiting}
@@ -841,35 +846,27 @@ export default function App() {
               onRename={renameSession}
               onSelectSession={openSession}
               onDeleteSession={deleteSession}
-            >
-              {active && view && (
-                <ContextCard
-                  usage={view.usage ?? null}
-                  agent={agent?.name}
-                  lastCompaction={view.lastCompaction}
-                  busy={view.running}
-                  onCompact={() => runCommand("/compact")}
-                  onContinue={view.blocks.length > 0 && !active.worktree && !chat ? continueSession : undefined}
-                />
-              )}
-            </SessionsColumn>
+            />
           )}
 
-          <section aria-label="Session ouverte" className="flex-1 min-w-80 min-h-0 flex flex-col gap-4">
+          <section aria-label="Session ouverte" className="flex-1 min-w-80 min-h-0 flex flex-col">
         {active && view && project ? (
           <>
             {chat ? (
-              <div className="card shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
-                <span className="brand size-10 text-base" aria-hidden="true">
-                  W
-                </span>
-                <span className="flex-1 min-w-48 text-base font-semibold truncate">{active.title}</span>
+              <>
+                <PaneHeader lead={listToggle} title={active.title} />
+                {/* La machine sur sa ligne : le titre garde sa place. */}
                 {machine.status && (
-                  <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
+                  <div className="shrink-0 flex items-center px-4 py-2 border-b border-line">
+                    <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
+                  </div>
                 )}
-              </div>
+              </>
             ) : (
               <SessionHeader
+                lead={listToggle}
+                actions={terminalToggle}
+                dot={FOLDER_DOTS[Math.max(0, projects.findIndex((x) => x.id === project.id)) % FOLDER_DOTS.length]}
                 session={active}
                 project={project}
                 changes={changes}
@@ -885,7 +882,7 @@ export default function App() {
                 onRename={() => setRenaming(active.id)}
               />
             )}
-            <div className="card flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col">
             {agent && agents.length === 0 ? (
               // Les agents ne sont pas encore lus : on ne sait pas s'il faut le fil ou le terminal.
               <div className="flex-1" />
@@ -1045,7 +1042,8 @@ export default function App() {
             </div>
           </>
         ) : space === "assistant" ? (
-          <div className="card flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex flex-col">
+            <PaneHeader lead={listToggle} title="Assistant" />
             <AssistantWelcome
               model={settings?.roles.main.model}
               onNewChat={newChat}
@@ -1055,7 +1053,9 @@ export default function App() {
             />
           </div>
         ) : (
-          <div className="card flex-1 min-h-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
+          <div className="flex-1 min-h-0 flex flex-col">
+          <PaneHeader lead={listToggle} title={folderName ?? "Sessions"} />
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
             <div className="brand size-12 rounded-lg text-xl">W</div>
             <div>
               <h2 className="text-lg font-semibold tracking-tight">Aucune session ouverte</h2>
@@ -1064,6 +1064,7 @@ export default function App() {
             <button className="btn btn-primary" onClick={openNewSession}>
               <Plus /> Nouvelle session{folderName && ` dans ${folderName}`}
             </button>
+          </div>
           </div>
         )}
           </section>
@@ -1113,7 +1114,7 @@ export default function App() {
 
         {/* Par-dessus la page Sessions, qui reste montée dessous (terminal, position dans le fil). */}
         {home && !showSettings && (
-          <div className="absolute inset-0 z-10 flex flex-col bg-canvas">
+          <div className="absolute inset-0 z-10 flex flex-col bg-bg">
             <PageHeader over={APP_NAME} title="Accueil" onSearch={() => setPalette(true)}>
               {terminalToggle}
             </PageHeader>

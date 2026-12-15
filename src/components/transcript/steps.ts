@@ -99,3 +99,35 @@ export function filesRead(tools: ToolBlock[]): { id: string; path: string; lines
     })
     .filter((r) => r.path);
 }
+
+/** Nombre de lignes d'un texte écrit par un outil (sans compter le saut de ligne final). */
+function lineCount(v: unknown) {
+  return typeof v === "string" && v !== "" ? v.replace(/\n$/, "").split("\n").length : 0;
+}
+
+/**
+ * Les fichiers écrits ou modifiés pendant un tour, dans l'ordre de la première écriture, avec les
+ * lignes ajoutées et retirées d'après les arguments des outils (une réécriture complète ne compte
+ * que ses lignes). Les écritures en erreur n'y sont pas.
+ */
+export function changedFiles(tools: ToolBlock[]): { path: string; added: number; removed: number }[] {
+  const byPath = new Map<string, { path: string; added: number; removed: number }>();
+  for (const t of tools) {
+    if ((t.name !== "write_file" && t.name !== "edit_file") || t.status !== "done" || t.isError) continue;
+    let a: Record<string, unknown>;
+    try {
+      a = JSON.parse(t.args) ?? {};
+    } catch {
+      continue;
+    }
+    if (typeof a.path !== "string" || !a.path) continue;
+    const row = byPath.get(a.path) ?? { path: a.path, added: 0, removed: 0 };
+    if (t.name === "write_file") row.added += lineCount(a.content);
+    else {
+      row.added += lineCount(a.new_string);
+      row.removed += lineCount(a.old_string);
+    }
+    byPath.set(a.path, row);
+  }
+  return [...byPath.values()];
+}

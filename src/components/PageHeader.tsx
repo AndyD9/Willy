@@ -3,8 +3,9 @@ import { Kbd, MOD } from "./Kbd";
 import { Search } from "./icons";
 
 /**
- * En-tête de la feuille principale : le fil d'Ariane et le titre de la page, la recherche (qui
- * ouvre la palette), puis les actions de la page. Sert aussi de zone de déplacement de la fenêtre.
+ * En-tête d'une page posée sur le panneau (accueil, réglages) : le fil d'Ariane et le titre, la
+ * recherche (qui ouvre la palette), puis les actions de la page. Contrôles de 40 px à 8 px des
+ * bords : arrondi 8 pour le panneau à 16. Sert aussi de zone de déplacement de la fenêtre.
  */
 export function PageHeader({
   lead,
@@ -23,7 +24,7 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 h-16 px-2">
+    <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 h-14 pl-6 pr-2 border-b border-line">
       {lead}
       <div data-tauri-drag-region className="flex-1 min-w-0 flex flex-col">
         <span data-tauri-drag-region className="h-4 text-xs text-faint truncate">

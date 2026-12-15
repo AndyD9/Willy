@@ -70,7 +70,7 @@ export function ComposerFooter(p: {
       </select>
       {p.compare && (
         <button
-          className={`ctl flex items-center gap-2 max-w-64 ${p.compare.names ? "bg-fg text-bg border-fg hover:bg-fg" : ""}`}
+          className={`ctl flex items-center gap-2 max-w-64 ${p.compare.names ? "bg-fg text-bg hover:bg-fg" : ""}`}
           aria-pressed={!!p.compare.names}
           title={
             p.compare.names
