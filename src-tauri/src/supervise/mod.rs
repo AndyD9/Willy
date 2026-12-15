@@ -4,8 +4,10 @@
 //!
 //! - `journal.rs` : événements de chaque session, condensés pour le superviseur ;
 //! - `server.rs` : HTTP sur 127.0.0.1, jeton, JSON-RPC ;
-//! - `tools.rs` : les outils `willy_*`.
+//! - `tools.rs` : les outils `willy_*` ;
+//! - `bridge.rs` : `willy mcp`, le même serveur en stdio pour les apps qui lancent leurs serveurs.
 
+pub mod bridge;
 mod journal;
 mod server;
 #[cfg(test)]
@@ -119,6 +121,8 @@ pub struct Info {
     pub error: Option<String>,
     pub token: String,
     pub url: String,
+    /// Le programme de l'app, que les clients MCP lancent avec `mcp` (`bridge.rs`).
+    pub exe: String,
 }
 
 pub fn info(state: &AppState) -> Result<Info> {
@@ -131,6 +135,7 @@ pub fn info(state: &AppState) -> Result<Info> {
         error: state.supervise.error.lock().unwrap().clone(),
         token: token(state)?,
         url: format!("http://127.0.0.1:{port}/mcp"),
+        exe: std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
     })
 }
 

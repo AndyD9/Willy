@@ -31,7 +31,7 @@ Reste à faire, par ordre :
 2. Un vrai tour avec Gemini CLI, quand l'utilisateur aura un compte (étape 2).
 3. `agent_started` par agent plutôt que par session : dû depuis que deux agents conversent dans
    le fil (étape 5, « À faire ensuite »).
-4. Codex dans le fil, une fois réinstallé ; OpenCode par ACP (étape 2).
+4. Codex dans le fil (celui de l'app ChatGPT fait l'affaire) ; OpenCode par ACP (étape 2).
 5. La piste restante de l'étape 4.
 6. Les petits restes notés dans chaque état : proposer par défaut le dernier moteur choisi,
    proposer le modèle local quand l'abonnement atteint sa limite, le menu des modèles de Gemini,
@@ -167,7 +167,10 @@ Préréglages (`agents.rs`) :
 
 `chat` et `chat_args` viennent toujours du préréglage, pas des réglages enregistrés. Les menus ne
 proposent que les agents dont le programme est trouvé dans le PATH (sous Windows, aussi `.cmd` et
-`.exe`) ; les réglages affichent les autres comme introuvables. Les reprises de Codex, de Gemini
+`.exe`) ; les réglages affichent les autres comme introuvables. Codex fait deux exceptions : un
+Codex npm sans son programme natif (installation interrompue, « spawn … ENOENT ») ne compte pas, et
+à défaut celui qu'embarque l'app ChatGPT (`ChatGPT.app/Contents/Resources/codex-cli/bin/codex`,
+dans `/Applications` ou `~/Applications`) est lancé par son chemin. Les reprises de Codex, de Gemini
 CLI et d'OpenCode n'ont pas été vérifiées sur la machine de développement.
 
 La connexion aux services (compte Claude, ChatGPT, Google) reste celle du CLI. Willy ne lit, ne

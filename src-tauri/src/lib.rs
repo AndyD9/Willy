@@ -63,6 +63,11 @@ pub fn run_cli(args: &[String]) -> i32 {
     headless::main(args)
 }
 
+/// `willy mcp` : le serveur de pilotage en stdio (voir supervise/bridge.rs).
+pub fn run_mcp() -> i32 {
+    supervise::bridge::main()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()

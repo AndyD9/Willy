@@ -76,7 +76,7 @@ Deux façons de démarrer, qui utilisent le même serveur :
   `127.0.0.1` (port par défaut `47321`, modifiable).
 - **Jeton par session** : quand Willy lance lui-même un superviseur (étape 2), il crée un jeton
   valable pour cette session seulement. Le CLI ne peut ni voir ni toucher les autres sessions.
-- **Jeton global** : pour démarrer depuis le CLI. Réglages → **Pilotage par un agent CLI** :
+- **Jeton global** : pour démarrer depuis le CLI. Réglages → **Pilotage** :
   interrupteur (désactivé par défaut), jeton tiré au hasard et gardé dans `kv`, régénérable, et la
   commande à copier pour chaque CLI détecté, par exemple :
 
@@ -97,6 +97,9 @@ client.
 Nouveau module `src-tauri/src/supervise/` :
 
 - `server.rs` : HTTP, jetons, `Origin`, JSON-RPC ;
+- `bridge.rs` : `willy mcp`, le même serveur en stdio pour les apps qui lancent leurs serveurs
+  (Claude Desktop, l'app ChatGPT, VS Code…). Elle relit port et jeton dans les réglages à chaque
+  requête : la config de ces apps ne contient aucun secret. Les réglages donnent l'entrée de chacune ;
 - `tools.rs` : les outils ci-dessous ;
 - `journal.rs` : le journal d'événements par session.
 

@@ -92,7 +92,7 @@ fn parse(args: &[String]) -> Result<Option<Args>> {
 
 /// Dossier de données de l'app, le même que celui de la fenêtre (`app_data_dir` de Tauri).
 /// `WILLY_DATA_DIR` le remplace (tests, installations portables).
-fn data_dir() -> Result<PathBuf> {
+pub(crate) fn data_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("WILLY_DATA_DIR") {
         return Ok(PathBuf::from(d));
     }

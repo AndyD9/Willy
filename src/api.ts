@@ -306,6 +306,8 @@ export interface SuperviseInfo {
   error: string | null;
   token: string;
   url: string;
+  /** Le programme de l'app, que les clients MCP lancent avec `mcp`. */
+  exe: string;
 }
 
 export interface ContextUsage {
