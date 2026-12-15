@@ -3,17 +3,21 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "Interface plus calme : un panneau blanc sur un cadre gris, la barre latérale à plat avec la jauge de contexte, la liste des sessions groupées par jour, et la zone de saisie en carte.",
-  "Sous chaque réponse, les fichiers modifiés pendant le tour (lignes ajoutées et retirées) et les fichiers lus en cartes ; le « En bref » ouvre la réponse.",
-  "Le panneau de la session (environnement, plan, résultats) ne s'ouvre plus que sur demande, depuis le menu « ⋯ » de l'en-tête.",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
  * Court et concret : 1 à 4 lignes par version.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.6.3",
+    changes: [
+      "Interface plus calme : un panneau blanc sur un cadre gris, la barre latérale à plat avec la jauge de contexte, la liste des sessions groupées par jour, et la zone de saisie en carte.",
+      "Sous chaque réponse, les fichiers modifiés pendant le tour (lignes ajoutées et retirées) et les fichiers lus en cartes ; le « En bref » ouvre la réponse.",
+      "Le panneau de la session (environnement, plan, résultats) ne s'ouvre plus que sur demande, depuis le menu « ⋯ » de l'en-tête.",
+    ],
+  },
   {
     version: "0.6.2",
     changes: [
