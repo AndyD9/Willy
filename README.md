@@ -1,12 +1,17 @@
 # WillyAgent
 
-Fork de [Willy](https://github.com/AndyD9/Willy) (à partir de la 0.5.2) en deux parties : **Code**,
-Willy tel quel, et à venir **Assistant**, un chat pour le quotidien où l'agent a son propre
-ordinateur : une VM Linux avec un bureau, lancée par l'app elle-même, où il installe, navigue,
-clique et laisse tourner ce qu'il veut sans toucher à ton Mac. Le plan est dans
-[docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, la machine se crée, démarre
-jusqu'à son bureau et s'éteint, mais l'agent ne s'en sert pas encore : ses outils travaillent
-toujours sur ton Mac, comme dans Willy.
+Fork de [Willy](https://github.com/AndyD9/Willy) (à partir de la 0.5.2) en deux parties, qu'on
+choisit en haut de la barre latérale :
+
+- **Assistant** : un chat pour le quotidien (écrire, organiser, chercher une idée), sans projet ni
+  dossier. À terme, l'agent y a son propre ordinateur : une VM Linux avec un bureau, lancée par
+  l'app elle-même, où il installe, navigue, clique et laisse tourner ce qu'il veut sans toucher à
+  ton Mac.
+- **Code** : Willy tel quel, l'agent dans tes dossiers de projet.
+
+Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
+répond sans outils (ni web ni fichiers), et la machine se crée, démarre jusqu'à son bureau et
+s'éteint, mais l'agent ne s'en sert pas encore.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -22,6 +27,15 @@ git fetch upstream && git merge upstream/main
 Le code propre à WillyAgent va dans ses propres modules, pour que ces fusions restent simples.
 `src/changelog.ts` garde toujours notre version (`.gitattributes`) ; il faut une fois par clone
 `git config merge.ours.driver true`.
+
+## L'Assistant
+
+La bulle en haut de la barre latérale ouvre l'Assistant, les chevrons `</>` ouvrent Code. La partie
+choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
+sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
+mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
+quotidien, pas d'outils, ni commandes, ni skills, ni agent CLI. Pas de panneau latéral, de terminal
+ni de mode d'autorisation autour du fil.
 
 ## La machine
 
@@ -262,16 +276,16 @@ src/                     Interface React + Tailwind
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts
   components/machine/    Réglages → Machine (MachineSection) et ses commandes (machineApi.ts)
-  components/            Sidebar, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+  components/            Sidebar (bascule Assistant / Code), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
-                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil et session vide), UpdateCard,
+                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant et de Code, session vide), UpdateCard,
                          ChangelogDialog
 src-tauri/src/           Cœur en Rust
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
-                         contexte, résumés) · prompt.rs (prompt système)
+                         contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
   agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
@@ -299,7 +313,7 @@ src-tauri/src/           Cœur en Rust
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
-  store.rs               SQLite : projets, sessions, messages, plan, réglages
+  store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;

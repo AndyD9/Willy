@@ -837,3 +837,33 @@ async fn a_slash_skill_message_carries_the_instructions_without_showing_them() {
     assert!(msgs[0].message.context.as_deref().unwrap().contains("Skill: haiku"));
     std::fs::remove_dir_all(&run.dir).ok();
 }
+
+/// Une conversation de l'Assistant part avec son propre prompt et sans outils, même en Yolo.
+#[tokio::test]
+async fn an_assistant_conversation_gets_its_prompt_and_no_tools() {
+    let mock = MockLlm::start(|req: &Value, _| {
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        if system.starts_with("Write a short title") { Reply::text("Courses") } else { Reply::text("Voilà une liste.") }
+    })
+    .await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.assistant_project(&dir.join("assistant")).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.permission_mode = "yolo".into();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let run = Run { state, session: session.id, events: Arc::default(), dir: dir.clone() };
+    run_turn(ctx_of(&run), "/init fais-moi une liste de courses".into(), vec![]).await;
+
+    let reqs = mock.requests.lock().unwrap();
+    let turn = reqs.iter().find(|r| r["messages"][0]["content"].as_str().is_some_and(|s| s.contains("everyday assistant")));
+    let turn = turn.expect("pas de requête avec le prompt de l'Assistant");
+    assert!(turn.get("tools").is_none_or(|t| t.as_array().is_some_and(|a| a.is_empty())), "outils envoyés : {}", turn["tools"]);
+    let user = last_user_text(turn);
+    assert!(!user.contains("Autonomous mode") && !user.contains("starts with /init"), "consigne de code ajoutée : {user}");
+    assert_eq!(final_text(&run), "Voilà une liste.");
+    std::fs::remove_dir_all(&dir).ok();
+}

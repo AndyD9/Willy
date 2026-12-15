@@ -99,6 +99,7 @@ pub fn run() {
             commands::settings::list_models,
             commands::settings::server_info,
             commands::projects::list_projects,
+            commands::projects::assistant_project,
             commands::projects::add_project,
             commands::projects::remove_project,
             commands::sessions::list_sessions,

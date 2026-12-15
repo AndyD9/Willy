@@ -46,6 +46,12 @@ export const Chat = (p: P) => (
     <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />
   </Svg>
 );
+/** Chevrons de code « </> ». */
+export const Code = (p: P) => (
+  <Svg {...p}>
+    <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10" />
+  </Svg>
+);
 export const Gear = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="2" />

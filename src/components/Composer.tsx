@@ -18,6 +18,11 @@ interface Props {
   localCommands?: boolean;
   /** Skills du projet, proposés après « / » (modèle local). */
   skills?: Skill[];
+  /**
+   * Conversation de l'Assistant : pas de projet, donc ni « @ » pour joindre un fichier du projet,
+   * ni commandes, ni skills.
+   */
+  chat?: boolean;
   /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
   onEditLast?: () => void;
   /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
@@ -57,6 +62,7 @@ export function Composer({
   onCommand,
   localCommands = true,
   skills = [],
+  chat = false,
   onEditLast,
   draft,
   quote,
@@ -150,7 +156,7 @@ export function Composer({
   function onChange(value: string, caret: number) {
     setText(value);
     const m = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
-    if (m) setMention({ query: m[2], start: caret - m[2].length - 1 });
+    if (m && !chat) setMention({ query: m[2], start: caret - m[2].length - 1 });
     else setMention(null);
   }
 
@@ -162,7 +168,7 @@ export function Composer({
     addAttachments([path]);
   }
 
-  const commands = localCommands ? COMMANDS : [];
+  const commands = localCommands && !chat ? COMMANDS : [];
   /** Un message part avec du texte, ou avec des pièces jointes seules. */
   const canSend = !disabled && (!!text.trim() || attachments.length > 0);
   const speaker = useSpeaker();
@@ -233,7 +239,7 @@ export function Composer({
   }
 
   // Après « / » : les commandes de Willy, puis les skills (le message part alors avec leurs instructions).
-  const slash = localCommands
+  const slash = localCommands && !chat
     ? [...COMMANDS, INIT, ...skills.filter((s) => `/${s.name}` !== INIT.name).map((s) => ({ name: `/${s.name}`, hint: s.description, arg: true }))]
     : [];
   const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
@@ -318,7 +324,9 @@ export function Composer({
             disabled ??
             (running
               ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
-              : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes et les skills, ↑ pour modifier" : "@ pour joindre"})`)
+              : chat
+                ? `Demande quelque chose à ${speaker.name}… (↑ pour modifier)`
+                : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes et les skills, ↑ pour modifier" : "@ pour joindre"})`)
           }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}

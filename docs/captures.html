@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine (rien : l'accueil).
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #assistant (rien : l'accueil de l'Assistant).
     -->
     <script>
       // Chrome sans fenêtre, en temps virtuel, ne sert pas requestAnimationFrame : l'interface, qui
@@ -27,6 +27,10 @@
           sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
         ],
         notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
+        assistant: [
+          sess("menus", "assistant", "Menus de la semaine", 20 * MIN),
+          sess("lettre", "assistant", "Lettre au syndic", 2 * DAY),
+        ],
       };
       const m = (message, parent = null) => ({ parent, message });
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
@@ -35,6 +39,13 @@
       const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
+        menus: {
+          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, supervision: null, agent: null,
+          messages: [
+            m({ role: "user", content: "Propose-moi des menus pour la semaine, végétariens, rapides le soir. On est deux." }),
+            m({ role: "assistant", content: "Voici une semaine simple, chaque soir en moins de 30 minutes :\n\n| Jour | Dîner |\n|---|---|\n| Lundi | Curry de pois chiches, riz basmati |\n| Mardi | Pâtes au pesto, tomates rôties |\n| Mercredi | Omelette aux herbes, salade de lentilles |\n| Jeudi | Tacos aux haricots noirs |\n| Vendredi | Risotto aux champignons |\n\nJe te fais la liste de courses ?" }),
+          ],
+        },
         cache: {
           messages: [
             m({ role: "user", content: "Ajoute un cache aux appels de l'API de prévisions : 10 minutes par ville, sur disque. Et écris les tests." }),
@@ -149,9 +160,10 @@
           { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
         ],
         list_sessions: (a) => sessions[a.projectId] ?? [],
+        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willyagent.app/assistant", created_at: now, is_git: false }),
         list_agents: () => [],
         get_session_data: (a) => dataOf(a.id),
-        create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
         // Un tour simulé : le message est enregistré, puis une courte réponse arrive par évènements.
         send_message: (a) => {
           const d = dataOf(a.sessionId);
@@ -309,6 +321,7 @@
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        assistant: async () => { await click("Menus de la semaine"); },
         machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
         permission: async () => {
           await click("Export CSV par semaine");
@@ -325,6 +338,8 @@
           }
         },
       };
+      // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.
+      localStorage.setItem("willyagent.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
       window.addEventListener("load", async () => {
         const scene = scenes[location.hash.slice(1)];
         if (scene) await scene();

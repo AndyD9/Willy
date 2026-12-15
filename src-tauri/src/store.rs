@@ -4,6 +4,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
 
+/// Id du projet caché des conversations de l'Assistant (voir `Store::assistant_project`).
+pub const ASSISTANT_PROJECT: &str = "assistant";
+
+/// Titre d'une session tant que son premier message ne l'a pas nommée.
+const UNTITLED: &str = "Nouvelle session";
+/// Pareil pour une conversation de l'Assistant.
+const UNTITLED_CHAT: &str = "Nouvelle conversation";
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -129,10 +137,11 @@ impl Store {
 
     // ---------- projets ----------
 
+    /// Projets de l'utilisateur, sans celui de l'Assistant.
     pub fn projects(&self) -> Result<Vec<Project>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, name, path, created_at FROM projects ORDER BY name COLLATE NOCASE")?;
-        let rows = st.query_map([], |r| {
+        let mut st = c.prepare("SELECT id, name, path, created_at FROM projects WHERE id != ?1 ORDER BY name COLLATE NOCASE")?;
+        let rows = st.query_map([ASSISTANT_PROJECT], |r| {
             Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
         })?;
         let mut v: Vec<Project> = rows.collect::<Result<_, _>>()?;
@@ -181,6 +190,25 @@ impl Store {
             )?;
             Ok(p)
         }
+    }
+
+    /// Projet caché qui porte les conversations de l'Assistant, créé au premier appel. `dir` est
+    /// son dossier dans les données de l'app : il ne sert de racine qu'en attendant que ses outils
+    /// visent la machine.
+    pub fn assistant_project(&self, dir: &Path) -> Result<Project> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.to_string_lossy();
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO projects(id, name, path, created_at) VALUES(?1, 'Assistant', ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET path=excluded.path",
+            params![ASSISTANT_PROJECT, path, now()],
+        )?;
+        self.project(ASSISTANT_PROJECT)
+    }
+
+    /// La session est une conversation de l'Assistant.
+    pub fn is_assistant(&self, session_id: &str) -> bool {
+        self.session(session_id).is_ok_and(|s| s.project_id == ASSISTANT_PROJECT)
     }
 
     pub fn remove_project(&self, id: &str) -> Result<()> {
@@ -261,7 +289,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.into(),
-            title: "Nouvelle session".into(),
+            title: if project_id == ASSISTANT_PROJECT { UNTITLED_CHAT } else { UNTITLED }.into(),
             created_at: t,
             updated_at: t,
             worktree: None,
@@ -426,8 +454,8 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             return Ok(false);
         }
         let n = self.conn.lock().unwrap().execute(
-            "UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'",
-            params![id, title.trim()],
+            "UPDATE sessions SET title=?2 WHERE id=?1 AND title IN (?3, ?4)",
+            params![id, title.trim(), UNTITLED, UNTITLED_CHAT],
         )?;
         Ok(n > 0)
     }
@@ -709,6 +737,29 @@ mod tests {
         assert_eq!((s.work_ms, s.supervisor.as_deref(), s.supervision_off), (4000, Some("Claude Code"), true));
         store.set_supervision_off(&s.id, false).unwrap();
         assert!(!store.session(&s.id).unwrap().supervision_off);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_assistant_project_is_hidden_and_kept() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let code = store.add_project(dir.to_str().unwrap()).unwrap();
+        let a = store.assistant_project(&dir.join("assistant")).unwrap();
+        assert_eq!(a.id, ASSISTANT_PROJECT);
+        assert!(dir.join("assistant").is_dir());
+        // Absent de la liste des projets ; un second appel le retrouve, même déplacé.
+        assert_eq!(store.projects().unwrap().iter().map(|p| &p.id).collect::<Vec<_>>(), [&code.id]);
+        let moved = store.assistant_project(&dir.join("ailleurs")).unwrap();
+        assert!(moved.path.ends_with("ailleurs"));
+        let chat = store.create_session(ASSISTANT_PROJECT).unwrap();
+        let work = store.create_session(&code.id).unwrap();
+        assert!(store.is_assistant(&chat.id) && !store.is_assistant(&work.id));
+        // Une conversation se nomme d'après son premier message, comme une session.
+        assert_eq!(chat.title, "Nouvelle conversation");
+        assert!(store.maybe_set_title(&chat.id, "Menus de la semaine", &[]).unwrap());
+        assert_eq!(store.session(&chat.id).unwrap().title, "Menus de la semaine");
         std::fs::remove_dir_all(&dir).ok();
     }
 

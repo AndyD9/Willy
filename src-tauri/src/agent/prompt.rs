@@ -4,6 +4,9 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
+    if ctx.state.store.is_assistant(&ctx.session_id) {
+        return assistant_text(&ctx.settings);
+    }
     let mut p = system_text(&ctx.root, &skills(ctx), &ctx.settings, sub_agent);
     let supervised = || ctx.state.store.session(&ctx.session_id).is_ok_and(|s| s.supervisor.is_some() && !s.supervision_off);
     if !sub_agent && supervised() {
@@ -127,6 +130,27 @@ fn instructions_section(root: &Path, global: &Path) -> String {
         push(&format!("Project instructions ({name})"), &root.join(name));
     }
     out
+}
+
+/// Prompt d'une conversation de l'Assistant : un aide du quotidien, pas un développeur. Il n'a
+/// pas d'outils tant qu'ils ne visent pas sa machine, ni les instructions et skills des projets.
+pub(super) fn assistant_text(settings: &Settings) -> String {
+    let date = crate::clock::today();
+    let images = if settings.sees_images(RoleName::Main) {
+        "- You can see the images the user attaches to a message.\n"
+    } else {
+        "- You cannot see images: if the user sends one, say so and ask them to describe it.\n"
+    };
+    format!(
+        "You are Willy, an everyday assistant running locally on the user's Mac. Today: {date}.\n\n\
+         Guidelines:\n\
+         - Help with everyday things: answering questions, writing and rewriting, organising, planning, explaining, \
+         comparing options, deciding.\n\
+         - You have no tools yet: you cannot browse the web, open files or run anything. When a request needs that, \
+         say so in one sentence and give what you can from what you know. Say when a fact may be out of date.\n\
+         {images}\
+         - Be concise and warm. Answer in the user's language.\n"
+    )
 }
 
 pub(super) fn system_text(

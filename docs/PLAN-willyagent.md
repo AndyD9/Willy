@@ -2,8 +2,8 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 (le fork) et 1 (la machine) faites. Prochaine : l'étape 2,
-le mode Assistant.
+**État (15 décembre 2026)** : étapes 0 (le fork), 1 (la machine) et 2 (le mode Assistant) faites.
+Prochaine : l'étape 3, `willy-guest`.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -96,22 +96,23 @@ l'éteint et la supprime.
   l'utiliseront), l'image gardée pour réinitialiser sans retélécharger. Le bureau n'a pas encore été
   vu à l'écran : c'est l'étape 5.
 
-## Étape 2 : le mode Assistant (M)
+## Étape 2 : le mode Assistant (M), faite
 
-- **La bascule** : deux boutons dans la barre de titre, Assistant (bulle) et Code (`</>`), comme
-  dans l'app Claude. Le mode choisi est gardé d'un lancement à l'autre.
-- **Code** : l'app d'aujourd'hui (projets, sessions, worktrees, diff, comparaisons).
-- **Assistant** : une liste de conversations sans projet ni dossier, un fil de chat et la zone de
-  saisie. Même boucle d'agent et mêmes modèles locaux, mais un prompt d'assistant du quotidien
-  (organiser, chercher, écrire, surveiller, faire à ta place dans sa machine) plutôt que de
-  développeur, et pas de panneau de diff ni de plan de code. Les conversations sont des sessions
-  marquées « assistant » dans la base, pour réutiliser le stockage, le contexte et les résumés.
-- **La machine** apparaît dans l'Assistant : son état dans un coin (allumée, en pause), et
-  l'écran à l'étape 5. Les réglages de la machine restent dans Réglages → Machine.
-- Avant les outils de l'étape 4, l'Assistant répond sans outils de fichiers ni de commandes :
-  pas de travail sur le Mac par erreur.
-- Code neuf dans `src/components/assistant/` ; dans le code commun, un champ de session et la
-  bascule.
+- **La bascule** : deux boutons en haut de la barre latérale, après les boutons de la fenêtre de
+  macOS : Assistant (bulle) et Code (`</>`). La partie choisie est gardée d'un lancement à l'autre,
+  et chacune rouvre sa dernière session ; ouvrir une session par la palette amène dans sa partie.
+- **Code** : l'app d'avant, sans changement.
+- **Assistant** : une liste de conversations sans projet, un fil et la zone de saisie. Ce sont des
+  sessions d'un projet caché (id `assistant`, dossier `assistant/` dans les données de l'app),
+  absent de la liste des projets : pas de changement de schéma, et le stockage, le contexte, les
+  résumés et les titres servent tels quels.
+- **Côté agent** (`store.is_assistant`) : prompt d'assistant du quotidien (`prompt::assistant_text`),
+  aucun outil, ni skills, ni `/init`, ni `/plan`, ni consigne du mode Yolo ; la jauge de contexte
+  compte ce prompt-là.
+- **Côté interface** : pas de panneau latéral, de terminal, d'en-tête de projet, de mode
+  d'autorisation, de « @ » ni de commandes ; le moteur reste le modèle local (pas d'agent CLI).
+- **Pas encore** : l'état de la machine dans un coin de l'Assistant (avec l'étape 5, quand on la
+  verra), et un prompt qui parle de sa machine (avec l'étape 4, quand il pourra s'en servir).
 
 ## Étape 3 : `willy-guest` (L)
 

@@ -168,6 +168,12 @@ export interface ServerInfo {
   kind: string | null;
 }
 
+/** Id du projet caché qui porte les conversations de l'Assistant. */
+export const ASSISTANT_PROJECT = "assistant";
+
+/** Les deux parties de WillyAgent : l'Assistant (un chat, sa machine) et Code (tes dossiers). */
+export type Space = "assistant" | "code";
+
 export interface Project {
   id: string;
   name: string;
@@ -392,6 +398,8 @@ export const api = {
   /** `model` : le modèle dont on veut le contexte (LM Studio, Ollama) ; sans lui, le modèle chargé. */
   serverInfo: (server: Server, model?: string) => invoke<ServerInfo>("server_info", { server, model }),
   listProjects: () => invoke<Project[]>("list_projects"),
+  /** Projet caché des conversations de l'Assistant, créé au premier appel. */
+  assistantProject: () => invoke<Project>("assistant_project"),
   addProject: (path: string) => invoke<Project>("add_project", { path }),
   removeProject: (id: string) => invoke<void>("remove_project", { id }),
   listSessions: (projectId: string) => invoke<Session[]>("list_sessions", { projectId }),

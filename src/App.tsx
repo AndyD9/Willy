@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, ASSISTANT_PROJECT, type Space, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -26,7 +26,7 @@ import { SessionHeader } from "./components/SessionHeader";
 import { SessionBanners } from "./components/SessionBanners";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
-import { EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
+import { AssistantWelcome, EmptyChat, EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
 import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { AgentTerminal } from "./components/AgentTerminal";
@@ -46,6 +46,7 @@ import {
   ArrowDown,
   Book,
   Branch,
+  Chat as ChatIcon,
   Columns,
   Diff,
   Folder,
@@ -58,12 +59,19 @@ import {
   Terminal as TermIcon,
 } from "./components/icons";
 
+/** Clé du stockage local qui garde la partie affichée. */
+const SPACE_KEY = "willyagent.space";
+
 /** Colonne de lecture, centrée et bordée de deux filets : le fil, la zone de saisie, l'accueil de session. */
 const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
 
 export default function App() {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
+  /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
+  const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "code" ? "code" : "assistant"));
+  /** Dernière session ouverte dans chaque partie, rouverte en y revenant. */
+  const lastIn = useRef<Record<Space, string | null>>({ assistant: null, code: null });
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -111,6 +119,7 @@ export default function App() {
   } = useServer();
   const {
     projects,
+    assistant,
     sessions,
     sessionsRef,
     active,
@@ -433,8 +442,28 @@ export default function App() {
       await ask({ title: "Impossible de vérifier les mises à jour", message: r.message, alert: true });
   }
 
+  function setSpace(next: Space) {
+    setSpaceState(next);
+    localStorage.setItem(SPACE_KEY, next);
+  }
+
+  /** Passe dans l'autre partie, sur la dernière session qu'on y avait ouverte. */
+  async function switchSpace(next: Space) {
+    if (next === space || !(await leaveSettings())) return;
+    setSpace(next);
+    const id = lastIn.current[next];
+    const back = id ? Object.values(sessions).flat().find((s) => s.id === id) : undefined;
+    if (back) selectSession(back);
+    else setActive(null);
+  }
+
+  function newChat() {
+    newSession(ASSISTANT_PROJECT);
+  }
+
   function openNewSession() {
-    const pid = active?.project_id ?? projects[0]?.id;
+    if (space === "assistant") return newChat();
+    const pid = (chat ? null : active?.project_id) ?? projects[0]?.id;
     if (pid) newSession(pid);
     else addProject();
   }
@@ -498,12 +527,19 @@ export default function App() {
       .catch(() => {});
   }, [badge]);
 
-  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages.
+  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages,
+  // et amène dans sa partie.
   useEffect(() => {
     setShowSettings(false);
+    if (!active) return;
+    const in_ = active.project_id === ASSISTANT_PROJECT ? "assistant" : "code";
+    lastIn.current[in_] = active.id;
+    if (in_ !== space) setSpace(in_);
   }, [active?.id]);
 
-  const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
+  /** La session ouverte est une conversation de l'Assistant : pas d'outils de code autour. */
+  const chat = active?.project_id === ASSISTANT_PROJECT;
+  const project = active ? (chat ? (assistant ?? undefined) : projects.find((p) => p.id === active.project_id)) : undefined;
 
   // Skills du projet ouvert, pour les proposer après « / ».
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -527,7 +563,7 @@ export default function App() {
   /** Session ouverte et encore vide : le titre, la zone de saisie, puis les raccourcis. */
   const empty = !!view && view.blocks.length === 0;
   const startActions: StartAction[] = [];
-  if (empty && active && project) {
+  if (empty && active && project && !chat) {
     if (!active.agent)
       startActions.push({ label: "/plan", icon: <ListCheck />, mono: true, run: () => setDraft({ text: "/plan ", attachments: [], nonce: Date.now() }) });
     if (canCompare) startActions.push({ label: "Comparer des moteurs", icon: <Columns />, run: () => setDialog("engines") });
@@ -543,9 +579,10 @@ export default function App() {
       : [];
 
   const paletteActions: PaletteAction[] = [];
-  const here = project ?? projects[0];
+  const here = (chat ? undefined : project) ?? projects[0];
+  paletteActions.push({ id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: newChat });
   if (here) {
-    paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: `${MOD}N`, run: () => newSession(here.id) });
+    paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: space === "code" ? `${MOD}N` : undefined, run: () => newSession(here.id) });
     if (here.is_git)
       paletteActions.push({ id: "new-iso", label: `Nouvelle session isolée dans ${here.name}`, icon: <Branch />, run: () => newSession(here.id, true) });
   }
@@ -561,7 +598,7 @@ export default function App() {
     if (p.id !== here?.id)
       paletteActions.push({ id: `new-${p.id}`, label: `Nouvelle session dans ${p.name}`, icon: <Plus />, run: () => newSession(p.id) });
   paletteActions.push({ id: "add", label: "Ajouter un dossier", icon: <Folder />, run: addProject });
-  if (active) {
+  if (active && !chat) {
     paletteActions.push(
       { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
       { id: "changes", label: "Voir les modifications", icon: <Diff />, run: () => setDialog("changes") },
@@ -588,6 +625,11 @@ export default function App() {
   return (
     <div className="h-full flex">
       <Sidebar
+        space={space}
+        onSpace={switchSpace}
+        onNewChat={async () => {
+          if (await leaveSettings()) newChat();
+        }}
         projects={projects}
         sessions={sessions}
         activeSession={active?.id ?? null}
@@ -621,7 +663,14 @@ export default function App() {
       <main className="relative flex-1 min-w-0 flex flex-col bg-bg">
         <SpeakerProvider value={speakers}>
         <header data-tauri-drag-region className="h-10 shrink-0 flex items-stretch border-b border-line">
-          {active && project && (
+          {active && chat && (
+            <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center px-4">
+              <span data-tauri-drag-region className="text-sm font-medium truncate">
+                {active.title}
+              </span>
+            </div>
+          )}
+          {active && project && !chat && (
             <SessionHeader
               session={active}
               project={project}
@@ -674,7 +723,7 @@ export default function App() {
                   et compensée par pr-3 sur les zones voisines, pour que les filets s'alignent. */}
               <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
                 {empty ? (
-                  <EmptySession projectName={project.name} branch={active.branch} />
+                  chat ? <EmptyChat /> : <EmptySession projectName={project.name} branch={active.branch} />
                 ) : (
                   <TranscriptActionsProvider
                     value={{
@@ -732,7 +781,8 @@ export default function App() {
                   onStop={() => api.cancelTurn(active.id)}
                   onCommand={runCommand}
                   localCommands={!agent}
-                  skills={skills}
+                  skills={chat ? [] : skills}
+                  chat={chat}
                   onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
                   quote={quote}
@@ -746,13 +796,15 @@ export default function App() {
                         mode={mode}
                         // La jauge mesure le contexte du modèle local, pas celui d'un agent CLI.
                         usage={agent ? null : view.usage}
-                        agents={view.running ? [] : takeOverAgents(view.blocks, installed)}
+                        // L'Assistant reste au modèle local : les agents CLI travaillent dans un dossier.
+                        agents={view.running || chat ? [] : takeOverAgents(view.blocks, installed)}
                         agent={
                           active.agent && agent
                             ? { id: active.agent, name: agent.name, onTerminal: () => setInTerminal(active.id, true) }
                             : undefined
                         }
                         running={view.running}
+                        chat={chat}
                         compare={
                           canCompare
                             ? {
@@ -778,12 +830,13 @@ export default function App() {
                     recent={recent}
                     engineOf={(s) => (s.agent ? agentName(agents, s.agent) : "modèle local")}
                     onSelectSession={selectSession}
+                    chat={chat}
                   />
                 </div>
               </div>
             )}
             </div>
-            {settings && project && (
+            {settings && project && !chat && (
               <SidePanel
                 view={view}
                 session={active}
@@ -805,7 +858,7 @@ export default function App() {
             )}
             </div>
             )}
-            {showTerminal && (
+            {showTerminal && !chat && (
               <TerminalPanel
                 sessionId={active.id}
                 cwd={active.worktree ?? project.path}
@@ -815,6 +868,8 @@ export default function App() {
               />
             )}
           </>
+        ) : space === "assistant" ? (
+          <AssistantWelcome model={settings?.roles.main.model} onNewChat={newChat} />
         ) : (
           <Welcome
             projects={projects}
@@ -828,7 +883,7 @@ export default function App() {
         {showSettings && settings && (
           <SettingsPage
             settings={settings}
-            projectId={active?.project_id ?? projects[0]?.id ?? null}
+            projectId={(chat ? null : active?.project_id) ?? projects[0]?.id ?? null}
             onSkillsChange={loadSkills}
             onSave={saveSettings}
             onDirty={setSettingsDirty}
