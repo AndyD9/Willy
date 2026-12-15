@@ -52,13 +52,22 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
 - **Dossier d'échange** : `~/WillyAgent/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
   seul dossier de ton Mac qu'elle voit.
 - **Ressources** : 4 cœurs et 4 Go de mémoire par défaut, modifiables machine éteinte.
+- **willy-guest** : l'agent dans la machine, par lequel l'app la pilote. Un script Python
+  (`src-tauri/src/machine/guest.py`, Python est déjà dans Debian) que l'app y dépose à chaque
+  démarrage ; il écoute sur vsock (port 7322) et sait lancer des commandes (sortie au fil de
+  l'eau), lire, écrire et lister des fichiers, faire une capture de l'écran, lire l'arbre
+  d'accessibilité des fenêtres (éléments numérotés) et jouer clavier et souris avec xdotool.
+  L'Assistant s'en servira à l'étape 4 du plan ; ses paquets (xdotool, Pillow, AT-SPI) s'installent
+  d'eux-mêmes au démarrage s'il en manque.
 - Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
   ne démarre pas.
 
 En développement, `cargo run`, `pnpm tauri dev` et `cargo test` signent le programme avec
 l'entitlement de virtualisation (`src-tauri/.cargo/config.toml`, `scripts/run-signed.sh`) ; l'app
 construite le reçoit de `src-tauri/WillyAgent.entitlements`. Essai de bout en bout, qui télécharge
-l'image et démarre la vraie machine :
+l'image, démarre la vraie machine et passe par chaque opération de willy-guest (sa capture d'écran
+est écrite dans le dossier temporaire ; `WILLYAGENT_PROBE='une commande'` y lance en plus une
+commande et affiche sa sortie, pour examiner la machine) :
 
 ```bash
 cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
@@ -321,7 +330,8 @@ src-tauri/src/           Cœur en Rust
                          joués dans la page, texte rendu au modèle)
   machine.rs             La machine de WillyAgent : préparation, démarrage, arrêt, état ; machine/vz.rs
                          (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
-                         (cloud-init du premier démarrage) · config.rs (machine.json)
+                         (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
+                         · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, machine
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt

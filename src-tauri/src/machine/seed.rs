@@ -6,6 +6,7 @@
 //! du tout), le bureau Xfce avec ouverture de session automatique, Chromium, la langue, le
 //! clavier et le fuseau du Mac, les deux dossiers partagés, et les fichiers d'état que lit l'app.
 
+use super::guest::{PACKAGES as GUEST_PACKAGES, SCRIPT_NAME as GUEST_SCRIPT};
 use super::{BOOT_SCRIPT, STATE_BOOTED, STATE_INSTALLED, STATE_SEEN, TAG_EXCHANGE, TAG_SYSTEM};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -19,12 +20,14 @@ pub const GUEST_EXCHANGE: &str = "/srv/echange";
 pub struct Host {
     /// Disposition et variante xkb (`fr` et `mac` pour l'AZERTY du Mac).
     pub keyboard: (String, String),
+    /// Langue et région du Mac, au format glibc : `fr_FR.UTF-8`.
+    pub locale: String,
     pub timezone: Option<String>,
 }
 
 impl Host {
     pub fn detect() -> Host {
-        Host { keyboard: keyboard(&mac_layout().unwrap_or_default()), timezone: timezone() }
+        Host { keyboard: keyboard(&mac_layout().unwrap_or_default()), locale: locale(&mac_locale().unwrap_or_default()), timezone: timezone() }
     }
 }
 
@@ -47,13 +50,33 @@ fn keyboard(mac: &str) -> (String, String) {
     (layout.into(), variant.into())
 }
 
+/// Une préférence du Mac lue par `defaults read`.
+fn defaults(domain: &str, key: &str) -> Option<String> {
+    let out = std::process::Command::new("defaults").args(["read", domain, key]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// Disposition du clavier en cours sur le Mac.
 fn mac_layout() -> Option<String> {
-    let out = std::process::Command::new("defaults")
-        .args(["read", "com.apple.HIToolbox", "AppleCurrentKeyboardLayoutInputSourceID"])
-        .output()
-        .ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    defaults("com.apple.HIToolbox", "AppleCurrentKeyboardLayoutInputSourceID")
+}
+
+/// Langue et région du Mac (`fr_FR`, parfois suivi de `@rg=…`).
+fn mac_locale() -> Option<String> {
+    defaults("-g", "AppleLocale")
+}
+
+/// Nom glibc pour une langue du Mac : `fr_FR` donne `fr_FR.UTF-8`, une langue sans région prend
+/// sa région la plus courante. Anglais américain si rien n'est lu. Une combinaison que Debian ne
+/// connaît pas (`en_FR`) est écartée dans la machine, qui reste alors en anglais.
+fn locale(mac: &str) -> String {
+    let base = mac.split('@').next().unwrap_or("").trim();
+    let base = match base.split_once('_') {
+        Some((lang, region)) if !lang.is_empty() && !region.is_empty() => format!("{lang}_{region}"),
+        _ if base == "en" || base.is_empty() => "en_US".into(),
+        _ => format!("{base}_{}", base.to_uppercase()),
+    };
+    format!("{base}.UTF-8")
 }
 
 /// Fuseau du Mac (`Europe/Paris`), lu sur le lien `/etc/localtime`.
@@ -63,14 +86,41 @@ fn timezone() -> Option<String> {
     s.split_once("zoneinfo/").map(|(_, tz)| tz.to_string())
 }
 
-/// Script lancé à chaque démarrage, une fois lightdm parti (service `willyagent-etat`). L'app le
-/// réécrit dans le dossier partagé avant chaque démarrage : il peut changer sans réinstaller la
-/// machine. Il attend que la session Xfce de `willy` soit ouverte (deux minutes au plus) pour
-/// écrire l'id du démarrage dans le fichier « bureau prêt ».
-pub fn boot_script() -> String {
+/// Script lancé à chaque démarrage, une fois lightdm parti (service `willyagent-etat`, en root).
+/// Il met d'abord la machine dans la langue du Mac : cloud-init la règle avant d'avoir installé
+/// de quoi la générer. Si elle change, la session est rouverte pour la prendre.
+/// L'app le réécrit dans le dossier partagé avant chaque démarrage, avec `willy-guest` : les deux
+/// peuvent changer sans réinstaller la machine. Il installe ce qui manque à `willy-guest` (une
+/// machine d'avant lui), le (re)lance comme service, puis attend que la session Xfce de `willy`
+/// soit ouverte (deux minutes au plus) pour écrire l'id du démarrage dans le fichier « bureau prêt ».
+pub fn boot_script(host: &Host) -> String {
     format!(
         r#"#!/bin/sh
 # Écrit par WillyAgent à chaque démarrage de la machine : ne pas modifier ici.
+if grep -q "^{locale} " /usr/share/i18n/SUPPORTED && ! grep -qx "LANG={locale}" /etc/default/locale; then
+  sed -i "s/^# *{locale} /{locale} /" /etc/locale.gen
+  grep -q "^{locale} " /etc/locale.gen || echo "{locale} UTF-8" >> /etc/locale.gen
+  locale-gen && update-locale LANG={locale} && systemctl restart lightdm.service
+fi
+if ! dpkg -s {packages} >/dev/null 2>&1; then
+  apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q {packages}
+fi
+cat > /etc/systemd/system/willy-guest.service <<'UNIT'
+[Unit]
+Description=WillyAgent : willy-guest
+RequiresMountsFor={sys}
+[Service]
+User=willy
+WorkingDirectory=/home/willy
+ExecStart=/usr/bin/python3 {sys}/{guest}
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable willy-guest.service
+systemctl restart willy-guest.service
 for i in $(seq 120); do
   pgrep -u willy -x xfce4-session >/dev/null && break
   sleep 1
@@ -80,6 +130,9 @@ cat /proc/sys/kernel/random/boot_id > {sys}/{booted}
 "#,
         sys = GUEST_SYSTEM,
         booted = STATE_BOOTED,
+        guest = GUEST_SCRIPT,
+        packages = GUEST_PACKAGES.join(" "),
+        locale = host.locale,
     )
 }
 
@@ -89,11 +142,12 @@ pub fn meta_data(instance_id: &str) -> String {
 
 pub fn user_data(host: &Host) -> String {
     let (layout, variant) = &host.keyboard;
+    let locale = &host.locale;
     let timezone = host.timezone.as_deref().map(|tz| format!("timezone: {tz}\n")).unwrap_or_default();
     format!(
         r#"#cloud-config
 hostname: willyagent
-{timezone}locale: fr_FR.UTF-8
+{timezone}locale: {locale}
 keyboard:
   layout: {layout}
   variant: "{variant}"
@@ -136,7 +190,7 @@ packages:
   - dbus-x11
   - fonts-noto-core
   - locales
-runcmd:
+{guest_packages}runcmd:
   - [sh, -c, "grep -q '^{tag_sys} ' /etc/fstab || printf '%s\\n' '{tag_sys} {sys} virtiofs rw,nofail 0 0' '{tag_ex} {ex} virtiofs rw,nofail 0 0' >> /etc/fstab"]
   - [sh, -c, "mountpoint -q {ex} || mount {ex}; ln -sfn {ex} '/home/willy/Échange'; chown -h willy:willy '/home/willy/Échange'"]
   - [sh, -c, "grep -q console=hvc0 /etc/default/grub || sed -i 's/^GRUB_CMDLINE_LINUX=\"/&console=hvc0 /' /etc/default/grub; update-grub"]
@@ -153,6 +207,7 @@ runcmd:
         seen = STATE_SEEN,
         installed = STATE_INSTALLED,
         boot_script = BOOT_SCRIPT,
+        guest_packages = GUEST_PACKAGES.iter().map(|p| format!("  - {p}\n")).collect::<String>(),
     )
 }
 
@@ -191,7 +246,7 @@ mod tests {
 
     #[test]
     fn user_data_sets_up_desktop_shares_and_state_files() {
-        let host = Host { keyboard: ("fr".into(), "mac".into()), timezone: Some("Europe/Paris".into()) };
+        let host = Host { keyboard: ("fr".into(), "mac".into()), locale: "fr_FR.UTF-8".into(), timezone: Some("Europe/Paris".into()) };
         let u = user_data(&host);
         assert!(u.starts_with("#cloud-config\n"));
         assert!(u.contains("timezone: Europe/Paris\n"));
@@ -214,8 +269,28 @@ mod tests {
     }
 
     #[test]
+    fn mac_locales_become_glibc_locales() {
+        assert_eq!(locale("fr_FR"), "fr_FR.UTF-8");
+        assert_eq!(locale("fr_CH@rg=chzzzz"), "fr_CH.UTF-8");
+        assert_eq!(locale("de"), "de_DE.UTF-8");
+        assert_eq!(locale("en"), "en_US.UTF-8");
+        assert_eq!(locale(""), "en_US.UTF-8");
+    }
+
+    #[test]
     fn boot_script_waits_for_the_desktop_session() {
-        let b = boot_script();
+        let host = Host { keyboard: ("fr".into(), "mac".into()), locale: "fr_FR.UTF-8".into(), timezone: None };
+        let b = boot_script(&host);
+        // La langue du Mac, générée si elle manque, puis la session rouverte.
+        assert!(b.contains("grep -qx \"LANG=fr_FR.UTF-8\" /etc/default/locale"));
+        assert!(b.contains("locale-gen && update-locale LANG=fr_FR.UTF-8 && systemctl restart lightdm.service"));
+        // willy-guest : ses paquets (installés s'il en manque), son service sous willy.
+        assert!(b.contains(&format!("dpkg -s {}", GUEST_PACKAGES.join(" "))));
+        assert!(b.contains(&format!("ExecStart=/usr/bin/python3 {GUEST_SYSTEM}/{GUEST_SCRIPT}")));
+        assert!(b.contains("User=willy") && b.contains("systemctl restart willy-guest.service"));
+        // Une machine neuve les reçoit dès son installation.
+        let u = user_data(&Host { keyboard: ("us".into(), String::new()), locale: "en_US.UTF-8".into(), timezone: None });
+        assert!(GUEST_PACKAGES.iter().all(|p| u.contains(&format!("  - {p}\n"))));
         assert!(b.contains("pgrep -u willy -x xfce4-session"));
         assert!(b.contains(&format!("> {GUEST_SYSTEM}/{STATE_BOOTED}")));
     }
@@ -224,7 +299,7 @@ mod tests {
     fn iso_is_built_with_hdiutil() {
         let dir = std::env::temp_dir().join(format!("willyagent-seed-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let host = Host { keyboard: ("us".into(), "".into()), timezone: None };
+        let host = Host { keyboard: ("us".into(), "".into()), locale: "en_US.UTF-8".into(), timezone: None };
         let iso = build_iso(&dir, &host, "essai").unwrap();
         let bytes = std::fs::read(&iso).unwrap();
         // Descripteur de volume ISO 9660 au secteur 16, avec le nom du volume.

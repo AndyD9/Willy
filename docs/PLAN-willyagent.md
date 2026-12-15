@@ -2,8 +2,8 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 (le fork), 1 (la machine) et 2 (le mode Assistant) faites.
-Prochaine : l'étape 3, `willy-guest`.
+**État (15 décembre 2026)** : étapes 0 (le fork), 1 (la machine), 2 (le mode Assistant) et 3
+(`willy-guest`) faites. Prochaine : l'étape 4, les outils de l'Assistant dans la machine.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -114,19 +114,34 @@ l'éteint et la supprime.
 - **Pas encore** : l'état de la machine dans un coin de l'Assistant (avec l'étape 5, quand on la
   verra), et un prompt qui parle de sa machine (avec l'étape 4, quand il pourra s'en servir).
 
-## Étape 3 : `willy-guest` (L)
+## Étape 3 : `willy-guest` (L), faite
 
-Petit programme Rust, compilé pour `aarch64-unknown-linux-musl`, livré dans l'app et posé dans la
-machine par cloud-init. Il écoute sur vsock et répond à l'app :
+`src-tauri/src/machine/guest.py` (dans la machine) et `guest.rs` (client dans l'app).
 
-- **Commandes** : lancer un shell, sortie en continu, arrêt de toute la descendance (même logique que
-  `servers/process.rs`).
-- **Fichiers** : lire, écrire, lister, chercher.
-- **Écran** : capture PNG du bureau X11.
-- **Entrées** : clavier et souris par XTest (pas besoin de `xdotool`).
-- **Accessibilité** : arbre AT-SPI des fenêtres rendu en texte, éléments numérotés, comme ce que
-  `browser/page.rs` fait pour une page web.
-- Version annoncée à la connexion : l'app remplace `willy-guest` s'il est plus ancien qu'elle.
+- **Python plutôt que Rust**, contrairement à ce qui était prévu : Python est déjà dans l'image
+  Debian (cloud-init en dépend), donc pas de chaîne de compilation croisée vers Linux à installer
+  ni de binaire à livrer. L'app réécrit le script dans le dossier partagé à chaque démarrage : la
+  version de la machine suit toujours celle de l'app, sans vérification de version.
+- **Lancement** : le script de démarrage (root) installe ce qui manque (xdotool, python3-pil,
+  python3-pyatspi ; aussi dans cloud-init pour une machine neuve), écrit le service
+  `willy-guest` (sous `willy`, sur l'écran `:0`) et le relance, avant d'attendre la session Xfce.
+- **Protocole** : vsock port 7322, une connexion par demande, une ligne JSON envoyée, des lignes
+  JSON reçues, la dernière avec `ok`. `exec` envoie sa sortie au fil de l'eau ; fermer la
+  connexion tue la commande et sa descendance (groupe de processus). Côté Mac, `Vm::connect`
+  passe par `VZVirtioSocketDevice` et rend un descripteur dupliqué.
+- **Opérations** : `hello`, `exec` (délai possible), `read`, `write` (atomique), `list`,
+  `screenshot` (PNG par Pillow, réduite à une largeur), `input` (déplacer, cliquer, défiler,
+  glisser, taper, touches ; par xdotool plutôt que XTest à la main, plus sûr pour l'Unicode), `look`
+  (arbre AT-SPI des fenêtres affichées, éléments numérotés ; un geste peut viser un numéro).
+- **Essai** sur la vraie machine passé le 15 décembre : terminal ouvert, vu dans l'arbre, commande
+  tapée au clavier, capture lue.
+- **Corrigé en passant** : la machine restait en anglais (cloud-init règle la langue avant
+  d'installer de quoi la générer, et elle était écrite en dur). Elle suit maintenant la langue du
+  Mac (`AppleLocale`), générée par le script de démarrage s'il le faut. Le panneau Xfce, créé au
+  premier démarrage, garde ses libellés anglais.
+- **Pas vérifié** : l'arbre d'accessibilité de Chromium (l'étape 4 passe de toute façon par son
+  protocole DevTools pour le web), et l'installation des paquets par cloud-init sur une machine
+  neuve (le script de démarrage les installe de toute façon s'ils manquent).
 
 ## Étape 4 : les outils de l'Assistant (M)
 

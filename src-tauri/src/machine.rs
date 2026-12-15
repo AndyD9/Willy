@@ -5,8 +5,10 @@
 //! variables EFI, l'identifiant de la machine, la configuration du premier démarrage, la console
 //! et `machine.json`. Deux dossiers sont partagés avec elle : `system/`, où elle écrit ses
 //! fichiers d'état, et le dossier d'échange `~/WillyAgent/Échange`, le seul pont avec tes fichiers.
+//! L'app parle à la machine allumée par `willy-guest` (`guest.rs`), sur vsock.
 
 mod config;
+pub mod guest;
 mod image;
 mod seed;
 #[cfg(target_os = "macos")]
@@ -329,6 +331,16 @@ impl Machine {
         self.lock().vm.clone()
     }
 
+    /// `willy-guest` de la machine allumée.
+    #[cfg_attr(not(test), expect(dead_code, reason = "branché sur les outils à l'étape 4"))]
+    pub fn guest(&self) -> Result<guest::Guest> {
+        match self.vm() {
+            Some(vm) if vm.state() == vz::State::Running => Ok(guest::Guest::new(vm)),
+            Some(_) => bail!("la machine n'est pas allumée (en pause ou en train de s'arrêter)"),
+            None => bail!("la machine est éteinte"),
+        }
+    }
+
     /// Démarre la machine (préparée). Une tâche suit ensuite son état jusqu'à son arrêt.
     pub async fn start(state: &Arc<AppState>) -> Result<()> {
         let paths = Paths::new(&state.data_dir);
@@ -356,7 +368,8 @@ impl Machine {
         for name in [STATE_SEEN, STATE_BOOTED] {
             std::fs::remove_file(paths.state_file(name)).ok();
         }
-        std::fs::write(paths.state_file(BOOT_SCRIPT), seed::boot_script())?;
+        std::fs::write(paths.state_file(BOOT_SCRIPT), seed::boot_script(&seed::Host::detect()))?;
+        std::fs::write(paths.state_file(guest::SCRIPT_NAME), guest::SCRIPT)?;
         let seed = paths.dir.join("seed.iso");
         let spec = vz::Spec {
             cpus: config.cpus,
@@ -544,11 +557,73 @@ mod tests {
     /// dépôts Debian), arrêt propre. Elle est préparée dans les données de l'app, qui la
     /// retrouve ensuite telle quelle (`WILLYAGENT_DATA_DIR` pour un autre dossier).
     ///
+    /// Ce que `willy-guest` sait faire, dans la machine allumée. Les captures vont dans le dossier
+    /// temporaire, pour les regarder.
+    #[cfg(target_os = "macos")]
+    async fn check_guest(g: &guest::Guest) {
+        use guest::{Gesture, Target};
+        let mut version = g.hello().await;
+        for _ in 0..30 {
+            if version.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            version = g.hello().await;
+        }
+        eprintln!("willy-guest {}", version.unwrap());
+        // Une commande à lancer dans la machine pour l'examiner : `WILLYAGENT_PROBE='locale'`.
+        if let Ok(probe) = std::env::var("WILLYAGENT_PROBE") {
+            let r = g.exec(&probe, None, None, |_| {}).await.unwrap();
+            eprintln!("--- sonde\n{}---", r.output);
+        }
+
+        // Commandes : sortie au fil de l'eau, code de sortie, sous willy ; délai dépassé.
+        let mut streamed = Vec::new();
+        let r = g.exec("echo un; sleep 1; echo deux; whoami; exit 3", None, None, |s| streamed.push(s.to_string())).await.unwrap();
+        assert_eq!((r.exit, r.output.as_str()), (Some(3), "un\ndeux\nwilly\n"));
+        assert!(streamed.len() >= 2, "sortie en un seul morceau : {streamed:?}");
+        let r = g.exec("sleep 30", None, Some(Duration::from_secs(1)), |_| {}).await.unwrap();
+        assert!(r.timed_out && r.exit.is_none(), "{r:?}");
+
+        // Fichiers, et le dossier d'échange vu depuis la machine.
+        g.write("essai-willy/bonjour.txt", "Bonjour, é\n".as_bytes()).await.unwrap();
+        assert_eq!(g.read("essai-willy/bonjour.txt").await.unwrap(), "Bonjour, é\n".as_bytes());
+        let list = g.list("essai-willy").await.unwrap();
+        assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["bonjour.txt"]);
+        assert!(g.read("essai-willy/absent").await.is_err());
+        let r = g.exec("test -d ~/Échange && rm -r essai-willy", None, None, |_| {}).await.unwrap();
+        assert_eq!(r.exit, Some(0), "{}", r.output);
+
+        // Écran, accessibilité et clavier : un terminal ouvert, on y tape une commande.
+        g.exec("xfce4-terminal --title=essai-willy >/dev/null 2>&1 &", None, None, |_| {}).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let look = g.look().await.unwrap();
+        eprintln!("--- look ({} éléments)\n{}\n---", look.elements, look.text.lines().take(40).collect::<Vec<_>>().join("\n"));
+        assert!(look.text.contains("essai-willy"), "le terminal n'apparaît pas dans l'arbre");
+        g.input(&Gesture::Type { text: "echo écrit-par-willy > /tmp/essai-willy".into() }).await.unwrap();
+        g.input(&Gesture::Key { keys: "Return".into() }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let r = g.exec("cat /tmp/essai-willy", None, None, |_| {}).await.unwrap();
+        assert_eq!(r.output, "écrit-par-willy\n", "la frappe n'est pas arrivée dans le terminal");
+        let shot = g.screenshot(Some(720)).await.unwrap();
+        assert_eq!((&shot.png[1..4], shot.width, shot.height), (&b"PNG"[..], 720, 450));
+        let file = std::env::temp_dir().join("willyagent-ecran.png");
+        std::fs::write(&file, &shot.png).unwrap();
+        eprintln!("capture : {}", file.display());
+        // Viser un élément de l'arbre par son numéro, cliquer, faire glisser, défiler.
+        g.input(&Gesture::Move { at: Target::Element { element: 1 } }).await.unwrap();
+        assert!(g.input(&Gesture::Move { at: Target::Element { element: 100_000 } }).await.is_err());
+        g.input(&Gesture::Click { at: Target::Point { x: 720, y: 450 }, button: 1, count: 1 }).await.unwrap();
+        g.input(&Gesture::Drag { at: Target::Point { x: 700, y: 440 }, to_x: 740, to_y: 460 }).await.unwrap();
+        g.input(&Gesture::Scroll { at: Target::Point { x: 720, y: 450 }, dy: 2 }).await.unwrap();
+        g.exec("pkill -f 'title=essai-willy'; rm -f /tmp/essai-willy", None, None, |_| {}).await.unwrap();
+    }
+
     /// `cargo test --lib machine::tests::real_machine -- --ignored --nocapture`
     #[cfg(target_os = "macos")]
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "télécharge Debian et démarre une VM : plusieurs minutes"]
-    async fn real_machine_prepares_boots_to_desktop_and_stops() {
+    async fn real_machine_boots_to_desktop_and_answers_through_willy_guest() {
         let dir = std::env::var_os("WILLYAGENT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| {
             crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willyagent.app")
         });
@@ -580,6 +655,7 @@ mod tests {
         Machine::start(&state).await.unwrap();
         let s = wait("démarrage", 40, &|s| s.ready && s.installed).await;
         eprintln!("disque : {} Mo écrits", s.disk_used >> 20);
+        check_guest(&state.machine.guest().unwrap()).await;
         Machine::stop(&state).await.unwrap();
         wait("arrêt", 2, &|s| s.state == "stopped").await;
     }

@@ -9,6 +9,7 @@ use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSData, NSError, NSString, NSURL};
 use objc2_virtualization::*;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
@@ -175,7 +176,7 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
             .collect();
         c.setDirectorySharingDevices(&NSArray::from_retained_slice(&shares));
 
-        // La prise vsock servira à `willy-guest` (étape 2 du plan).
+        // La prise vsock : l'app y parle à `willy-guest` (voir `Vm::connect`).
         c.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioSocketDeviceConfiguration::new())]));
         c.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioEntropyDeviceConfiguration::new())]));
         c.setMemoryBalloonDevices(&NSArray::from_retained_slice(&[Retained::into_super(
@@ -267,6 +268,42 @@ impl Vm {
     /// Arrêt brutal, comme une coupure de courant : en dernier recours.
     pub async fn force_stop(&self) -> Result<()> {
         self.call(|vm, done| unsafe { vm.stopWithCompletionHandler(done) }).await
+    }
+
+    /// Ouvre une connexion vsock vers un port de la machine. Le descripteur rendu est une copie :
+    /// il reste valable après que le framework a libéré sa connexion.
+    pub async fn connect(&self, port: u32) -> Result<OwnedFd> {
+        let (tx, rx) = oneshot::channel::<Result<OwnedFd>>();
+        let tx = Arc::new(Mutex::new(Some(tx)));
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || {
+            let reply = move |r: Result<OwnedFd>| {
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(r);
+                }
+            };
+            let Some(device) = (unsafe { vm.0.socketDevices() }).firstObject() else {
+                return reply(Err(anyhow!("la machine n'a pas de prise vsock")));
+            };
+            // La seule prise de la configuration est une prise virtio.
+            let device: Retained<VZVirtioSocketDevice> = unsafe { Retained::cast_unchecked(device) };
+            let block = RcBlock::new(move |conn: *mut VZVirtioSocketConnection, err: *mut NSError| {
+                reply(match (unsafe { conn.as_ref() }, unsafe { err.as_ref() }) {
+                    (Some(conn), _) => {
+                        let fd = unsafe { libc::dup(conn.fileDescriptor()) };
+                        if fd < 0 {
+                            Err(std::io::Error::last_os_error().into())
+                        } else {
+                            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                        }
+                    }
+                    (None, Some(e)) => Err(ns_error(e)),
+                    (None, None) => Err(anyhow!("connexion vsock refusée")),
+                })
+            });
+            unsafe { device.connectToPort_completionHandler(port, &block) };
+        });
+        rx.await.map_err(|_| anyhow!("la machine n'a pas répondu"))?
     }
 
     /// Demande au système invité de s'éteindre (bouton d'alimentation).
