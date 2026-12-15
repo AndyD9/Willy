@@ -96,7 +96,6 @@ fn data_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("WILLY_DATA_DIR") {
         return Ok(PathBuf::from(d));
     }
-    const ID: &str = "dev.willy.app";
     let base = if cfg!(target_os = "macos") {
         tools::home_dir().map(|h| h.join("Library/Application Support"))
     } else if cfg!(windows) {
@@ -104,7 +103,7 @@ fn data_dir() -> Result<PathBuf> {
     } else {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| tools::home_dir().map(|h| h.join(".local/share")))
     };
-    Ok(base.ok_or_else(|| anyhow!("dossier de données introuvable"))?.join(ID))
+    Ok(base.ok_or_else(|| anyhow!("dossier de données introuvable"))?.join(crate::app_id::ID))
 }
 
 /// Première ligne non vide, sans marques Markdown : titre de la session.
@@ -278,8 +277,9 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     }
     let (ctx, _) = agent::with_live_servers(ctx).await;
     let summary = agent::run_script(&ctx, text).await;
-    // Le navigateur sans fenêtre de la session ne doit pas survivre à la commande.
+    // Le navigateur sans fenêtre et les serveurs de la session ne doivent pas survivre à la commande.
     state.browsers.close_all();
+    state.servers.close_all();
     if cancel.is_cancelled() {
         bail!("interrompu");
     }

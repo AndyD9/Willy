@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ContextUsage, Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
 import { approxTokens, formatWork } from "../appHelpers";
+import { HOME_DIR } from "../appId";
 import { Steps } from "./PlanPanel";
 import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin, Reply } from "./icons";
 
@@ -304,7 +305,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           onOpen={() => onOpenInstructions(false)}
         />
         <InstructionsRow
-          name={view.instructions.global ? "~/.willy/WILLY.md" : null}
+          name={view.instructions.global ? `${HOME_DIR}/WILLY.md` : null}
           clipped={view.instructions.global_clipped}
           sent={view.instructions.global_sent}
           empty="Pas d'instructions globales"

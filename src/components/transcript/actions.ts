@@ -5,6 +5,8 @@ import type { UserBlock } from "../../blocks";
 export interface TranscriptActions {
   /** Modifier un message et reprendre la conversation de là (absent pendant un tour). */
   onEdit?: (block: UserBlock) => void;
+  /** Rejouer un message tel quel, en reprenant la conversation de là (absent pendant un tour). */
+  onReplay?: (block: UserBlock) => void;
   /** Renvoyer le dernier message après une erreur (absent pendant un tour). */
   onRetry?: () => void;
   /** Corriger le dernier résumé du contexte (absent pendant un tour, ou avec un agent CLI). */

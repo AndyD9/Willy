@@ -4,6 +4,7 @@ import { ago } from "../appHelpers";
 import { Chat, Clock, Folder, Plus } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
 import type { Objective } from "./objectives/objectivesApi";
+import { APP_NAME } from "../appId";
 import { Kbd, MOD } from "./Kbd";
 
 /** Accueil d'une partie sans session ouverte : logo, titre, phrase, modèle actuel, puis le bouton. */
@@ -88,7 +89,7 @@ export function EmptyChat() {
       <div className="label mb-3">Assistant</div>
       <h1 className="text-2xl font-medium tracking-tight mb-2">Qu'est-ce qu'on fait aujourd'hui ?</h1>
       <div className="text-sm text-muted">
-        Il travaille dans son propre ordinateur, avec le web. Pour lui passer des fichiers : ~/Willy/Échange.
+        Il travaille dans son propre ordinateur, avec le web. Pour lui passer des fichiers : ~/{APP_NAME}/Échange.
       </div>
     </div>
   );

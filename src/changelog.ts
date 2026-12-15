@@ -8,6 +8,11 @@ export const UPCOMING: string[] = [
   "La machine ne voit de ton Mac que ~/Willy/Échange ; un autre dossier, Willy te le demande en disant pourquoi, en lecture seule sauf accord. Instantanés de son disque pour revenir en arrière, et Réglages → Réseau : le journal des domaines qu'elle demande, avec un interrupteur pour couper son Internet.",
   "Objectifs : « Nouvel objectif » confie à l'Assistant un travail qu'il mène seul sur la durée. Il se programme ses réveils, tient un journal de bord et s'arrête au budget du jour que tu fixes ; l'accueil montre ce qu'il a fait depuis ta dernière visite, avec un arrêt d'urgence.",
   "L'Assistant garde une mémoire d'une conversation à l'autre (~/memoire), que tu peux ouvrir dans le Finder.",
+  "Canevas de design : l'agent dessine ses maquettes en HTML/CSS, un cadre par écran ou par variante, sur un canevas à côté du fil (bouton Design). Tu les déplaces, les zoomes, les cites dans ton message ou les ouvres dans ton navigateur. Tout est rangé dans design/ du projet.",
+  "Retouche des maquettes à la Figma : double-clic sur un cadre, puis clique un élément de la page (ou un calque) pour changer son texte, sa taille, ses marges, ses couleurs, sa typo et son alignement. Willy enregistre la page ; ⌘Z annule.",
+  "Serveurs : l'agent lance un serveur de développement qui reste allumé (server_start), et son adresse s'affiche au-dessus de la zone de saisie ; un clic l'ouvre dans ton navigateur, un autre l'arrête. Il s'arrête avec la session ou à la fermeture de Willy.",
+  "Les liens des réponses s'ouvrent dans ton navigateur.",
+  "« Rejouer » sous chacun de tes messages : la conversation reprend à ce message, renvoyé tel quel. Les actions d'un message (Rejouer, Modifier, Citer, Copier) sont des icônes toujours visibles sous celui-ci.",
 ];
 
 /**

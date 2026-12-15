@@ -24,7 +24,7 @@ jobs:
     outputs:
       id: ${{ steps.create.outputs.result }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Vérifier la version
         run: |
@@ -38,7 +38,7 @@ jobs:
       # Brouillon tant que les deux plateformes ne sont pas construites : les Willy installés
       # ne voient la version qu'une fois la release publiée.
       - id: create
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             // Un second lancement pour le même tag (push du tag arrivé en retard après un
@@ -80,24 +80,9 @@ jobs:
             args: --bundles app,dmg
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
 
       # Construit, signe les paquets de mise à jour et les joint à la release. latest.json est
       # écrit une seule fois par « publish » : quand les deux constructions finissaient en même
@@ -117,7 +102,7 @@ jobs:
     needs: [create-release, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v9
         env:
           RELEASE_ID: ${{ needs.create-release.outputs.id }}
         with:
@@ -158,9 +143,4 @@ jobs:
               owner, repo, release_id, name: "latest.json", data: JSON.stringify(json, null, 2),
             });
 
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: Number(process.env.RELEASE_ID),
-              draft: false,
-            });
+            await github.rest.repos.updateRelease({ owner, repo, release_id, draft: false });

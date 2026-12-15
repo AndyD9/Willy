@@ -30,7 +30,7 @@ function ConfirmDialog({ opts, onDone }: { opts: ConfirmOptions; onDone: (ok: bo
           )}
           <button
             ref={ok}
-            className={opts.danger ? "btn border-bad/60 text-bad hover:text-bad hover:bg-bad/10" : "btn btn-primary"}
+            className={opts.danger ? "btn btn-danger" : "btn btn-primary"}
             onClick={() => onDone(true)}
           >
             {opts.confirmLabel ?? (opts.alert ? "OK" : "Confirmer")}

@@ -46,7 +46,8 @@ lancement) : les essais ne touchent pas aux vraies sessions.
 
 Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
-données de démo. `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
+données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
+retouche comme le ferait Willy). `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
 Chrome).
 
 Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
@@ -316,19 +317,26 @@ Dans les deux cas, le diff se relit dans la fenêtre des modifications. Concepti
 src/                     Interface React + Tailwind
   App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
+  appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
-                         useChanges, useServer, useShortcuts
-  components/machine/    Réglages → Machine (MachineSection) et ses commandes (machineApi.ts)
+                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas
+  components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
+                         (MachineBar) et ses commandes (machineApi.ts)
+  components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (bascule Assistant / Code), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
                          pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant et de Code, session vide), UpdateCard,
-                         ChangelogDialog
+                         ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
+  components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
+                         Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
 src-tauri/src/           Cœur en Rust
+  app_id.rs              Identité de l'app : identifiant, nom, ~/.willy, trousseau, ports par défaut, nom MCP.
+                         Un fork la change ici, dans src/appId.ts et tauri.conf.json (un test les compare)
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
                          contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
@@ -373,8 +381,15 @@ src-tauri/src/           Cœur en Rust
                          · tools.rs (outils de l'Assistant, qui agissent dans la machine)
                          · screen.rs (fenêtre de l'écran en direct) et snapshots.rs (instantanés)
                          · network.rs (proxy journalisé de la machine, joint par vsock)
+                         · folders.rs (dossiers du Mac donnés sur demande)
+  canvas.rs              Canevas de design (outils canvas_*) : cadres HTML/CSS dans design/<canevas>/ du projet ;
+                         canvas/server.rs (serveur local des cadres, derrière un jeton) · inspect.js (script
+                         de retouche glissé dans la page sur demande)
+  servers.rs             Serveurs lancés par l'agent (outils server_*) : sortie gardée, adresse trouvée, arrêt
+                         avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
+                         laissés par un Willy tué)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal, machine
+                         mcp, skills, index, terminal, servers, canvas, machine, objectives
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -409,7 +424,7 @@ Points propres aux modèles locaux :
   par le modèle. Si le fichier a changé sur le disque entre-temps (l'agent, un autre éditeur), Willy
   le dit et laisse choisir entre recharger et écraser. Fichiers texte du dossier de la session, 2 Mo
   au plus.
-- **Citer et épingler** : « Citer », sous une réponse ou au survol d'un de tes messages, le reprend
+- **Citer et épingler** : l'icône « Citer », sous une réponse (au survol) ou sous un de tes messages, le reprend
   en citation dans la zone de saisie (les 1 200 premiers caractères). Sélectionner un passage du fil
   fait apparaître « Citer », pour ce passage seulement, et « Épingler », qui le garde mot pour mot dans chaque résumé du contexte
   (12 passages au plus par session, 600 caractères chacun ; la liste est dans le panneau latéral,
@@ -440,11 +455,17 @@ Points propres aux modèles locaux :
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
-- **Modifier, réessayer, copier** : « Modifier » existe sur chacun de tes messages, et ↑ dans la zone
-  de saisie vide reprend le dernier ; à l'envoi, la conversation reprend de là (avec une confirmation
-  si ce n'est pas le dernier). « Réessayer » renvoie le message après une erreur. Dans tous les cas la
-  suite de la conversation est retirée du fil. Les fichiers restent tels quels, sauf si tu coches
-  « Remettre aussi les fichiers dans leur état d'avant » en modifiant un message : Willy garde l'état
+- **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
+  « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
+  conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone
+  de saisie. « Modifier » le remet dans la zone de saisie, et ↑ dans la zone de saisie vide reprend le
+  dernier ; à l'envoi, la conversation reprend de là. « Réessayer » renvoie le message après une
+  erreur. Dans tous les cas la suite de la conversation est retirée du fil : Willy demande
+  confirmation si le message n'est pas le dernier, et « Rejouer » aussi dès que des fichiers peuvent
+  être remis en état. « Rejouer » et « Modifier » ne sont proposés ni pendant un tour, ni sur les
+  messages du superviseur, ni dans un fil où un agent CLI a répondu. Les fichiers restent tels quels,
+  sauf si tu coches « Remettre aussi les fichiers dans leur état d'avant » en rejouant ou en modifiant
+  un message : Willy garde l'état
   de chaque fichier avant que l'agent y écrive (`write_file`, `edit_file`) et, dans un dépôt git,
   celui de tout le dossier avant la première commande `bash` du tour (sans toucher à ton index ni à
   ton historique). « Voir ce qui change » montre le diff avant de cocher : tes propres retouches
@@ -453,7 +474,8 @@ Points propres aux modèles locaux :
   agent CLI ne le sont pas ; au-delà de 200 Mo de copies par session, les tours les plus anciens
   sont oubliés ; un `git gc` peut jeter l'état d'avant d'une commande vieille de plus de deux
   semaines. « Reprendre dans une nouvelle session », dans la même bannière, garde au contraire la
-  conversation entière et ouvre une variante qui repart du message modifié.
+  conversation entière et ouvre une variante qui repart du message modifié ; en rejouant, c'est le
+  bouton « Dans une nouvelle session », et le message y part aussitôt.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
   lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
@@ -495,6 +517,30 @@ Points propres aux modèles locaux :
   se ferme avec la session, à la fermeture de Willy, ou après dix minutes sans usage ; si Willy est
   tué sans pouvoir le fermer, il l'est au lancement suivant. Les sous-agents
   de recherche ne l'ont pas.
+- **Serveurs** : `server_start` lance un serveur de développement (`npm run dev`, `python -m http.server`…)
+  ou toute commande qui ne s'arrête pas d'elle-même, dans le dossier de la session ; `bash`, lui, attend la
+  fin d'une commande puis l'arrête. Willy garde sa sortie et attend qu'il serve une adresse de ce poste
+  (lue dans sa sortie, ou le port que le modèle donne). Ses serveurs s'affichent au-dessus de la zone de
+  saisie : un clic sur l'adresse l'ouvre dans ton navigateur, et tu peux l'arrêter. Le modèle relit leur
+  sortie avec `server_logs` et les arrête avec `server_stop`. Lancer un serveur demande l'autorisation,
+  comme une commande. Un serveur s'arrête, avec tout ce qu'il a lancé, à la suppression de sa session et à
+  la fermeture de Willy ; si Willy est tué, il l'est au lancement suivant. Les liens des réponses
+  s'ouvrent aussi dans ton navigateur.
+- **Canevas de design** : pour une maquette, l'agent dessine des cadres en HTML/CSS (un écran, un composant,
+  une variante) avec `canvas_frame`, sur un canevas qui s'ouvre à côté du fil (bouton **Design** de la barre du
+  haut). Tout est dans le projet : `design/<canevas>/canvas.json` (place et taille des cadres), un fichier
+  `<cadre>.html` par cadre, et `styles.css`, le style commun (couleurs, typo, composants). L'agent peut aussi
+  modifier un cadre avec `edit_file`, le regarder tel qu'il s'affiche avec `canvas_look` (navigateur intégré)
+  et le retirer avec `canvas_remove`. Sur le canevas, on le fait glisser (molette, ou glisser le fond) et on
+  zoome (Ctrl ou ⌘ + molette, ou en pinçant le pavé) ; un clic choisit un cadre, qu'on déplace ou redimensionne,
+  qu'on cite dans son message ou qu'on ouvre dans son navigateur ; l'œil permet d'interagir avec sa page.
+  **Retouche à la Figma** : un double clic (ou « Retoucher » dans le panneau de droite) ouvre les calques de la
+  page et les propriétés de l'élément qu'on y clique : texte, taille, disposition (flex, écart, alignements),
+  marges, fond, opacité, bordure, couleur et typo. Chaque retouche s'applique dans la page puis s'enregistre
+  dans `<cadre>.html` en style en ligne ; ⌘Z (Ctrl+Z) annule, Échap termine. L'agent travaille sur les mêmes
+  fichiers : il relit un cadre avant de le changer. Une maquette qui a ses propres scripts ne se retouche pas
+  (l'enregistrer figerait ce qu'ils construisent). Les cadres sont servis par un petit serveur de Willy, sur `127.0.0.1` derrière un jeton tiré au
+  lancement ; ils s'affichent dans une iframe isolée de l'app. Un cadre modifié hors de Willy se recharge aussi.
 - **Images** : un modèle qui lit les images (llama.cpp lancé avec `--mmproj`, modèle « vision » d'Ollama,
   « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
   à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un

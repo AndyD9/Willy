@@ -16,6 +16,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SettingsPage } from "./components/SettingsPage";
 import { ChangesDialog } from "./components/ChangesDialog";
 import { FileEditor } from "./components/FileEditor";
+import { ReplayDialog } from "./components/ReplayDialog";
 import { RestoreDialog } from "./components/RestoreDialog";
 import { SummaryDialog } from "./components/SummaryDialog";
 import { DocsDialog } from "./components/DocsDialog";
@@ -25,6 +26,8 @@ import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, s
 import { SessionHeader } from "./components/SessionHeader";
 import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
+import { ServersBar } from "./components/ServersBar";
+import { CanvasPanel } from "./components/canvas/CanvasPanel";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
 import { AssistantWelcome, EmptyChat, EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
@@ -38,12 +41,15 @@ import { EnginesDialog } from "./components/EnginesDialog";
 import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
+import { useDevServers } from "./hooks/useDevServers";
+import { useCanvas } from "./hooks/useCanvas";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
 import { NewObjective } from "./components/objectives/NewObjective";
 import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
 import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { useAgentEvents } from "./hooks/useAgentEvents";
+import { useReplay } from "./hooks/useReplay";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useStickToBottom } from "./hooks/useStickToBottom";
 import {
@@ -62,6 +68,7 @@ import {
   Refresh,
   Search,
   Stop,
+  Frames,
   Terminal as TermIcon,
 } from "./components/icons";
 
@@ -83,6 +90,8 @@ export default function App() {
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
+  const [showCanvas, setShowCanvas] = useState(false);
+  const [canvasWidth, setCanvasWidth] = useState(() => Math.round(window.innerWidth * 0.5));
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
   const [ask, confirmNode] = useConfirm();
@@ -152,6 +161,9 @@ export default function App() {
   /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
+  const devServers = useDevServers(active?.id);
+  // Le canevas s'ouvre de lui-même quand l'agent y dessine.
+  const canvas = useCanvas(active?.id, showCanvas, () => setShowCanvas(true));
   const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued, reloadView } = useAgentEvents({
     views,
     rerender,
@@ -267,6 +279,19 @@ export default function App() {
     // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
     api.restorableFiles(active.id, block.text, back).then(setRestorable, () => {});
   }
+
+  const replay = useReplay({
+    active,
+    views,
+    rewindAndSend,
+    sendTo,
+    refreshSessions,
+    selectSession,
+    showError,
+    onRewind: () => {
+      if (editing) stopEditing();
+    },
+  });
 
   /** Ouvre une session neuve qui reprend la conversation jusqu'au message en cours de modification. */
   async function fork() {
@@ -632,6 +657,7 @@ export default function App() {
   if (active && !chat) {
     paletteActions.push(
       { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
+      { id: "canvas", label: showCanvas ? "Masquer le canevas de design" : "Afficher le canevas de design", icon: <Frames />, run: () => setShowCanvas((v) => !v) },
       { id: "changes", label: "Voir les modifications", icon: <Diff />, run: () => setDialog("changes") },
       { id: "rename", label: "Renommer la session", icon: <Pencil />, run: () => setRenaming(active.id) },
       { id: "docs", label: "Index des documents", icon: <Book />, run: () => setDialog("docs") },
@@ -715,6 +741,8 @@ export default function App() {
               project={project}
               changes={changes}
               showTerminal={showTerminal}
+              showCanvas={showCanvas}
+              onToggleCanvas={() => setShowCanvas(!showCanvas)}
               compared={batch.length}
               onCompare={() => setDialog("compare")}
               onOpenChanges={() => setDialog("changes")}
@@ -773,6 +801,7 @@ export default function App() {
                       loadImage: settings?.show_images ? (name) => api.readImage(active.id, name) : undefined,
                       // L'agent CLI garde sa propre conversation : rien à y retirer d'ici.
                       onEdit: view.running || byAgent ? undefined : edit,
+                      onReplay: view.running || byAgent ? undefined : replay.replay,
                       onRetry: view.running || byAgent ? undefined : () => rewindAndSend(active.id),
                       onEditSummary: view.running || byAgent ? undefined : () => setDialog("summary"),
                     }}
@@ -793,6 +822,12 @@ export default function App() {
                 <div className="lg:hidden">
                   <PlanPanel items={view.plan} />
                 </div>
+                <ServersBar
+                  servers={devServers}
+                  onStop={(name) =>
+                    api.stopServer(active.id, name).catch((e) => showError(`Impossible d'arrêter le serveur ${name}`, e))
+                  }
+                />
                 <SessionBanners
                   supervision={view.supervision}
                   onSetSupervision={(on) =>
@@ -877,7 +912,20 @@ export default function App() {
               </div>
             )}
             </div>
-            {settings && project && !chat && (
+            {showCanvas && !chat && (
+              <CanvasPanel
+                sessionId={active.id}
+                overview={canvas.overview}
+                width={canvasWidth}
+                onResizeWidth={setCanvasWidth}
+                onClose={() => setShowCanvas(false)}
+                onQuote={quoteText}
+                onPlaced={canvas.reload}
+                onError={showError}
+              />
+            )}
+            {/* Le canevas prend la place du panneau de la session. */}
+            {!showCanvas && settings && project && !chat && (
               <SidePanel
                 view={view}
                 session={active}
@@ -967,6 +1015,14 @@ export default function App() {
           expected={editing.text}
           back={userBlocksAfter(view?.blocks ?? [], editing) ?? 0}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {replay.pending && active && (
+        <ReplayDialog
+          replay={replay.pending}
+          onConfirm={replay.confirm}
+          onFork={active.worktree ? undefined : replay.fork}
+          onClose={replay.cancel}
         />
       )}
       {dialog === "summary" && active && (

@@ -1,0 +1,33 @@
+# Préparation commune aux workflows : pnpm, Node, Rust, caches et dépendances.
+# Les versions de pnpm et de Node se changent ici, pour les trois workflows à la fois.
+# À appeler après actions/checkout (une action locale n'existe pas avant).
+name: Préparer l'environnement
+description: Installe pnpm, Node et Rust, restaure les caches et installe les dépendances.
+
+inputs:
+  rust-components:
+    description: Composants Rust en plus (clippy, par exemple).
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: pnpm
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.rust-components }}
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
+
+    - run: pnpm install --frozen-lockfile
+      shell: bash

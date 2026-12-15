@@ -864,7 +864,7 @@ async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
     let turn = turn.expect("pas de requête avec le prompt de l'Assistant");
     let names: Vec<&str> = turn["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str()).collect();
     assert!(names.contains(&"computer_look") && names.contains(&"bash"), "outils : {names:?}");
-    assert!(!names.iter().any(|n| ["task", "todo_write", "search_docs"].contains(n)), "outils de Code envoyés : {names:?}");
+    assert!(!names.iter().any(|n| ["task", "todo_write", "search_docs", "server_start", "canvas_frame"].contains(n)), "outils de Code envoyés : {names:?}");
     let user = last_user_text(turn);
     assert!(!user.contains("Autonomous mode") && !user.contains("starts with /init"), "consigne de code ajoutée : {user}");
     assert_eq!(final_text(&run), "Voilà une liste.");
@@ -1098,7 +1098,7 @@ async fn real_model_asks_for_a_folder() {
     };
     let (ctx, _) = with_live_servers(ctx).await;
     println!("le modèle lit les images : {}", ctx.settings.sees_images(RoleName::Main));
-    let shown = format!("~/Willy/{}", host.file_name().unwrap().to_string_lossy());
+    let shown = format!("~/{}/{}", crate::app_id::NAME, host.file_name().unwrap().to_string_lossy());
     run_turn(ctx, format!("Sur mon Mac, dans {shown}, il y a factures.csv : quel est le total des montants ?"), vec![]).await;
 
     for m in state.store.all_messages(&session.id).unwrap() {
@@ -1115,4 +1115,112 @@ async fn real_model_asks_for_a_folder() {
     crate::machine::Machine::stop(&state).await.unwrap();
     assert!(asked.lock().unwrap().iter().any(|a| a.contains("lecture seule")), "dossier jamais demandé");
     assert!(answer.contains("245"), "{answer}");
+}
+
+// --- Outils appelés directement : serveurs, canevas ---
+
+use serde_json::json;
+
+/// Un tour dans un projet vide, sans modèle : pour appeler les outils directement.
+fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathBuf) {
+    let dir = state.data_dir.clone();
+    let project = state.store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let mut settings = test_settings();
+    settings.permission_mode = mode.into();
+    state.store.save_settings(&settings).unwrap();
+    let state = Arc::new(state);
+    let signals: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = signals.clone();
+    let _ = state.ui.set(crate::state::UiSink {
+        agent: Arc::new(|_| {}),
+        signal: Arc::new(move |name, payload| sink.lock().unwrap().push(format!("{name}:{payload}"))),
+    });
+    let ctx = Ctx {
+        emitter: Arc::new(|_| {}),
+        state,
+        session_id: session.id,
+        root: dir.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    (ctx, signals, dir)
+}
+
+fn temp_state(headless: bool) -> AppState {
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    if headless { AppState::headless(store, dir) } else { AppState::new(store, dir) }
+}
+
+async fn call(ctx: &Ctx, name: &str, args: Value) -> Result<String> {
+    let call = ToolCall { id: "c".into(), name: name.into(), arguments: args.to_string() };
+    run_tool(ctx, None, &call, None, PlanPolicy::Keep).await.map(|o| o.text)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_agent_starts_lists_and_stops_a_server_and_the_ui_follows() {
+    let (ctx, signals, dir) = tool_ctx(temp_state(false), "full");
+    let tools = with_extensions(&ctx, tools::specs(true), false);
+    assert!(tools.iter().any(|t| t["function"]["name"] == "server_start"));
+    let research = with_extensions(&ctx, tools::read_only_specs(), true);
+    assert!(!research.iter().any(|t| t["function"]["name"].as_str().unwrap().starts_with("server_")), "pas pour la recherche");
+
+    let text = call(&ctx, "server_start", json!({ "command": "sleep 30", "name": "web", "wait_secs": 1 })).await.unwrap();
+    assert!(text.contains("still starting"), "{text}");
+    let list = call(&ctx, "server_logs", json!({})).await.unwrap();
+    assert!(list.contains("web · running"), "{list}");
+    call(&ctx, "server_stop", json!({ "name": "web" })).await.unwrap();
+    assert!(ctx.state.servers.list(&ctx.session_id).is_empty());
+    let expected = format!("servers:{}", ctx.session_id);
+    assert!(signals.lock().unwrap().iter().filter(|s| **s == expected).count() >= 2, "lancé puis arrêté : la barre est relue");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn starting_a_server_needs_the_same_permission_as_a_command() {
+    let (ctx, _, dir) = tool_ctx(temp_state(true), "manual");
+    let err = call(&ctx, "server_start", json!({ "command": "sleep 30" })).await.unwrap_err().to_string();
+    assert!(err.contains("refusée"), "{err}");
+    assert!(ctx.state.servers.list(&ctx.session_id).is_empty(), "rien n'est lancé");
+    // Lire la sortie ne demande rien.
+    assert!(call(&ctx, "server_logs", json!({})).await.unwrap().contains("No server"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn a_design_frame_is_drawn_then_edited_and_the_canvas_follows() {
+    let (ctx, signals, dir) = tool_ctx(temp_state(false), "full");
+    let tools = with_extensions(&ctx, tools::specs(true), false);
+    assert!(tools.iter().any(|t| t["function"]["name"] == "canvas_frame"));
+    let research = with_extensions(&ctx, tools::read_only_specs(), true);
+    assert!(!research.iter().any(|t| t["function"]["name"] == "canvas_frame"), "pas pour la recherche");
+
+    let text = call(&ctx, "canvas_frame", json!({ "id": "home", "html": "<h1>Accueil</h1>", "width": 390 })).await.unwrap();
+    assert!(text.contains("design/main/home.html") && text.contains("http://127.0.0.1:"), "{text}");
+    // Modifiable tout de suite avec edit_file, sans relecture.
+    call(&ctx, "edit_file", json!({ "path": "design/main/home.html", "old_string": "Accueil", "new_string": "Bienvenue" })).await.unwrap();
+    assert!(std::fs::read_to_string(dir.join("design/main/home.html")).unwrap().contains("Bienvenue"));
+    let expected = format!("canvas:{}", ctx.session_id);
+    assert_eq!(signals.lock().unwrap().iter().filter(|s| **s == expected).count(), 2, "dessiné puis modifié");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Un cadre regardé avec le vrai navigateur du poste, servi par le serveur des canevas :
+/// `cargo test real_browser -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn real_browser_looks_at_a_design_frame_with_its_styles() {
+    let (ctx, _, dir) = tool_ctx(temp_state(false), "full");
+    call(&ctx, "canvas_frame", json!({ "id": "home", "html": "<h1 class=\"big\">Accueil</h1>", "width": 390, "height": 600 })).await.unwrap();
+    std::fs::write(dir.join("design/main/styles.css"), ".big { font-size: 64px }").unwrap();
+    let call = ToolCall { id: "c".into(), name: "canvas_look".into(), arguments: json!({ "id": "home" }).to_string() };
+    let out = run_tool(&ctx, None, &call, None, PlanPolicy::Keep).await.unwrap();
+    println!("{}", out.text);
+    assert!(out.text.contains("Accueil"), "{}", out.text);
+    assert_eq!(out.images.len(), 1, "la capture est gardée");
+    ctx.state.browsers.close_all();
+    std::fs::remove_dir_all(&dir).ok();
 }

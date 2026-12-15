@@ -159,9 +159,9 @@ fn folder_shares(list: &[folders::Folder]) -> Vec<(String, PathBuf, bool)> {
     list.iter().map(|f| (f.name.clone(), PathBuf::from(&f.path), !f.write)).collect()
 }
 
-/// Le dossier d'échange, partagé avec la machine : `~/Willy/Échange`.
+/// Le dossier d'échange, partagé avec la machine : `~/Willy/Échange` (nom de l'app, `app_id.rs`).
 pub fn exchange_dir() -> PathBuf {
-    crate::tools::home_dir().unwrap_or_default().join("Willy").join("Échange")
+    crate::tools::home_dir().unwrap_or_default().join(crate::app_id::NAME).join("Échange")
 }
 
 /// Place libre sur le volume qui contient `path`.
@@ -876,7 +876,7 @@ impl RealMachine {
     pub fn open() -> RealMachine {
         let data = std::env::var_os("WILLY_MACHINE_DATA_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willy.app"));
+            .unwrap_or_else(|| crate::tools::home_dir().unwrap().join("Library/Application Support").join(crate::app_id::ID));
         std::fs::create_dir_all(&data).unwrap();
         let db = std::env::temp_dir().join(format!("willy-essai-{}.db", uuid::Uuid::new_v4()));
         let store = crate::store::Store::open(&db).unwrap();

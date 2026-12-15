@@ -4,16 +4,13 @@
 //! Ils vont dans le trousseau du système (Trousseau de macOS, Gestionnaire d'identifiants de
 //! Windows, Secret Service sous Linux), une entrée par secret. Sans trousseau utilisable, et en
 //! développement (un binaire recompilé n'a plus accès aux entrées du précédent sans redemander),
-//! ils vont dans `~/.willy/secrets.json`, lisible par l'utilisateur seul ; ce qui s'y trouve
+//! ils vont dans `secrets.json` du dossier de l'app (`willy_dir`), lisible par l'utilisateur seul ; ce qui s'y trouve
 //! rejoint le trousseau dès qu'il l'accepte.
 
 use anyhow::{bail, Context as _, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-
-/// Nom sous lequel les secrets apparaissent dans le trousseau du système.
-const SERVICE: &str = "Willy";
 
 /// Un trousseau : le vrai, ou celui des tests.
 pub trait Vault: Send + Sync {
@@ -29,7 +26,7 @@ pub struct Keychain;
 
 impl Keychain {
     fn entry(key: &str) -> Option<keyring::Entry> {
-        keyring::Entry::new(SERVICE, key).ok()
+        keyring::Entry::new(crate::app_id::KEYCHAIN_SERVICE, key).ok()
     }
 }
 

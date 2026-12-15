@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tauri::State;
 
 pub(crate) mod agents;
+pub(crate) mod canvas;
 pub(crate) mod files;
 pub(crate) mod index;
 pub(crate) mod machine;
@@ -13,6 +14,7 @@ pub(crate) mod mcp;
 pub(crate) mod objectives;
 pub(crate) mod projects;
 pub(crate) mod sessions;
+pub(crate) mod servers;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod supervise;

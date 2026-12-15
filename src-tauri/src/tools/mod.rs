@@ -30,8 +30,8 @@ pub enum Access {
 
 pub fn access(name: &str) -> Access {
     match name {
-        "write_file" | "edit_file" => Access::Edit,
-        "bash" => Access::Exec,
+        "write_file" | "edit_file" | "canvas_frame" | "canvas_remove" => Access::Edit,
+        "bash" | "server_start" => Access::Exec,
         // Une page de ce poste s'ouvre sans demander (voir `agent::dispatch`) ; hors de là, et pour
         // les sous-agents de recherche, le navigateur compte comme une action.
         name if crate::browser::is_tool(name) => Access::Exec,
@@ -39,6 +39,7 @@ pub fn access(name: &str) -> Access {
     }
 }
 
+/// Définition d'un outil au format OpenAI.
 pub(crate) fn spec(name: &str, description: &str, parameters: Value) -> Value {
     json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
 }
@@ -103,7 +104,7 @@ pub fn specs(main_agent: bool) -> Vec<Value> {
         ),
         spec(
             "bash",
-            "Run a shell command in the project folder and return its output.",
+            "Run a shell command in the project folder and return its output. Waits for the command to end: for a server or any other long-running process, use server_start.",
             json!({"type": "object", "properties": {
                 "command": {"type": "string"},
                 "timeout_secs": {"type": "integer", "description": "Default 120, max 600"}
@@ -161,6 +162,30 @@ pub fn clip(s: &str, max: usize) -> String {
         tail += 1;
     }
     format!("{}\n… [{} caractères coupés] …\n{}", &s[..head], tail - head, &s[tail..])
+}
+
+/// Nom utilisable dans un nom de fichier : lettres, chiffres, tirets, 40 caractères au plus ;
+/// `default` s'il n'en reste rien.
+pub fn slug(name: Option<&str>, default: &str) -> String {
+    let name: String = name
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .take(40)
+        .collect();
+    let name = name.trim_matches('-');
+    if name.is_empty() { default.into() } else { name.into() }
+}
+
+/// Un nombre entier positif, même écrit entre guillemets (un petit modèle le fait).
+pub fn number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+/// Un nombre entier ramené dans `range` (une taille demandée par le modèle).
+pub fn number_in(v: &Value, range: &std::ops::RangeInclusive<u32>) -> Option<u32> {
+    number(v).map(|n| u32::try_from(n).unwrap_or(u32::MAX).clamp(*range.start(), *range.end()))
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {

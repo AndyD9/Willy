@@ -266,7 +266,7 @@ impl Vm {
     /// Construit la VM, arrêtée.
     pub fn create(spec: &Spec) -> Result<Vm> {
         let config = OnQueue(configuration(spec)?);
-        let queue = DispatchQueue::new("dev.willy.machine", None);
+        let queue = DispatchQueue::new(&format!("{}.machine", crate::app_id::ID), None);
         let mut vm = None;
         let q = queue.clone();
         queue.exec_sync(|| {

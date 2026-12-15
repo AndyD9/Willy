@@ -26,6 +26,12 @@ const OWN_TOOLS: &str = "- Work with the tools you are given and nothing else. N
     agent's tooling, to get a capability you lack (for example Orca, another agent's CLI, or skills found in another \
     agent's folder), unless the user names it. Say what is missing instead.\n";
 
+/// Une demande de maquette va sur le canevas, pas dans un fichier rangé n'importe où. L'utilisateur
+/// retouche aussi les cadres à la main : les réécrire de mémoire effacerait ses retouches.
+const DESIGN: &str = "- For a design, mockup or UI exploration, draw it on the canvas with canvas_frame when it is listed: one \
+    frame per screen or variant, the shared look in the canvas styles.css. The user also retouches frames by hand (inline \
+    styles, text): read a frame's file before changing it, and keep their changes.\n";
+
 /// Pour un modèle qui ne lit pas les images.
 const BLIND: &str = "- You cannot see images: an image returned by a tool is shown to the user, you only get its mention. To \
     look at a web page or at what the project renders, use browser_open when it is listed: you get the page as text \
@@ -220,6 +226,7 @@ fn walkdir(dir: &Path) -> Vec<String> {
 
 pub(super) fn assistant_text(settings: &Settings) -> String {
     let date = crate::clock::today();
+    let app = crate::app_id::NAME;
     let images = if settings.sees_images(RoleName::Main) {
         "- You can see images: the screenshots of computer_ tools and the images the user attaches are shown to you. \
          Only the most recent ones stay visible: write down what you observe.\n"
@@ -236,7 +243,7 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
          options, finding things out, and doing tasks for the user in your computer. Answer simple questions directly, \
          without tools.\n\
          - Your tools act only in your computer, never on the user's Mac. ~/Échange is shared with the user: it is \
-         ~/Willy/Échange on their Mac: read what they put there, save what you make for them there and tell them \
+         ~/{app}/Échange on their Mac: read what they put there, save what you make for them there and tell them \
          its name. When a task needs files from another folder of their Mac, ask for that folder with request_folder: \
          it then appears in ~/Mac (empty and unreadable until then).\n\
          - Prefer bash and files when they do the job: faster and more reliable than the screen. Use the screen for \
@@ -264,7 +271,7 @@ pub(super) fn system_text(
     let date = crate::clock::today();
     let root = root_path.display();
     let role = if sub_agent { RoleName::Subagent } else { RoleName::Main };
-    let limits = format!("{OWN_TOOLS}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
+    let limits = format!("{OWN_TOOLS}{DESIGN}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
     let mut p = if sub_agent {
         format!(
             "You are a sub-agent of Willy, a local coding and research assistant. \

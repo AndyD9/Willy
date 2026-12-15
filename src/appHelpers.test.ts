@@ -13,6 +13,8 @@ import {
   appendQuote,
   approxTokens,
   later,
+  replayLoss,
+  replayNeedsChoice,
   queueDraft,
   restoredNote,
   sessionStatus,
@@ -102,6 +104,24 @@ describe("later", () => {
   it("s'accorde avec le nombre de messages", () => {
     expect(later(1)).toBe("le message envoyé depuis et ses réponses");
     expect(later(3)).toBe("les 3 messages envoyés depuis et leurs réponses");
+  });
+});
+
+describe("rejouer un message", () => {
+  it("rejoue le dernier message sans rien demander quand aucun fichier n'est à remettre", () => {
+    expect(replayNeedsChoice(0, [])).toBe(false);
+  });
+
+  it("demande avant de retirer des échanges plus récents ou de laisser des fichiers modifiés", () => {
+    expect(replayNeedsChoice(1, [])).toBe(true);
+    expect(replayNeedsChoice(0, ["a.rs"])).toBe(true);
+    expect(replayNeedsChoice(2, ["a.rs"])).toBe(true);
+  });
+
+  it("dit ce qui est retiré du fil", () => {
+    expect(replayLoss(0)).toBe("Willy retire du fil la réponse à ce message.");
+    expect(replayLoss(1)).toBe("Willy retire du fil le message envoyé depuis et ses réponses.");
+    expect(replayLoss(3)).toBe("Willy retire du fil les 3 messages envoyés depuis et leurs réponses.");
   });
 });
 

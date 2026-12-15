@@ -31,7 +31,7 @@
         "connect-src": "ipc: http://ipc.localhost",
         "object-src": "'none'",
         "base-uri": "'none'",
-        "frame-src": "'none'"
+        "frame-src": "http://127.0.0.1:*"
       },
       "devCsp": {
         "default-src": "'self' http://localhost:1420",
@@ -39,7 +39,8 @@
         "style-src": "'self' 'unsafe-inline' http://localhost:1420",
         "img-src": "'self' data: blob: http://localhost:1420",
         "font-src": "'self' data: http://localhost:1420",
-        "connect-src": "ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420 ws://localhost:1421"
+        "connect-src": "ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420 ws://localhost:1421",
+        "frame-src": "http://127.0.0.1:* http://localhost:1420"
       },
       "dangerousDisableAssetCspModification": [
         "style-src"

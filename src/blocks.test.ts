@@ -225,6 +225,20 @@ describe("userBlocksAfter", () => {
     expect(userBlocksAfter(blocks, a)).toBe(3);
   });
 
+  it("situe un message relu depuis la base, avec le texte et les pièces jointes à rejouer", () => {
+    const view = fromStored(
+      stored([
+        { parent: null, message: { role: "user", content: "un", attachments: ["a.md"] } },
+        { parent: null, message: { role: "assistant", content: "ok" } },
+        { parent: null, message: { role: "user", content: "deux" } },
+      ]),
+    );
+    const first = view.blocks[0];
+    if (first.kind !== "user") throw new Error("message de l'utilisateur attendu");
+    expect(userBlocksAfter(view.blocks, first)).toBe(1);
+    expect(first).toMatchObject({ text: "un", attachments: ["a.md"] });
+  });
+
   it("ne connaît pas un bloc qui n'est plus dans le fil", () => {
     expect(userBlocksAfter([user("a")], user("a"))).toBeNull();
   });

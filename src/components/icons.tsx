@@ -212,6 +212,22 @@ export const ArrowDown = (p: P) => (
     <path d="M8 3v10M4 9l4 4 4-4" />
   </Svg>
 );
+export const Globe = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M2.5 8h11M8 2.5c-2 2-2 9 0 11M8 2.5c2 2 2 9 0 11" />
+  </Svg>
+);
+export const Frames = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 3.5h5v9h-5zM9.5 3.5h4v4h-4zM9.5 9.5h4v3h-4z" />
+  </Svg>
+);
+export const External = (p: P) => (
+  <Svg {...p}>
+    <path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5M11 9.5v3h-7.5V5h3" />
+  </Svg>
+);
 export const Eye = (p: P) => (
   <Svg {...p}>
     <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />

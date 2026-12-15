@@ -12,15 +12,12 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
+use crate::app_id::{self, DEFAULT_CALLBACK_PORT};
 
 /// Temps laissé à l'utilisateur pour se connecter dans le navigateur.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Port de l'adresse de retour d'un client enregistré à la main, s'il n'en précise pas : le
-/// service n'accepte que l'adresse exacte qu'on lui a déclarée.
-pub const DEFAULT_CALLBACK_PORT: u16 = 47323;
 
 /// Un jeton est renouvelé s'il expire dans moins de temps que ça.
 const EXPIRY_MARGIN: u64 = 60;
@@ -255,7 +252,7 @@ async fn discover(http: &reqwest::Client, server_url: &str, www_authenticate: Op
     bail!("ce serveur n'annonce pas de connexion OAuth : s'il attend un jeton, mets-le dans l'en-tête Authorization de sa configuration")
 }
 
-/// Enregistre Willy comme client du serveur d'autorisation (RFC 7591).
+/// Enregistre l'app comme client du serveur d'autorisation (RFC 7591).
 async fn register(http: &reqwest::Client, ep: &Endpoints, redirect_uri: &str) -> Result<(String, Option<String>)> {
     let Some(registration) = &ep.registration else {
         bail!(
@@ -273,7 +270,7 @@ async fn register(http: &reqwest::Client, ep: &Endpoints, redirect_uri: &str) ->
         .post(registration)
         .timeout(HTTP_TIMEOUT)
         .json(&json!({
-            "client_name": "Willy",
+            "client_name": app_id::NAME,
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -285,7 +282,7 @@ async fn register(http: &reqwest::Client, ep: &Endpoints, redirect_uri: &str) ->
     let v: Value = resp.json().await.unwrap_or(Value::Null);
     let Some(client_id) = v["client_id"].as_str() else {
         let why = v["error_description"].as_str().or(v["error"].as_str()).unwrap_or("pas d'identifiant de client");
-        bail!("le serveur a refusé d'enregistrer Willy comme client ({status}) : {why}");
+        bail!("le serveur a refusé d'enregistrer {} comme client ({status}) : {why}", app_id::NAME);
     };
     Ok((client_id.to_string(), v["client_secret"].as_str().map(String::from)))
 }
@@ -379,13 +376,14 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
             Some(Err(anyhow!("connexion refusée : {why}")))
         };
         let (status, message) = match &outcome {
-            None => ("404 Not Found", "Cette page ne correspond à aucune connexion en cours."),
-            Some(Ok(_)) => ("200 OK", "Connexion réussie. Tu peux fermer cet onglet et revenir à Willy."),
-            Some(Err(_)) => ("400 Bad Request", "La connexion a échoué. Reviens à Willy pour voir pourquoi."),
+            None => ("404 Not Found", "Cette page ne correspond à aucune connexion en cours.".to_string()),
+            Some(Ok(_)) => ("200 OK", format!("Connexion réussie. Tu peux fermer cet onglet et revenir à {}.", app_id::NAME)),
+            Some(Err(_)) => ("400 Bad Request", format!("La connexion a échoué. Reviens à {} pour voir pourquoi.", app_id::NAME)),
         };
         let page = format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>Willy</title>\
-             <body style=\"font-family:system-ui;background:#0a0a0a;color:#eee;padding:3rem\"><p>{message}</p></body>"
+            "<!doctype html><meta charset=\"utf-8\"><title>{name}</title>\
+             <body style=\"font-family:system-ui;background:#0a0a0a;color:#eee;padding:3rem\"><p>{message}</p></body>",
+            name = app_id::NAME
         );
         let reply = format!(
             "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{page}",

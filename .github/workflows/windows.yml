@@ -6,10 +6,12 @@ name: Build Windows
 
 on:
   workflow_dispatch:
-  # Aussi quand ce fichier change, pour qu'il tourne avant d'être sur la branche par défaut.
+  # Aussi quand ce fichier ou la préparation commune change, pour qu'il tourne avant d'être
+  # sur la branche par défaut.
   push:
     paths:
       - .github/workflows/windows.yml
+      - .github/actions/setup/action.yml
 
 permissions:
   contents: read
@@ -18,24 +20,9 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
 
       # Les paquets de mise à jour sont signés : sans la clé, le build échoue.
       - name: Build
@@ -44,7 +31,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Willy-windows
           path: src-tauri/target/release/bundle/nsis/*.exe
