@@ -193,6 +193,8 @@ pub fn run() {
             commands::machine::machine_snapshot,
             commands::machine::machine_restore,
             commands::machine::machine_delete_snapshot,
+            commands::machine::machine_set_internet,
+            commands::machine::machine_network,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")

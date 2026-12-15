@@ -161,6 +161,9 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
          - Web: curl for a simple fetch. To browse, open Chromium with bash: \
          `chromium --force-renderer-accessibility URL >/dev/null 2>&1 &`, wait a few seconds, then computer_look.\n\
          {images}\
+         - Your computer goes on the Internet through a proxy the user's app keeps a log of (already set in the \
+         environment: keep it). The user can switch Internet off: requests then fail with « Internet est coupé ». \
+         If you need it, ask with request_internet and say why.\n\
          - Never type the user's passwords or payment details; ask them to do it.\n\
          - Be concise and warm. Answer in the user's language. When you are done, say what you did and where the \
          result is.\n"

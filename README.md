@@ -11,8 +11,8 @@ choisit en haut de la barre latérale :
 
 Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
 travaille dans sa machine (commandes, fichiers, écran, clavier et souris), et tu peux regarder son
-écran en direct, y prendre la main et revenir à un instantané. Le journal du réseau et l'autonomie
-viendront ensuite.
+écran en direct, y prendre la main, revenir à un instantané, couper son Internet et lire le journal
+de ce qu'elle demande. L'autonomie (objectifs et tâches planifiées) viendra ensuite.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -81,6 +81,15 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   Une par jour se prend au démarrage, machine encore éteinte ; les sept dernières sont gardées.
   Réglages → Machine en prend une à la main (machine allumée : écritures vidées, pause le temps
   de la copie) et y revient (la machine est éteinte d'abord).
+- **Réseau** : tout ce qui, dans la machine, suit le proxy de son environnement (curl, apt,
+  Chromium, pip…) passe par `127.0.0.1:3128`, que willy-guest relaie par vsock à l'app. L'app note
+  le domaine demandé (des requêtes HTTPS, le domaine seulement, pas le contenu) et ouvre la
+  connexion elle-même ; elle refuse les adresses propres au Mac (`127.0.0.1`…). Réglages →
+  **Réseau** : le journal par heure, domaine et conversation (`reseau.jsonl`, dans le dossier de la
+  machine), et l'interrupteur. Couper Internet débranche la carte réseau de la machine (à chaud) et
+  ferme le proxy ; l'agent peut alors demander à le rebrancher (`request_internet`, avec sa
+  raison). Limite : l'agent est administrateur de sa machine et peut se passer du proxy tant
+  qu'Internet est branché.
 - Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
   ne démarre pas.
 
@@ -356,6 +365,7 @@ src-tauri/src/           Cœur en Rust
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
                          · tools.rs (outils de l'Assistant, qui agissent dans la machine)
                          · screen.rs (fenêtre de l'écran en direct) et snapshots.rs (instantanés)
+                         · network.rs (proxy journalisé de la machine, joint par vsock)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, machine
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt

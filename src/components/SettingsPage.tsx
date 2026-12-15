@@ -3,6 +3,7 @@ import { api, type Role, type RoleName, type Server, type Settings } from "../ap
 import { Check } from "./icons";
 import { Kbd } from "./Kbd";
 import { MachineSection } from "./machine/MachineSection";
+import { NetworkSection } from "./machine/NetworkSection";
 import { ParallelSection, TranscriptSection, UsefulContextSection } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
@@ -35,7 +36,7 @@ interface Props {
   onClose: () => void;
 }
 
-type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine";
+type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network";
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "models", label: "Modèles", hint: "Les serveurs qui font tourner tes modèles, et le modèle de chaque rôle." },
@@ -45,6 +46,7 @@ const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "cli", label: "Agents CLI", hint: "Les agents en ligne de commande qui peuvent mener une conversation." },
   { id: "supervise", label: "Pilotage", hint: "Laisser un agent CLI piloter le modèle local." },
   { id: "machine", label: "Machine", hint: "L'ordinateur de WillyAgent : une machine Linux à lui, sur ton Mac." },
+  { id: "network", label: "Réseau", hint: "Ce que la machine demande sur Internet, et l'interrupteur pour le couper." },
 ];
 
 /**
@@ -198,6 +200,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
     cli: <AgentsSection settings={s} onChange={patch} />,
     supervise: <SuperviseSection settings={s} onChange={patch} />,
     machine: <MachineSection />,
+    network: <NetworkSection />,
   };
 
   return (

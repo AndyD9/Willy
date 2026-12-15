@@ -10,6 +10,8 @@ export interface MachineConfig {
   disk_gb: number;
   mac: string;
   installed: boolean;
+  /** Internet branché dans la machine (carte réseau et proxy de l'app). */
+  internet: boolean;
 }
 
 export interface MachineStatus {
@@ -43,6 +45,19 @@ export interface Snapshot {
   auto: boolean;
 }
 
+/** Le journal du réseau, regroupé par heure, domaine et conversation. */
+export interface NetworkRow {
+  /** Début de l'heure, en secondes depuis 1970. */
+  hour: number;
+  host: string;
+  session: string | null;
+  /** Titre de la conversation. */
+  title: string | null;
+  requests: number;
+  /** Requêtes refusées (Internet coupé, adresse du Mac). */
+  blocked: number;
+}
+
 /** Mémoire et disque vus de l'intérieur de la machine, en octets. */
 export interface MachineStats {
   mem_total: number;
@@ -73,7 +88,22 @@ export const machineApi = {
   snapshot: () => invoke<Snapshot>("machine_snapshot"),
   restore: (id: string) => invoke<void>("machine_restore", { id }),
   deleteSnapshot: (id: string) => invoke<void>("machine_delete_snapshot", { id }),
+  setInternet: (on: boolean) => invoke<void>("machine_set_internet", { on }),
+  network: (hours: number) => invoke<NetworkRow[]>("machine_network", { hours }),
 };
+
+/** Les lignes du journal par heure, la plus récente d'abord (l'ordre du backend est gardé). */
+export function byHour(rows: NetworkRow[]): [number, NetworkRow[]][] {
+  const groups = new Map<number, NetworkRow[]>();
+  for (const r of rows) groups.set(r.hour, [...(groups.get(r.hour) ?? []), r]);
+  return [...groups.entries()];
+}
+
+/** « 15 déc., 14 h » : l'heure d'un groupe du journal. */
+export function hourLabel(hour: number): string {
+  const d = new Date(hour * 1000);
+  return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}, ${d.getHours()} h`;
+}
 
 /** Couleur de la pastille d'état. */
 export function stateDot(s: MachineStatus): string {

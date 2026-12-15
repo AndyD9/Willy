@@ -148,7 +148,7 @@
       const machine = {
         state: "running", step: null, progress: null, installed: true, ready: true, error: null,
         disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/WillyAgent/Échange", supported: true,
-        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true },
+        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true, internet: true },
         control: false,
         snapshots: [
           { id: "1765800000-a1b2c3", created: now / 1000 - 3600, auto: false },
@@ -300,6 +300,15 @@
         machine_stats: () => ({ mem_total: 4 * (1 << 30), mem_used: 1.3 * (1 << 30), disk_total: 19.6 * (1 << 30), disk_used: 4.4 * (1 << 30) }),
         machine_snapshot: () => { const s = { id: `${Date.now()}-abcdef`, created: Date.now() / 1000, auto: false }; machine.snapshots.unshift(s); return s; },
         machine_restore: () => { Object.assign(machine, { state: "stopped", ready: false }); },
+        machine_set_internet: (a) => { machine.config.internet = a.on; },
+        machine_network: () => {
+          const h = Math.floor(now / 3600000) * 3600;
+          const row = (hour, host, requests, blocked = 0, session = "menus", title = "Menus de la semaine") => ({ hour, host, session, title, requests, blocked });
+          return [
+            row(h, "www.marmiton.org", 42), row(h, "fonts.gstatic.com", 12), row(h, "deb.debian.org", 3, 0, null, null),
+            row(h - 3600, "www.google.com", 8), row(h - 3600, "127.0.0.1", 1, 1),
+          ];
+        },
         machine_delete_snapshot: (a) => { machine.snapshots = machine.snapshots.filter((s) => s.id !== a.id); },
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
         "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },

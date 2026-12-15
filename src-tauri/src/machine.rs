@@ -10,6 +10,7 @@
 mod config;
 pub mod guest;
 mod image;
+pub mod network;
 #[cfg(target_os = "macos")]
 pub mod screen;
 mod seed;
@@ -91,6 +92,9 @@ struct Inner {
     snapshotting: bool,
     /// Ce que l'utilisateur a dit en rendant la main, pour la prochaine action de l'agent.
     handback: Option<String>,
+    /// Dernière conversation de l'Assistant à avoir agi dans la machine : le journal du réseau
+    /// lui attribue ce que la machine demande ensuite.
+    last_session: Option<String>,
     #[cfg(target_os = "macos")]
     vm: Option<Arc<vz::Vm>>,
 }
@@ -116,7 +120,7 @@ impl Paths {
     pub fn new(data_dir: &Path) -> Paths {
         Paths { dir: data_dir.join("machine") }
     }
-    fn config(&self) -> PathBuf {
+    pub fn config(&self) -> PathBuf {
         self.dir.join("machine.json")
     }
     fn archive(&self) -> PathBuf {
@@ -212,6 +216,29 @@ impl Machine {
             control: *self.control.borrow(),
             snapshots: snapshots::list(&paths.dir),
         }
+    }
+
+    /// Une conversation de l'Assistant agit dans la machine.
+    pub fn note_session(&self, session_id: &str) {
+        self.lock().last_session = Some(session_id.to_string());
+    }
+
+    pub fn last_session(&self) -> Option<String> {
+        self.lock().last_session.clone()
+    }
+
+    /// Branche ou coupe Internet dans la machine : gardé pour les démarrages suivants, et
+    /// appliqué tout de suite à la machine allumée (sa carte réseau, et le proxy de l'app).
+    pub fn set_internet(&self, data_dir: &Path, on: bool) -> Result<()> {
+        let paths = Paths::new(data_dir);
+        std::fs::create_dir_all(&paths.dir)?;
+        let config = Config { internet: on, ..Config::load(&paths.config()) };
+        config.save(&paths.config())?;
+        #[cfg(target_os = "macos")]
+        if let Some(vm) = self.vm() {
+            vm.set_network(on);
+        }
+        Ok(())
     }
 
     /// La main revient à l'agent sans message (la machine s'est arrêtée).
@@ -496,8 +523,11 @@ impl Machine {
             console: paths.dir.join("console.log"),
             shares: vec![(TAG_SYSTEM, paths.system(), false), (TAG_EXCHANGE, exchange_dir(), false)],
             screen: SCREEN,
+            network: config.internet,
         };
         let vm = Arc::new(vz::Vm::create(&spec)?);
+        // Le proxy de la machine : willy-guest y passe ses connexions dès qu'il démarre.
+        tokio::spawn(network::serve(state.clone(), vm.listen(network::PORT)?));
         {
             let mut inner = state.machine.lock();
             inner.vm = Some(vm.clone());
@@ -901,6 +931,47 @@ mod tests {
     }
 
     /// `cargo test --lib machine::tests::real_machine -- --ignored --nocapture`
+    /// Le réseau de la machine : tout passe par le proxy de l'app, qui le note, refuse les
+    /// adresses du Mac, et coupe avec l'interrupteur (la carte réseau avec).
+    #[cfg(target_os = "macos")]
+    async fn check_network(state: &Arc<AppState>, g: &guest::Guest) {
+        let dir = Paths::new(&state.data_dir).dir;
+        let since = crate::clock::now_secs();
+        let run = async |cmd: &str| g.exec(cmd, None, Some(Duration::from_secs(40)), |_| {}).await.unwrap().output;
+        let code = "curl -sS -o /dev/null -w '%{http_code}' --max-time 20";
+        state.machine.set_internet(&state.data_dir, true).unwrap();
+        assert_eq!(run(&format!("{code} https://example.com")).await, "200", "HTTPS par le proxy");
+        assert_eq!(run(&format!("{code} http://deb.debian.org/debian/")).await, "200", "HTTP par le proxy");
+        assert_eq!(run(&format!("no_proxy= NO_PROXY= {code} http://127.0.0.1:1/")).await, "403", "adresse du Mac");
+        let rows = network::summary(&dir, since);
+        eprintln!("journal : {rows:?}");
+        assert!(rows.iter().any(|r| r.host == "example.com" && r.blocked == 0));
+        assert!(rows.iter().any(|r| r.host == "deb.debian.org"));
+        assert!(rows.iter().any(|r| r.host == "127.0.0.1" && r.blocked == 1));
+
+        state.machine.set_internet(&state.data_dir, false).unwrap();
+        let cut = run(&format!("{code} https://example.com")).await;
+        assert!(cut.contains("response 403"), "proxy coupé : {cut}");
+        let direct = run(&format!("{code} --noproxy '*' https://example.com")).await;
+        assert!(!direct.starts_with('2') && !direct.starts_with('3'), "carte débranchée : {direct}");
+        state.machine.set_internet(&state.data_dir, true).unwrap();
+        // Par le proxy, Internet revient tout de suite ; en direct, il faut que la machine
+        // retrouve son adresse sur la carte rebranchée (jusqu'à une minute).
+        assert_eq!(run(&format!("{code} https://example.com")).await, "200", "proxy rebranché");
+        let mut direct = String::new();
+        for _ in 0..30 {
+            direct = run(&format!("{code} --noproxy '*' https://example.com")).await;
+            if direct == "200" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if direct != "200" {
+            eprintln!("{}", run("ip -br addr; ip route; networkctl 2>&1; cat /etc/resolv.conf; ls /etc/netplan /etc/network/interfaces.d 2>&1; journalctl -b --no-pager -n 30 -u systemd-networkd 2>&1").await);
+        }
+        assert_eq!(direct, "200", "carte rebranchée");
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "télécharge Debian et démarre une VM : plusieurs minutes"]
@@ -930,7 +1001,9 @@ mod tests {
         Machine::start(state).await.unwrap();
         let s = wait("démarrage", 40, &|s| s.ready && s.installed).await;
         eprintln!("disque : {} Mo écrits", s.disk_used >> 20);
-        check_guest(&state.machine.guest().unwrap()).await;
+        let g = state.machine.guest().unwrap();
+        check_guest(&g).await;
+        check_network(state, &g).await;
         Machine::stop(state).await.unwrap();
         wait("arrêt", 2, &|s| s.state == "stopped").await;
     }

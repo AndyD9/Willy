@@ -927,3 +927,52 @@ async fn real_model_uses_its_computer() {
     crate::images::forget(&data, &session.id);
     crate::machine::Machine::stop(&state).await.unwrap();
 }
+
+/// Avec un vrai modèle et la vraie machine, Internet coupé : le modèle demande à le rebrancher
+/// (`request_internet`), l'essai accepte, et la page visitée passe par le journal du réseau.
+/// `cargo test --lib real_model_asks_for_internet -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_asks_for_internet() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    state.machine.set_internet(&data, false).unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (st, seen) = (state.clone(), asked.clone());
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| {
+            if let AgentEvent::PermissionRequest { request_id, tool, detail, .. } = &e.event {
+                seen.lock().unwrap().push(format!("{tool} : {detail}"));
+                if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
+                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                }
+            }
+        }),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    let since = crate::clock::now_secs();
+    run_turn(ctx, "Avec curl dans ton ordinateur, donne-moi le titre de la page https://example.com.".into(), vec![]).await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(300).collect::<String>());
+    }
+    println!("demandes : {:?}", asked.lock().unwrap());
+    assert!(asked.lock().unwrap().iter().any(|a| a.starts_with("request_internet")), "Internet jamais demandé");
+    assert!(crate::machine::Config::load(&crate::machine::Paths::new(&data).config()).internet);
+    let rows = crate::machine::network::summary(&crate::machine::Paths::new(&data).dir, since);
+    assert!(rows.iter().any(|r| r.host == "example.com" && r.blocked > 0 && r.requests > r.blocked && r.session.as_deref() == Some(session.id.as_str())), "{rows:?}");
+    assert!(msgs.last().unwrap().message.content.contains("Example Domain"));
+    crate::machine::Machine::stop(&state).await.unwrap();
+}

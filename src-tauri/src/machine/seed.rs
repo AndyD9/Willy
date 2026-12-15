@@ -100,11 +100,20 @@ pub fn boot_script(host: &Host) -> String {
 if grep -q "^{locale} " /usr/share/i18n/SUPPORTED && ! grep -qx "LANG={locale}" /etc/default/locale; then
   sed -i "s/^# *{locale} /{locale} /" /etc/locale.gen
   grep -q "^{locale} " /etc/locale.gen || echo "{locale} UTF-8" >> /etc/locale.gen
-  locale-gen && update-locale LANG={locale} && systemctl restart lightdm.service
+  locale-gen && update-locale LANG={locale} && relogin=1
 fi
 if ! dpkg -s {packages} >/dev/null 2>&1; then
   apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q {packages}
 fi
+# Tout passe par le proxy de l'app (willy-guest), qui tient le journal du réseau.
+if ! grep -qx "https_proxy={proxy}" /etc/environment; then
+  sed -i '/^[A-Za-z_]*_proxy=/Id' /etc/environment
+  for v in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; do echo "$v={proxy}" >> /etc/environment; done
+  for v in no_proxy NO_PROXY; do echo "$v=localhost,127.0.0.1,::1" >> /etc/environment; done
+  relogin=1
+fi
+printf 'Acquire::http::Proxy "{proxy}";\nAcquire::https::Proxy "{proxy}";\n' > /etc/apt/apt.conf.d/90willyagent-proxy
+[ -n "$relogin" ] && systemctl restart lightdm.service
 cat > /etc/systemd/system/willy-guest.service <<'UNIT'
 [Unit]
 Description=WillyAgent : willy-guest
@@ -133,6 +142,7 @@ cat /proc/sys/kernel/random/boot_id > {sys}/{booted}
         guest = GUEST_SCRIPT,
         packages = GUEST_PACKAGES.join(" "),
         locale = host.locale,
+        proxy = super::network::GUEST_PROXY,
     )
 }
 
@@ -283,7 +293,13 @@ mod tests {
         let b = boot_script(&host);
         // La langue du Mac, générée si elle manque, puis la session rouverte.
         assert!(b.contains("grep -qx \"LANG=fr_FR.UTF-8\" /etc/default/locale"));
-        assert!(b.contains("locale-gen && update-locale LANG=fr_FR.UTF-8 && systemctl restart lightdm.service"));
+        assert!(b.contains("locale-gen && update-locale LANG=fr_FR.UTF-8 && relogin=1"));
+        // Le proxy de l'app pour tout, apt compris ; la session rouverte s'il vient d'être posé.
+        assert!(b.contains("echo \"$v=http://127.0.0.1:3128\" >> /etc/environment"));
+        assert!(b.contains("Acquire::https::Proxy \"http://127.0.0.1:3128\""));
+        assert!(b.contains("[ -n \"$relogin\" ] && systemctl restart lightdm.service"));
+        // Installés avant le proxy : willy-guest, qui le sert, n'a pas encore démarré.
+        assert!(b.find("apt-get install").unwrap() < b.find("_proxy=").unwrap());
         // willy-guest : ses paquets (installés s'il en manque), son service sous willy.
         assert!(b.contains(&format!("dpkg -s {}", GUEST_PACKAGES.join(" "))));
         assert!(b.contains(&format!("ExecStart=/usr/bin/python3 {GUEST_SYSTEM}/{GUEST_SCRIPT}")));

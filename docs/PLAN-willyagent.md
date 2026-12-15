@@ -2,9 +2,9 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 à 5 faites : le fork, la machine, le mode Assistant,
-`willy-guest`, les outils de l'Assistant dans la machine et son écran. Prochaine : l'étape 6, le
-réseau.
+**État (15 décembre 2026)** : étapes 0 à 6 faites : le fork, la machine, le mode Assistant,
+`willy-guest`, les outils de l'Assistant dans la machine, son écran et son réseau. Prochaine :
+l'étape 7, l'autonomie.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -194,16 +194,30 @@ l'éteint et la supprime.
   la main », l'agent qui attend puis repart à la fermeture de la fenêtre, instantané automatique
   au démarrage et instantané machine allumée.
 
-## Étape 6 : réseau (M)
+## Étape 6 : réseau (M), faite
 
-- **Journal** : un proxy HTTP(S) dans l'app (requêtes `CONNECT` : on voit le domaine, pas le contenu),
-  que la machine utilise par défaut, et un journal DNS. Page « Réseau » : domaines contactés, par
-  session et par heure.
+- **Journal** : `machine/network.rs`. Le proxy n'écoute pas sur le réseau du Mac : willy-guest
+  ouvre `127.0.0.1:3128` dans la machine et relaie chaque connexion par vsock (port 7323) à l'app,
+  qui lit la requête (`CONNECT` ou HTTP simple), note le domaine et ouvre la connexion. Le démarrage
+  pose le proxy dans `/etc/environment` et la configuration d'apt ; Chromium le suit (vérifié).
+  Les adresses propres au Mac (boucle locale, lien local) sont refusées : la machine ne les voit
+  pas autrement. Journal en JSON Lines (`reseau.jsonl`, 5 Mo puis un ancien fichier), attribué à
+  la dernière conversation de l'Assistant à avoir agi dans la machine. Page « Réseau » des
+  réglages : par heure, domaine et conversation, sur l'heure, le jour ou la semaine.
+- **Journal DNS : pas fait.** Il demanderait un serveur DNS dans la machine (port 53, donc root,
+  alors que willy-guest tourne sous `willy`) ou une pile réseau à nous. Ce qui suit le proxy est
+  déjà noté par domaine ; ce qui le contourne ne l'est pas. À reprendre avec la limite ci-dessous.
 - **Limite connue** : l'agent est root dans sa machine et peut contourner le proxy. Une vraie
   contrainte demanderait une pile réseau à nous (le réseau de la VM passe alors par l'app, comme le
   font Lima et Podman) : à faire seulement si le journal ne suffit pas.
-- **Interrupteur** : débrancher la carte réseau à chaud (la connexion de la carte se change machine
-  allumée). Un clic dans la barre de la machine, et un outil pour qu'il te le demande.
+- **Interrupteur** : `Vm::set_network` débranche la carte réseau à chaud, et le proxy refuse tout
+  (vsock ne passe pas par la carte). Gardé dans `machine.json` pour les démarrages suivants. Dans
+  la barre de la machine et la page Réseau ; l'outil `request_internet` demande à l'utilisateur de
+  rebrancher, par la carte d'autorisation habituelle. Rebranché, le proxy repart tout de suite ;
+  en direct, la machine met jusqu'à une minute à retrouver son adresse.
+- **Vérifié** sur la vraie machine (HTTPS, HTTP, adresse du Mac refusée, coupure et retour) et
+  avec Qwen4 35B-A3B : Internet coupé, le modèle demande à le rebrancher en disant pourquoi, puis
+  lit la page.
 
 ## Étape 7 : autonomie (L)
 

@@ -5,6 +5,7 @@
 //! Les jetons sont gardés dans le rangement des secrets (`secrets.rs` : le trousseau du système),
 //! une entrée par adresse de serveur, et renouvelés avant leur expiration.
 
+use crate::clock::now_secs as now;
 use super::*;
 use base64::Engine;
 use serde::Deserialize;
@@ -55,10 +56,6 @@ pub struct Grant {
     /// Secondes Unix ; 0 si le serveur n'a pas donné de durée.
     #[serde(default)]
     expires_at: u64,
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Les connexions enregistrées, par adresse de serveur, dans le rangement des secrets.

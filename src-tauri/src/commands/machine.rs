@@ -2,6 +2,7 @@
 
 use super::{S, e};
 use crate::machine::guest::Stats;
+use crate::machine::network;
 use crate::machine::snapshots::{self, Snapshot};
 use crate::machine::{Config, Machine, Paths, Status};
 
@@ -107,4 +108,26 @@ pub(crate) fn machine_delete_snapshot(state: S, id: String) -> Result<(), String
     snapshots::delete(&Paths::new(&state.data_dir).dir, &id).map_err(e)?;
     state.signal("machine", "");
     Ok(())
+}
+
+/// Branche ou coupe Internet dans la machine.
+#[tauri::command]
+pub(crate) fn machine_set_internet(state: S, on: bool) -> Result<(), String> {
+    state.machine.set_internet(&state.data_dir, on).map_err(e)?;
+    state.signal("machine", "");
+    Ok(())
+}
+
+/// Le journal du réseau des `hours` dernières heures, avec le titre des conversations.
+#[tauri::command]
+pub(crate) fn machine_network(state: S, hours: u64) -> Vec<network::Row> {
+    let since = crate::clock::now_secs().saturating_sub(hours * 3600);
+    let mut rows = network::summary(&Paths::new(&state.data_dir).dir, since);
+    let mut titles = std::collections::HashMap::new();
+    for row in &mut rows {
+        if let Some(id) = &row.session {
+            row.title = titles.entry(id.clone()).or_insert_with(|| state.store.session(id).ok().map(|s| s.title)).clone();
+        }
+    }
+    rows
 }

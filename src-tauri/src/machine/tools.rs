@@ -102,6 +102,13 @@ pub fn specs() -> Vec<Value> {
             }, "required": ["pattern"]}),
         ),
         spec(
+            "request_internet",
+            "Ask the user to switch Internet back on in your computer, when it is off (requests fail with « Internet est coupé ») and you need it. The user answers yes or no.",
+            json!({"type": "object", "properties": {
+                "reason": {"type": "string", "description": "What you need Internet for, in the user's language"}
+            }, "required": ["reason"]}),
+        ),
+        spec(
             "computer_look",
             "Look at your screen: the open windows and their elements as numbered text lines (role, name), and a screenshot. Use the numbers with the other computer_ tools.",
             json!({"type": "object", "properties": {}}),

@@ -20,8 +20,12 @@ import sys
 import threading
 import time
 
-VERSION = "2"
+VERSION = "3"
 PORT = 7322
+# Proxy de la machine : chaque connexion à PROXY_ADDR part à l'app par vsock (port PROXY_PORT),
+# qui note le domaine demandé et ouvre la connexion elle-même.
+PROXY_ADDR = ("127.0.0.1", 3128)
+PROXY_PORT = 7323
 HOME = os.path.expanduser("~")
 # Au-delà, read refuse : un fichier plus gros se lit par morceaux avec une commande.
 READ_MAX = 16 << 20
@@ -30,16 +34,17 @@ LOOK_VISITS = 4000
 LOOK_LINES = 400
 LOOK_DEPTH = 40
 
-# Un service systemd ne reçoit pas la langue de la machine : les programmes lancés d'ici la prennent
-# dans /etc/default/locale, comme la session du bureau.
-try:
-    with open("/etc/default/locale") as f:
-        for line in f:
-            key, _, value = line.strip().partition("=")
-            if key.startswith(("LANG", "LC_")) and value:
-                os.environ.setdefault(key, value.strip('"'))
-except OSError:
-    pass
+# Un service systemd ne reçoit ni la langue de la machine ni son environnement (le proxy) : les
+# programmes lancés d'ici les prennent dans ces fichiers, comme la session du bureau.
+for path in ("/etc/default/locale", "/etc/environment"):
+    try:
+        with open(path) as f:
+            for line in f:
+                key, _, value = line.strip().partition("=")
+                if key and value and not key.startswith("#"):
+                    os.environ.setdefault(key, value.strip('"'))
+    except OSError:
+        pass
 os.environ.setdefault("DISPLAY", ":0")
 os.environ.setdefault("XAUTHORITY", os.path.join(HOME, ".Xauthority"))
 os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
@@ -379,7 +384,52 @@ def handle(conn):
                 pass
 
 
+# ---------- proxy ----------
+
+
+def pipe(src, dst):
+    """Recopie src dans dst jusqu'à sa fin, puis ferme l'écriture de dst."""
+    try:
+        while True:
+            b = src.recv(65536)
+            if not b:
+                break
+            dst.sendall(b)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def relay(client):
+    with client:
+        try:
+            host = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+            host.connect((socket.VMADDR_CID_HOST, PROXY_PORT))
+        except OSError:
+            return
+        with host:
+            back = threading.Thread(target=pipe, args=(host, client), daemon=True)
+            back.start()
+            pipe(client, host)
+            back.join()
+
+
+def proxy():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(PROXY_ADDR)
+    srv.listen(64)
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=relay, args=(conn,), daemon=True).start()
+
+
 def main():
+    threading.Thread(target=proxy, daemon=True).start()
     srv = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     srv.bind((socket.VMADDR_CID_ANY, PORT))
     srv.listen(16)

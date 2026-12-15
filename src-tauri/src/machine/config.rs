@@ -18,11 +18,13 @@ pub struct Config {
     pub mac: String,
     /// Le premier démarrage est allé au bout : bureau installé.
     pub installed: bool,
+    /// Internet branché : la carte réseau de la machine, et le proxy de l'app.
+    pub internet: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { cpus: 4, memory_gb: 4, disk_gb: 20, mac: String::new(), installed: false }
+        Config { cpus: 4, memory_gb: 4, disk_gb: 20, mac: String::new(), installed: false, internet: true }
     }
 }
 
@@ -63,11 +65,14 @@ mod tests {
         assert_eq!(Config::load(&path), Config::default());
         std::fs::write(&path, "pas du json").unwrap();
         assert_eq!(Config::load(&path), Config::default());
-        let c = Config { cpus: 64, memory_gb: 1, disk_gb: 1, mac: "x".into(), installed: true };
+        let c = Config { cpus: 64, memory_gb: 1, disk_gb: 1, mac: "x".into(), installed: true, internet: false };
         c.save(&path).unwrap();
         let back = Config::load(&path);
         assert_eq!((back.cpus, back.memory_gb, back.disk_gb), (8, 2, super::super::image::MIN_DISK_GB));
-        assert!(back.installed);
+        assert!(back.installed && !back.internet);
+        // Un fichier d'avant l'interrupteur : Internet branché.
+        std::fs::write(&path, r#"{"cpus": 2}"#).unwrap();
+        assert!(Config::load(&path).internet);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

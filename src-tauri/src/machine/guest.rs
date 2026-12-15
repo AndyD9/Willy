@@ -294,6 +294,10 @@ mod tests {
     #[test]
     fn the_script_matches_the_client() {
         assert!(SCRIPT.contains(&format!("PORT = {PORT}")));
+        // Le proxy : là où l'app l'écoute, et là où la machine le cherche.
+        assert!(SCRIPT.contains(&format!("PROXY_PORT = {}", crate::machine::network::PORT)));
+        let (host, port) = crate::machine::network::GUEST_PROXY.trim_start_matches("http://").split_once(':').unwrap();
+        assert!(SCRIPT.contains(&format!("PROXY_ADDR = (\"{host}\", {port})")));
         for op in ["hello", "exec", "read", "write", "list", "screenshot", "input", "look"] {
             assert!(SCRIPT.contains(&format!("\"{op}\": op_{op}")), "opération {op}");
         }

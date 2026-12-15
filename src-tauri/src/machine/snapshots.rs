@@ -5,6 +5,7 @@
 //! Ce module ne touche qu'aux fichiers : la machine est arrêtée, ou mise en pause après avoir
 //! vidé ses écritures, par l'appelant (`Machine::snapshot`).
 
+use crate::clock::now_secs as now;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -28,10 +29,6 @@ pub struct Snapshot {
 
 pub fn dir(machine_dir: &Path) -> PathBuf {
     machine_dir.join("instantanes")
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Copie `src` en `dst` par `clonefile` : les blocs sont partagés jusqu'à ce que l'un change.

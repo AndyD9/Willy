@@ -77,6 +77,10 @@ async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Valu
         use base64::Engine;
         let role = if parent.is_some() { RoleName::Subagent } else { RoleName::Main };
         let sees = ctx.settings.sees_images(role);
+        ctx.state.machine.note_session(&ctx.session_id);
+        if name == "request_internet" {
+            return request_internet(ctx, parent, args).await;
+        }
         let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
         let run = async {
             let handback = ctx.state.machine.await_control(notice).await;
@@ -107,6 +111,21 @@ async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Valu
         let _ = (ctx, parent, name, args);
         bail!("la machine de l'Assistant ne tourne que sur macOS")
     }
+}
+
+/// `request_internet` : l'agent demande à l'utilisateur de rebrancher Internet dans sa machine.
+async fn request_internet(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result<ToolOutput> {
+    let dir = crate::machine::Paths::new(&ctx.state.data_dir);
+    let text = if crate::machine::Config::load(&dir.config()).internet {
+        "Internet est déjà branché dans ta machine. Si une requête échoue, la cause est ailleurs.".to_string()
+    } else {
+        let reason = args["reason"].as_str().unwrap_or_default().trim().to_string();
+        ask_permission(ctx, parent, "request_internet", "Rebrancher Internet dans la machine".into(), reason).await?;
+        ctx.state.machine.set_internet(&ctx.state.data_dir, true)?;
+        ctx.state.signal("machine", "");
+        "L'utilisateur a rebranché Internet dans ta machine.".to_string()
+    };
+    Ok(ToolOutput { text, handoff: None, images: vec![] })
 }
 
 /// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la

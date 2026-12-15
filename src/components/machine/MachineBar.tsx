@@ -54,8 +54,16 @@ export function MachineBar({ status: s, stats, onOpenSettings }: { status: Machi
           <span className="font-mono" title="Disque pris dans la machine">
             Disque {usage(stats.disk_used, stats.disk_total)}
           </span>
-          <span title="La machine sort sur Internet par ton Mac">Internet</span>
         </>
+      )}
+      {s.state !== "absent" && (
+        <button
+          className={`btn btn-sm ${s.config.internet ? "" : "text-bad"}`}
+          onClick={() => run(() => machineApi.setInternet(!s.config.internet))}
+          title={s.config.internet ? "Couper Internet dans la machine (journal : Réglages → Réseau)" : "Rebrancher Internet dans la machine"}
+        >
+          {s.config.internet ? "Internet" : "Internet coupé"}
+        </button>
       )}
       {s.state === "absent" && (
         <button className="btn btn-sm" onClick={onOpenSettings} title="Réglages → Machine">

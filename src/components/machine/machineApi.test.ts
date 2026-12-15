@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percent, size, stateLabel, usage, type MachineStatus } from "./machineApi";
+import { byHour, percent, size, stateLabel, usage, type MachineStatus, type NetworkRow } from "./machineApi";
 
 const base: MachineStatus = {
   state: "absent",
@@ -9,7 +9,7 @@ const base: MachineStatus = {
   ready: false,
   error: null,
   disk_used: 0,
-  config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "", installed: false },
+  config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "", installed: false, internet: true },
   exchange: "/Users/demo/WillyAgent/Échange",
   supported: true,
   control: false,
@@ -30,5 +30,14 @@ describe("machine", () => {
     expect(percent({ ...base, progress: [5, 0] })).toBeNull();
     expect(usage(1.2 * (1 << 30), 4 * (1 << 30))).toBe("1,2 / 4,0 Go");
     expect(usage(512 << 20, 4 * (1 << 30))).toBe("512 Mo / 4,0 Go");
+  });
+
+  it("le journal se regroupe par heure, dans l'ordre reçu", () => {
+    const row = (hour: number, host: string): NetworkRow => ({ hour, host, session: null, title: null, requests: 1, blocked: 0 });
+    const groups = byHour([row(7200, "a.fr"), row(7200, "b.fr"), row(3600, "a.fr")]);
+    expect(groups.map(([h, rows]) => [h, rows.map((r) => r.host)])).toEqual([
+      [7200, ["a.fr", "b.fr"]],
+      [3600, ["a.fr"]],
+    ]);
   });
 });

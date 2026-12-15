@@ -9,6 +9,12 @@ pub fn now_ms() -> i64 {
     millis(SystemTime::now())
 }
 
+/// Secondes depuis le 1er janvier 1970 en UTC (jetons OAuth, instantanés et journal du réseau de
+/// la machine).
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 fn millis(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }

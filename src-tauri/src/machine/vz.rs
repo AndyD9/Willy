@@ -5,9 +5,10 @@
 use anyhow::{Result, anyhow};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
-use objc2::AllocAnyThread;
 use objc2::rc::Retained;
-use objc2_foundation::{NSArray, NSData, NSError, NSString, NSURL};
+use objc2::runtime::ProtocolObject;
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2_foundation::{NSArray, NSData, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_virtualization::*;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub struct Spec {
     /// Dossiers partagés : étiquette vue par la machine, dossier du Mac, lecture seule.
     pub shares: Vec<(&'static str, PathBuf, bool)>,
     pub screen: (u32, u32),
+    /// Carte réseau branchée au démarrage (l'interrupteur Internet, voir `Vm::set_network`).
+    pub network: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,37 @@ unsafe impl<T> Sync for OnQueue<T> {}
 pub struct Vm {
     queue: DispatchRetained<DispatchQueue>,
     vm: Arc<OnQueue<Retained<VZVirtualMachine>>>,
+    /// Délégués des prises ouvertes à la machine (`listen`) : le framework ne les retient pas.
+    listeners: Mutex<Vec<OnQueue<Retained<Listener>>>>,
+}
+
+/// Connexions ouvertes par la machine vers l'app, rendues en descripteurs (copies).
+pub type Incoming = tokio::sync::mpsc::UnboundedReceiver<OwnedFd>;
+
+pub struct ListenerIvars {
+    tx: tokio::sync::mpsc::UnboundedSender<OwnedFd>,
+}
+
+define_class!(
+    // Appelé sur la file de la VM quand la machine ouvre une connexion vers un port écouté.
+    #[unsafe(super(NSObject))]
+    #[name = "WillyAgentVsockListener"]
+    #[ivars = ListenerIvars]
+    pub struct Listener;
+
+    unsafe impl NSObjectProtocol for Listener {}
+
+    unsafe impl VZVirtioSocketListenerDelegate for Listener {
+        #[unsafe(method(listener:shouldAcceptNewConnection:fromSocketDevice:))]
+        fn should_accept(&self, _listener: &VZVirtioSocketListener, connection: &VZVirtioSocketConnection, _device: &VZVirtioSocketDevice) -> bool {
+            let fd = unsafe { libc::dup(connection.fileDescriptor()) };
+            fd >= 0 && self.ivars().tx.send(unsafe { OwnedFd::from_raw_fd(fd) }).is_ok()
+        }
+    }
+);
+
+fn nat() -> Retained<VZNetworkDeviceAttachment> {
+    Retained::into_super(unsafe { VZNATNetworkDeviceAttachment::new() })
 }
 
 /// La virtualisation est-elle possible ici (Apple Silicon, hyperviseur disponible) ?
@@ -140,7 +174,9 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
         c.setStorageDevices(&NSArray::from_retained_slice(&disks));
 
         let net = VZVirtioNetworkDeviceConfiguration::new();
-        net.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+        if spec.network {
+            net.setAttachment(Some(&nat()));
+        }
         if let Some(mac) = VZMACAddress::initWithString(VZMACAddress::alloc(), &NSString::from_str(&spec.mac)) {
             net.setMACAddress(&mac);
         }
@@ -207,7 +243,7 @@ impl Vm {
             vm = Some(OnQueue(created));
         });
         let vm = vm.ok_or_else(|| anyhow!("création de la machine impossible"))?;
-        Ok(Vm { queue, vm: Arc::new(vm) })
+        Ok(Vm { queue, vm: Arc::new(vm), listeners: Mutex::default() })
     }
 
     fn on_queue<R: Send>(&self, f: impl FnOnce(&VZVirtualMachine) -> R + Send) -> R {
@@ -304,6 +340,36 @@ impl Vm {
             unsafe { device.connectToPort_completionHandler(port, &block) };
         });
         rx.await.map_err(|_| anyhow!("la machine n'a pas répondu"))?
+    }
+
+    /// Écoute un port vsock : les connexions que la machine y ouvre arrivent dans le récepteur.
+    pub fn listen(&self, port: u32) -> Result<Incoming> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let listener = self.on_queue(move |vm| {
+            let device = unsafe { vm.socketDevices() }.firstObject()?;
+            let device: Retained<VZVirtioSocketDevice> = unsafe { Retained::cast_unchecked(device) };
+            let delegate: Retained<Listener> = unsafe { msg_send![super(Listener::alloc().set_ivars(ListenerIvars { tx })), init] };
+            let listener = unsafe { VZVirtioSocketListener::new() };
+            unsafe {
+                listener.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                device.setSocketListener_forPort(&listener, port);
+            }
+            Some(OnQueue(delegate))
+        });
+        let listener = listener.ok_or_else(|| anyhow!("la machine n'a pas de prise vsock"))?;
+        self.listeners.lock().unwrap().push(listener);
+        Ok(rx)
+    }
+
+    /// Branche ou débranche la carte réseau, machine allumée : la machine voit un câble qu'on
+    /// retire ou qu'on remet.
+    pub fn set_network(&self, on: bool) {
+        self.on_queue(move |vm| {
+            if let Some(net) = unsafe { vm.networkDevices() }.firstObject() {
+                let attachment = on.then(nat);
+                unsafe { net.setAttachment(attachment.as_deref()) };
+            }
+        });
     }
 
     /// Montre la machine dans `view`, sur le fil principal (voir `screen.rs`).
