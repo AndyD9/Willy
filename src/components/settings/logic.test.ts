@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Role, RoleName, Server, Settings } from "../../api";
+import { DEFAULT_SUPERVISE_PORT } from "../../appId";
 import {
   commandLine,
   customAgent,
@@ -42,7 +43,7 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     permission_mode: "manual",
     parallel_agents: 1,
     supervise_enabled: false,
-    supervise_port: 47321,
+    supervise_port: DEFAULT_SUPERVISE_PORT,
     pin_slots: false,
     auto_split: false,
     show_images: true,

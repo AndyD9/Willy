@@ -7,9 +7,10 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
 
-/// Le dossier de Willy dans le dossier personnel (`~/.willy`) : configuration MCP globale, skills
-/// communs, instructions pour tous les projets, connexions. Les tests en reçoivent un vide, propre au processus, pour ne dépendre de
-/// rien de ce que l'utilisateur y a rangé (et ne rien y écrire).
+/// Le dossier de l'app dans le dossier personnel (`app_id::HOME_DIR`, `~/.willy`) : configuration
+/// MCP globale, skills communs, instructions pour tous les projets, connexions. Les tests en
+/// reçoivent un vide, propre au processus, pour ne dépendre de rien de ce que l'utilisateur y a
+/// rangé (et ne rien y écrire).
 pub fn willy_dir() -> PathBuf {
     #[cfg(test)]
     {
@@ -23,7 +24,7 @@ pub fn willy_dir() -> PathBuf {
     }
     #[cfg(not(test))]
     {
-        home_dir().unwrap_or_default().join(".willy")
+        home_dir().unwrap_or_default().join(crate::app_id::HOME_DIR)
     }
 }
 

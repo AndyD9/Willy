@@ -15,7 +15,7 @@ pub enum ServerConfig {
 pub struct OAuthClient {
     pub client_id: String,
     pub client_secret: Option<String>,
-    /// Port local de l'adresse de retour déclarée au service ; 47323 par défaut.
+    /// Port local de l'adresse de retour déclarée au service ; `app_id::DEFAULT_CALLBACK_PORT` par défaut.
     pub callback_port: Option<u16>,
 }
 

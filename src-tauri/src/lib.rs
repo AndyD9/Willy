@@ -1,5 +1,6 @@
 mod agent;
 mod agents;
+mod app_id;
 mod batch;
 mod browser;
 mod canvas;

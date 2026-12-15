@@ -89,9 +89,6 @@ pub struct ExternalAgent {
     pub chat_args: Vec<String>,
 }
 
-/// Port par défaut du serveur MCP de supervision.
-pub const DEFAULT_SUPERVISE_PORT: u16 = 47321;
-
 /// Réglages globaux de Willy, enregistrés dans SQLite.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,7 +133,7 @@ impl Default for Settings {
             image_detail: String::new(),
             useful_context: DEFAULT_USEFUL_CONTEXT,
             supervise_enabled: false,
-            supervise_port: DEFAULT_SUPERVISE_PORT,
+            supervise_port: crate::app_id::DEFAULT_SUPERVISE_PORT,
             agents: crate::agents::presets(),
         }
     }
