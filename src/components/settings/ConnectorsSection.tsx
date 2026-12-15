@@ -151,7 +151,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
         {data && servers.length === 0 && <p className="text-xs text-faint">Aucun connecteur pour ce projet.</p>}
         <div className="space-y-1">
           {servers.map((s) => (
-            <div key={s.name} className="border border-line">
+            <div key={s.name} className="rounded-lg border border-line">
               <div className="flex items-stretch">
                 <button
                   className="flex-1 min-w-0 flex items-center gap-2 h-8 px-3 text-xs hover:bg-hover"
@@ -229,7 +229,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
                     {s.source}
                   </div>
                   {s.log.length > 0 && (
-                    <pre className="max-h-40 overflow-auto bg-panel border border-line p-2 font-mono text-xs text-faint whitespace-pre-wrap selectable">
+                    <pre className="max-h-40 overflow-auto bg-panel rounded-lg border border-line p-2 font-mono text-xs text-faint whitespace-pre-wrap selectable">
                       {s.log.slice(-50).join("\n")}
                     </pre>
                   )}
@@ -255,7 +255,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
           Ajouter un connecteur
         </SectionTitle>
         <ScopeToggle global={global} onChange={setGlobal} />
-        <div className="border border-line divide-y divide-line">
+        <div className="rounded-lg overflow-hidden border border-line divide-y divide-line">
           {suggestions.map((c) => (
             <div key={c.name} className="flex items-center gap-3 px-3 py-2">
               <div className="flex-1 min-w-0">

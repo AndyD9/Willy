@@ -3,8 +3,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, ASSISTANT_PROJECT, type Project, type Session } from "../api";
 import { emptyView, fromStored, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
-import { disposeAgentTerminal } from "../components/AgentTerminal";
-import { disposeTerminal } from "../components/TerminalPanel";
 
 interface Options {
   views: RefObject<Map<string, SessionView>>;
@@ -101,6 +99,7 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     await refreshSessions(projectId);
     onSwitch();
     setActive(s);
+    return s;
   }
 
   async function deleteSession(s: Session) {
@@ -120,8 +119,9 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
 
   /** Supprime la session sans poser de question. */
   async function dropSession(s: Session) {
-    disposeTerminal(s.id);
-    disposeAgentTerminal(s.id);
+    // Les terminaux sont chargés à la demande (src/lazy.tsx) : leur module vient avec eux.
+    void import("../components/TerminalPanel").then((m) => m.disposeTerminal(s.id));
+    void import("../components/AgentTerminal").then((m) => m.disposeAgentTerminal(s.id));
     await api.deleteSession(s.id);
     views.current.delete(s.id);
     if (activeRef.current?.id === s.id) setActive(null);

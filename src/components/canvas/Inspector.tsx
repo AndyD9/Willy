@@ -71,7 +71,7 @@ function FieldRow({ field, value, onStyle }: { field: Field; value: string; onSt
         <input
           type="color"
           aria-label={`${field.label} (nuancier)`}
-          className="w-7 h-7 shrink-0 bg-transparent border border-line"
+          className="w-7 h-7 shrink-0 rounded-sm bg-transparent border border-line"
           value={toHex(value) ?? "#ffffff"}
           onChange={(e) => onStyle(field.key, e.target.value)}
         />

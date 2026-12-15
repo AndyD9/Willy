@@ -77,33 +77,33 @@ export function FileEditor({ sessionId, file, onReveal, onSaved, onClose }: Prop
       footer={
         question === "changed" ? (
           <>
-            <span className="flex-1 min-w-0 text-xs text-warn truncate">Le fichier a changé sur le disque depuis que tu l'as ouvert.</span>
-            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={reload} title="Tes retouches sont perdues">
+            <span className="flex-1 min-w-0 pl-2 text-xs text-warn truncate">Le fichier a changé sur le disque depuis que tu l'as ouvert.</span>
+            <button className="btn btn-ghost" disabled={busy} onClick={reload} title="Tes retouches sont perdues">
               Recharger
             </button>
-            <button className="btn btn-sm" disabled={busy} onClick={() => save(true)} title="Ce qui a changé sur le disque est perdu">
+            <button className="btn" disabled={busy} onClick={() => save(true)} title="Ce qui a changé sur le disque est perdu">
               Écraser
             </button>
           </>
         ) : question === "leave" ? (
           <>
-            <span className="flex-1 min-w-0 text-xs text-warn truncate">Tes retouches ne sont pas enregistrées.</span>
-            <button className="btn btn-sm btn-ghost" onClick={onClose}>
+            <span className="flex-1 min-w-0 pl-2 text-xs text-warn truncate">Tes retouches ne sont pas enregistrées.</span>
+            <button className="btn btn-ghost" onClick={onClose}>
               Fermer sans enregistrer
             </button>
-            <button className="btn btn-sm" autoFocus onClick={() => setQuestion(null)}>
+            <button className="btn" autoFocus onClick={() => setQuestion(null)}>
               Continuer
             </button>
           </>
         ) : (
           <>
-            <span className={`flex-1 min-w-0 text-xs truncate ${error ? "text-bad" : "text-faint"}`}>
+            <span className={`flex-1 min-w-0 pl-2 text-xs truncate ${error ? "text-bad" : "text-faint"}`}>
               {error ?? "Enregistré tel quel sur le disque, sans passer par le modèle."}
             </span>
-            <button className="btn btn-sm btn-ghost" onClick={close}>
+            <button className="btn btn-ghost" onClick={close}>
               Fermer
             </button>
-            <button className="btn btn-sm btn-primary" disabled={!dirty || busy} title={`Enregistrer (${MOD}S)`} onClick={() => save()}>
+            <button className="btn btn-primary" disabled={!dirty || busy} title={`Enregistrer (${MOD}S)`} onClick={() => save()}>
               {dirty ? "Enregistrer" : "Enregistré"}
             </button>
           </>

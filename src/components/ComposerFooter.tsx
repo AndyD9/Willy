@@ -1,7 +1,7 @@
-import type { CSSProperties } from "react";
 import type { AgentInfo, ContextUsage, PermissionMode, Settings } from "../api";
-import { MODES, formatTokens } from "../appHelpers";
+import { formatTokens } from "../appHelpers";
 import { Columns, Terminal } from "./icons";
+import { ModeSelect } from "./ModeSelect";
 
 /** Valeur du sélecteur de moteur pour un agent CLI (les autres valeurs sont des modèles locaux). */
 const AGENT = "agent:";
@@ -43,7 +43,7 @@ export function ComposerFooter(p: {
       <select
         title="Moteur de la conversation : un modèle local, ou un agent CLI sur ton abonnement. Il se change entre deux tours."
         aria-label="Moteur de la conversation"
-        className={`cell border-r bg-transparent max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
+        className={`ctl min-w-0 shrink max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
         value={p.agent ? AGENT + p.agent.id : local}
         disabled={(p.running && !!p.agent) || !!p.compare?.names}
         onChange={(e) => {
@@ -70,7 +70,7 @@ export function ComposerFooter(p: {
       </select>
       {p.compare && (
         <button
-          className={`cell border-r max-w-64 ${p.compare.names ? "cell-on" : ""}`}
+          className={`ctl flex items-center gap-2 max-w-64 ${p.compare.names ? "bg-fg text-bg border-fg hover:bg-fg" : ""}`}
           aria-pressed={!!p.compare.names}
           title={
             p.compare.names
@@ -85,7 +85,7 @@ export function ComposerFooter(p: {
       )}
       {p.agent?.onTerminal && (
         <button
-          className="cell border-r"
+          className="ctl flex items-center gap-2"
           title={`Continuer cette conversation dans le terminal de ${p.agent.name}`}
           disabled={p.running}
           onClick={p.agent.onTerminal}
@@ -93,58 +93,15 @@ export function ComposerFooter(p: {
           <Terminal /> Terminal
         </button>
       )}
-      {!p.chat && (
-      <span className="relative flex items-stretch">
-        <select
-          title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
-          aria-label="Mode d'autorisation de la session"
-          className={`cell border-r ${
-            mode === "full"
-              ? "bg-transparent text-warn hover:text-warn"
-              : mode === "yolo"
-                ? "text-yolo hover:text-yolo bg-yolo/10 font-medium"
-                : "bg-transparent"
-          }`}
-          value={mode}
-          onChange={(e) => p.onMode(e.target.value as PermissionMode)}
-        >
-          {MODES.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        {mode === "yolo" && <Sparkles />}
-      </span>
-      )}
+      {!p.chat && <ModeSelect mode={mode} onMode={p.onMode} />}
       {usage && (
         <span
-          className={`ml-auto flex items-center px-3 border-l border-line text-xs font-mono ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
+          className={`ml-auto px-1 text-xs font-mono whitespace-nowrap ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
           title="Tokens envoyés au modèle lors du dernier appel / taille du contexte"
         >
           {formatTokens(usage.prompt_tokens)} / {formatTokens(usage.context_window)}
         </span>
       )}
     </>
-  );
-}
-
-/** Étoile à quatre branches. */
-function Star({ className, style }: { className: string; style?: CSSProperties }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className={`absolute sparkle ${className}`} style={style}>
-      <path d="M12 0 L14.2 9.8 L24 12 L14.2 14.2 L12 24 L9.8 14.2 L0 12 L9.8 9.8 Z" fill="currentColor" />
-    </svg>
-  );
-}
-
-/** Étincelles autour du sélecteur en mode Yolo. */
-function Sparkles() {
-  return (
-    <span className="pointer-events-none absolute inset-0">
-      <Star className="size-4 -top-2 -right-2 text-yolo" />
-      <Star className="size-3 -bottom-2 left-3 text-yolo-2" style={{ animationDelay: "0.6s" }} />
-      <Star className="size-3 -top-1 -left-2 text-yolo-2" style={{ animationDelay: "1.2s" }} />
-    </span>
   );
 }

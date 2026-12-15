@@ -5,6 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
+import { onThemeChange } from "./theme";
 
 export interface TermEntry {
   term: Terminal;
@@ -57,25 +58,38 @@ listen<string>("term-exit", ({ payload }) => {
 /** Couleur du thème (index.css), pour que le terminal suive les mêmes tokens. */
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
 
+/** Couleurs du terminal, prises dans le thème affiché. */
+function termTheme() {
+  return {
+    background: token("bg"),
+    foreground: token("fg"),
+    cursor: token("fg"),
+    selectionBackground: token("fg") + "33",
+    black: token("raised"),
+    brightBlack: token("faint"),
+    white: token("muted"),
+    brightWhite: token("fg"),
+  };
+}
+
+// Les terminaux ouverts suivent le passage du clair au sombre.
+onThemeChange(() => {
+  const theme = termTheme();
+  for (const e of entries.values()) e.term.options.theme = theme;
+});
+
 /** Le terminal de cette clé, créé au besoin. `onExit` n'est pris qu'à la création. */
 export function entryFor(key: string, onExit: (e: TermEntry) => void): TermEntry {
   const existing = entries.get(key);
   if (existing) return existing;
   const term = new Terminal({
-    fontFamily: '"Geist Mono Variable", "SF Mono", Menlo, monospace',
+    fontFamily: '"JetBrains Mono Variable", "SF Mono", Menlo, monospace',
     fontSize: 12,
     lineHeight: 4 / 3, // 16px : reste sur la grille de 4px
     cursorBlink: true,
     allowProposedApi: true,
     scrollback: 5000,
-    theme: {
-      background: token("bg"),
-      foreground: token("fg"),
-      cursor: token("fg"),
-      selectionBackground: token("fg") + "33",
-      black: token("raised"),
-      brightBlack: token("faint"),
-    },
+    theme: termTheme(),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

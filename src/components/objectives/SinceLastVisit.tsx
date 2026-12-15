@@ -28,7 +28,7 @@ export function SinceLastVisit({ objectives, onOpen }: { objectives: Objective[]
         )}
       </div>
       {failure && <p className="mb-2 text-xs text-bad selectable">{failure}</p>}
-      <ul className="border border-line divide-y divide-line">
+      <ul className="rounded-lg overflow-hidden border border-line divide-y divide-line">
         {objectives.map((o) => {
           const fresh = unseen(o);
           return (

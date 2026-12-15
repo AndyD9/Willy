@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { ContextUsage, Project, Session, Stats } from "../api";
+import type { ReactNode } from "react";
+import type { Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
 import { approxTokens, formatWork } from "../appHelpers";
 import { HOME_DIR } from "../appId";
@@ -19,20 +19,12 @@ interface Props {
   onOpenFile: (path: string) => void;
   /** Ouvrir le fichier d'instructions du projet, ou celui de tous les projets, en le créant s'il n'existe pas. */
   onOpenInstructions: (global: boolean) => void;
-  onCompact: () => void;
-  /** Résumer la session et ouvrir sa suite dans une session neuve. */
-  onContinue: () => void;
   onRemovePin: (index: number) => void;
   /** Session dont celle-ci est la suite, si elle existe encore. */
   origin?: Session;
   onOpenSession: (session: Session) => void;
   onSkipStep: (index: number) => void;
 }
-
-const fmt = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k` : n.toLocaleString("fr-FR");
-const pct = (n: number, total: number) =>
-  `${((n / Math.max(total, 1)) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %`;
 
 function shortPath(p: string) {
   const home = p.match(/^\/Users\/[^/]+/)?.[0];
@@ -43,9 +35,9 @@ function shortPath(p: string) {
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="px-4 py-3 border-b border-line last:border-b-0">
-      <div className="flex items-center h-6">
-        <h3 className="label">{title}</h3>
+    <section className="card px-4 py-3">
+      <div className="flex items-center h-7">
+        <h3 className="text-sm font-semibold">{title}</h3>
         {aside && <span className="ml-auto">{aside}</span>}
       </div>
       <div className="mt-1">{children}</div>
@@ -84,7 +76,7 @@ function InstructionsRow({
     <Row
       icon={<Note />}
       value={
-        <button className="h-6 px-1 hover:text-fg hover:bg-hover" onClick={onOpen}>
+        <button className="h-6 px-2 rounded-sm hover:text-fg hover:bg-hover" onClick={onOpen}>
           {name ? "Ouvrir" : "Créer"}
         </button>
       }
@@ -103,116 +95,6 @@ function InstructionsRow({
       )}
     </Row>
   );
-}
-
-const PARTS: { key: keyof Pick<ContextUsage, "messages" | "summary" | "tools" | "system">; label: string; color: string }[] = [
-  { key: "messages", label: "Messages", color: "var(--color-part-messages)" },
-  { key: "summary", label: "Résumé", color: "var(--color-part-summary)" },
-  { key: "tools", label: "Outils", color: "var(--color-part-tools)" },
-  { key: "system", label: "Invite système", color: "var(--color-part-system)" },
-];
-
-/** Nombre de cases de la jauge de contexte. */
-const METER_CELLS = 32;
-
-/** Couleur de chaque case de la jauge : celle de la part qui couvre son milieu, ou rien si elle est libre. */
-function meterCells(usage: ContextUsage): (string | undefined)[] {
-  let end = 0;
-  const bounds = PARTS.map((p) => ({ end: (end += usage[p.key]), color: p.color }));
-  return Array.from({ length: METER_CELLS }, (_, i) => {
-    const mid = ((i + 0.5) / METER_CELLS) * usage.context_window;
-    return bounds.find((b) => mid < b.end)?.color;
-  });
-}
-
-function Context({
-  usage,
-  lastCompaction,
-  busy,
-  onCompact,
-  onContinue,
-}: {
-  usage: ContextUsage;
-  lastCompaction: number | null;
-  busy: boolean;
-  onCompact: () => void;
-  /** Absent quand la session ne peut pas se continuer ailleurs (vide, ou isolée sur sa branche). */
-  onContinue?: () => void;
-}) {
-  const win = usage.context_window;
-  const used = usage.prompt_tokens;
-  const free = Math.max(win - used, 0);
-  const before = Math.max(Math.round(win * usage.threshold) - used, 0);
-  const ratio = used / Math.max(win, 1);
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center text-xs">
-        <span className={ratio > usage.threshold ? "text-warn" : "text-fg"}>
-          {Math.round(ratio * 100)} % utilisé{usage.estimated ? " (estimé)" : ""}
-        </span>
-        <span className="ml-auto text-xs text-faint font-mono">
-          {fmt(used)} / {fmt(win)}
-        </span>
-      </div>
-      <div
-        className="relative h-3 grid grid-flow-col auto-cols-fr gap-px"
-        role="meter"
-        aria-label="Contexte utilisé"
-        aria-valuemin={0}
-        aria-valuemax={win}
-        aria-valuenow={used}
-      >
-        {meterCells(usage).map((color, i) => (
-          <div key={i} className="bg-hover" style={color ? { background: color } : undefined} />
-        ))}
-        <div
-          className="absolute -top-1 -bottom-1 w-px bg-fg"
-          style={{ left: `${usage.threshold * 100}%` }}
-          title={`Résumé automatique à ${Math.round(usage.threshold * 100)} %`}
-        />
-      </div>
-      <div className="space-y-1">
-        {PARTS.map((p) => (
-          <div key={p.key} className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
-            <span className="size-2" style={{ background: p.color }} />
-            <span className="text-muted truncate">{p.label}</span>
-            <span className="text-faint font-mono">{fmt(usage[p.key])}</span>
-            <span className="text-faint font-mono text-right">{pct(usage[p.key], win)}</span>
-          </div>
-        ))}
-        <div className="grid grid-cols-[1rem_1fr_auto_4rem] items-center gap-2 h-6 text-xs">
-          <span className="size-2 bg-hover" />
-          <span className="text-muted">Espace libre</span>
-          <span className="text-faint font-mono">{fmt(free)}</span>
-          <span className="text-faint font-mono text-right">{pct(free, win)}</span>
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-faint truncate" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
-          {before > 0 ? `${fmt(before)} avant résumé` : "Résumé au prochain appel"}
-        </span>
-        <button disabled={busy} onClick={onCompact} className="btn btn-sm ml-auto shrink-0">
-          Compacter
-        </button>
-      </div>
-      {lastCompaction && <div className="text-xs text-faint">Dernier résumé : {ago(lastCompaction)}</div>}
-      {onContinue && (
-        <button
-          disabled={busy}
-          onClick={onContinue}
-          className="btn btn-sm w-full"
-          title="Résume cette session et ouvre une session neuve qui part de ce résumé, du plan et des passages épinglés : un contexte propre au lieu de résumés empilés"
-        >
-          Continuer dans une nouvelle session
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ago(t: number) {
-  const min = Math.round((Date.now() - t) / 60000);
-  return min < 1 ? "à l'instant" : min === 1 ? "il y a 1 minute" : `il y a ${min} minutes`;
 }
 
 function Speed({ stats }: { stats: Stats }) {
@@ -251,20 +133,13 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onCompact, onContinue, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
-  // Rafraîchit « il y a N minutes ».
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 60000);
-    return () => clearInterval(id);
-  }, []);
-
+export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
   // Une suite de session montre aussi les fichiers modifiés dans celle qu'elle continue.
   const files = [...changedFiles(view.blocks, new Set(view.carriedFiles))];
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (
-    <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-panel border-l border-line overflow-y-auto">
+    <aside aria-label="Panneau de la session" className="w-64 shrink-0 min-h-0 flex flex-col gap-3 overflow-y-auto">
       <Section title="Environnement">
         <Row
           icon={<Laptop />}
@@ -287,7 +162,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           <Row
             icon={<Reply />}
             value={
-              <button className="h-6 px-1 hover:text-fg hover:bg-hover" onClick={() => onOpenSession(origin)}>
+              <button className="h-6 px-2 rounded-sm hover:text-fg hover:bg-hover" onClick={() => onOpenSession(origin)}>
                 Ouvrir
               </button>
             }
@@ -329,22 +204,6 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         </Section>
       )}
 
-      <Section title="Contexte">
-        {agent ? (
-          <div className="text-xs text-faint">Géré par {agent}.</div>
-        ) : view.usage ? (
-          <Context
-            usage={view.usage}
-            lastCompaction={view.lastCompaction}
-            busy={view.running}
-            onCompact={onCompact}
-            onContinue={view.blocks.length > 0 && !session.worktree ? onContinue : undefined}
-          />
-        ) : (
-          <div className="text-xs text-faint">Pas encore mesuré.</div>
-        )}
-      </Section>
-
       {!agent && view.pins.length > 0 && (
         <Section
           title="Épinglé"
@@ -385,7 +244,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
         <Section
           title="Résultats"
           aside={
-            <button className="btn btn-sm btn-ghost font-normal -mr-2" onClick={onOpenChanges}>
+            <button className="btn btn-sm btn-ghost font-normal -mr-1" onClick={onOpenChanges}>
               Voir les changements
             </button>
           }
@@ -393,7 +252,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           {files.map((f) => (
             <button
               key={f}
-              className="w-full text-left hover:bg-hover -mx-1 px-1"
+              className="w-full text-left rounded-sm hover:bg-hover -mx-1 px-1"
               title={`${f} : voir le diff`}
               onClick={() => onOpenFile(f)}
             >

@@ -49,7 +49,6 @@ export function turnSummary(blocks: Block[]) {
   return "Tour terminé.";
 }
 
-/** Temps de travail d'une session : « 42 s », « 12 min », « 1 h 05 ». Vide sous la seconde. */
 /** Ancienneté courte d'une date (ms) : « à l'instant », « 12 min », « 3 h », « 2 j ». */
 export function ago(ms: number) {
   const s = (Date.now() - ms) / 1000;
@@ -59,6 +58,13 @@ export function ago(ms: number) {
   return `${Math.floor(s / 86400)} j`;
 }
 
+/** La même, en phrase : « à l'instant », « il y a 12 min ». */
+export function since(ms: number) {
+  const a = ago(ms);
+  return a === "à l'instant" ? a : `il y a ${a}`;
+}
+
+/** Temps de travail d'une session : « 42 s », « 12 min », « 1 h 05 ». Vide sous la seconde. */
 export function formatWork(ms: number) {
   const s = Math.floor(ms / 1000);
   if (s < 1) return "";

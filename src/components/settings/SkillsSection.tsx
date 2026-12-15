@@ -92,7 +92,7 @@ export function SkillsSection({ projectId, onChange }: { projectId: string | nul
         {data && skills.length === 0 && <p className="text-xs text-faint">Aucun skill pour l'instant.</p>}
         <div className="space-y-1">
           {skills.map((s) => (
-            <div key={s.dir} className="border border-line">
+            <div key={s.dir} className="rounded-lg border border-line">
               <button
                 className="w-full flex items-center gap-2 h-8 px-3 text-xs text-left hover:bg-hover"
                 aria-expanded={open === s.dir}
@@ -140,7 +140,7 @@ export function SkillsSection({ projectId, onChange }: { projectId: string | nul
         </SectionTitle>
         {projectId && <ScopeToggle global={global} onChange={setGlobal} />}
         {draft ? (
-          <div className="border border-line px-3 py-3 space-y-3">
+          <div className="rounded-2xl border border-line p-3 space-y-3">
             <label className="block">
               <span className={label}>Nom</span>
               <input

@@ -1,42 +1,54 @@
 @import "tailwindcss";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 
-/* Grille de 4px : 0.25rem = 4px. Espacements, tailles et hauteurs de ligne
-   restent des multiples de 0.25rem ; seules les bordures de 1px y échappent.
+/* Grille de 4px : 0.25rem = 4px. Espacements, tailles, rayons et hauteurs de ligne restent des
+   multiples de 0.25rem ; seules les bordures de 1px y échappent.
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
-  /* Noir, filets d'un pixel, angles droits. Le jaune soleil (accent) ne sert qu'aux actions
-     principales et au focus clavier : l'actif, l'attente et le non-lu se disent en blanc. */
-  --color-bg: #0a0a0a;
-  --color-panel: #0e0e0e;
-  --color-raised: #141414;
-  --color-hover: #1c1c1c;
-  --color-line: #242424;
-  --color-line-strong: #383838;
-  --color-fg: #f2f2f2;
-  --color-muted: #a0a0a0;
-  --color-faint: #7d7d7d;
-  --color-accent: #ffd21f;
-  --color-accent-hover: #ffe04d;
-  --color-accent-fg: #141000;
-  --color-link: #e6e6e6;
-  --color-ok: #4ade80;
-  --color-warn: #ff8a3d;
+  /* Thème clair (le sombre est plus bas, sous [data-theme="dark"]). Papier chaud, cartes
+     blanches arrondies, et un jaune soleil réservé aux actions principales, au focus et à ce
+     qui est sélectionné. */
+  --color-canvas: #f2f2ef; /* fond de la fenêtre, sous la barre latérale */
+  --color-bg: #ffffff; /* feuille principale et cartes */
+  --color-panel: #fafaf8; /* surface en retrait : tuile de session, en-tête de tableau, pied de saisie */
+  --color-raised: #f1f1ee; /* puce, piste d'onglets, code en ligne */
+  --color-hover: #f4f4f1;
+  --color-line: #efefeb; /* filets intérieurs */
+  --color-edge: #e8e8e4; /* bord des cartes */
+  --color-line-strong: #e2e2dd; /* bord des contrôles */
+  --color-fg: #1c1c1a;
+  --color-muted: #55554f;
+  --color-faint: #6b6b66;
+  --color-accent: #f7c716;
+  --color-accent-hover: #ffdb4d;
+  --color-accent-edge: #e6b700;
+  --color-accent-fg: #111110;
+  --color-accent-soft: #fef6d3; /* fond d'une puce ou d'une carte jaune */
+  --color-accent-line: #f6e3a1;
+  --color-accent-ink: #7a5c00; /* texte sur fond jaune pâle */
+  --color-brand: #1d1d1b; /* tuile du W */
+  --color-brand-fg: #facc15;
+  --color-link: #1c1c1a;
+  --color-ok: #1e7a3c;
+  --color-ok-soft: #eaf6ec;
+  --color-info: #1f5fbf;
+  --color-info-soft: #eaf2fd;
+  --color-warn: #b45309;
+  --color-bad: #c42b2b;
   /* Mode Yolo (autonome) */
   --color-claude: #d97757;
-  --color-yolo: #c084fc;
-  --color-yolo-2: #f472b6;
-  --color-bad: #f87171;
-  --color-scroll: #2e2e2e;
-  /* Parts du contexte (barre de la colonne de droite) : du plus clair au plus sombre */
-  --color-part-messages: #f2f2f2;
-  --color-part-summary: #9a9a9a;
-  --color-part-tools: #5c5c5c;
-  --color-part-system: #3a3a3a;
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono Variable", "SF Mono", Menlo, monospace;
+  --color-yolo: #9333ea;
+  --color-yolo-2: #db2777;
+  --color-scroll: #d6d6d1;
+  /* Parts du contexte (jauge de la colonne des sessions) */
+  --color-part-messages: #1c1c1a;
+  --color-part-summary: #6b6b66;
+  --color-part-tools: #f7c716;
+  --color-part-system: #a3a39c;
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", Menlo, monospace;
 
   --text-*: initial;
   --text-xs: 0.75rem;
@@ -52,8 +64,48 @@
   --text-2xl: 2rem;
   --text-2xl--line-height: 2.5rem;
 
-  /* Aucun rayon : les classes rounded-* ne sont pas utilisées. */
   --radius-*: initial;
+  /* Arrondis sobres : 4, 8, 12, 16 et 20 px. Imbriqués : extérieur = intérieur + marge
+     (menu p-1 rounded-md, entrées rounded-sm ; carte rounded-xl p-2, tuile rounded-md). */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-full: 9999px;
+}
+
+/* Thème sombre : mêmes rôles, mêmes noms. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #0b0b0a;
+  --color-bg: #171716;
+  --color-panel: #1d1d1b;
+  --color-raised: #252523;
+  --color-hover: #222220;
+  --color-line: #262624;
+  --color-edge: #2a2a28;
+  --color-line-strong: #363633;
+  --color-fg: #f2f2ef;
+  --color-muted: #b6b6af;
+  --color-faint: #a3a39c;
+  --color-accent-soft: rgb(250 204 21 / 0.14);
+  --color-accent-line: rgb(250 204 21 / 0.32);
+  --color-accent-ink: #facc15;
+  --color-brand: #2c2c29;
+  --color-link: #f2f2ef;
+  --color-ok: #5ee08a;
+  --color-ok-soft: rgb(34 197 94 / 0.14);
+  --color-info: #8ab4f8;
+  --color-info-soft: rgb(59 130 246 / 0.16);
+  --color-warn: #ff8a3d;
+  --color-bad: #f87171;
+  --color-yolo: #c084fc;
+  --color-yolo-2: #f472b6;
+  --color-scroll: #363633;
+  --color-part-messages: #f2f2ef;
+  --color-part-summary: #a3a39c;
+  --color-part-system: #5e5e59;
 }
 
 html,
@@ -63,14 +115,14 @@ body,
 }
 
 html {
-  /* Menus déroulants, cases à cocher et barres natives en sombre */
-  color-scheme: dark;
+  /* Menus déroulants, cases à cocher et barres natives : clairs ici, sombres sous [data-theme="dark"] */
+  color-scheme: light;
   accent-color: var(--color-accent);
 }
 
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: var(--color-canvas);
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: 0.875rem;
@@ -109,7 +161,7 @@ select {
   :focus-visible {
     outline: 1px solid var(--color-accent);
     outline-offset: 1px;
-    box-shadow: 0 0 0 0.25rem rgb(255 210 31 / 0.2);
+    box-shadow: 0 0 0 0.25rem rgb(250 204 21 / 0.25);
   }
   textarea:focus-visible,
   input:focus-visible,
@@ -123,62 +175,129 @@ select {
   }
 }
 
-/* Contrôles partagés. Boutons : trois hauteurs seulement, 6 (compact), 7 (normal), 8 (action
-   principale). Barres et leurs cases (.cell) : 10. */
+/* Contrôles partagés. Boutons : trois hauteurs, 7 (compact), 9 (normal), 10 (action principale,
+   en-tête). Les arrondis suivent la taille : sm pour le compact, md pour le reste, full pour les
+   pastilles. */
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 h-7 px-3 border border-line-strong text-xs text-muted whitespace-nowrap
-      hover:text-fg hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-md border border-line-strong bg-bg text-sm font-medium
+      text-fg whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
   }
   .btn-sm {
-    @apply h-6 px-2 gap-1;
+    @apply h-7 px-3 gap-1 rounded-sm text-xs;
   }
+  .btn-lg {
+    @apply h-10 px-5;
+  }
+  /* Action principale : le jaune, en léger dégradé. */
   .btn-primary {
-    @apply border-accent bg-accent text-accent-fg font-semibold hover:bg-accent-hover hover:border-accent-hover hover:text-accent-fg;
+    @apply border-accent-edge text-accent-fg bg-linear-to-b from-accent-hover to-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.4)]
+      hover:brightness-105 hover:text-accent-fg;
   }
   .btn-ghost {
-    @apply border-transparent;
+    @apply border-transparent bg-transparent text-muted hover:text-fg;
   }
   /* Action qui retire ou écrase quelque chose. */
   .btn-danger {
-    @apply border-bad/60 text-bad hover:text-bad hover:bg-bad/10;
+    @apply border-bad/40 text-bad hover:text-bad hover:bg-bad/10;
   }
   .btn-on {
     @apply text-bg bg-fg border-fg hover:bg-fg hover:text-bg;
   }
   .btn-icon {
-    @apply inline-flex items-center justify-center size-7 shrink-0 text-muted hover:text-fg hover:bg-hover
+    @apply inline-flex items-center justify-center size-8 shrink-0 rounded-sm text-faint hover:text-fg hover:bg-hover
       disabled:opacity-50;
   }
   .btn-icon-sm {
     @apply size-6;
   }
+  /* Bouton carré bordé (terminal, plus d'actions…). */
+  .btn-square {
+    @apply inline-flex items-center justify-center size-10 shrink-0 rounded-md border border-line-strong bg-bg text-fg hover:bg-hover
+      disabled:opacity-50;
+  }
+  /* Contrôle compact des barres d'outils (pied du compositeur, lanceur de l'accueil). */
+  .ctl {
+    @apply h-9 px-3 rounded-md border border-line-strong bg-bg text-xs text-fg hover:bg-hover disabled:opacity-50;
+  }
   .field {
-    @apply w-full h-7 bg-panel border border-line-strong px-3 text-xs outline-none focus:border-fg disabled:opacity-60;
+    @apply w-full h-9 rounded-md bg-bg border border-line-strong px-3 text-sm outline-none focus:border-faint disabled:opacity-60;
   }
   .kbd {
-    @apply inline-flex items-center h-4 px-1 border border-line font-mono text-xs leading-4 text-faint;
+    @apply inline-flex items-center h-5 px-1 rounded-sm bg-raised font-mono text-xs leading-5 text-muted;
   }
-  /* Libellé technique : mono, capitales, espacé. */
+  /* Intertitre de liste : capitales espacées. */
   .label {
-    @apply font-mono text-xs uppercase tracking-widest text-faint;
+    @apply text-xs font-medium uppercase tracking-widest text-faint;
   }
-  /* Marque d'état carrée (en cours, en attente, terminé…) : la couleur vient d'un utilitaire bg-*. */
+  /* Marque d'état ronde (en cours, en attente, terminé…) : la couleur vient d'un utilitaire bg-*. */
   .mark {
-    @apply inline-block size-2 shrink-0;
+    @apply inline-block size-2 shrink-0 rounded-full;
   }
-  /* Case d'une barre (en-tête de session, pied de la zone de saisie) : pleine hauteur, séparée de
-     ses voisines par un filet. Le côté du filet se choisit avec border-l ou border-r. */
+  /* Contrôle d'une barre (en-tête de session, pied de la zone de saisie). */
   .cell {
-    @apply flex items-center gap-2 px-3 border-line text-xs text-muted whitespace-nowrap
+    @apply flex items-center gap-2 h-8 px-3 rounded-md text-xs text-muted whitespace-nowrap
       hover:text-fg hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
-  }
-  .cell-on {
-    @apply text-fg bg-raised shadow-[inset_0_-1px_0_var(--color-fg)];
   }
   /* Menu ou liste flottante. */
   .menu {
-    @apply border border-line-strong bg-raised shadow-2xl;
+    @apply rounded-md border border-line-strong bg-bg shadow-xl;
+  }
+  .menu-item {
+    @apply w-full flex items-center gap-2 h-8 px-3 rounded-sm text-sm text-left hover:bg-hover;
+  }
+  /* Carte : la surface de base, blanche (ou presque noire) et arrondie. */
+  .card {
+    @apply rounded-xl border border-edge bg-bg;
+  }
+  /* Pastille d'état, avec son point. Couleur : pill-y (jaune), pill-g (vert), pill-r (rouge). */
+  .pill {
+    @apply inline-flex items-center gap-2 h-6 px-3 rounded-full bg-raised text-xs font-medium text-muted whitespace-nowrap
+      before:size-2 before:rounded-full before:bg-current before:content-[''];
+  }
+  .pill-y {
+    @apply bg-accent-soft text-accent-ink;
+  }
+  .pill-g {
+    @apply bg-ok-soft text-ok;
+  }
+  .pill-r {
+    @apply bg-bad/10 text-bad;
+  }
+  /* Tuile d'icône carrée, devant un titre. Couleurs : les mêmes que les pastilles. */
+  .tile {
+    @apply flex items-center justify-center size-9 shrink-0 rounded-md bg-raised text-muted;
+  }
+  .tile-y {
+    @apply bg-accent-soft text-accent-ink;
+  }
+  .tile-g {
+    @apply bg-ok-soft text-ok;
+  }
+  .tile-b {
+    @apply bg-info-soft text-info;
+  }
+  /* Le W de Willy. */
+  .brand {
+    @apply flex items-center justify-center shrink-0 rounded-sm bg-brand text-brand-fg font-mono font-medium;
+  }
+  /* Entrée de navigation de la barre latérale. */
+  .nav {
+    @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-muted text-left hover:bg-fg/5 hover:text-fg;
+  }
+  .nav[aria-current="page"] {
+    @apply bg-bg text-fg font-medium shadow-[0_0_0_1px_var(--color-edge),0_1px_3px_rgb(0_0_0/0.06)];
+  }
+  /* Onglets en piste : le choisi est plein, à l'encre. */
+  .seg {
+    @apply flex p-1 rounded-lg bg-raised;
+  }
+  .seg-item {
+    @apply flex-1 flex items-center justify-center gap-2 h-9 px-3 rounded-md text-sm text-muted whitespace-nowrap hover:text-fg;
+  }
+  .seg-item[aria-selected="true"],
+  .seg-item[aria-current="page"] {
+    @apply bg-fg text-bg font-medium hover:text-bg;
   }
 }
 
@@ -229,12 +348,13 @@ select {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   background: var(--color-raised);
-  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
   padding: 0 0.25rem;
 }
 .md pre {
   background: var(--color-panel);
   border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   overflow-x: auto;
 }
@@ -250,18 +370,27 @@ select {
   color: var(--color-muted);
 }
 .md table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
   font-size: 0.75rem;
   line-height: 1rem;
 }
 .md th,
 .md td {
-  border: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   padding: 0.5rem 0.75rem;
   text-align: left;
 }
 .md th {
   background: var(--color-panel);
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.md tr:last-child td {
+  border-bottom: 0;
 }
 
 @keyframes pulse-dot {
@@ -273,7 +402,8 @@ select {
     opacity: 1;
   }
 }
-.dot-pulse {
+/* Utilitaire (et non simple classe) pour servir aussi avec une variante : before:dot-pulse. */
+@utility dot-pulse {
   animation: pulse-dot 1.2s ease-in-out infinite;
 }
 @keyframes spin {

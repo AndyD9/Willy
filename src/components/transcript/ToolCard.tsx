@@ -1,4 +1,5 @@
 import { useContext, useState, type ReactNode } from "react";
+import { Depth, useLevel } from "./levels";
 import type { ToolBlock } from "../../blocks";
 import { Chevron, Search } from "../icons";
 import { BlockList, type Item } from "../Transcript";
@@ -29,9 +30,11 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
   const expanded = open || pending || (isTask && tool.status === "running");
   const summary = toolSummary(tool.name, a);
   const path = PATH_TOOLS.has(tool.name) ? str(a.path) || "." : "";
+  const depth = useContext(Depth);
+  const level = useLevel(pending);
 
   return (
-    <div className="border border-line bg-panel">
+    <div className={`${level.card} border ${pending && depth === 0 ? "border-accent-line bg-accent-soft" : "border-line bg-panel"}`}>
       <div
         {...pressable(() => setOpen(!expanded))}
         className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
@@ -80,14 +83,14 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
       <ToolImages names={tool.images} />
 
       {expanded && (
-        <div className="px-4 pb-4 space-y-3">
+        <div className={`${level.pad} space-y-3`}>
           {tool.name === "edit_file" && !pending && (
-            <div className="bg-bg border border-line px-3 py-2 max-h-72 overflow-auto">
+            <div className={`bg-bg ${level.inner} border border-line px-3 py-2 max-h-72 overflow-auto`}>
               <DiffView text={editDiff(a)} />
             </div>
           )}
           {tool.name === "bash" && (
-            <pre className="selectable font-mono text-xs bg-bg border border-line px-3 py-2 whitespace-pre-wrap">
+            <pre className={`selectable font-mono text-xs bg-bg ${level.inner} border border-line px-3 py-2 whitespace-pre-wrap`}>
               $ {str(a.command)}
             </pre>
           )}
@@ -96,11 +99,11 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
               {str(a.prompt)}
             </div>
           )}
-          {pending && <PermissionPrompt tool={tool} />}
+          {pending && <PermissionPrompt tool={tool} level={level} />}
           {isTask && tool.children.length > 0 && (
-            <div className="border-l border-line-strong pl-4">
+            <Depth.Provider value={depth + 1}>
               <BlockList blocks={tool.children} nested />
-            </div>
+            </Depth.Provider>
           )}
           {tool.result != null && (
             <div>
@@ -111,7 +114,7 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
                 </div>
               ) : (
                 <pre
-                  className={`selectable font-mono text-xs bg-bg border border-line px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
+                  className={`selectable font-mono text-xs bg-bg ${level.inner} border border-line px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
                     tool.isError ? "text-bad" : "text-muted"
                   }`}
                 >
@@ -149,8 +152,10 @@ export function Fold({
   const [open, setOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
   const failed = tools.filter((t) => t.status === "error").length;
+  const depth = useContext(Depth);
+  const level = useLevel();
   return (
-    <div className="border border-line bg-panel">
+    <div className={`${level.card} border border-line bg-panel`}>
       <div
         {...pressable(() => setOpen(!open))}
         className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
@@ -175,7 +180,13 @@ export function Fold({
           <ReasoningText text={reasoning} />
         </div>
       )}
-      {open ? <div className="px-3 pb-3 space-y-2">{children}</div> : closed}
+      {open ? (
+        <Depth.Provider value={depth + 1}>
+          <div className={`${level.pad} space-y-2`}>{children}</div>
+        </Depth.Provider>
+      ) : (
+        closed
+      )}
     </div>
   );
 }

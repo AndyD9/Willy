@@ -209,16 +209,16 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
   const url = (f: CanvasFrame) => `${overview!.base_url}/${canvas!.name}/${f.id}.html`;
 
   return (
-    <div className="relative shrink-0 flex flex-col border-l border-line bg-bg" style={{ width }}>
-      <div className="absolute inset-y-0 -left-px w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={resizeStart} />
-      <div className="h-10 shrink-0 flex items-stretch border-b border-line text-xs">
-        <span className="flex items-center gap-2 px-4 text-muted">
+    <div className="relative shrink-0 min-h-0 flex flex-col card overflow-hidden" style={{ width }}>
+      <div className="absolute inset-y-0 left-0 w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={resizeStart} />
+      <div className="h-12 shrink-0 flex items-center gap-1 px-2 border-b border-line text-xs">
+        <span className="flex items-center gap-2 px-2 text-muted">
           <Frames /> Design
         </span>
         {overview && overview.canvases.length > 1 ? (
           <select
             aria-label="Canevas"
-            className="cell border-l bg-transparent max-w-48 truncate"
+            className="cell bg-transparent max-w-48 truncate"
             value={canvas?.name}
             onChange={(e) => setChosen(e.target.value)}
           >
@@ -227,22 +227,22 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             ))}
           </select>
         ) : (
-          canvas && <span className="cell border-l text-muted font-mono">{canvas.name}</span>
+          canvas && <span className="cell text-muted font-mono">{canvas.name}</span>
         )}
-        <span className="ml-auto flex items-stretch">
-          <button className="cell border-l" title="Dézoomer (Ctrl + molette)" aria-label="Dézoomer" onClick={() => zoomBy(1 / 1.25)}>
+        <span className="ml-auto flex items-center gap-1">
+          <button className="cell" title="Dézoomer (Ctrl + molette)" aria-label="Dézoomer" onClick={() => zoomBy(1 / 1.25)}>
             −
           </button>
-          <button className="cell border-l font-mono w-16 justify-center" title="Taille réelle" onClick={() => setView((v) => zoomAt(v, 1, size.width / 2, size.height / 2))}>
+          <button className="cell font-mono w-16 justify-center" title="Taille réelle" onClick={() => setView((v) => zoomAt(v, 1, size.width / 2, size.height / 2))}>
             {Math.round(view.zoom * 100)} %
           </button>
-          <button className="cell border-l" title="Zoomer (Ctrl + molette)" aria-label="Zoomer" onClick={() => zoomBy(1.25)}>
+          <button className="cell" title="Zoomer (Ctrl + molette)" aria-label="Zoomer" onClick={() => zoomBy(1.25)}>
             +
           </button>
-          <button className="cell border-l" disabled={frames.length === 0} onClick={() => setView(fit(frames.map(boxOf), size.width, size.height))}>
+          <button className="cell" disabled={frames.length === 0} onClick={() => setView(fit(frames.map(boxOf), size.width, size.height))}>
             Ajuster
           </button>
-          <button className="cell border-l" title="Masquer le canevas" aria-label="Masquer le canevas" onClick={onClose}>
+          <button className="cell" title="Masquer le canevas" aria-label="Masquer le canevas" onClick={onClose}>
             <Cross />
           </button>
         </span>
@@ -379,12 +379,12 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
           </div>
         )}
         {interacting && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised border border-line text-muted pointer-events-none">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg border border-line text-muted pointer-events-none">
             Tu interagis avec la page. Échap ou un clic à côté pour revenir.
           </div>
         )}
         {retouch.active && !interacting && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised border border-line text-muted pointer-events-none">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg border border-line text-muted pointer-events-none">
             Retouche : clique un élément de la page. Échap pour terminer.
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
+import { ago } from "../appHelpers";
 import { Branch, Chat, FileIcon, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
@@ -10,6 +11,8 @@ export interface PaletteAction {
   hint?: string;
   /** Passage trouvé dans la conversation, à la suite du titre. */
   detail?: string;
+  /** Intertitre de la liste (rempli par la palette). */
+  group?: string;
   run: () => void;
 }
 
@@ -38,13 +41,6 @@ function matches(query: string, ...fields: string[]) {
     .split(/\s+/)
     .filter(Boolean)
     .every((w) => hay.includes(w));
-}
-
-function ago(ms: number) {
-  const s = (Date.now() - ms) / 1000;
-  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} j`;
 }
 
 /** Ce qui est cherché un instant après la dernière frappe, pas à chacune. */
@@ -93,7 +89,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         (s): PaletteAction => ({
           id: s.id,
           label: s.title,
-          icon: s.branch ? <Branch className="text-link" /> : <Chat className="text-faint" />,
+          icon: s.branch ? <Branch /> : <Chat />,
           hint: `${names.get(s.project_id) ?? ""} · ${ago(s.updated_at)}`,
           run: () => onSelectSession(s),
         }),
@@ -103,13 +99,16 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
     const inText = hits.flatMap((h): PaletteAction[] => {
       const s = all.find((s) => s.id === h.session_id);
       if (!s || found.some((f) => f.id === s.id)) return [];
-      return [{ id: `text-${s.id}`, label: s.title, icon: <Search className="text-faint" />, detail: h.snippet, run: () => onSelectSession(s) }];
+      return [{ id: `text-${s.id}`, label: s.title, icon: <Search />, detail: h.snippet, run: () => onSelectSession(s) }];
     });
     const toEdit = files.slice(0, 8).map(
-      (f): PaletteAction => ({ id: `file-${f}`, label: f, icon: <FileIcon className="text-faint" />, hint: "Modifier", run: () => onOpenFile(f) }),
+      (f): PaletteAction => ({ id: `file-${f}`, label: f, icon: <FileIcon />, hint: "Modifier", run: () => onOpenFile(f) }),
     );
+    const tag = (list: PaletteAction[], group: string) => list.map((a) => ({ ...a, group }));
+    const S = tag(found, "Sessions");
+    const A = tag(acts, "Actions");
     // Sans recherche : les actions d'abord, puis les sessions récentes.
-    return query.trim() ? [...found, ...acts, ...toEdit, ...inText] : [...acts, ...found];
+    return query.trim() ? [...S, ...A, ...tag(toEdit, "Fichiers"), ...tag(inText, "Passages")] : [...A, ...S];
   }, [query, projects, sessions, activeSession, actions, hits, files]);
 
   useEffect(() => setSelected(0), [query]);
@@ -130,18 +129,19 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         role="dialog"
         aria-modal="true"
         aria-label="Palette de commandes"
-        className="w-full max-w-xl h-fit max-h-[60vh] flex flex-col menu overflow-hidden"
+        className="w-full max-w-2xl h-fit max-h-[60vh] flex flex-col rounded-xl border border-edge bg-bg shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-line">
-          <Search className="text-faint" />
+        {/* Arrondis imbriqués (palette à 16) : touches à 12 px des bords, entrées à 12 avec 4 de marge, icônes à 4 avec 8. */}
+        <div className="flex items-center gap-3 pl-5 pr-3 h-12 shrink-0 border-b border-line">
+          <Search className="text-faint size-5" />
           <input
             ref={input}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Chercher une session, un fichier, un passage ou une action…"
             aria-label="Chercher une session, un fichier, un passage ou une action"
-            className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-sm placeholder:text-faint"
+            className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-base placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -158,29 +158,39 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
               }
             }}
           />
-          <Kbd>Échap</Kbd>
+          <Kbd className="h-6">Échap</Kbd>
         </div>
         <div ref={list} role="listbox" className="overflow-y-auto p-1">
-          {items.length === 0 && <div className="px-4 py-3 text-xs text-faint">Aucun résultat.</div>}
+          {items.length === 0 && <div className="px-3 py-3 text-sm text-faint">Aucun résultat.</div>}
           {items.map((it, i) => (
-            <button
-              key={it.id}
-              data-index={i}
-              onMouseEnter={() => setSelected(i)}
-              onClick={() => run(i)}
-              role="option"
-              aria-selected={i === selected}
-              tabIndex={-1}
-              className={`w-full flex items-center gap-3 px-3 h-8 text-left text-xs ${
-                i === selected ? "bg-hover text-fg" : "text-muted"
-              }`}
-            >
-              <span className="text-muted">{it.icon}</span>
-              <span className={it.detail ? "shrink-0 max-w-48 truncate" : "truncate"}>{it.label}</span>
-              {it.detail && <span className="flex-1 min-w-0 truncate text-faint">{it.detail}</span>}
-              {it.hint && <span className="ml-auto shrink-0 text-faint font-mono">{it.hint}</span>}
-            </button>
+            <div key={it.id}>
+              {it.group && it.group !== items[i - 1]?.group && <div className="label px-3 pt-3 pb-2">{it.group}</div>}
+              <button
+                data-index={i}
+                onMouseEnter={() => setSelected(i)}
+                onClick={() => run(i)}
+                role="option"
+                aria-selected={i === selected}
+                tabIndex={-1}
+                className={`w-full flex items-center gap-3 px-2 h-12 rounded-lg text-left text-sm ${
+                  i === selected ? "bg-accent-soft shadow-[inset_0_0_0_1px_var(--color-accent-line)] font-medium" : ""
+                }`}
+              >
+                <span className={`tile size-8 rounded-sm ${i === selected ? "bg-accent text-accent-fg" : ""}`}>{it.icon}</span>
+                <span className={it.detail ? "shrink-0 max-w-48 truncate" : "flex-1 truncate"}>{it.label}</span>
+                {it.detail && <span className="flex-1 min-w-0 truncate text-faint font-normal">{it.detail}</span>}
+                {it.hint && <span className="ml-auto shrink-0 text-xs text-faint font-mono font-normal">{it.hint}</span>}
+              </button>
+            </div>
           ))}
+        </div>
+        <div className="h-11 shrink-0 flex items-center gap-6 px-3 border-t border-line bg-panel text-xs text-muted">
+          <span className="flex items-center gap-2">
+            <Kbd>↑↓</Kbd> naviguer
+          </span>
+          <span className="flex items-center gap-2">
+            <Kbd>↵</Kbd> ouvrir
+          </span>
         </div>
       </div>
     </div>

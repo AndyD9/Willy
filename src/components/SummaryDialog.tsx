@@ -34,12 +34,12 @@ export function SummaryDialog({ sessionId, onSaved, onClose }: { sessionId: stri
       onClose={onClose}
       footer={
         <>
-          <span className="flex-1 min-w-0 text-xs text-bad truncate">{error}</span>
+          <span className="flex-1 min-w-0 pl-2 text-xs text-bad truncate">{error}</span>
           {text !== null && <span className="text-xs font-mono text-faint">{approxTokens(text.length)}</span>}
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>
+          <button className="btn btn-ghost" onClick={onClose}>
             Annuler
           </button>
-          <button className="btn btn-sm btn-primary" disabled={text === null || !text.trim() || saving} onClick={save}>
+          <button className="btn btn-primary" disabled={text === null || !text.trim() || saving} onClick={save}>
             Enregistrer
           </button>
         </>
@@ -54,7 +54,7 @@ export function SummaryDialog({ sessionId, onSaved, onClose }: { sessionId: stri
           <div className="flex items-center gap-2 text-xs text-muted">{!error && <><Spinner /> Lecture du résumé…</>}</div>
         ) : (
           <textarea
-            className="flex-1 min-h-0 w-full resize-none bg-bg border border-line p-3 text-xs font-mono selectable"
+            className="flex-1 min-h-0 w-full resize-none bg-bg rounded-lg border border-line p-3 text-xs font-mono selectable"
             aria-label="Texte du résumé"
             value={text}
             onChange={(e) => setText(e.target.value)}

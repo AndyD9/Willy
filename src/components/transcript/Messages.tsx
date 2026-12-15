@@ -13,7 +13,7 @@ import { SpeakerBadge, useSpeakerOf } from "../../speaker";
 /** Action sur un message, en icône sous celui-ci : son nom est dans l'infobulle. */
 function IconAction({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button className="flex items-center h-6 px-1 text-faint hover:text-fg hover:bg-hover" aria-label={label} title={title} onClick={onClick}>
+    <button className="flex items-center h-6 px-1 rounded-sm text-faint hover:text-fg hover:bg-hover" aria-label={label} title={title} onClick={onClick}>
       {children}
     </button>
   );
@@ -74,7 +74,7 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
         <div className="flex-1 border-t border-dashed border-line" />
       </div>
       {open && (
-        <div className="md selectable mt-3 text-xs text-muted border border-line bg-panel px-3 py-2">
+        <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
           <Markdown text={text} />
           {onEdit && (
             <button className="btn btn-sm btn-ghost mt-2 -ml-2" title="Le modèle lira ta version à la place" onClick={onEdit}>
@@ -93,14 +93,13 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
   switch (block.kind) {
     case "user":
       return (
-        <div className="space-y-2">
-          <div className="flex items-center gap-3 h-6">
-            <span className="label">{block.origin ? `Superviseur · ${block.origin}` : "Toi"}</span>
-            <span className="flex-1 border-t border-line" />
-          </div>
+        <div className="flex flex-col items-end gap-1">
+          {block.origin && <span className="text-xs text-faint">Superviseur · {block.origin}</span>}
+          {/* Ta bulle, à droite, à l'encre ; celle d'un superviseur reste claire. */}
           <div
-            className={`border px-4 py-3 text-sm ${
-              block.origin ? "border-line-strong bg-panel" : "border-line bg-raised"
+            // Pièces jointes et images arrondies à 4, à 12 px du bord : 16.
+            className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
+              block.origin ? "border border-line-strong bg-panel" : "bg-fg text-bg"
             }`}
           >
             {block.attachments.length > 0 && (
@@ -108,7 +107,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 {block.attachments.map((p) => (
                   <span
                     key={p}
-                    className="inline-flex items-center gap-1 text-xs font-mono text-fg border border-line bg-bg px-2 py-1"
+                    className="inline-flex items-center gap-1 rounded-sm text-xs font-mono text-fg bg-bg px-2 py-1"
                   >
                     {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
                     {p}
@@ -121,7 +120,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 {block.text}
               </div>
             )}
-            <Pictures names={block.images ?? []} className="mt-2" />
+            <Pictures names={block.images ?? []} className="mt-2" rounded="rounded-sm" />
           </div>
           <div className="flex justify-end gap-1">
             {!block.origin && actions.onReplay && (
@@ -170,7 +169,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;
     case "error":
       return (
-        <div className="flex items-start gap-3 border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
+        <div className="flex items-start gap-3 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
           <span className="flex-1 min-w-0 selectable">{block.message}</span>
           {last && actions.onRetry && (
             <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
@@ -180,7 +179,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
         </div>
       );
     case "notice":
-      return <div className="px-3 py-2 border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
+      return <div className="px-3 py-2 rounded-lg border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
   }
 }
 
@@ -193,8 +192,7 @@ export function AgentHeader({ agent }: { agent: string | null }) {
   return (
     <div className="flex items-center gap-2">
       <SpeakerBadge speaker={speaker} />
-      <span className="label">{speaker.name}</span>
-      <span className="flex-1 border-t border-line" />
+      <span className="text-sm font-semibold">{speaker.name}</span>
     </div>
   );
 }

@@ -91,8 +91,9 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
 
   return (
     <Dialog title={`Documents de ${project.name}`} icon={<Book />} onClose={onClose}>
-        <div className="p-4 space-y-6 overflow-y-auto">
-          <p className="text-xs text-muted leading-5">
+        {/* Marge de 8 : les contrôles et blocs arrondis à 8 tiennent dans le dialogue à 16 ; le texte a 8 de plus. */}
+        <div className="p-2 space-y-6 overflow-y-auto">
+          <p className="px-2 pt-2 text-xs text-muted leading-5">
             Willy indexe les fichiers texte, PDF et DOCX de ce dossier et des sources ajoutées. L'agent y cherche avec
             l'outil <span className="font-mono text-fg">search_docs</span> au lieu de tout charger dans le contexte.{" "}
             {semantic ? (
@@ -104,8 +105,8 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             )}
           </p>
 
-          <section className="border border-line bg-panel p-4">
-            <div className="flex items-center gap-4 text-xs">
+          <section className="rounded-xl border border-line bg-panel p-2">
+            <div className="flex items-center gap-4 pl-2 text-xs">
               {status && (
                 <>
                   <span>
@@ -126,7 +127,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
                 {running ? "Indexation…" : status?.indexed_at ? "Mettre à jour" : "Indexer"}
               </button>
             </div>
-            <div className="mt-2 text-xs text-faint">
+            <div className="mt-2 px-2 pb-1 text-xs text-faint">
               {running && progress ? (
                 <span className="flex items-center gap-2">
                   <Spinner className="w-4 h-4" />
@@ -139,20 +140,20 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
               )}
             </div>
             {(error || status?.embed_error) && (
-              <div className="mt-2 text-xs text-bad">{error ?? `Embeddings : ${status?.embed_error}`}</div>
+              <div className="mt-2 px-2 pb-1 text-xs text-bad">{error ?? `Embeddings : ${status?.embed_error}`}</div>
             )}
           </section>
 
           <section>
-            <h3 className="label mb-2">Sources</h3>
+            <h3 className="label px-2 mb-2">Sources</h3>
             <div className="space-y-1">
-              <div className="flex items-center gap-2 px-3 h-8 bg-raised text-xs">
+              <div className="flex items-center gap-2 px-3 h-8 rounded-md bg-raised text-xs">
                 <Folder className="text-link/80" />
                 <span className="font-mono truncate">{project.path}</span>
                 <span className="ml-auto text-faint text-xs">dossier du projet</span>
               </div>
               {status?.sources.map((s) => (
-                <div key={s} className="group flex items-center gap-2 pl-3 pr-1 h-8 bg-raised text-xs">
+                <div key={s} className="group flex items-center gap-2 pl-3 pr-1 h-8 rounded-md bg-raised text-xs">
                   {s.match(/\.[a-z0-9]+$/i) ? <FileIcon /> : <Folder className="text-link/80" />}
                   <span className="font-mono truncate">{s}</span>
                   <button
@@ -177,7 +178,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
           </section>
 
           <section>
-            <h3 className="label mb-2">Tester une recherche</h3>
+            <h3 className="label px-2 mb-2">Tester une recherche</h3>
             <div className="flex gap-2">
               <input
                 value={query}
@@ -192,9 +193,9 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             </div>
             {hits && (
               <div className="mt-3 space-y-2">
-                {hits.length === 0 && <div className="text-xs text-faint">Aucun résultat.</div>}
+                {hits.length === 0 && <div className="px-2 text-xs text-faint">Aucun résultat.</div>}
                 {hits.map((h, i) => (
-                  <div key={i} className="border border-line p-3">
+                  <div key={i} className="rounded-md border border-line p-3">
                     <div className="flex items-center gap-2 text-xs mb-1">
                       <span className="font-mono text-fg truncate">{h.path}</span>
                       <span className="text-faint">extrait {h.chunk + 1}</span>

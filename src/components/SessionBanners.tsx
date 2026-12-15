@@ -6,6 +6,7 @@ import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { RestoreChoice } from "./RestoreChoice";
 import { PermissionButtons } from "./transcript/Permission";
+import { LEVELS } from "./transcript/levels";
 import { useSpeaker } from "../speaker";
 
 /**
@@ -87,7 +88,7 @@ export function SessionBanners(p: {
             Voir le détail
           </button>
           <div className="w-full">
-            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} />
+            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} level={LEVELS[0]} />
           </div>
         </Banner>
       )}

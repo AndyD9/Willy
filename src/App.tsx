@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, ASSISTANT_PROJECT, type Space, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, ASSISTANT_PROJECT, type Space, type Session, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -13,13 +13,14 @@ import { Composer } from "./components/Composer";
 import { PlanPanel } from "./components/PlanPanel";
 import { SidePanel } from "./components/SidePanel";
 import { Sidebar } from "./components/Sidebar";
-import { SettingsPage } from "./components/SettingsPage";
-import { ChangesDialog } from "./components/ChangesDialog";
-import { FileEditor } from "./components/FileEditor";
-import { ReplayDialog } from "./components/ReplayDialog";
-import { RestoreDialog } from "./components/RestoreDialog";
-import { SummaryDialog } from "./components/SummaryDialog";
-import { DocsDialog } from "./components/DocsDialog";
+import type { SettingsTab } from "./components/SettingsPage";
+import { lazyNamed } from "./lazy";
+import { SessionsColumn, type SessionFilter } from "./components/SessionsColumn";
+import { ContextCard } from "./components/ContextCard";
+import { PageHeader } from "./components/PageHeader";
+import { Home } from "./components/Home";
+import { usePref } from "./hooks/usePref";
+import { APP_NAME } from "./appId";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
 import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
@@ -27,17 +28,11 @@ import { SessionHeader } from "./components/SessionHeader";
 import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
 import { ServersBar } from "./components/ServersBar";
-import { CanvasPanel } from "./components/canvas/CanvasPanel";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
-import { AssistantWelcome, EmptyChat, EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
-import { ChangelogDialog } from "./components/ChangelogDialog";
-import { TerminalPanel } from "./components/TerminalPanel";
-import { AgentTerminal } from "./components/AgentTerminal";
+import { AssistantWelcome, EmptyChat, EmptySession, SessionStart, type StartAction } from "./components/Welcome";
 import { useAgents } from "./hooks/useAgents";
 import { useCompare } from "./hooks/useCompare";
-import { CompareDialog } from "./components/CompareDialog";
-import { EnginesDialog } from "./components/EnginesDialog";
 import { SpeakerProvider, WILLY } from "./speaker";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
@@ -45,7 +40,6 @@ import { useDevServers } from "./hooks/useDevServers";
 import { useCanvas } from "./hooks/useCanvas";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
-import { NewObjective } from "./components/objectives/NewObjective";
 import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
 import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { useAgentEvents } from "./hooks/useAgentEvents";
@@ -69,18 +63,44 @@ import {
   Search,
   Stop,
   Frames,
+  PanelLeft,
   Terminal as TermIcon,
 } from "./components/icons";
+
+// Chargés à la première utilisation : xterm, réglages, canevas et dialogues ne pèsent pas sur le démarrage.
+const SettingsPage = lazyNamed(() => import("./components/SettingsPage").then((m) => m.SettingsPage));
+const ChangesDialog = lazyNamed(() => import("./components/ChangesDialog").then((m) => m.ChangesDialog));
+const FileEditor = lazyNamed(() => import("./components/FileEditor").then((m) => m.FileEditor));
+const ReplayDialog = lazyNamed(() => import("./components/ReplayDialog").then((m) => m.ReplayDialog));
+const RestoreDialog = lazyNamed(() => import("./components/RestoreDialog").then((m) => m.RestoreDialog));
+const SummaryDialog = lazyNamed(() => import("./components/SummaryDialog").then((m) => m.SummaryDialog));
+const DocsDialog = lazyNamed(() => import("./components/DocsDialog").then((m) => m.DocsDialog));
+const CanvasPanel = lazyNamed(() => import("./components/canvas/CanvasPanel").then((m) => m.CanvasPanel));
+const ChangelogDialog = lazyNamed(() => import("./components/ChangelogDialog").then((m) => m.ChangelogDialog));
+const TerminalPanel = lazyNamed(() => import("./components/TerminalPanel").then((m) => m.TerminalPanel));
+const AgentTerminal = lazyNamed(() => import("./components/AgentTerminal").then((m) => m.AgentTerminal));
+const CompareDialog = lazyNamed(() => import("./components/CompareDialog").then((m) => m.CompareDialog));
+const EnginesDialog = lazyNamed(() => import("./components/EnginesDialog").then((m) => m.EnginesDialog));
+const NewObjective = lazyNamed(() => import("./components/objectives/NewObjective").then((m) => m.NewObjective));
 
 /** Clé du stockage local qui garde la partie affichée. */
 const SPACE_KEY = "willy.space";
 
-/** Colonne de lecture, centrée et bordée de deux filets : le fil, la zone de saisie, l'accueil de session. */
-const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
+/** Colonne de lecture, centrée : le fil, la zone de saisie, l'accueil de session. */
+const COLUMN = "max-w-3xl mx-auto px-6";
 
 export default function App() {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
+  /** L'accueil est affiché par-dessus la page Sessions (qui reste montée dessous). */
+  const [home, setHome] = useState(true);
+  /** Dossier du filtre « Ce dossier » de la liste des sessions. */
+  const [folder, setFolder] = useState<string | null>(null);
+  const [filter, setFilter] = useState<SessionFilter>("all");
+  // La liste des sessions et le panneau de la session se replient d'eux-mêmes quand la fenêtre est étroite.
+  const [showList, toggleList] = usePref("willy.list", "(min-width: 75rem)");
+  const [showPanel, togglePanel] = usePref("willy.panel", "(min-width: 96rem)");
   const [newObjective, setNewObjective] = useState(false);
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
   // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
@@ -91,7 +111,7 @@ export default function App() {
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [showCanvas, setShowCanvas] = useState(false);
-  const [canvasWidth, setCanvasWidth] = useState(() => Math.round(window.innerWidth * 0.5));
+  const [canvasWidth, setCanvasWidth] = useState(() => Math.round(window.innerWidth * 0.4));
   const [termHeight, setTermHeight] = useState(260);
   const [palette, setPalette] = useState(false);
   const [ask, confirmNode] = useConfirm();
@@ -345,19 +365,23 @@ export default function App() {
 
   /** Mode d'autorisation de la session ouverte ; il devient aussi celui des prochaines sessions. */
   async function setMode(mode: PermissionMode) {
-    if (!active || !settings) return;
-    const id = active.id;
+    if (active && settings) await setModeOf(active.id, mode);
+  }
+
+  /** Change le mode de cette session (et celui des prochaines, sauf Yolo). Faux si c'est refusé. */
+  async function setModeOf(id: string, mode: PermissionMode) {
     try {
       await api.setSessionMode(id, mode);
     } catch (e) {
       showError("Impossible de changer le mode", e);
-      return;
+      return false;
     }
     setActive((cur) => (cur && cur.id === id ? { ...cur, permission_mode: mode } : cur));
     // Les sessions qui suivaient l'ancien mode par défaut l'ont gardé : on relit tout.
     for (const p of projects) refreshSessions(p.id);
     // Le backend a déjà enregistré le mode dans les réglages (sauf Yolo, propre à la session).
     if (mode !== "yolo") setSettings((cur) => (cur ? { ...cur, permission_mode: mode } : cur));
+    return true;
   }
 
   /**
@@ -496,9 +520,41 @@ export default function App() {
 
   function openNewSession() {
     if (space === "assistant") return newChat();
-    const pid = (chat ? null : active?.project_id) ?? projects[0]?.id;
+    const pid = folder ?? (chat ? null : active?.project_id) ?? projects[0]?.id;
     if (pid) newSession(pid);
     else addProject();
+  }
+
+  /** Ouvre une session depuis une liste, en quittant l'accueil (même si c'est déjà la session ouverte). */
+  async function openSession(s: Session) {
+    if (!(await leaveSettings())) return;
+    await selectSession(s);
+    setHome(false);
+  }
+
+  /** Page Sessions, dans la partie donnée, filtrée sur un dossier ou non. */
+  async function showSessions(next: Space, onFolder: string | null = null) {
+    if (next !== space) await switchSpace(next);
+    else if (!(await leaveSettings())) return;
+    if (next === "code") {
+      if (onFolder) setFolder(onFolder);
+      setFilter(onFolder ? "folder" : "all");
+    }
+    setHome(false);
+  }
+
+  /** Lance une session depuis l'accueil, dans le mode choisi : elle s'ouvre et la demande part tout de suite. */
+  async function launch(projectId: string, text: string, mode: PermissionMode) {
+    const s = await newSession(projectId);
+    if (!s) return;
+    if (mode !== (s.permission_mode ?? settings?.permission_mode ?? "manual") && !(await setModeOf(s.id, mode))) return;
+    await sendTo(s.id, text, []);
+  }
+
+  /** Ouvre les réglages sur cette section (depuis Outils, l'accueil…). */
+  function openSettingsAt(tab: SettingsTab) {
+    setSettingsTab(tab);
+    setShowSettings(true);
   }
 
   const view = active ? views.current.get(active.id) : undefined;
@@ -525,7 +581,8 @@ export default function App() {
   useShortcuts({
     blocked: !!(dialog || newObjective || editedFile || showSettings || confirmNode || renaming),
     palette,
-    active,
+    // Sur l'accueil, Entrée et Échap ne visent pas la session restée ouverte dessous.
+    active: home ? null : active,
     view,
     editing: !!editing,
     toggleTerminal: () => setShowTerminal((v) => !v),
@@ -560,14 +617,16 @@ export default function App() {
       .catch(() => {});
   }, [badge]);
 
-  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages,
-  // et amène dans sa partie.
+  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages et
+  // l'accueil, et amène dans sa partie et sur son dossier.
   useEffect(() => {
     setShowSettings(false);
     if (!active) return;
+    setHome(false);
     const in_ = active.project_id === ASSISTANT_PROJECT ? "assistant" : "code";
     lastIn.current[in_] = active.id;
     if (in_ !== space) setSpace(in_);
+    if (in_ === "code") setFolder(active.project_id);
   }, [active?.id]);
 
   /** La session ouverte est une conversation de l'Assistant : pas d'outils de code autour. */
@@ -679,83 +738,154 @@ export default function App() {
   const noModel =
     settings && !settings.roles.main.model ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
 
+  const attention = new Set([...waiting, ...unread]);
+  const listToggle = (
+    <button
+      className="btn-icon"
+      onClick={toggleList}
+      aria-pressed={showList}
+      aria-label={showList ? "Masquer la liste" : "Afficher la liste"}
+      title={showList ? "Masquer la liste" : "Afficher la liste"}
+    >
+      <PanelLeft />
+    </button>
+  );
+  const terminalToggle = active && !chat && (
+    <button
+      onClick={() => setShowTerminal(!showTerminal)}
+      className={`btn-square ${showTerminal ? "btn-on" : ""}`}
+      aria-pressed={showTerminal}
+      aria-label="Terminal"
+      title="Terminal (Ctrl+`)"
+    >
+      <TermIcon />
+    </button>
+  );
+  const newLabel = space === "assistant" ? "Nouvelle conversation" : "Nouvelle session";
+  const folderName = projects.find((p) => p.id === folder)?.name;
+
   return (
-    <div className="h-full flex">
+    <div className="h-full flex gap-4 py-4 pr-4 pl-3">
       <Sidebar
+        page={showSettings ? "settings" : home ? "home" : "sessions"}
+        settingsTab={settingsTab}
         space={space}
         assistant={assistantOk}
-        onSpace={switchSpace}
-        onNewChat={async () => {
-          if (await leaveSettings()) newChat();
-        }}
-        onNewObjective={async () => {
-          if (await leaveSettings()) setNewObjective(true);
-        }}
-        objectives={new Set(objectives.map((o) => o.session_id))}
+        folder={filter === "folder" ? folder : null}
         projects={projects}
         sessions={sessions}
-        activeSession={active?.id ?? null}
-        running={running}
-        waiting={waiting}
-        unread={unread}
-        agents={agents}
+        attention={attention}
+        agents={installed}
+        onHome={async () => {
+          if (await leaveSettings()) setHome(true);
+        }}
+        onSessions={() => showSessions("code")}
+        onAssistant={() => showSessions("assistant")}
+        onFolder={(id) => showSessions("code", id)}
         onAddProject={addProject}
         onRemoveProject={removeProject}
+        onRevealProject={(p) => reveal(p.path)}
         onNewSession={async (...args) => {
           if (await leaveSettings()) newSession(...args);
         }}
-        onSelectSession={async (s) => {
-          if (await leaveSettings()) selectSession(s);
+        onTool={openSettingsAt}
+        onOpenSettings={() => {
+          // Réglages rouvre la dernière section, sauf si c'était un outil (ouvert depuis Outils).
+          if (["skills", "mcp", "cli"].includes(settingsTab)) setSettingsTab("models");
+          setShowSettings(true);
         }}
-        onDeleteSession={deleteSession}
-        renaming={renaming}
-        onStartRename={setRenaming}
-        onRename={renameSession}
-        onRevealProject={(p) => reveal(p.path)}
-        onOpenSettings={() => setShowSettings(true)}
-        settingsOpen={showSettings}
-        onSearch={() => setPalette(true)}
         onRetryServer={() => checkServer()}
         notice={updateCard}
         server={server}
+        model={settings?.roles.main.model || undefined}
         version={updater.version}
         onOpenChangelog={() => setDialog("changelog")}
       />
 
-      <main className="relative flex-1 min-w-0 flex flex-col bg-bg">
+      {/* Pas de feuille autour : les cartes se posent sur le fond, sans arrondi imbriqué à accorder. */}
+      <main className="relative flex-1 min-w-0 flex flex-col">
         <SpeakerProvider value={speakers}>
-        <header data-tauri-drag-region className="h-10 shrink-0 flex items-stretch border-b border-line">
-          {active && chat && (
-            <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center px-4">
-              <span data-tauri-drag-region className="text-sm font-medium truncate">
-                {active.title}
-              </span>
-            </div>
-          )}
-          {active && chat && machine.status && (
-            <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
-          )}
-          {active && project && !chat && (
-            <SessionHeader
-              session={active}
-              project={project}
-              changes={changes}
-              showTerminal={showTerminal}
-              showCanvas={showCanvas}
-              onToggleCanvas={() => setShowCanvas(!showCanvas)}
-              compared={batch.length}
-              onCompare={() => setDialog("compare")}
-              onOpenChanges={() => setDialog("changes")}
-              onOpenDocs={() => setDialog("docs")}
-              onToggleTerminal={() => setShowTerminal(!showTerminal)}
-            />
-          )}
-        </header>
+        <PageHeader
+          lead={listToggle}
+          over={space === "assistant" ? APP_NAME : (folderName ?? APP_NAME)}
+          title={space === "assistant" ? "Assistant" : "Sessions"}
+          onSearch={() => setPalette(true)}
+        >
+          <button className="btn btn-primary btn-lg" onClick={openNewSession}>
+            <Plus /> <span className="hidden lg:inline">{newLabel}</span>
+          </button>
+          {terminalToggle}
+        </PageHeader>
         {chat && machine.status?.control && <HandBack />}
         {objective && <ObjectiveBar objective={objective} />}
 
+        <div className="flex-1 min-h-0 flex gap-6 px-1 pt-2 pb-1">
+          {/* Le canevas a besoin de place : la liste se retire tant qu'il est ouvert. */}
+          {showList && !(showCanvas && !chat && active) && (
+            <SessionsColumn
+              space={space}
+              projects={projects}
+              sessions={sessions}
+              folder={folder}
+              filter={filter}
+              onFilter={setFilter}
+              activeSession={active?.id ?? null}
+              running={running}
+              waiting={waiting}
+              unread={unread}
+              agents={agents}
+              objectives={new Set(objectives.map((o) => o.session_id))}
+              model={settings?.roles.main.model || undefined}
+              renaming={renaming}
+              onStartRename={setRenaming}
+              onRename={renameSession}
+              onSelectSession={openSession}
+              onDeleteSession={deleteSession}
+            >
+              {active && view && (
+                <ContextCard
+                  usage={view.usage ?? null}
+                  agent={agent?.name}
+                  lastCompaction={view.lastCompaction}
+                  busy={view.running}
+                  onCompact={() => runCommand("/compact")}
+                  onContinue={view.blocks.length > 0 && !active.worktree && !chat ? continueSession : undefined}
+                />
+              )}
+            </SessionsColumn>
+          )}
+
+          <section aria-label="Session ouverte" className="flex-1 min-w-80 min-h-0 flex flex-col gap-4">
         {active && view && project ? (
           <>
+            {chat ? (
+              <div className="card shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
+                <span className="brand size-10 text-base" aria-hidden="true">
+                  W
+                </span>
+                <span className="flex-1 min-w-48 text-base font-semibold truncate">{active.title}</span>
+                {machine.status && (
+                  <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
+                )}
+              </div>
+            ) : (
+              <SessionHeader
+                session={active}
+                project={project}
+                changes={changes}
+                engine={agent?.name ?? (settings?.roles.main.model || "Modèle local")}
+                showCanvas={showCanvas}
+                showPanel={showPanel}
+                compared={batch.length}
+                onCompare={() => setDialog("compare")}
+                onOpenChanges={() => setDialog("changes")}
+                onOpenDocs={() => setDialog("docs")}
+                onToggleCanvas={() => setShowCanvas(!showCanvas)}
+                onTogglePanel={togglePanel}
+                onRename={() => setRenaming(active.id)}
+              />
+            )}
+            <div className="card flex-1 min-h-0 flex flex-col overflow-hidden">
             {agent && agents.length === 0 ? (
               // Les agents ne sont pas encore lus : on ne sait pas s'il faut le fil ou le terminal.
               <div className="flex-1" />
@@ -771,12 +901,11 @@ export default function App() {
                 onBackToChat={agent.chat ? () => setInTerminal(active.id, false) : undefined}
               />
             ) : (
-            <div className="flex-1 min-h-0 flex">
-            <div className="flex-1 min-w-0 flex flex-col">
+            <>
             <div className={`relative min-h-0 flex flex-col ${empty ? "shrink-0" : "flex-1"}`}>
             {awayFromBottom && (
               <button
-                className="btn absolute z-10 bottom-4 left-1/2 -translate-x-1/2 bg-raised text-fg shadow-2xl"
+                className="btn absolute z-10 bottom-4 left-1/2 -translate-x-1/2 shadow-xl"
                 onClick={scrollToBottom}
               >
                 <ArrowDown /> Revenir en bas
@@ -787,9 +916,8 @@ export default function App() {
               className="flex-1 overflow-y-scroll"
               onScroll={onScroll}
             >
-              {/* Colonne de lecture : ses deux filets courent sur toute la hauteur, jusque sous la
-                  zone de saisie. La piste de défilement est toujours réservée (overflow-y-scroll),
-                  et compensée par pr-3 sur les zones voisines, pour que les filets s'alignent. */}
+              {/* La piste de défilement est toujours réservée (overflow-y-scroll), et compensée par
+                  pr-3 sous le fil, pour que la zone de saisie reste alignée sur la colonne. */}
               <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
                 {empty ? (
                   chat ? <EmptyChat /> : <EmptySession projectName={project.name} branch={active.branch} />
@@ -817,11 +945,11 @@ export default function App() {
             </div>
 
             </div>
-            <div className="shrink-0 pr-3">
+            <div className="shrink-0">
+              <div className="pr-3">
               <div className={`${COLUMN} pb-4`}>
-                <div className="lg:hidden">
-                  <PlanPanel items={view.plan} />
-                </div>
+                {/* Sans le panneau de la session, le plan s'affiche au-dessus de la zone de saisie. */}
+                {!(showPanel && !showCanvas && !chat) && <PlanPanel items={view.plan} />}
                 <ServersBar
                   servers={devServers}
                   onStop={(name) =>
@@ -847,6 +975,8 @@ export default function App() {
                   onPreviewRestore={() => setDialog("restore")}
                   onFork={active.worktree ? undefined : fork}
                 />
+              </div>
+              </div>
                 <Composer
                   key={active.id}
                   sessionId={active.id}
@@ -896,7 +1026,6 @@ export default function App() {
                     )
                   }
                 />
-              </div>
             </div>
             {empty && (
               <div className="flex-1 min-h-0 overflow-y-scroll">
@@ -911,70 +1040,99 @@ export default function App() {
                 </div>
               </div>
             )}
-            </div>
-            {showCanvas && !chat && (
-              <CanvasPanel
-                sessionId={active.id}
-                overview={canvas.overview}
-                width={canvasWidth}
-                onResizeWidth={setCanvasWidth}
-                onClose={() => setShowCanvas(false)}
-                onQuote={quoteText}
-                onPlaced={canvas.reload}
-                onError={showError}
-              />
-            )}
-            {/* Le canevas prend la place du panneau de la session. */}
-            {!showCanvas && settings && project && !chat && (
-              <SidePanel
-                view={view}
-                session={active}
-                project={project}
-                model={settings.roles.main.model}
-                serverName={server?.name ?? ""}
-                agent={agent?.name}
-                onOpenSettings={() => setShowSettings(true)}
-                onOpenChanges={() => setDialog("changes")}
-                onOpenFile={openFile}
-                onOpenInstructions={openInstructions}
-                onCompact={() => runCommand("/compact")}
-                onContinue={continueSession}
-                onRemovePin={unpin}
-                origin={(sessions[active.project_id] ?? []).find((s) => s.id === active.continued_from)}
-                onOpenSession={selectSession}
-                onSkipStep={(i) => api.skipStep(active.id, i)}
-              />
+            </>
             )}
             </div>
-            )}
-            {showTerminal && !chat && (
-              <TerminalPanel
-                sessionId={active.id}
-                cwd={active.worktree ?? project.path}
-                height={termHeight}
-                onResizeHeight={setTermHeight}
-                onClose={() => setShowTerminal(false)}
-              />
-            )}
           </>
         ) : space === "assistant" ? (
-          <AssistantWelcome
-            model={settings?.roles.main.model}
-            onNewChat={newChat}
-            onNewObjective={() => setNewObjective(true)}
-            objectives={objectives}
-            onOpenObjective={openObjective}
-          />
+          <div className="card flex-1 min-h-0 flex flex-col">
+            <AssistantWelcome
+              model={settings?.roles.main.model}
+              onNewChat={newChat}
+              onNewObjective={() => setNewObjective(true)}
+              objectives={objectives}
+              onOpenObjective={openObjective}
+            />
+          </div>
         ) : (
-          <Welcome
-            projects={projects}
-            model={settings?.roles.main.model}
-            onAddProject={addProject}
-            onNewSession={(id) => newSession(id)}
+          <div className="card flex-1 min-h-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
+            <div className="brand size-12 rounded-lg text-xl">W</div>
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight">Aucune session ouverte</h2>
+              <p className="mt-1 text-sm text-muted">Choisis-en une dans la liste, ou commence-en une nouvelle.</p>
+            </div>
+            <button className="btn btn-primary" onClick={openNewSession}>
+              <Plus /> Nouvelle session{folderName && ` dans ${folderName}`}
+            </button>
+          </div>
+        )}
+          </section>
+
+          {active && view && project && showCanvas && !chat && (
+            <CanvasPanel
+              sessionId={active.id}
+              overview={canvas.overview}
+              width={canvasWidth}
+              onResizeWidth={setCanvasWidth}
+              onClose={() => setShowCanvas(false)}
+              onQuote={quoteText}
+              onPlaced={canvas.reload}
+              onError={showError}
+            />
+          )}
+          {/* Le canevas prend la place du panneau de la session. */}
+          {active && view && project && showPanel && !showCanvas && settings && !chat && !agentInTerminal && (
+            <SidePanel
+              view={view}
+              session={active}
+              project={project}
+              model={settings.roles.main.model}
+              serverName={server?.name ?? ""}
+              agent={agent?.name}
+              onOpenSettings={() => setShowSettings(true)}
+              onOpenChanges={() => setDialog("changes")}
+              onOpenFile={openFile}
+              onOpenInstructions={openInstructions}
+              onRemovePin={unpin}
+              origin={(sessions[active.project_id] ?? []).find((s) => s.id === active.continued_from)}
+              onOpenSession={selectSession}
+              onSkipStep={(i) => api.skipStep(active.id, i)}
+            />
+          )}
+        </div>
+        {active && project && showTerminal && !chat && (
+          <TerminalPanel
+            sessionId={active.id}
+            cwd={active.worktree ?? project.path}
+            height={termHeight}
+            onResizeHeight={setTermHeight}
+            onClose={() => setShowTerminal(false)}
           />
         )}
         </SpeakerProvider>
-        {/* Par-dessus la session, qui reste montée dessous (terminal, position dans le fil). */}
+
+        {/* Par-dessus la page Sessions, qui reste montée dessous (terminal, position dans le fil). */}
+        {home && !showSettings && (
+          <div className="absolute inset-0 z-10 flex flex-col bg-canvas">
+            <PageHeader over={APP_NAME} title="Accueil" onSearch={() => setPalette(true)}>
+              {terminalToggle}
+            </PageHeader>
+            <Home
+              projects={projects}
+              sessions={sessions}
+              folder={folder}
+              server={server}
+              defaultMode={settings?.permission_mode ?? "manual"}
+              onLaunch={launch}
+              onAddProject={addProject}
+              onOpenFolder={(id) => showSessions("code", id)}
+              onSelectSession={openSession}
+              onSeeAll={() => showSessions("code")}
+              onTestServer={() => checkServer()}
+              onOpenModels={() => openSettingsAt("models")}
+            />
+          </div>
+        )}
         {showSettings && settings && (
           <SettingsPage
             settings={settings}
@@ -984,6 +1142,8 @@ export default function App() {
             onSave={saveSettings}
             onDirty={setSettingsDirty}
             onClose={leaveSettings}
+            tab={settingsTab}
+            onTab={setSettingsTab}
           />
         )}
       </main>

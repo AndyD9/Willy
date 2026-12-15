@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Dialog } from "../Dialog";
 import { Actions } from "./actions";
+import { useLevel } from "./levels";
 
 const MIME: Record<string, string> = { jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
@@ -26,14 +27,14 @@ function useImage(name: string, load: (name: string) => Promise<ArrayBuffer>) {
   return url;
 }
 
-function ToolImage({ name, load }: { name: string; load: (name: string) => Promise<ArrayBuffer> }) {
+function ToolImage({ name, load, rounded }: { name: string; load: (name: string) => Promise<ArrayBuffer>; rounded: string }) {
   const url = useImage(name, load);
   const [zoom, setZoom] = useState(false);
   if (url === false) return <div className="text-xs text-faint">Image introuvable.</div>;
-  if (!url) return <div className="h-40 w-64 max-w-full border border-line bg-bg" aria-label="Image en cours de lecture" />;
+  if (!url) return <div className={`h-40 w-64 max-w-full ${rounded} border border-line bg-bg`} aria-label="Image en cours de lecture" />;
   return (
     <>
-      <button className="block max-w-full border border-line bg-bg hover:border-line-strong" title="Agrandir" onClick={() => setZoom(true)}>
+      <button className={`block max-w-full ${rounded} border border-line bg-bg hover:border-line-strong`} title="Agrandir" onClick={() => setZoom(true)}>
         <img src={url} alt="Image de la session" className="block max-w-full max-h-80" />
       </button>
       {zoom && (
@@ -49,17 +50,18 @@ function ToolImage({ name, load }: { name: string; load: (name: string) => Promi
 
 /** Les images d'un résultat d'outil, visibles sans déplier la carte. Rien si l'option est éteinte. */
 export function ToolImages({ names }: { names: string[] }) {
-  return <Pictures names={names} className="px-4 pb-4" />;
+  const level = useLevel();
+  return <Pictures names={names} className={level.pad} rounded={level.inner} />;
 }
 
 /** Des images gardées par Willy, en vignettes qu'un clic agrandit (résultat d'outil, message de l'utilisateur). */
-export function Pictures({ names, className }: { names: string[]; className: string }) {
+export function Pictures({ names, className, rounded = "rounded-lg" }: { names: string[]; className: string; rounded?: string }) {
   const { loadImage } = useContext(Actions);
   if (!loadImage || names.length === 0) return null;
   return (
     <div className={`${className} flex flex-wrap items-start gap-2`}>
       {names.map((name) => (
-        <ToolImage key={name} name={name} load={loadImage} />
+        <ToolImage key={name} name={name} load={loadImage} rounded={rounded} />
       ))}
     </div>
   );

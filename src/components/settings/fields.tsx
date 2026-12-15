@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export const field = "field";
 export const label = "block text-xs text-muted mb-2";
-export const pill = "inline-flex items-center gap-2 h-7 pl-1 pr-3 border border-ok/40 bg-ok/5 text-fg";
+export const pill = "inline-flex items-center gap-2 h-7 pl-1 pr-3 rounded-full bg-ok-soft text-fg";
 
 /** Carré vert coché. */
 export function CheckDot() {

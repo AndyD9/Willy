@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import type { Project, Session } from "../api";
+import type { Session } from "../api";
 import { ago } from "../appHelpers";
-import { Chat, Clock, Folder, Plus } from "./icons";
+import { Chat, Clock } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
 import type { Objective } from "./objectives/objectivesApi";
 import { APP_NAME } from "../appId";
@@ -12,9 +12,7 @@ function Intro(p: { label: string; title: string; text: string; model: string | 
   return (
     <div className="flex-1 flex flex-col items-center justify-center overflow-y-auto p-8">
       <div className="text-center max-w-sm">
-        <div className="mx-auto mb-4 size-12 bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
-          W
-        </div>
+        <div className="brand mx-auto mb-4 size-12 rounded-lg text-xl">W</div>
         <div className="label mb-2">{p.label}</div>
         <h1 className="text-xl font-medium tracking-tight mb-2">{p.title}</h1>
         <p className="text-sm text-muted mb-6">
@@ -50,34 +48,15 @@ export function AssistantWelcome(p: {
       below={<SinceLastVisit objectives={p.objectives} onOpen={p.onOpenObjective} />}
     >
       <div className="flex justify-center gap-2">
-        <button onClick={p.onNewChat} className="btn btn-primary h-8 px-4 text-sm">
+        <button onClick={p.onNewChat} className="btn btn-primary">
           <Chat />
           Nouvelle conversation
         </button>
-        <button onClick={p.onNewObjective} className="btn h-8 px-4 text-sm" title="Un travail qu'il mène seul, sur la durée">
+        <button onClick={p.onNewObjective} className="btn" title="Un travail qu'il mène seul, sur la durée">
           <Clock />
           Nouvel objectif
         </button>
       </div>
-    </Intro>
-  );
-}
-
-/** Partie Code, aucune session ouverte. */
-export function Welcome(p: { projects: Project[]; model: string | undefined; onAddProject: () => void; onNewSession: (projectId: string) => void }) {
-  return (
-    <Intro label="Code" title="Un agent dans tes dossiers" text="Il travaille avec tes modèles locaux." model={p.model}>
-      {p.projects.length === 0 ? (
-        <button onClick={p.onAddProject} className="btn btn-primary h-8 px-4 text-sm">
-          <Folder />
-          Ajouter un dossier
-        </button>
-      ) : (
-        <button onClick={() => p.onNewSession(p.projects[0].id)} className="btn btn-primary h-8 px-4 text-sm">
-          <Plus />
-          Nouvelle session dans {p.projects[0].name}
-        </button>
-      )}
     </Intro>
   );
 }
@@ -123,8 +102,8 @@ export interface StartAction {
   run: () => void;
 }
 
-/** Rangée de cases accolées, de largeurs égales. */
-const CELLS = "grid grid-flow-col auto-cols-fr border border-line divide-x divide-line";
+/** Rangée de tuiles de largeurs égales. */
+const CELLS = "grid grid-flow-col auto-cols-fr gap-2";
 
 /** Sous la zone de saisie d'une session vide : raccourcis, touches, et les dernières sessions du dossier. */
 export function SessionStart(p: {
@@ -145,7 +124,7 @@ export function SessionStart(p: {
           {p.actions.map((a) => (
             <button
               key={a.label}
-              className="h-10 min-w-0 flex items-center justify-center gap-2 px-3 text-xs text-muted hover:bg-hover hover:text-fg"
+              className="h-10 min-w-0 flex items-center justify-center gap-2 px-3 rounded-md border border-line bg-panel text-xs text-muted hover:border-line-strong hover:text-fg"
               onClick={a.run}
             >
               {a.icon}
@@ -172,7 +151,7 @@ export function SessionStart(p: {
             {p.recent.map((s) => (
               <button
                 key={s.id}
-                className="h-20 min-w-0 flex flex-col p-3 text-left text-xs hover:bg-hover"
+                className="h-20 min-w-0 flex flex-col p-3 rounded-lg border border-line bg-panel text-left text-xs hover:border-line-strong"
                 title={s.title}
                 onClick={() => p.onSelectSession(s)}
               >

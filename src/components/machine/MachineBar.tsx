@@ -41,7 +41,7 @@ export function MachineBar({ status: s, stats, onOpenSettings }: { status: Machi
   if (!s.supported) return null;
   const on = s.state === "running" && s.ready;
   return (
-    <div className="shrink-0 flex items-center gap-3 px-4 text-xs text-muted">
+    <div className="min-w-0 flex flex-wrap items-center gap-3 text-xs text-muted">
       <span className="flex items-center gap-2" title={failure ?? s.error ?? s.step ?? undefined}>
         <span className={`mark ${failure ? "bg-bad" : stateDot(s)}`} aria-hidden="true" />
         Machine : {stateLabel(s).toLowerCase()}
