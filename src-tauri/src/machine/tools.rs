@@ -109,6 +109,15 @@ pub fn specs() -> Vec<Value> {
             }, "required": ["reason"]}),
         ),
         spec(
+            "request_folder",
+            "Ask the user for one of the folders of their Mac, when the task needs files that are not in ~/Échange (for example ~/Documents/Factures). If they accept, it appears in ~/Mac/<name>, read only unless you ask to write. Ask only for the folder you need, not their whole home folder.",
+            json!({"type": "object", "properties": {
+                "path": {"type": "string", "description": "The folder on the Mac: /Users/… or ~/…"},
+                "reason": {"type": "string", "description": "What you need it for, in the user's language"},
+                "write": {"type": "boolean", "description": "You need to change, add or delete files there (default: read only)"}
+            }, "required": ["path", "reason"]}),
+        ),
+        spec(
             "computer_look",
             "Look at your screen: the open windows and their elements as numbered text lines (role, name), and a screenshot. Use the numbers with the other computer_ tools.",
             json!({"type": "object", "properties": {}}),
@@ -163,7 +172,7 @@ pub fn handback_text(note: &str) -> String {
 }
 
 /// Entre apostrophes pour bash.
-fn quoted(s: &str) -> String {
+pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

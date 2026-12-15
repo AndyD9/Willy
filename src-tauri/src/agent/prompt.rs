@@ -142,7 +142,14 @@ const MEMORY_FILES: usize = 40;
 /// conversation porte s'il y en a un.
 pub(crate) fn assistant_prompt(state: &AppState, session_id: &str, settings: &Settings) -> String {
     let mut p = assistant_text(settings);
-    p.push_str(&memory_section(&crate::machine::Paths::new(&state.data_dir).memory()));
+    let machine = crate::machine::Paths::new(&state.data_dir);
+    p.push_str(&memory_section(&machine.memory()));
+    let folders = crate::machine::Config::load(&machine.config()).folders;
+    if !folders.is_empty() {
+        let home = crate::tools::home_dir().unwrap_or_default();
+        p.push_str("\n## Folders of the user's Mac in your computer\n\n");
+        p.push_str(&crate::machine::folders::prompt_lines(&folders, &home));
+    }
     if let Some(o) = state.objectives.get(&state.data_dir, session_id) {
         p.push_str(&crate::objectives::prompt_section(&o));
     }
@@ -229,8 +236,9 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
          options, finding things out, and doing tasks for the user in your computer. Answer simple questions directly, \
          without tools.\n\
          - Your tools act only in your computer, never on the user's Mac. ~/Échange is shared with the user: it is \
-         ~/WillyAgent/Échange on their Mac. It is the only way to exchange files: read what they put there, save what \
-         you make for them there and tell them its name.\n\
+         ~/WillyAgent/Échange on their Mac: read what they put there, save what you make for them there and tell them \
+         its name. When a task needs files from another folder of their Mac, ask for that folder with request_folder: \
+         it then appears in ~/Mac (empty and unreadable until then).\n\
          - Prefer bash and files when they do the job: faster and more reliable than the screen. Use the screen for \
          graphical programs and websites.\n\
          - Screen: computer_look first, then act on elements by their number (x/y only when an element is not listed). \

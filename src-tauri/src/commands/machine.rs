@@ -131,3 +131,19 @@ pub(crate) fn machine_network(state: S, hours: u64) -> Vec<network::Row> {
     }
     rows
 }
+
+/// Donne un dossier du Mac à la machine, ou change ses droits.
+#[tauri::command]
+pub(crate) fn machine_share_folder(state: S, path: String, write: bool) -> Result<(), String> {
+    state.machine.share_folder(&state.data_dir, &path, write).map_err(e)?;
+    state.signal("machine", "");
+    Ok(())
+}
+
+/// Retire un dossier du Mac de la machine.
+#[tauri::command]
+pub(crate) fn machine_unshare_folder(state: S, name: String) -> Result<(), String> {
+    state.machine.unshare_folder(&state.data_dir, &name).map_err(e)?;
+    state.signal("machine", "");
+    Ok(())
+}

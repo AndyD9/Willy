@@ -8,7 +8,7 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_foundation::{NSArray, NSData, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_virtualization::*;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,9 @@ pub struct Spec {
     pub console: PathBuf,
     /// Dossiers partagés : étiquette vue par la machine, dossier du Mac, lecture seule.
     pub shares: Vec<(&'static str, PathBuf, bool)>,
+    /// Dossiers du Mac donnés à la machine, sous une même étiquette (`folders::TAG_MAC`) : nom
+    /// vu par la machine, dossier du Mac, lecture seule. Ils changent machine allumée.
+    pub folders: Vec<(String, PathBuf, bool)>,
     pub screen: (u32, u32),
     /// Carte réseau branchée au démarrage (l'interrupteur Internet, voir `Vm::set_network`).
     pub network: bool,
@@ -95,6 +98,24 @@ fn nat() -> Retained<VZNetworkDeviceAttachment> {
 /// La virtualisation est-elle possible ici (Apple Silicon, hyperviseur disponible) ?
 pub fn supported() -> bool {
     unsafe { VZVirtualMachine::isSupported() }
+}
+
+/// Les dossiers du Mac donnés à la machine, en un seul partage. Un nom que le framework refuse
+/// (il lèverait une exception) est laissé de côté.
+fn folders_share(folders: &[(String, PathBuf, bool)]) -> Retained<VZMultipleDirectoryShare> {
+    let (mut names, mut dirs) = (Vec::new(), Vec::new());
+    for (name, path, read_only) in folders {
+        let name = NSString::from_str(name);
+        if unsafe { VZMultipleDirectoryShare::validateName_error(&name) }.is_err() {
+            eprintln!("dossier non partagé, nom refusé : {name}");
+            continue;
+        }
+        names.push(name);
+        dirs.push(unsafe { VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url(path), *read_only) });
+    }
+    let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
+    let dict = NSDictionary::from_retained_objects(&refs, &dirs);
+    unsafe { VZMultipleDirectoryShare::initWithDirectories(VZMultipleDirectoryShare::alloc(), &dict) }
 }
 
 fn url(p: &Path) -> Retained<NSURL> {
@@ -196,7 +217,7 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
             VZUSBScreenCoordinatePointingDeviceConfiguration::new(),
         )]));
 
-        let shares: Vec<Retained<VZDirectorySharingDeviceConfiguration>> = spec
+        let mut shares: Vec<Retained<VZDirectorySharingDeviceConfiguration>> = spec
             .shares
             .iter()
             .map(|(tag, path, read_only)| {
@@ -210,6 +231,12 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
                 Retained::into_super(fs)
             })
             .collect();
+        let mac = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+            VZVirtioFileSystemDeviceConfiguration::alloc(),
+            &NSString::from_str(super::folders::TAG_MAC),
+        );
+        mac.setShare(Some(&folders_share(&spec.folders)));
+        shares.push(Retained::into_super(mac));
         c.setDirectorySharingDevices(&NSArray::from_retained_slice(&shares));
 
         // La prise vsock : l'app y parle à `willy-guest` (voir `Vm::connect`).
@@ -370,6 +397,21 @@ impl Vm {
                 unsafe { net.setAttachment(attachment.as_deref()) };
             }
         });
+    }
+
+    /// Remplace les dossiers du Mac donnés à la machine allumée. Faux si elle n'a pas l'appareil
+    /// (démarrée avant lui) : ce sera pour son prochain démarrage.
+    pub fn set_folders(&self, folders: Vec<(String, PathBuf, bool)>) -> bool {
+        self.on_queue(move |vm| {
+            for device in unsafe { vm.directorySharingDevices() }.iter() {
+                let Ok(fs) = device.downcast::<VZVirtioFileSystemDevice>() else { continue };
+                if unsafe { fs.tag() }.to_string() == super::folders::TAG_MAC {
+                    unsafe { fs.setShare(Some(&folders_share(&folders))) };
+                    return true;
+                }
+            }
+            false
+        })
     }
 
     /// Montre la machine dans `view`, sur le fil principal (voir `screen.rs`).

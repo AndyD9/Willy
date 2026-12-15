@@ -42,7 +42,8 @@ de fichiers (mêmes noms qu'en Code, chemins depuis `/home/willy`) et `computer_
 d'accessibilité numéroté et capture d'écran, rendus après chaque geste). Le web passe par Chromium,
 dans la machine. Le premier outil allume la machine si elle est éteinte (ou la sort de pause) et
 attend son bureau ; elle doit avoir été préparée une fois dans Réglages → Machine. Rien n'y demande
-d'autorisation : elle est séparée de ton Mac, dont elle ne voit que le dossier d'échange. Ni
+d'autorisation : elle est séparée de ton Mac, dont elle ne voit que le dossier d'échange et les
+dossiers que tu lui as donnés. Ni
 commandes, ni skills, ni agent CLI, ni panneau latéral, terminal ou mode d'autorisation autour du fil.
 
 Essai avec un vrai modèle (un serveur compatible OpenAI, réglé par `WILLY_TEST_*`) et la vraie machine :
@@ -64,7 +65,13 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
 - **Dedans** : l'utilisateur `willy`, sans mot de passe, administrateur (`sudo`), session ouverte
   automatiquement ; la langue, le clavier et le fuseau du Mac. Internet par le NAT de macOS.
 - **Dossier d'échange** : `~/WillyAgent/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
-  seul dossier de ton Mac qu'elle voit.
+  seul dossier de ton Mac qu'elle voit d'office.
+- **Dossiers du Mac**, sur demande : l'agent en demande un avec `request_folder` (chemin, raison,
+  écriture ou non), tu réponds sur la carte d'autorisation, et il apparaît dans `~/Mac/<nom>`,
+  machine allumée. Lecture seule sauf accord pour écrire. Réglages → Machine → Dossiers du Mac :
+  la liste, les droits, en donner un toi-même, en retirer. Jamais ton dossier personnel entier,
+  `~/Library`, les dossiers cachés, ni rien hors de ton dossier personnel ou de `/Volumes`
+  (`machine/folders.rs`). Gardés dans `machine.json`.
 - **Ressources** : 4 cœurs et 4 Go de mémoire par défaut, modifiables machine éteinte.
 - **willy-guest** : l'agent dans la machine, par lequel l'app la pilote. Un script Python
   (`src-tauri/src/machine/guest.py`, Python est déjà dans Debian) que l'app y dépose à chaque

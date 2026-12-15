@@ -114,9 +114,10 @@ if ! grep -qx "https_proxy={proxy}" /etc/environment; then
   for v in no_proxy NO_PROXY; do echo "$v=localhost,127.0.0.1,::1" >> /etc/environment; done
   relogin=1
 fi
-# La mémoire de l'agent, gardée sur le Mac.
-mkdir -p {memory} && chown willy:willy {memory}
+# La mémoire de l'agent, gardée sur le Mac, et les dossiers du Mac qu'on lui donne.
+mkdir -p {memory} {mac} && chown willy:willy {memory} {mac}
 mountpoint -q {memory} || mount -t virtiofs {tag_memory} {memory}
+mountpoint -q {mac} || mount -t virtiofs {tag_mac} {mac}
 printf 'Acquire::http::Proxy "{proxy}";\nAcquire::https::Proxy "{proxy}";\n' > /etc/apt/apt.conf.d/90willyagent-proxy
 [ -n "$relogin" ] && systemctl restart lightdm.service
 cat > /etc/systemd/system/willy-guest.service <<'UNIT'
@@ -150,6 +151,8 @@ cat /proc/sys/kernel/random/boot_id > {sys}/{booted}
         proxy = super::network::GUEST_PROXY,
         memory = GUEST_MEMORY,
         tag_memory = TAG_MEMORY,
+        mac = super::folders::GUEST_MAC,
+        tag_mac = super::folders::TAG_MAC,
     )
 }
 
@@ -302,6 +305,7 @@ mod tests {
         assert!(b.contains("grep -qx \"LANG=fr_FR.UTF-8\" /etc/default/locale"));
         assert!(b.contains("locale-gen && update-locale LANG=fr_FR.UTF-8 && relogin=1"));
         assert!(b.contains("mountpoint -q /home/willy/memoire || mount -t virtiofs memoire /home/willy/memoire"));
+        assert!(b.contains("mountpoint -q /home/willy/Mac || mount -t virtiofs mac /home/willy/Mac"));
         // Le proxy de l'app pour tout, apt compris ; la session rouverte s'il vient d'être posé.
         assert!(b.contains("echo \"$v=http://127.0.0.1:3128\" >> /etc/environment"));
         assert!(b.contains("Acquire::https::Proxy \"http://127.0.0.1:3128\""));

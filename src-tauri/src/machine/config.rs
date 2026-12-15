@@ -20,11 +20,13 @@ pub struct Config {
     pub installed: bool,
     /// Internet branché : la carte réseau de la machine, et le proxy de l'app.
     pub internet: bool,
+    /// Dossiers du Mac donnés à la machine (voir `folders.rs`).
+    pub folders: Vec<super::folders::Folder>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { cpus: 4, memory_gb: 4, disk_gb: 20, mac: String::new(), installed: false, internet: true }
+        Config { cpus: 4, memory_gb: 4, disk_gb: 20, mac: String::new(), installed: false, internet: true, folders: vec![] }
     }
 }
 
@@ -65,7 +67,7 @@ mod tests {
         assert_eq!(Config::load(&path), Config::default());
         std::fs::write(&path, "pas du json").unwrap();
         assert_eq!(Config::load(&path), Config::default());
-        let c = Config { cpus: 64, memory_gb: 1, disk_gb: 1, mac: "x".into(), installed: true, internet: false };
+        let c = Config { cpus: 64, memory_gb: 1, disk_gb: 1, mac: "x".into(), installed: true, internet: false, folders: vec![] };
         c.save(&path).unwrap();
         let back = Config::load(&path);
         assert_eq!((back.cpus, back.memory_gb, back.disk_gb), (8, 2, super::super::image::MIN_DISK_GB));

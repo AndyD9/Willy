@@ -1061,3 +1061,58 @@ async fn real_model_pursues_an_objective() {
         std::fs::rename(&backup, &memory).unwrap();
     }
 }
+
+/// Avec un vrai modèle et la vraie machine : le modèle demande un dossier du Mac
+/// (`request_folder`), l'essai accepte, et il lit le fichier dans `~/Mac`. Avec un serveur qui
+/// lit les images (`--mmproj`), vérifie aussi que l'Assistant le sait.
+/// `cargo test --lib real_model_asks_for_a_folder -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_asks_for_a_folder() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let host = crate::machine::exchange_dir().parent().unwrap().join(format!("essai-factures-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::write(host.join("factures.csv"), "date;montant\n2026-10-02;120\n2026-11-05;80\n2026-12-01;45\n").unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (st, seen) = (state.clone(), asked.clone());
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| {
+            if let AgentEvent::PermissionRequest { request_id, title, detail, .. } = &e.event {
+                seen.lock().unwrap().push(format!("{title} : {detail}"));
+                if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
+                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                }
+            }
+        }),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    println!("le modèle lit les images : {}", ctx.settings.sees_images(RoleName::Main));
+    let shown = format!("~/WillyAgent/{}", host.file_name().unwrap().to_string_lossy());
+    run_turn(ctx, format!("Sur mon Mac, dans {shown}, il y a factures.csv : quel est le total des montants ?"), vec![]).await;
+
+    for m in state.store.all_messages(&session.id).unwrap() {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(300).collect::<String>());
+    }
+    println!("demandes : {:?}", asked.lock().unwrap());
+    let answer = state.store.all_messages(&session.id).unwrap().last().unwrap().message.content.clone();
+    let config = crate::machine::Config::load(&crate::machine::Paths::new(&data).config());
+    for f in config.folders.iter().filter(|f| f.path.contains("essai-factures-")) {
+        state.machine.unshare_folder(&data, &f.name).unwrap();
+    }
+    std::fs::remove_dir_all(&host).ok();
+    crate::machine::Machine::stop(&state).await.unwrap();
+    assert!(asked.lock().unwrap().iter().any(|a| a.contains("lecture seule")), "dossier jamais demandé");
+    assert!(answer.contains("245"), "{answer}");
+}

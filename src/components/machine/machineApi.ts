@@ -12,6 +12,15 @@ export interface MachineConfig {
   installed: boolean;
   /** Internet branché dans la machine (carte réseau et proxy de l'app). */
   internet: boolean;
+  /** Dossiers du Mac donnés à la machine, dans ~/Mac/<nom>. */
+  folders: MacFolder[];
+}
+
+export interface MacFolder {
+  name: string;
+  /** Chemin absolu sur le Mac. */
+  path: string;
+  write: boolean;
 }
 
 export interface MachineStatus {
@@ -81,6 +90,8 @@ export const machineApi = {
   remove: () => invoke<void>("machine_delete"),
   setResources: (cpus: number, memoryGb: number) => invoke<MachineConfig>("machine_set_resources", { cpus, memoryGb }),
   openExchange: () => invoke<void>("machine_open_exchange"),
+  shareFolder: (path: string, write: boolean) => invoke<void>("machine_share_folder", { path, write }),
+  unshareFolder: (name: string) => invoke<void>("machine_unshare_folder", { name }),
   showScreen: () => invoke<void>("machine_show_screen"),
   takeControl: () => invoke<void>("machine_take_control"),
   giveBack: (note: string) => invoke<void>("machine_give_back", { note }),

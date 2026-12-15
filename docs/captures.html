@@ -165,7 +165,7 @@
       const machine = {
         state: "running", step: null, progress: null, installed: true, ready: true, error: null,
         disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/WillyAgent/Échange", supported: true,
-        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true, internet: true },
+        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true, internet: true, folders: [{ name: "Factures", path: "/Users/demo/Documents/Factures", write: false }] },
         control: false,
         snapshots: [
           { id: "1765800000-a1b2c3", created: now / 1000 - 3600, auto: false },
@@ -318,6 +318,12 @@
         machine_snapshot: () => { const s = { id: `${Date.now()}-abcdef`, created: Date.now() / 1000, auto: false }; machine.snapshots.unshift(s); return s; },
         machine_restore: () => { Object.assign(machine, { state: "stopped", ready: false }); },
         machine_set_internet: (a) => { machine.config.internet = a.on; },
+        machine_share_folder: (a) => {
+          const f = machine.config.folders.find((x) => x.path === a.path);
+          if (f) f.write = a.write;
+          else machine.config.folders.push({ name: a.path.split("/").pop(), path: a.path, write: a.write });
+        },
+        machine_unshare_folder: (a) => { machine.config.folders = machine.config.folders.filter((x) => x.name !== a.name); },
         objectives_list: () => structuredClone(objectives),
         objective_set_state: (a) => { objectives.find((o) => o.session_id === a.sessionId).state = a.value; },
         objective_set_budget: (a) => { objectives.find((o) => o.session_id === a.sessionId).budget_minutes = a.minutes; },

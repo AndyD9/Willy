@@ -9,7 +9,7 @@ const base: MachineStatus = {
   ready: false,
   error: null,
   disk_used: 0,
-  config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "", installed: false, internet: true },
+  config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "", installed: false, internet: true, folders: [] },
   exchange: "/Users/demo/WillyAgent/Échange",
   supported: true,
   control: false,

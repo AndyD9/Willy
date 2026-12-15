@@ -198,6 +198,8 @@ pub fn run() {
             commands::machine::machine_delete_snapshot,
             commands::machine::machine_set_internet,
             commands::machine::machine_network,
+            commands::machine::machine_share_folder,
+            commands::machine::machine_unshare_folder,
             commands::objectives::objectives_list,
             commands::objectives::objective_create,
             commands::objectives::objective_set_state,

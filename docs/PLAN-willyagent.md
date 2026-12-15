@@ -4,7 +4,8 @@ Plan du 15 décembre 2026.
 
 **État (15 décembre 2026)** : étapes 0 à 7 faites : le fork, la machine, le mode Assistant,
 `willy-guest`, les outils de l'Assistant dans la machine, son écran, son réseau et son autonomie.
-Reste : les questions ouvertes ci-dessous, et ce qui a été remis à plus tard dans chaque étape.
+Les questions ouvertes sont tranchées (fin du plan), et les dossiers du Mac se donnent sur
+demande. Reste ce qui a été remis à plus tard dans chaque étape.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -12,7 +13,8 @@ c'est un chat pour le quotidien, moins tourné vers le code, où l'agent a sa pr
 lancée par l'app elle-même. Dedans, il fait ce qu'il veut sans rien demander : installer des
 logiciels, naviguer, écrire, lancer des serveurs, cliquer dans des applications graphiques, laisser
 des tâches tourner. Ton Mac, lui, n'est pas touché. Tu regardes son écran quand tu veux, tu reprends
-la main d'un clic, et le seul pont entre vous est un dossier d'échange.
+la main d'un clic. D'office, elle ne voit de ton Mac qu'un dossier d'échange ; un autre dossier,
+elle te le demande.
 
 **Décisions (15 décembre).**
 
@@ -249,13 +251,20 @@ l'éteint et la supprime.
 - **Vérifié** avec Qwen4 35B-A3B et la vraie machine : premier tour (travail, journal, réveil
   quotidien à 8 h, mémoire tenue), puis un réveil qui relance un tour seul, compté dans le budget.
 
-## Questions encore ouvertes
+## Questions tranchées (15 décembre 2026)
 
-1. Combien de RAM lui donner à côté de llama.cpp : 4 Go par défaut, à mesurer avec ton modèle chargé.
-2. Le modèle lit-il les images ? Sinon `computer_*` reste en texte seul, ce qui marche pour la
-   plupart des applications GTK, moins pour les jeux ou les vidéos.
-3. Une seule machine pour toutes les sessions, ou une par objectif ? Proposé : une seule, avec un
-   dossier de travail par objectif ; plusieurs machines plus tard si besoin.
-4. Les outils de l'hôte (tes dossiers) restent-ils disponibles dans WillyAgent, en option et sur
-   demande, ou WillyAgent ne voit-il ton Mac que par le dossier d'échange ? Proposé : dossier
-   d'échange seulement.
+1. **RAM** : 4 Go par défaut, à côté de llama.cpp. Gardé.
+2. **Images** : ton modèle les lit (le serveur charge `--mmproj`). WillyAgent le voit tout seul
+   (`/props` de llama.cpp, réglage « Auto ») et envoie les captures de `computer_*` au modèle.
+   Vérifié avec Qwen4 35B-A3B.
+3. **Une machine ou plusieurs** : une seule pour le moment, un dossier par objectif
+   (`~/objectifs/…`).
+4. **Tes dossiers** : le dossier d'échange d'office, les autres sur demande, comme dans Code.
+   `machine/folders.rs` : l'agent demande un dossier (`request_folder` : chemin, raison, écriture
+   ou non) sur la carte d'autorisation ; accepté, il apparaît dans `~/Mac/<nom>`, en lecture seule
+   sauf accord pour écrire. Un seul appareil virtiofs (`mac`) avec un partage multiple, remplacé
+   machine allumée (`VZVirtioFileSystemDevice.setShare`). Juste après, la machine répond
+   « Opération non permise » ou « introuvable » un court instant : l'outil attend que le dossier
+   réponde. Jamais le dossier personnel entier, `~/Library`, les dossiers cachés, les données de
+   l'app, ni rien hors du dossier personnel ou de `/Volumes`, même avec ton accord. Vérifié sur la
+   vraie machine (lecture, refus d'écrire, écriture, retrait) et avec Qwen4.

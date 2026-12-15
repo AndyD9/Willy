@@ -84,6 +84,9 @@ async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Valu
         if name == "request_internet" {
             return request_internet(ctx, parent, args).await;
         }
+        if name == "request_folder" {
+            return request_folder(ctx, parent, args).await;
+        }
         let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
         let run = async {
             let handback = ctx.state.machine.await_control(notice).await;
@@ -129,6 +132,36 @@ async fn request_internet(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Resu
         "L'utilisateur a rebranché Internet dans ta machine.".to_string()
     };
     Ok(ToolOutput { text, handoff: None, images: vec![] })
+}
+
+/// `request_folder` : l'agent demande un dossier du Mac. Refusé d'emblée s'il ne peut pas être
+/// donné (`folders::check`) ; sinon l'utilisateur répond sur la carte d'autorisation.
+#[cfg(target_os = "macos")]
+async fn request_folder(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result<ToolOutput> {
+    use crate::machine::{Config, Paths, folders};
+    let data = &ctx.state.data_dir;
+    let home = crate::tools::home_dir().unwrap_or_default();
+    let asked = args["path"].as_str().unwrap_or_default();
+    let real = folders::resolve(asked, &home)?;
+    folders::check(&real, &home, data)?;
+    let write = args["write"].as_bool().unwrap_or(false);
+    let current = Config::load(&Paths::new(data).config()).folders.into_iter().find(|f| f.path == real.to_string_lossy());
+    if let Some(f) = current.as_ref().filter(|f| f.write || !write) {
+        return Ok(format!("{} est déjà dans ta machine : ~/Mac/{}.", folders::shown(&real, &home), f.name).into());
+    }
+    let mode = if write { "lecture et écriture" } else { "lecture seule" };
+    let reason = args["reason"].as_str().unwrap_or_default().trim().to_string();
+    let title = format!("Donner {} à la machine ({mode})", folders::shown(&real, &home));
+    ask_permission(ctx, parent, "request_folder", title, reason).await?;
+    let (folder, when) = ctx.state.machine.share_folder(data, &real.to_string_lossy(), write)?;
+    ctx.state.machine.folder_settled(&folder.name).await;
+    ctx.state.signal("machine", "");
+    Ok(format!("L'utilisateur t'a donné {} : ~/Mac/{} ({mode}, {when}).", folders::shown(&real, &home), folder.name).into())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn request_folder(_: &Ctx, _: Option<&str>, _: &Value) -> Result<ToolOutput> {
+    bail!("la machine de l'Assistant ne tourne que sur macOS")
 }
 
 /// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la
