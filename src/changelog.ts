@@ -3,18 +3,22 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "L'Assistant (Mac Apple Silicon, macOS 14 et plus) : une bascule en haut de la barre latérale ouvre un chat pour le quotidien, dont l'agent a son propre ordinateur, une machine Linux avec bureau et Chromium (Réglages → Machine). Il y installe, navigue et clique sans toucher à ton Mac ; tu regardes son écran et peux y prendre la main. Elle ne voit que ~/Willy/Échange et les dossiers que tu lui donnes à sa demande.",
-  "Objectifs : l'Assistant mène seul un travail sur la durée, avec ses réveils, un journal, un budget du jour et un arrêt d'urgence ; il garde une mémoire d'une conversation à l'autre.",
-  "Canevas de design (bouton Design) : l'agent dessine ses maquettes en HTML/CSS, que tu déplaces, cites ou retouches à la Figma (double-clic sur un cadre).",
-  "Serveurs de développement lancés par l'agent, ouverts ou arrêtés d'un clic au-dessus de la saisie ; « Rejouer » sous chacun de tes messages ; liens ouverts dans ton navigateur.",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
  * Court et concret : 1 à 4 lignes par version.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.6.0",
+    changes: [
+      "L'Assistant (Mac Apple Silicon, macOS 14 et plus) : une bascule en haut de la barre latérale ouvre un chat pour le quotidien, dont l'agent a son propre ordinateur, une machine Linux avec bureau et Chromium (Réglages → Machine). Il y installe, navigue et clique sans toucher à ton Mac ; tu regardes son écran et peux y prendre la main. Elle ne voit que ~/Willy/Échange et les dossiers que tu lui donnes à sa demande.",
+      "Objectifs : l'Assistant mène seul un travail sur la durée, avec ses réveils, un journal, un budget du jour et un arrêt d'urgence ; il garde une mémoire d'une conversation à l'autre.",
+      "Canevas de design (bouton Design) : l'agent dessine ses maquettes en HTML/CSS, que tu déplaces, cites ou retouches à la Figma (double-clic sur un cadre).",
+      "Serveurs de développement lancés par l'agent, ouverts ou arrêtés d'un clic au-dessus de la saisie ; « Rejouer » sous chacun de tes messages ; liens ouverts dans ton navigateur.",
+    ],
+  },
   {
     version: "0.5.2",
     changes: [
