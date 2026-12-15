@@ -157,13 +157,15 @@ fn attach_images(ctx: &Ctx, user: &mut Message) {
 }
 
 async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
+    // L'Assistant n'a ni skills ni /init : ce sont des outils de projet.
+    let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
     // Des fichiers sans un mot : le modèle sait qu'il n'y a pas de demande à deviner.
     if text.trim().is_empty() && let Some(c) = &mut context {
         c.push_str(FILES_ONLY_NOTE);
     }
     // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
-    let skills = if origin.is_none() && text.trim_start().starts_with('/') {
+    let skills = if origin.is_none() && !assistant && text.trim_start().starts_with('/') {
         crate::skills::list(&project_root(ctx))
     } else {
         Vec::new()
@@ -172,7 +174,7 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
     // « init » passe avant la commande de Willy.
     let loaded = match crate::skills::invoked(&skills, &text) {
         Some(skill) => Some(crate::skills::invocation_context(skill)?),
-        None if origin.is_none() && is_init(&text) => Some(init_context(&ctx.root)),
+        None if origin.is_none() && !assistant && is_init(&text) => Some(init_context(&ctx.root)),
         None => None,
     };
     if let Some(loaded) = loaded {
@@ -199,7 +201,7 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     let handoff = handoff_note(&ctx.settings, &history);
     if let Some(last) = history.last_mut() {
-        if permission_mode(ctx) == "yolo" {
+        if permission_mode(ctx) == "yolo" && !assistant {
             last.content.push_str(AUTONOMOUS_NOTE);
         }
         last.content.push_str(&handoff.unwrap_or_default());
@@ -222,6 +224,12 @@ pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<S
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
 async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
+    // L'Assistant a ses propres outils, qui agissent dans sa machine ; ni plan, ni sous-agents.
+    if ctx.state.store.is_assistant(&ctx.session_id) {
+        let specs = prompt::assistant_specs(&ctx.state, &ctx.session_id);
+        agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
+        return Ok(());
+    }
     load_extensions(ctx).await;
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
@@ -316,6 +324,9 @@ pub async fn run_plan(ctx: Ctx, text: String) {
 }
 
 async fn plan(ctx: &Ctx, text: String) -> Result<()> {
+    if ctx.state.store.is_assistant(&ctx.session_id) {
+        bail!("/plan sert aux sessions de code, pas à l'Assistant");
+    }
     let user = Message::user(text.clone());
     ctx.state.store.add_message(&ctx.session_id, None, &user)?;
     title_session(ctx, &user)?;

@@ -59,6 +59,7 @@
     ],
     "macOS": {
       "signingIdentity": "-",
+      "entitlements": "Willy.entitlements",
       "minimumSystemVersion": "11.0"
     },
     "category": "DeveloperTool",

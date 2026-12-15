@@ -49,6 +49,12 @@ tauri-plugin-process = "2"
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 tokio-tungstenite = "0.30.0"
+# Machine de l'Assistant : image Debian (.tar.xz) décompressée sans outil externe (machine/image.rs).
+lzma-rust2 = { version = "0.25", features = ["xz"] }
+tar = "0.4"
+# Place libre et clonage du disque de la machine (machine.rs, machine/snapshots.rs), arrêt d'un
+# serveur lancé par l'agent avec toute sa descendance (servers/process.rs).
+libc = "0.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -59,9 +65,14 @@ opt-level = 3
 panic = "abort"
 strip = true
 
-# Arrêt d'un serveur lancé par l'agent avec toute sa descendance (servers/process.rs).
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+# Machine de l'Assistant : Virtualization.framework d'Apple (machine/vz.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-virtualization = "0.3"
+objc2-app-kit = "0.3"
+block2 = "0.6"
+dispatch2 = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

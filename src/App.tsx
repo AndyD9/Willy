@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, ASSISTANT_PROJECT, type Space, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -24,12 +24,13 @@ import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
 import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
 import { SessionHeader } from "./components/SessionHeader";
+import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
 import { ServersBar } from "./components/ServersBar";
 import { CanvasPanel } from "./components/canvas/CanvasPanel";
 import { ComposerFooter } from "./components/ComposerFooter";
 import { UpdateCard } from "./components/UpdateCard";
-import { EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
+import { AssistantWelcome, EmptyChat, EmptySession, SessionStart, Welcome, type StartAction } from "./components/Welcome";
 import { ChangelogDialog } from "./components/ChangelogDialog";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { AgentTerminal } from "./components/AgentTerminal";
@@ -44,6 +45,9 @@ import { useDevServers } from "./hooks/useDevServers";
 import { useCanvas } from "./hooks/useCanvas";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
+import { NewObjective } from "./components/objectives/NewObjective";
+import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
+import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { useAgentEvents } from "./hooks/useAgentEvents";
 import { useReplay } from "./hooks/useReplay";
 import { useShortcuts } from "./hooks/useShortcuts";
@@ -52,6 +56,8 @@ import {
   ArrowDown,
   Book,
   Branch,
+  Chat as ChatIcon,
+  Clock,
   Columns,
   Diff,
   Folder,
@@ -61,9 +67,13 @@ import {
   Plus,
   Refresh,
   Search,
+  Stop,
   Frames,
   Terminal as TermIcon,
 } from "./components/icons";
+
+/** Clé du stockage local qui garde la partie affichée. */
+const SPACE_KEY = "willy.space";
 
 /** Colonne de lecture, centrée et bordée de deux filets : le fil, la zone de saisie, l'accueil de session. */
 const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
@@ -71,6 +81,12 @@ const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
 export default function App() {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
+  const [newObjective, setNewObjective] = useState(false);
+  /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
+  // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
+  const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "assistant" ? "assistant" : "code"));
+  /** Dernière session ouverte dans chaque partie, rouverte en y revenant. */
+  const lastIn = useRef<Record<Space, string | null>>({ assistant: null, code: null });
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -120,6 +136,7 @@ export default function App() {
   } = useServer();
   const {
     projects,
+    assistant,
     sessions,
     sessionsRef,
     active,
@@ -458,8 +475,28 @@ export default function App() {
       await ask({ title: "Impossible de vérifier les mises à jour", message: r.message, alert: true });
   }
 
+  function setSpace(next: Space) {
+    setSpaceState(next);
+    localStorage.setItem(SPACE_KEY, next);
+  }
+
+  /** Passe dans l'autre partie, sur la dernière session qu'on y avait ouverte. */
+  async function switchSpace(next: Space) {
+    if (next === space || !(await leaveSettings())) return;
+    setSpace(next);
+    const id = lastIn.current[next];
+    const back = id ? Object.values(sessions).flat().find((s) => s.id === id) : undefined;
+    if (back) selectSession(back);
+    else setActive(null);
+  }
+
+  function newChat() {
+    newSession(ASSISTANT_PROJECT);
+  }
+
   function openNewSession() {
-    const pid = active?.project_id ?? projects[0]?.id;
+    if (space === "assistant") return newChat();
+    const pid = (chat ? null : active?.project_id) ?? projects[0]?.id;
     if (pid) newSession(pid);
     else addProject();
   }
@@ -486,7 +523,7 @@ export default function App() {
       return next;
     });
   useShortcuts({
-    blocked: !!(dialog || editedFile || showSettings || confirmNode || renaming),
+    blocked: !!(dialog || newObjective || editedFile || showSettings || confirmNode || renaming),
     palette,
     active,
     view,
@@ -523,12 +560,32 @@ export default function App() {
       .catch(() => {});
   }, [badge]);
 
-  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages.
+  // Une session ouverte par un autre chemin (palette, comparaison…) passe devant les réglages,
+  // et amène dans sa partie.
   useEffect(() => {
     setShowSettings(false);
+    if (!active) return;
+    const in_ = active.project_id === ASSISTANT_PROJECT ? "assistant" : "code";
+    lastIn.current[in_] = active.id;
+    if (in_ !== space) setSpace(in_);
   }, [active?.id]);
 
-  const project = active ? projects.find((p) => p.id === active.project_id) : undefined;
+  /** La session ouverte est une conversation de l'Assistant : pas d'outils de code autour. */
+  const chat = active?.project_id === ASSISTANT_PROJECT;
+  /** La machine de l'Assistant, pour sa barre dans l'en-tête. */
+  const machine = useMachine();
+  /** L'Assistant n'existe que là où sa machine peut tourner (Mac Apple Silicon, macOS 14 et plus). */
+  const assistantOk = machine.status?.supported === true;
+  useEffect(() => {
+    if (machine.status && !machine.status.supported && space === "assistant") setSpace("code");
+  }, [machine.status?.supported]);
+  const objectives = useObjectives();
+  const objective = active && chat ? objectives.find((o) => o.session_id === active.id) : undefined;
+  const openObjective = (id: string) => {
+    const s = (sessions[ASSISTANT_PROJECT] ?? []).find((x) => x.id === id);
+    if (s) selectSession(s);
+  };
+  const project = active ? (chat ? (assistant ?? undefined) : projects.find((p) => p.id === active.project_id)) : undefined;
 
   // Skills du projet ouvert, pour les proposer après « / ».
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -552,7 +609,7 @@ export default function App() {
   /** Session ouverte et encore vide : le titre, la zone de saisie, puis les raccourcis. */
   const empty = !!view && view.blocks.length === 0;
   const startActions: StartAction[] = [];
-  if (empty && active && project) {
+  if (empty && active && project && !chat) {
     if (!active.agent)
       startActions.push({ label: "/plan", icon: <ListCheck />, mono: true, run: () => setDraft({ text: "/plan ", attachments: [], nonce: Date.now() }) });
     if (canCompare) startActions.push({ label: "Comparer des moteurs", icon: <Columns />, run: () => setDialog("engines") });
@@ -568,9 +625,20 @@ export default function App() {
       : [];
 
   const paletteActions: PaletteAction[] = [];
-  const here = project ?? projects[0];
+  const here = (chat ? undefined : project) ?? projects[0];
+  if (assistantOk) {
+    paletteActions.push({ id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: newChat });
+    paletteActions.push({ id: "objective", label: "Nouvel objectif de l'Assistant", icon: <Clock />, run: () => setNewObjective(true) });
+  }
+  if (objectives.some((o) => o.state === "active"))
+    paletteActions.push({
+      id: "stop-all",
+      label: "Arrêt d'urgence de l'Assistant",
+      icon: <Stop />,
+      run: () => objectivesApi.stopAll().catch((e) => showError("Arrêt d'urgence impossible", e)),
+    });
   if (here) {
-    paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: `${MOD}N`, run: () => newSession(here.id) });
+    paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: space === "code" ? `${MOD}N` : undefined, run: () => newSession(here.id) });
     if (here.is_git)
       paletteActions.push({ id: "new-iso", label: `Nouvelle session isolée dans ${here.name}`, icon: <Branch />, run: () => newSession(here.id, true) });
   }
@@ -586,7 +654,7 @@ export default function App() {
     if (p.id !== here?.id)
       paletteActions.push({ id: `new-${p.id}`, label: `Nouvelle session dans ${p.name}`, icon: <Plus />, run: () => newSession(p.id) });
   paletteActions.push({ id: "add", label: "Ajouter un dossier", icon: <Folder />, run: addProject });
-  if (active) {
+  if (active && !chat) {
     paletteActions.push(
       { id: "term", label: showTerminal ? "Masquer le terminal" : "Afficher le terminal", icon: <TermIcon />, hint: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
       { id: "canvas", label: showCanvas ? "Masquer le canevas de design" : "Afficher le canevas de design", icon: <Frames />, run: () => setShowCanvas((v) => !v) },
@@ -614,6 +682,16 @@ export default function App() {
   return (
     <div className="h-full flex">
       <Sidebar
+        space={space}
+        assistant={assistantOk}
+        onSpace={switchSpace}
+        onNewChat={async () => {
+          if (await leaveSettings()) newChat();
+        }}
+        onNewObjective={async () => {
+          if (await leaveSettings()) setNewObjective(true);
+        }}
+        objectives={new Set(objectives.map((o) => o.session_id))}
         projects={projects}
         sessions={sessions}
         activeSession={active?.id ?? null}
@@ -647,7 +725,17 @@ export default function App() {
       <main className="relative flex-1 min-w-0 flex flex-col bg-bg">
         <SpeakerProvider value={speakers}>
         <header data-tauri-drag-region className="h-10 shrink-0 flex items-stretch border-b border-line">
-          {active && project && (
+          {active && chat && (
+            <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center px-4">
+              <span data-tauri-drag-region className="text-sm font-medium truncate">
+                {active.title}
+              </span>
+            </div>
+          )}
+          {active && chat && machine.status && (
+            <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
+          )}
+          {active && project && !chat && (
             <SessionHeader
               session={active}
               project={project}
@@ -663,6 +751,8 @@ export default function App() {
             />
           )}
         </header>
+        {chat && machine.status?.control && <HandBack />}
+        {objective && <ObjectiveBar objective={objective} />}
 
         {active && view && project ? (
           <>
@@ -702,7 +792,7 @@ export default function App() {
                   et compensée par pr-3 sur les zones voisines, pour que les filets s'alignent. */}
               <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
                 {empty ? (
-                  <EmptySession projectName={project.name} branch={active.branch} />
+                  chat ? <EmptyChat /> : <EmptySession projectName={project.name} branch={active.branch} />
                 ) : (
                   <TranscriptActionsProvider
                     value={{
@@ -767,7 +857,8 @@ export default function App() {
                   onStop={() => api.cancelTurn(active.id)}
                   onCommand={runCommand}
                   localCommands={!agent}
-                  skills={skills}
+                  skills={chat ? [] : skills}
+                  chat={chat}
                   onEditLast={byAgent ? undefined : editLast}
                   draft={draft}
                   quote={quote}
@@ -781,13 +872,15 @@ export default function App() {
                         mode={mode}
                         // La jauge mesure le contexte du modèle local, pas celui d'un agent CLI.
                         usage={agent ? null : view.usage}
-                        agents={view.running ? [] : takeOverAgents(view.blocks, installed)}
+                        // L'Assistant reste au modèle local : les agents CLI travaillent dans un dossier.
+                        agents={view.running || chat ? [] : takeOverAgents(view.blocks, installed)}
                         agent={
                           active.agent && agent
                             ? { id: active.agent, name: agent.name, onTerminal: () => setInTerminal(active.id, true) }
                             : undefined
                         }
                         running={view.running}
+                        chat={chat}
                         compare={
                           canCompare
                             ? {
@@ -813,12 +906,13 @@ export default function App() {
                     recent={recent}
                     engineOf={(s) => (s.agent ? agentName(agents, s.agent) : "modèle local")}
                     onSelectSession={selectSession}
+                    chat={chat}
                   />
                 </div>
               </div>
             )}
             </div>
-            {showCanvas && (
+            {showCanvas && !chat && (
               <CanvasPanel
                 sessionId={active.id}
                 overview={canvas.overview}
@@ -831,7 +925,7 @@ export default function App() {
               />
             )}
             {/* Le canevas prend la place du panneau de la session. */}
-            {!showCanvas && settings && project && (
+            {!showCanvas && settings && project && !chat && (
               <SidePanel
                 view={view}
                 session={active}
@@ -853,7 +947,7 @@ export default function App() {
             )}
             </div>
             )}
-            {showTerminal && (
+            {showTerminal && !chat && (
               <TerminalPanel
                 sessionId={active.id}
                 cwd={active.worktree ?? project.path}
@@ -863,6 +957,14 @@ export default function App() {
               />
             )}
           </>
+        ) : space === "assistant" ? (
+          <AssistantWelcome
+            model={settings?.roles.main.model}
+            onNewChat={newChat}
+            onNewObjective={() => setNewObjective(true)}
+            objectives={objectives}
+            onOpenObjective={openObjective}
+          />
         ) : (
           <Welcome
             projects={projects}
@@ -876,8 +978,9 @@ export default function App() {
         {showSettings && settings && (
           <SettingsPage
             settings={settings}
-            projectId={active?.project_id ?? projects[0]?.id ?? null}
+            projectId={(chat ? null : active?.project_id) ?? projects[0]?.id ?? null}
             onSkillsChange={loadSkills}
+            assistant={assistantOk}
             onSave={saveSettings}
             onDirty={setSettingsDirty}
             onClose={leaveSettings}
@@ -962,6 +1065,16 @@ export default function App() {
             selectSession(s);
           }}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {newObjective && (
+        <NewObjective
+          onClose={() => setNewObjective(false)}
+          onCreated={async (s) => {
+            setNewObjective(false);
+            await refreshSessions(ASSISTANT_PROJECT);
+            await selectSession(s);
+          }}
         />
       )}
       {dialog === "changelog" && <ChangelogDialog version={updater.version} onClose={() => setDialog(null)} />}

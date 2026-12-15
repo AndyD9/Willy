@@ -6,6 +6,14 @@ et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa
 Une session peut aussi être confiée à un agent CLI que tu as déjà (Claude Code, Gemini CLI…), sur
 ton abonnement, et repasser au modèle local en cours de route.
 
+Deux parties, qu'on choisit en haut de la barre latérale. **Code**, l'agent dans tes dossiers de
+projet : tout ce qui suit. **Assistant** (macOS 14 et plus, Apple Silicon), un chat pour le
+quotidien où l'agent a son propre ordinateur : une machine Linux avec un bureau, lancée par l'app
+elle-même, où il installe, navigue, clique et laisse tourner ce qu'il veut sans toucher à ton Mac.
+Il garde une mémoire et mène seul des objectifs sur la durée (voir [L'Assistant](#lassistant) et
+[La machine](#la-machine) ; le plan est dans [docs/PLAN-assistant.md](docs/PLAN-assistant.md)).
+Sous Windows, sur un Mac Intel ou avant macOS 14, Willy n'a que Code.
+
 ![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
 
 ## En images
@@ -151,6 +159,102 @@ restent à toi. La session s'affiche en direct dans l'app, les messages du super
 tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
 Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
+## L'Assistant
+
+La bulle en haut de la barre latérale ouvre l'Assistant, les chevrons `</>` ouvrent Code. La partie
+choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
+sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
+mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
+quotidien, et des outils qui agissent dans **sa machine**, jamais sur ton Mac : `bash`, les outils
+de fichiers (mêmes noms qu'en Code, chemins depuis `/home/willy`) et `computer_look`,
+`computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag` (arbre
+d'accessibilité numéroté et capture d'écran, rendus après chaque geste). Le web passe par Chromium,
+dans la machine. Le premier outil allume la machine si elle est éteinte (ou la sort de pause) et
+attend son bureau ; elle doit avoir été préparée une fois dans Réglages → Machine. Rien n'y demande
+d'autorisation : elle est séparée de ton Mac, dont elle ne voit que le dossier d'échange et les
+dossiers que tu lui as donnés. Ni
+commandes, ni skills, ni agent CLI, ni panneau latéral, terminal ou mode d'autorisation autour du fil.
+
+Essai avec un vrai modèle (un serveur compatible OpenAI, réglé par `WILLY_TEST_*`) et la vraie machine :
+
+```bash
+cd src-tauri && WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091 cargo test --lib real_model_uses_its_computer -- --ignored --nocapture
+```
+
+## La machine
+
+Réglages → **Machine**. « Préparer la machine » télécharge l'image officielle de Debian 13 pour
+arm64 (300 Mo, version figée et vérifiée par sa somme SHA-512) et en fait le disque de la
+machine. « Démarrer » la lance avec Virtualization.framework, le framework d'Apple : rien à
+installer. Au premier démarrage, elle installe le bureau Xfce et Chromium (environ 1,5 Go depuis
+les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une dizaine de secondes.
+
+- **Où** : `~/Library/Application Support/dev.willy.app/machine/` (disque creux de 20 Go au plus,
+  environ 4 Go réellement écrits après l'installation). « Supprimer la machine » efface tout.
+- **Dedans** : l'utilisateur `willy`, sans mot de passe, administrateur (`sudo`), session ouverte
+  automatiquement ; la langue, le clavier et le fuseau du Mac. Internet par le NAT de macOS.
+- **Dossier d'échange** : `~/Willy/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
+  seul dossier de ton Mac qu'elle voit d'office.
+- **Dossiers du Mac**, sur demande : l'agent en demande un avec `request_folder` (chemin, raison,
+  écriture ou non), tu réponds sur la carte d'autorisation, et il apparaît dans `~/Mac/<nom>`,
+  machine allumée. Lecture seule sauf accord pour écrire. Réglages → Machine → Dossiers du Mac :
+  la liste, les droits, en donner un toi-même, en retirer. Jamais ton dossier personnel entier,
+  `~/Library`, les dossiers cachés, ni rien hors de ton dossier personnel ou de `/Volumes`
+  (`machine/folders.rs`). Gardés dans `machine.json`.
+- **Ressources** : 4 cœurs et 4 Go de mémoire par défaut, modifiables machine éteinte.
+- **willy-guest** : l'agent dans la machine, par lequel l'app la pilote. Un script Python
+  (`src-tauri/src/machine/guest.py`, Python est déjà dans Debian) que l'app y dépose à chaque
+  démarrage ; il écoute sur vsock (port 7322) et sait lancer des commandes (sortie au fil de
+  l'eau), lire, écrire et lister des fichiers, faire une capture de l'écran, lire l'arbre
+  d'accessibilité des fenêtres (éléments numérotés) et jouer clavier et souris avec xdotool.
+  Les outils de l'Assistant passent par lui ; ses paquets (xdotool, Pillow, AT-SPI, et les traductions
+  de Chromium) s'installent d'eux-mêmes au démarrage s'il en manque.
+- **L'écran** : dans une conversation de l'Assistant, la barre de l'en-tête donne l'état de la
+  machine, sa mémoire et son disque. « Voir l'écran » ouvre une fenêtre avec l'écran en direct
+  (`VZVirtualMachineView`) : tu regardes, ta souris et ton clavier n'y passent pas. « Prendre la
+  main » te les donne ; l'agent attend alors avant sa prochaine action. « Rendre la main » (ou
+  fermer la fenêtre) le relance, avec ce que tu as écrit pour lui sur ce que tu as fait.
+- **Instantanés** : copies du disque par `clonefile` (APFS : instantanées, sans place au départ).
+  Une par jour se prend au démarrage, machine encore éteinte ; les sept dernières sont gardées.
+  Réglages → Machine en prend une à la main (machine allumée : écritures vidées, pause le temps
+  de la copie) et y revient (la machine est éteinte d'abord).
+- **Réseau** : tout ce qui, dans la machine, suit le proxy de son environnement (curl, apt,
+  Chromium, pip…) passe par `127.0.0.1:3128`, que willy-guest relaie par vsock à l'app. L'app note
+  le domaine demandé (des requêtes HTTPS, le domaine seulement, pas le contenu) et ouvre la
+  connexion elle-même ; elle refuse les adresses propres au Mac (`127.0.0.1`…). Réglages →
+  **Réseau** : le journal par heure, domaine et conversation (`reseau.jsonl`, dans le dossier de la
+  machine), et l'interrupteur. Couper Internet débranche la carte réseau de la machine (à chaud) et
+  ferme le proxy ; l'agent peut alors demander à le rebrancher (`request_internet`, avec sa
+  raison). Limite : l'agent est administrateur de sa machine et peut se passer du proxy tant
+  qu'Internet est branché.
+- **Mémoire** : `~/memoire` dans la machine, gardé sur le Mac (`machine/memoire`, monté à chaque
+  démarrage). L'app donne `MEMOIRE.md` au modèle au début de chaque conversation de l'Assistant,
+  sans démarrer la machine, avec le nom des autres fichiers. L'accueil de l'Assistant l'ouvre dans
+  le Finder (« Sa mémoire »).
+- **Objectifs** (« Nouvel objectif ») : une conversation que l'Assistant mène seul. Il a trois
+  outils de plus : `schedule_wake` (dans N minutes, à « HH:MM » ou à une date, répété chaque heure,
+  jour ou semaine), `objective_log` (journal de bord) et `objective_done`. L'app le relance à
+  l'heure dite tant qu'elle tourne : avec un réveil en attente, fermer la fenêtre la cache (le
+  Dock la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
+  retard. Budget de travail seul par jour (60 min par défaut) : le tour est arrêté au bout, et le
+  réveil suivant attend le lendemain. En tête de la conversation : état, prochain réveil, budget,
+  « Réveiller », « Pause » et le journal ; sur l'accueil, ce qui a été fait depuis ta dernière
+  visite, et l'arrêt d'urgence (objectifs en pause, tours arrêtés, machine en pause). Gardés dans
+  `assistant/objectifs.json`.
+- Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
+  ne démarre pas.
+
+En développement, `cargo run`, `pnpm tauri dev` et `cargo test` signent le programme avec
+l'entitlement de virtualisation (`src-tauri/.cargo/config.toml`, `scripts/run-signed.sh`) ; l'app
+construite le reçoit de `src-tauri/Willy.entitlements`. Essai de bout en bout, qui télécharge
+l'image, démarre la vraie machine et passe par chaque opération de willy-guest (sa capture d'écran
+est écrite dans le dossier temporaire ; `WILLY_MACHINE_PROBE='une commande'` y lance en plus une
+commande et affiche sa sortie, pour examiner la machine) :
+
+```bash
+cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
+```
+
 ## Choisir qui travaille : le modèle local ou un agent CLI
 
 Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
@@ -219,11 +323,14 @@ src/                     Interface React + Tailwind
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas
-  components/            Sidebar, Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+  components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
+                         (MachineBar) et ses commandes (machineApi.ts)
+  components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
+  components/            Sidebar (bascule Assistant / Code), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
-                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil et session vide), UpdateCard,
+                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant et de Code, session vide), UpdateCard,
                          ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
   components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
                          Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
@@ -232,7 +339,7 @@ src-tauri/src/           Cœur en Rust
                          Un fork la change ici, dans src/appId.ts et tauri.conf.json (un test les compare)
   agent/                 mod.rs (tours, /plan, run_script) · step_loop.rs (boucle d'agent, anti-boucle)
                          · dispatch.rs (outils, sous-agents `task`, autorisations) · context.rs (budget de
-                         contexte, résumés) · prompt.rs (prompt système)
+                         contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
   agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
@@ -245,6 +352,7 @@ src-tauri/src/           Cœur en Rust
   batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
+  objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
@@ -260,12 +368,20 @@ src-tauri/src/           Cœur en Rust
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
-  store.rs               SQLite : projets, sessions, messages, plan, réglages
+  store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
+  machine.rs             La machine de l'Assistant : préparation, démarrage, arrêt, état ; machine/vz.rs
+                         (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
+                         (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
+                         · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
+                         · tools.rs (outils de l'Assistant, qui agissent dans la machine)
+                         · screen.rs (fenêtre de l'écran en direct) et snapshots.rs (instantanés)
+                         · network.rs (proxy journalisé de la machine, joint par vsock)
+                         · folders.rs (dossiers du Mac donnés sur demande)
   canvas.rs              Canevas de design (outils canvas_*) : cadres HTML/CSS dans design/<canevas>/ du projet ;
                          canvas/server.rs (serveur local des cadres, derrière un jeton) · inspect.js (script
                          de retouche glissé dans la page sur demande)
@@ -273,7 +389,7 @@ src-tauri/src/           Cœur en Rust
                          avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
                          laissés par un Willy tué)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal, servers, canvas
+                         mcp, skills, index, terminal, servers, canvas, machine, objectives
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
@@ -470,6 +586,11 @@ WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MO
 `WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
 demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
 `real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
+Sur un Mac Apple Silicon, ils lancent aussi ceux de la machine (`machine::tests::real_machine`,
+`real_model_uses_its_computer`, `real_model_asks_for_internet`, `real_model_pursues_an_objective`,
+`real_model_asks_for_a_folder`) : la première fois, ils préparent la machine (environ 2 Go
+téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_model_asks_for
+--skip real_model_pursues` les écarte.
 
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
 `real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :

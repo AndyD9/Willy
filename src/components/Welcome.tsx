@@ -1,22 +1,24 @@
 import type { ReactNode } from "react";
 import type { Project, Session } from "../api";
 import { ago } from "../appHelpers";
+import { Chat, Clock, Folder, Plus } from "./icons";
+import { SinceLastVisit } from "./objectives/SinceLastVisit";
+import type { Objective } from "./objectives/objectivesApi";
 import { APP_NAME } from "../appId";
-import { Folder, Plus } from "./icons";
 import { Kbd, MOD } from "./Kbd";
 
-/** Aucune session ouverte. */
-export function Welcome(p: { projects: Project[]; model: string | undefined; onAddProject: () => void; onNewSession: (projectId: string) => void }) {
+/** Accueil d'une partie sans session ouverte : logo, titre, phrase, modèle actuel, puis le bouton. */
+function Intro(p: { label: string; title: string; text: string; model: string | undefined; children: ReactNode; below?: ReactNode }) {
   return (
-    <div className="flex-1 flex items-center justify-center">
+    <div className="flex-1 flex flex-col items-center justify-center overflow-y-auto p-8">
       <div className="text-center max-w-sm">
         <div className="mx-auto mb-4 size-12 bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
           W
         </div>
-        <div className="label mb-2">{APP_NAME}</div>
-        <h1 className="text-xl font-medium tracking-tight mb-2">Un agent dans tes dossiers</h1>
+        <div className="label mb-2">{p.label}</div>
+        <h1 className="text-xl font-medium tracking-tight mb-2">{p.title}</h1>
         <p className="text-sm text-muted mb-6">
-          Il travaille avec tes modèles locaux.
+          {p.text}
           {p.model && (
             <>
               {" "}
@@ -24,17 +26,70 @@ export function Welcome(p: { projects: Project[]; model: string | undefined; onA
             </>
           )}
         </p>
-        {p.projects.length === 0 ? (
-          <button onClick={p.onAddProject} className="btn btn-primary h-8 px-4 text-sm">
-            <Folder />
-            Ajouter un dossier
-          </button>
-        ) : (
-          <button onClick={() => p.onNewSession(p.projects[0].id)} className="btn btn-primary h-8 px-4 text-sm">
-            <Plus />
-            Nouvelle session dans {p.projects[0].name}
-          </button>
-        )}
+        {p.children}
+      </div>
+      {p.below}
+    </div>
+  );
+}
+
+/** Partie Assistant, aucune conversation ouverte. */
+export function AssistantWelcome(p: {
+  model: string | undefined;
+  onNewChat: () => void;
+  onNewObjective: () => void;
+  objectives: Objective[];
+  onOpenObjective: (sessionId: string) => void;
+}) {
+  return (
+    <Intro
+      label="Assistant"
+      title="Un assistant pour tous les jours"
+      text="Écrire, organiser, chercher une idée : il répond avec tes modèles locaux."
+      model={p.model}
+      below={<SinceLastVisit objectives={p.objectives} onOpen={p.onOpenObjective} />}
+    >
+      <div className="flex justify-center gap-2">
+        <button onClick={p.onNewChat} className="btn btn-primary h-8 px-4 text-sm">
+          <Chat />
+          Nouvelle conversation
+        </button>
+        <button onClick={p.onNewObjective} className="btn h-8 px-4 text-sm" title="Un travail qu'il mène seul, sur la durée">
+          <Clock />
+          Nouvel objectif
+        </button>
+      </div>
+    </Intro>
+  );
+}
+
+/** Partie Code, aucune session ouverte. */
+export function Welcome(p: { projects: Project[]; model: string | undefined; onAddProject: () => void; onNewSession: (projectId: string) => void }) {
+  return (
+    <Intro label="Code" title="Un agent dans tes dossiers" text="Il travaille avec tes modèles locaux." model={p.model}>
+      {p.projects.length === 0 ? (
+        <button onClick={p.onAddProject} className="btn btn-primary h-8 px-4 text-sm">
+          <Folder />
+          Ajouter un dossier
+        </button>
+      ) : (
+        <button onClick={() => p.onNewSession(p.projects[0].id)} className="btn btn-primary h-8 px-4 text-sm">
+          <Plus />
+          Nouvelle session dans {p.projects[0].name}
+        </button>
+      )}
+    </Intro>
+  );
+}
+
+/** Conversation de l'Assistant encore vide. */
+export function EmptyChat() {
+  return (
+    <div className="pt-[12vh] pb-4 text-center">
+      <div className="label mb-3">Assistant</div>
+      <h1 className="text-2xl font-medium tracking-tight mb-2">Qu'est-ce qu'on fait aujourd'hui ?</h1>
+      <div className="text-sm text-muted">
+        Il travaille dans son propre ordinateur, avec le web. Pour lui passer des fichiers : ~/{APP_NAME}/Échange.
       </div>
     </div>
   );
@@ -79,7 +134,10 @@ export function SessionStart(p: {
   /** Qui mène cette session (« modèle local », « Claude Code »…). */
   engineOf: (s: Session) => string;
   onSelectSession: (s: Session) => void;
+  /** Conversation de l'Assistant : on y parle de conversations, pas de sessions. */
+  chat?: boolean;
 }) {
+  const noun = p.chat ? "conversation" : "session";
   return (
     <>
       {p.actions.length > 0 && (
@@ -101,7 +159,7 @@ export function SessionStart(p: {
           <Kbd>{MOD}K</Kbd> chercher
         </span>
         <span className="flex items-center gap-2">
-          <Kbd>{MOD}N</Kbd> nouvelle session
+          <Kbd>{MOD}N</Kbd> nouvelle {noun}
         </span>
         <span className="flex items-center gap-2">
           <Kbd>Échap</Kbd> interrompre
@@ -109,7 +167,7 @@ export function SessionStart(p: {
       </div>
       {p.recent.length > 0 && (
         <div className="mt-auto pt-8">
-          <div className="label h-8 flex items-center">Sessions récentes</div>
+          <div className="label h-8 flex items-center">{noun}s récentes</div>
           <div className={CELLS}>
             {p.recent.map((s) => (
               <button

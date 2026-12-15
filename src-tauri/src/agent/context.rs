@@ -30,6 +30,10 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
     let history = state.store.history(session_id)?;
     let ep = settings.endpoint(RoleName::Main);
+    if state.store.is_assistant(session_id) {
+        let (prompt, specs) = (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
+        return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
+    }
     let skills = crate::skills::list(root);
     let mut specs = tools::specs(true);
     specs.extend(crate::skills::spec(&skills));

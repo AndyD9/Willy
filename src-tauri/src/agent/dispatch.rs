@@ -45,6 +45,12 @@ pub(crate) async fn run_tool(
 ) -> Result<ToolOutput> {
     let mut args = tools::parse_args(&call.arguments)?;
     tools::validate_args(&call.name, &mut args)?;
+    if ctx.state.store.is_assistant(&ctx.session_id) {
+        if let Some(out) = crate::objectives::execute(&ctx.state, &ctx.session_id, &call.name, &args) {
+            return out.map(ToolOutput::from);
+        }
+        return run_in_machine(ctx, parent, &call.name, &args).await;
+    }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
     }
@@ -68,6 +74,96 @@ pub(crate) async fn run_tool(
         return read_image(ctx, &path, mime);
     }
     Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// Outil de l'Assistant : il agit dans sa machine, allumée s'il le faut, sans demander
+/// d'autorisation (elle est séparée du Mac). Si l'utilisateur a la main sur la machine, l'outil
+/// attend qu'il la rende, et le résultat commence par ce qu'il a dit en la rendant. L'image rendue
+/// (capture, image lue) est gardée pour le fil, et pour un modèle qui lit les images.
+async fn run_in_machine(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -> Result<ToolOutput> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine;
+        let role = if parent.is_some() { RoleName::Subagent } else { RoleName::Main };
+        let sees = ctx.settings.sees_images(role);
+        ctx.state.machine.note_session(&ctx.session_id);
+        if name == "request_internet" {
+            return request_internet(ctx, parent, args).await;
+        }
+        if name == "request_folder" {
+            return request_folder(ctx, parent, args).await;
+        }
+        let notice = |message: &str| ctx.emit(parent, AgentEvent::Notice { message: message.to_string() });
+        let run = async {
+            let handback = ctx.state.machine.await_control(notice).await;
+            let guest = crate::machine::Machine::ready_guest(&ctx.state, notice).await?;
+            let out = crate::machine::tools::execute(&guest, name, args, sees).await;
+            Ok::<_, anyhow::Error>((handback, out))
+        };
+        let (handback, out) = tokio::select! {
+            r = run => r?,
+            _ = ctx.cancel.cancelled() => bail!("interrompu"),
+        };
+        let before = handback.map(|note| crate::machine::tools::handback_text(&note)).unwrap_or_default();
+        let out = out.map_err(|e| anyhow!("{before}{e:#}"))?;
+        let mut text = format!("{before}{}", out.text);
+        let pictures: Vec<_> = out
+            .image
+            .and_then(|(mime, bytes)| crate::images::Picture::new(mime, &base64::engine::general_purpose::STANDARD.encode(bytes)))
+            .into_iter()
+            .collect();
+        let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
+        if !images.is_empty() && !text.contains("[image ") {
+            text.push_str("\n\n[image image/png]");
+        }
+        Ok(ToolOutput { text, handoff: None, images })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (ctx, parent, name, args);
+        bail!("la machine de l'Assistant ne tourne que sur macOS")
+    }
+}
+
+/// `request_internet` : l'agent demande à l'utilisateur de rebrancher Internet dans sa machine.
+#[cfg(target_os = "macos")]
+async fn request_internet(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result<ToolOutput> {
+    let dir = crate::machine::Paths::new(&ctx.state.data_dir);
+    let text = if crate::machine::Config::load(&dir.config()).internet {
+        "Internet est déjà branché dans ta machine. Si une requête échoue, la cause est ailleurs.".to_string()
+    } else {
+        let reason = args["reason"].as_str().unwrap_or_default().trim().to_string();
+        ask_permission(ctx, parent, "request_internet", "Rebrancher Internet dans la machine".into(), reason).await?;
+        ctx.state.machine.set_internet(&ctx.state.data_dir, true)?;
+        ctx.state.signal("machine", "");
+        "L'utilisateur a rebranché Internet dans ta machine.".to_string()
+    };
+    Ok(ToolOutput { text, handoff: None, images: vec![] })
+}
+
+/// `request_folder` : l'agent demande un dossier du Mac. Refusé d'emblée s'il ne peut pas être
+/// donné (`folders::check`) ; sinon l'utilisateur répond sur la carte d'autorisation.
+#[cfg(target_os = "macos")]
+async fn request_folder(ctx: &Ctx, parent: Option<&str>, args: &Value) -> Result<ToolOutput> {
+    use crate::machine::{Config, Paths, folders};
+    let data = &ctx.state.data_dir;
+    let home = crate::tools::home_dir().unwrap_or_default();
+    let asked = args["path"].as_str().unwrap_or_default();
+    let real = folders::resolve(asked, &home)?;
+    folders::check(&real, &home, data)?;
+    let write = args["write"].as_bool().unwrap_or(false);
+    let current = Config::load(&Paths::new(data).config()).folders.into_iter().find(|f| f.path == real.to_string_lossy());
+    if let Some(f) = current.as_ref().filter(|f| f.write || !write) {
+        return Ok(format!("{} est déjà dans ta machine : ~/Mac/{}.", folders::shown(&real, &home), f.name).into());
+    }
+    let mode = if write { "lecture et écriture" } else { "lecture seule" };
+    let reason = args["reason"].as_str().unwrap_or_default().trim().to_string();
+    let title = format!("Donner {} à la machine ({mode})", folders::shown(&real, &home));
+    ask_permission(ctx, parent, "request_folder", title, reason).await?;
+    let (folder, when) = ctx.state.machine.share_folder(data, &real.to_string_lossy(), write)?;
+    ctx.state.machine.folder_settled(&folder.name).await;
+    ctx.state.signal("machine", "");
+    Ok(format!("L'utilisateur t'a donné {} : ~/Mac/{} ({mode}, {when}).", folders::shown(&real, &home), folder.name).into())
 }
 
 /// `read_file` sur une image, pour un modèle qui les lit : elle est gardée avec celles de la

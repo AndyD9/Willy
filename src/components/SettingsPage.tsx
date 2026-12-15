@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
 import { Check } from "./icons";
 import { Kbd } from "./Kbd";
+import { MachineSection } from "./machine/MachineSection";
+import { NetworkSection } from "./machine/NetworkSection";
 import { ParallelSection, TranscriptSection, UsefulContextSection } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
@@ -27,6 +29,8 @@ interface Props {
   projectId: string | null;
   /** La liste des skills a changé. */
   onSkillsChange: () => void;
+  /** L'Assistant tourne ici (sa machine est possible) : montre Machine et Réseau. */
+  assistant: boolean;
   /** Enregistre ; la page reste ouverte. */
   onSave: (s: Settings) => Promise<void>;
   /** Des modifications ne sont pas enregistrées : l'application prévient avant de quitter la page. */
@@ -34,7 +38,7 @@ interface Props {
   onClose: () => void;
 }
 
-type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise";
+type TabId = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network";
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "models", label: "Modèles", hint: "Les serveurs qui font tourner tes modèles, et le modèle de chaque rôle." },
@@ -43,13 +47,18 @@ const TABS: { id: TabId; label: string; hint: string }[] = [
   { id: "mcp", label: "Connecteurs", hint: "Les outils en plus : Figma, Notion, un navigateur… par des serveurs MCP." },
   { id: "cli", label: "Agents CLI", hint: "Les agents en ligne de commande qui peuvent mener une conversation." },
   { id: "supervise", label: "Pilotage", hint: "Laisser un agent CLI piloter le modèle local." },
+  { id: "machine", label: "Machine", hint: "L'ordinateur de l'Assistant : une machine Linux à lui, sur ton Mac." },
+  { id: "network", label: "Réseau", hint: "Ce que la machine demande sur Internet, et l'interrupteur pour le couper." },
 ];
+const ASSISTANT_TABS: TabId[] = ["machine", "network"];
 
 /**
  * Réglages, en page pleine à la place de la session : sections à gauche, contenu au centre,
  * Enregistrer dans la barre du haut. La barre latérale de l'application reste utilisable.
  */
-export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDirty, onClose }: Props) {
+export function SettingsPage({ settings, projectId, onSkillsChange, assistant, onSave, onDirty, onClose }: Props) {
+  /** Machine et Réseau ne servent qu'à l'Assistant : absents là où il ne tourne pas. */
+  const tabs = assistant ? TABS : TABS.filter((t) => !ASSISTANT_TABS.includes(t.id));
   const [s, setS] = useState<Settings>(settings);
   const [probes, setProbes] = useState<Record<string, Probe>>({});
   const [tab, setTab] = useState<TabId>("models");
@@ -162,7 +171,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
   const mainId = mainServerId(s);
   const serverFor = (r: RoleName) => roleServer(s, r);
 
-  const current = TABS.find((t) => t.id === tab)!;
+  const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const sections: Record<TabId, ReactNode> = {
     models: (
       <>
@@ -195,6 +204,8 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
     mcp: <ConnectorsSection projectId={projectId} />,
     cli: <AgentsSection settings={s} onChange={patch} />,
     supervise: <SuperviseSection settings={s} onChange={patch} />,
+    machine: <MachineSection />,
+    network: <NetworkSection />,
   };
 
   return (
@@ -233,7 +244,7 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
 
       <div className="flex-1 min-h-0 flex">
         <nav className="w-56 shrink-0 py-2 border-r border-line bg-panel overflow-y-auto" aria-label="Sections des réglages">
-          {TABS.map((t, i) => (
+          {tabs.map((t, i) => (
             <button
               key={t.id}
               aria-current={t.id === tab ? "page" : undefined}
@@ -250,10 +261,10 @@ export function SettingsPage({ settings, projectId, onSkillsChange, onSave, onDi
         {/* key : chaque section repart du haut. */}
         <div key={tab} className="flex-1 min-w-0 overflow-y-auto">
           <div className="max-w-2xl mx-auto px-8 py-8">
-            <div className="label mb-2">Réglages · {String(TABS.indexOf(current) + 1).padStart(2, "0")}</div>
+            <div className="label mb-2">Réglages · {String(tabs.indexOf(current) + 1).padStart(2, "0")}</div>
             <h2 className="text-lg font-medium tracking-tight">{current.label}</h2>
             <p className="mt-1 mb-8 pb-8 border-b border-line text-sm text-muted">{current.hint}</p>
-            <div className="space-y-8">{sections[tab]}</div>
+            <div className="space-y-8">{sections[current.id]}</div>
           </div>
         </div>
       </div>

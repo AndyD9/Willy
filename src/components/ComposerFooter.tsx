@@ -22,6 +22,8 @@ export function ComposerFooter(p: {
   agent?: { id: string; name: string; onTerminal?: () => void };
   /** Un tour est en cours : le moteur ne change pas maintenant. */
   running: boolean;
+  /** Conversation de l'Assistant : ses outils agissent dans sa machine, sans autorisation à demander. */
+  chat?: boolean;
   /**
    * La demande peut partir sur plusieurs moteurs à la fois (session encore vide, dépôt git).
    * `names` : les moteurs déjà choisis pour la prochaine demande.
@@ -91,6 +93,7 @@ export function ComposerFooter(p: {
           <Terminal /> Terminal
         </button>
       )}
+      {!p.chat && (
       <span className="relative flex items-stretch">
         <select
           title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
@@ -113,6 +116,7 @@ export function ComposerFooter(p: {
         </select>
         {mode === "yolo" && <Sparkles />}
       </span>
+      )}
       {usage && (
         <span
           className={`ml-auto flex items-center px-3 border-l border-line text-xs font-mono ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}

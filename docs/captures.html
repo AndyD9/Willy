@@ -7,7 +7,8 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings (rien : l'accueil).
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #assistant (rien : l'accueil de l'Assistant).
+      ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
       // Chrome sans fenêtre, en temps virtuel, ne sert pas requestAnimationFrame : l'interface, qui
@@ -15,7 +16,7 @@
       window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
       window.cancelAnimationFrame = (id) => clearTimeout(id);
       const now = Date.now();
-      const MIN = 60e3, DAY = 86400e3;
+      const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
         permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
@@ -27,14 +28,42 @@
           sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
         ],
         notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
+        assistant: [
+          sess("menus", "assistant", "Menus de la semaine", 20 * MIN),
+          sess("lettre", "assistant", "Lettre au syndic", 2 * DAY),
+          sess("velos", "assistant", "Vélos cargo d'occasion près de Lyon", 3 * HOUR),
+        ],
       };
       const m = (message, parent = null) => ({ parent, message });
+      // Un objectif : la conversation « velos », réveillée chaque matin.
+      const sec = (ms) => Math.floor(ms / 1000);
+      const today = new Date(now);
+      const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      const tomorrow8 = new Date(now); tomorrow8.setDate(tomorrow8.getDate() + 1); tomorrow8.setHours(8, 0, 0, 0);
+      const objectives = [{
+        session_id: "velos", goal: "Surveille les annonces de vélos cargo d'occasion près de Lyon (moins de 1 500 €) et fais-m'en un résumé chaque lundi.",
+        state: "active", created: sec(now - 2 * DAY), budget_minutes: 60, used_day: day, used_secs: 14 * 60, seen: sec(now - 5 * HOUR),
+        wake: { at: sec(tomorrow8.getTime()), note: "relever les nouvelles annonces", repeat: "daily" },
+        log: [
+          { t: sec(now - 2 * DAY), kind: "agent", text: "Sites retenus : leboncoin, Troc Vélo, groupe Vélo Cargo Lyon. Notes dans ~/objectifs/velos/sources.md." },
+          { t: sec(now - 3 * HOUR), kind: "reveil", text: "relever les nouvelles annonces" },
+          { t: sec(now - 3 * HOUR + 600), kind: "agent", text: "3 nouvelles annonces, dont un Babboe Big à 1 200 € à Villeurbanne." },
+          { t: sec(now - 3 * HOUR + 700), kind: "agent", text: "Question pour toi : je contacte le vendeur du Babboe ? Je ne le fais pas sans ton accord." },
+        ],
+      }];
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
       const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
       const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
       const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
+        menus: {
+          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, supervision: null, agent: null,
+          messages: [
+            m({ role: "user", content: "Propose-moi des menus pour la semaine, végétariens, rapides le soir. On est deux." }),
+            m({ role: "assistant", content: "Voici une semaine simple, chaque soir en moins de 30 minutes :\n\n| Jour | Dîner |\n|---|---|\n| Lundi | Curry de pois chiches, riz basmati |\n| Mardi | Pâtes au pesto, tomates rôties |\n| Mercredi | Omelette aux herbes, salade de lentilles |\n| Jeudi | Tacos aux haricots noirs |\n| Vendredi | Risotto aux champignons |\n\nJe te fais la liste de courses ?" }),
+          ],
+        },
         cache: {
           messages: [
             m({ role: "user", content: "Ajoute un cache aux appels de l'API de prévisions : 10 minutes par ville, sur disque. Et écris les tests." }),
@@ -148,6 +177,16 @@
         ] }],
       };
       const handlers = {};
+      const machine = {
+        state: "running", step: null, progress: null, installed: true, ready: true, error: null,
+        disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/Willy/Échange", supported: !location.search.includes("sansmachine"),
+        config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true, internet: true, folders: [{ name: "Factures", path: "/Users/demo/Documents/Factures", write: false }] },
+        control: false,
+        snapshots: [
+          { id: "1765800000-a1b2c3", created: now / 1000 - 3600, auto: false },
+          { id: "1765720000-d4e5f6", created: now / 1000 - 86400, auto: true },
+        ],
+      };
       const table = {
         get_settings: () => settings,
         save_settings: (a) => { settings = a.settings; return null; },
@@ -158,9 +197,10 @@
           { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
         ],
         list_sessions: (a) => sessions[a.projectId] ?? [],
+        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
         list_agents: () => [],
         get_session_data: (a) => dataOf(a.id),
-        create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
         // Un tour simulé : le message est enregistré, puis une courte réponse arrive par évènements.
         send_message: (a) => {
           const d = dataOf(a.sessionId);
@@ -295,6 +335,46 @@
         skills_list: () => ({ skills, global_dir: "/Users/demo/.willy/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
         mcp_config_file: () => "~/.willy/mcp.json",
         supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
+        // Machine de l'Assistant : allumée, premier démarrage fini (src/components/machine/machineApi.ts).
+        machine_status: () => structuredClone(machine),
+        machine_set_resources: (a) => { Object.assign(machine.config, { cpus: a.cpus, memory_gb: a.memoryGb }); return machine.config; },
+        machine_stop: () => { Object.assign(machine, { state: "stopped", ready: false }); },
+        machine_start: () => { Object.assign(machine, { state: "running", ready: true }); },
+        machine_pause: () => { machine.state = "paused"; },
+        machine_resume: () => { machine.state = "running"; },
+        machine_prepare: () => { Object.assign(machine, { state: "preparing", step: "Téléchargement de Debian 13", progress: [96 << 20, 287 << 20] }); },
+        machine_cancel_prepare: () => { Object.assign(machine, { state: "absent", step: null, progress: null }); },
+        machine_delete: () => { Object.assign(machine, { state: "absent", installed: false, ready: false, disk_used: 0 }); },
+        machine_open_exchange: () => null,
+        machine_show_screen: () => null,
+        machine_take_control: () => { machine.control = true; },
+        machine_give_back: () => { machine.control = false; },
+        machine_stats: () => ({ mem_total: 4 * (1 << 30), mem_used: 1.3 * (1 << 30), disk_total: 19.6 * (1 << 30), disk_used: 4.4 * (1 << 30) }),
+        machine_snapshot: () => { const s = { id: `${Date.now()}-abcdef`, created: Date.now() / 1000, auto: false }; machine.snapshots.unshift(s); return s; },
+        machine_restore: () => { Object.assign(machine, { state: "stopped", ready: false }); },
+        machine_set_internet: (a) => { machine.config.internet = a.on; },
+        machine_share_folder: (a) => {
+          const f = machine.config.folders.find((x) => x.path === a.path);
+          if (f) f.write = a.write;
+          else machine.config.folders.push({ name: a.path.split("/").pop(), path: a.path, write: a.write });
+        },
+        machine_unshare_folder: (a) => { machine.config.folders = machine.config.folders.filter((x) => x.name !== a.name); },
+        objectives_list: () => structuredClone(objectives),
+        objective_set_state: (a) => { objectives.find((o) => o.session_id === a.sessionId).state = a.value; },
+        objective_set_budget: (a) => { objectives.find((o) => o.session_id === a.sessionId).budget_minutes = a.minutes; },
+        objective_seen: (a) => { objectives.find((o) => o.session_id === a.sessionId).seen = Math.floor(Date.now() / 1000); },
+        objective_wake_now: () => {},
+        objectives_stop_all: () => { objectives.forEach((o) => { if (o.state === "active") o.state = "paused"; }); },
+        memory_open: () => {},
+        machine_network: () => {
+          const h = Math.floor(now / 3600000) * 3600;
+          const row = (hour, host, requests, blocked = 0, session = "menus", title = "Menus de la semaine") => ({ hour, host, session, title, requests, blocked });
+          return [
+            row(h, "www.marmiton.org", 42), row(h, "fonts.gstatic.com", 12), row(h, "deb.debian.org", 3, 0, null, null),
+            row(h - 3600, "www.google.com", 8), row(h - 3600, "127.0.0.1", 1, 1),
+          ];
+        },
+        machine_delete_snapshot: (a) => { machine.snapshots = machine.snapshots.filter((s) => s.id !== a.id); },
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
         "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },
         "plugin:app|version": () => "0.2.3",
@@ -305,7 +385,17 @@
         transformCallback(fn) { const id = ++callbacks; window["_" + id] = fn; return id; },
         unregisterCallback() {},
         convertFileSrc: (p) => p,
-        invoke: async (cmd, args) => (table[cmd] ? table[cmd](args ?? {}) : null),
+        invoke: async (cmd, args) => {
+          const out = table[cmd] ? table[cmd](args ?? {}) : null;
+          // Comme le backend : une commande qui change la machine la signale.
+          if (cmd.startsWith("machine_") && !["machine_status", "machine_stats"].includes(cmd)) {
+            (handlers.machine ?? []).forEach((id) => window["_" + id]({ event: "machine", id, payload: "" }));
+          }
+          if (/^objectives?_/.test(cmd) && cmd !== "objectives_list") {
+            (handlers.objectives ?? []).forEach((id) => window["_" + id]({ event: "objectives", id, payload: "" }));
+          }
+          return out;
+        },
       };
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
@@ -327,6 +417,8 @@
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        assistant: async () => { await click("Menus de la semaine"); },
+        machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
         servers: async () => { await click("Arrondi des températures"); },
         design: async () => { await click("Arrondi des températures"); await click("Design"); },
         permission: async () => {
@@ -344,6 +436,8 @@
           }
         },
       };
+      // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.
+      localStorage.setItem("willy.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
       window.addEventListener("load", async () => {
         const scene = scenes[location.hash.slice(1)];
         if (scene) await scene();

@@ -14,7 +14,9 @@ mod images;
 mod index;
 mod llm;
 mod loopguard;
+mod machine;
 mod mcp;
+mod objectives;
 mod orchestrator;
 mod runner;
 mod secrets;
@@ -91,6 +93,17 @@ pub fn run() {
                 browser::close_orphans(&started.data_dir).await;
                 supervise::apply(&started).await
             });
+            // Les réveils des objectifs de l'Assistant, tant que l'app tourne.
+            tauri::async_runtime::spawn(objectives::run(state.clone()));
+            // Fermer la fenêtre de l'écran de la machine rend la main à l'agent.
+            #[cfg(target_os = "macos")]
+            {
+                let s = state.clone();
+                machine::screen::init(app.handle().clone(), move || {
+                    s.machine.give_back("");
+                    s.signal("machine", "");
+                });
+            }
             app.manage(state);
             app.manage(terminal::Terminals::default());
             commands::agents::watch_status(app.handle().clone());
@@ -102,6 +115,7 @@ pub fn run() {
             commands::settings::list_models,
             commands::settings::server_info,
             commands::projects::list_projects,
+            commands::projects::assistant_project,
             commands::projects::add_project,
             commands::projects::remove_project,
             commands::sessions::list_sessions,
@@ -174,15 +188,63 @@ pub fn run() {
             commands::terminal::term_write,
             commands::terminal::term_resize,
             commands::terminal::term_close,
+            commands::machine::machine_status,
+            commands::machine::machine_prepare,
+            commands::machine::machine_cancel_prepare,
+            commands::machine::machine_start,
+            commands::machine::machine_stop,
+            commands::machine::machine_pause,
+            commands::machine::machine_resume,
+            commands::machine::machine_delete,
+            commands::machine::machine_set_resources,
+            commands::machine::machine_open_exchange,
+            commands::machine::machine_show_screen,
+            commands::machine::machine_take_control,
+            commands::machine::machine_give_back,
+            commands::machine::machine_stats,
+            commands::machine::machine_snapshot,
+            commands::machine::machine_restore,
+            commands::machine::machine_delete_snapshot,
+            commands::machine::machine_set_internet,
+            commands::machine::machine_network,
+            commands::machine::machine_share_folder,
+            commands::machine::machine_unshare_folder,
+            commands::objectives::objectives_list,
+            commands::objectives::objective_create,
+            commands::objectives::objective_set_state,
+            commands::objectives::objective_set_budget,
+            commands::objectives::objective_wake_now,
+            commands::objectives::objective_seen,
+            commands::objectives::objectives_stop_all,
+            commands::objectives::memory_open,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
-        .run(|app, event| {
-            // Les navigateurs sans fenêtre et les serveurs lancés par l'agent ne doivent pas survivre à l'app.
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // Un objectif attend un réveil : fermer la fenêtre la cache, l'app continue (le Dock
+            // la rouvre). Quitter (⌘Q) arrête tout ; les réveils manqués passent au lancement suivant.
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+                let state = app.state::<Arc<AppState>>();
+                if state.objectives.has_wakes(&state.data_dir) && let Some(w) = app.get_webview_window("main") {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+            // Les navigateurs sans fenêtre et les serveurs lancés par l'agent ne doivent pas
+            // survivre à l'app ; la machine s'éteint proprement avec elle.
+            tauri::RunEvent::Exit => {
                 let state = app.state::<Arc<AppState>>();
                 state.browsers.close_all();
                 state.servers.close_all();
+                state.machine.shutdown();
             }
+            _ => {}
         });
 }

@@ -109,9 +109,13 @@ pub(super) async fn bash(args: &Value, root: &Path, cancel: &CancellationToken) 
         }
         out.push_str(&err);
     }
-    let code = output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
-    if out.trim().is_empty() {
-        out = "(aucune sortie)".into();
-    }
-    Ok(format!("{}\n[code de sortie : {code}]", clip(out.trim_end(), 10_000)))
+    Ok(command_report(&out, output.status.code()))
+}
+
+/// Ce que `bash` rend au modèle : la sortie (coupée si elle est longue) et le code de sortie,
+/// `signal` si la commande a été tuée. Ici et dans la machine de l'Assistant.
+pub fn command_report(out: &str, code: Option<i32>) -> String {
+    let code = code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
+    let out = if out.trim().is_empty() { "(aucune sortie)" } else { out.trim_end() };
+    format!("{}\n[code de sortie : {code}]", clip(out, 10_000))
 }

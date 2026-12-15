@@ -838,6 +838,285 @@ async fn a_slash_skill_message_carries_the_instructions_without_showing_them() {
     std::fs::remove_dir_all(&run.dir).ok();
 }
 
+/// Une conversation de l'Assistant part avec son propre prompt et les outils de sa machine (pas
+/// ceux de Code), sans consigne de code même en Yolo.
+#[tokio::test]
+async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
+    let mock = MockLlm::start(|req: &Value, _| {
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        if system.starts_with("Write a short title") { Reply::text("Courses") } else { Reply::text("Voilà une liste.") }
+    })
+    .await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.assistant_project(&dir.join("assistant")).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.permission_mode = "yolo".into();
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let run = Run { state, session: session.id, events: Arc::default(), dir: dir.clone() };
+    run_turn(ctx_of(&run), "/init fais-moi une liste de courses".into(), vec![]).await;
+
+    let reqs = mock.requests.lock().unwrap();
+    let turn = reqs.iter().find(|r| r["messages"][0]["content"].as_str().is_some_and(|s| s.contains("everyday assistant")));
+    let turn = turn.expect("pas de requête avec le prompt de l'Assistant");
+    let names: Vec<&str> = turn["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+    assert!(names.contains(&"computer_look") && names.contains(&"bash"), "outils : {names:?}");
+    assert!(!names.iter().any(|n| ["task", "todo_write", "search_docs", "server_start", "canvas_frame"].contains(n)), "outils de Code envoyés : {names:?}");
+    let user = last_user_text(turn);
+    assert!(!user.contains("Autonomous mode") && !user.contains("starts with /init"), "consigne de code ajoutée : {user}");
+    assert_eq!(final_text(&run), "Voilà une liste.");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Avec un vrai modèle et la vraie machine : une conversation de l'Assistant allume la machine,
+/// y écrit un fichier dans le dossier d'échange et regarde l'écran. Réglages du modèle :
+/// `test_settings` (WILLY_TEST_*) ; machine : celle de l'app, ou `WILLY_MACHINE_DATA_DIR`.
+/// `cargo test --lib real_model_uses_its_computer -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_uses_its_computer() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    let sink = events.clone();
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    let shared = crate::machine::exchange_dir().join("essai-assistant.txt");
+    std::fs::remove_file(&shared).ok();
+    run_turn(
+        ctx,
+        "Dans ton ordinateur, écris le mot « pamplemousse » dans le fichier ~/Échange/essai-assistant.txt. Ensuite, \
+         ouvre un terminal (xfce4-terminal), regarde ton écran avec computer_look, et dis-moi le titre de sa fenêtre."
+            .into(),
+        vec![],
+    )
+    .await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(400).collect::<String>());
+    }
+    for e in events.lock().unwrap().iter() {
+        if let AgentEvent::Notice { message } = &e.event {
+            println!("[notice] {message}");
+        }
+    }
+    let called = |name: &str| msgs.iter().any(|m| m.message.tool_calls.iter().any(|t| t.name == name));
+    assert!(called("computer_look"), "computer_look jamais appelé");
+    let written = std::fs::read_to_string(&shared).unwrap_or_default();
+    assert!(written.contains("pamplemousse"), "fichier d'échange : {written:?}");
+    let answer = msgs.last().unwrap().message.content.to_lowercase();
+    assert!(answer.contains("terminal"), "réponse : {answer}");
+    std::fs::remove_file(&shared).ok();
+    crate::images::forget(&data, &session.id);
+    crate::machine::Machine::stop(&state).await.unwrap();
+}
+
+/// Avec un vrai modèle et la vraie machine, Internet coupé : le modèle demande à le rebrancher
+/// (`request_internet`), l'essai accepte, et la page visitée passe par le journal du réseau.
+/// `cargo test --lib real_model_asks_for_internet -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_asks_for_internet() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    state.machine.set_internet(&data, false).unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (st, seen) = (state.clone(), asked.clone());
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| {
+            if let AgentEvent::PermissionRequest { request_id, tool, detail, .. } = &e.event {
+                seen.lock().unwrap().push(format!("{tool} : {detail}"));
+                if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
+                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                }
+            }
+        }),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    let since = crate::clock::now_secs();
+    run_turn(ctx, "Avec curl dans ton ordinateur, donne-moi le titre de la page https://example.com.".into(), vec![]).await;
+
+    let msgs = state.store.all_messages(&session.id).unwrap();
+    for m in &msgs {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(300).collect::<String>());
+    }
+    println!("demandes : {:?}", asked.lock().unwrap());
+    assert!(asked.lock().unwrap().iter().any(|a| a.starts_with("request_internet")), "Internet jamais demandé");
+    assert!(crate::machine::Config::load(&crate::machine::Paths::new(&data).config()).internet);
+    let rows = crate::machine::network::summary(&crate::machine::Paths::new(&data).dir, since);
+    assert!(rows.iter().any(|r| r.host == "example.com" && r.blocked > 0 && r.requests > r.blocked && r.session.as_deref() == Some(session.id.as_str())), "{rows:?}");
+    assert!(msgs.last().unwrap().message.content.contains("Example Domain"));
+    crate::machine::Machine::stop(&state).await.unwrap();
+}
+
+/// Avec un vrai modèle et la vraie machine : un objectif. Au premier tour, le modèle travaille,
+/// écrit au journal de bord, se programme un réveil et tient sa mémoire (`~/memoire`, lue sur le
+/// Mac). Puis le réveil, forcé à maintenant, relance un tour tout seul.
+/// `cargo test --lib real_model_pursues_an_objective -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_pursues_an_objective() {
+    use crate::objectives::{Objective, State};
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    // La mémoire et les objectifs sont ceux de l'app de dev : remis comme avant à la fin.
+    let memory = crate::machine::Paths::new(&data).memory();
+    let backup = std::env::temp_dir().join(format!("willy-memoire-{}", uuid::Uuid::new_v4()));
+    if memory.exists() {
+        std::fs::rename(&memory, &backup).unwrap();
+    }
+    std::fs::create_dir_all(&memory).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let sid = session.id.clone();
+    state.store.save_settings(&crate::types::test_settings()).unwrap();
+    state.objectives.with(&data, |l| {
+        l.push(Objective {
+            session_id: sid.clone(),
+            goal: "Chaque matin à 8 h, note la météo de Lyon (curl -s 'wttr.in/Lyon?format=3') à la fin de ~/objectifs/meteo/journal.txt.".into(),
+            state: State::Active,
+            created: crate::clock::now_secs(),
+            wake: None,
+            budget_minutes: 10,
+            used_day: String::new(),
+            used_secs: 0,
+            seen: 0,
+            log: vec![],
+        })
+    });
+    let wait_idle = |state: Arc<AppState>, sid: String| async move {
+        for _ in 0..600 {
+            if !state.is_running(&sid) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        panic!("tour trop long");
+    };
+    let print = |state: &AppState, sid: &str| {
+        for m in state.store.all_messages(sid).unwrap() {
+            let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+            println!("{} {:?} {:?} {}", m.message.role, m.message.origin, calls, m.message.content.chars().take(200).collect::<String>());
+        }
+    };
+
+    crate::runner::send(&state, &sid, "Nouvel objectif : le premier relevé maintenant, s'il te plaît. Et retiens que j'habite à Lyon.".into(), vec![]).unwrap();
+    wait_idle(state.clone(), sid.clone()).await;
+    print(&state, &sid);
+    let o = state.objectives.get(&data, &sid).unwrap();
+    println!("objectif : {:?} {:?}\nmémoire : {:?}", o.wake, o.log, std::fs::read_to_string(memory.join("MEMOIRE.md")));
+    let wake = o.wake.clone().expect("aucun réveil programmé");
+    assert!(o.log.iter().any(|e| e.kind == "agent"), "rien au journal de bord");
+    assert!(std::fs::read_to_string(memory.join("MEMOIRE.md")).unwrap_or_default().contains("Lyon"), "mémoire pas tenue");
+
+    // Le réveil, forcé à maintenant : un tour part seul, et son temps est compté.
+    state.objectives.update(&data, &sid, |o| o.wake = Some(crate::objectives::Wake { at: 1, ..wake })).unwrap();
+    let before = state.store.all_messages(&sid).unwrap().len();
+    crate::objectives::tick(&state, 0);
+    assert!(state.is_running(&sid), "le réveil n'a pas lancé de tour");
+    wait_idle(state.clone(), sid.clone()).await;
+    // Le temps du tour est compté juste après sa fin.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let msgs = state.store.all_messages(&sid).unwrap();
+    print(&state, &sid);
+    let o = state.objectives.get(&data, &sid).unwrap();
+    println!("après le réveil : {:?} {} s, journal {:?}", o.wake, o.used_secs, o.log.iter().rev().take(3).collect::<Vec<_>>());
+    assert!(msgs[before..].iter().any(|m| m.message.origin.as_deref() == Some(crate::objectives::WAKE_ORIGIN)));
+    assert!(o.used_secs > 0);
+    assert!(o.wake.is_some_and(|w| w.at > crate::clock::now_secs()), "plus de réveil à venir");
+
+    state.objectives.with(&data, |l| l.retain(|o| o.session_id != sid));
+    crate::machine::Machine::stop(&state).await.unwrap();
+    std::fs::remove_dir_all(&memory).ok();
+    if backup.exists() {
+        std::fs::rename(&backup, &memory).unwrap();
+    }
+}
+
+/// Avec un vrai modèle et la vraie machine : le modèle demande un dossier du Mac
+/// (`request_folder`), l'essai accepte, et il lit le fichier dans `~/Mac`. Avec un serveur qui
+/// lit les images (`--mmproj`), vérifie aussi que l'Assistant le sait.
+/// `cargo test --lib real_model_asks_for_a_folder -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_asks_for_a_folder() {
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    let host = crate::machine::exchange_dir().parent().unwrap().join(format!("essai-factures-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::write(host.join("factures.csv"), "date;montant\n2026-10-02;120\n2026-11-05;80\n2026-12-01;45\n").unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = crate::types::test_settings();
+    state.store.save_settings(&settings).unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (st, seen) = (state.clone(), asked.clone());
+    let ctx = Ctx {
+        emitter: Arc::new(move |e| {
+            if let AgentEvent::PermissionRequest { request_id, title, detail, .. } = &e.event {
+                seen.lock().unwrap().push(format!("{title} : {detail}"));
+                if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
+                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                }
+            }
+        }),
+        state: state.clone(),
+        session_id: session.id.clone(),
+        root: data.clone(),
+        settings,
+        cancel: CancellationToken::new(),
+    };
+    let (ctx, _) = with_live_servers(ctx).await;
+    println!("le modèle lit les images : {}", ctx.settings.sees_images(RoleName::Main));
+    let shown = format!("~/{}/{}", crate::app_id::NAME, host.file_name().unwrap().to_string_lossy());
+    run_turn(ctx, format!("Sur mon Mac, dans {shown}, il y a factures.csv : quel est le total des montants ?"), vec![]).await;
+
+    for m in state.store.all_messages(&session.id).unwrap() {
+        let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+        println!("{} {:?} {}", m.message.role, calls, m.message.content.chars().take(300).collect::<String>());
+    }
+    println!("demandes : {:?}", asked.lock().unwrap());
+    let answer = state.store.all_messages(&session.id).unwrap().last().unwrap().message.content.clone();
+    let config = crate::machine::Config::load(&crate::machine::Paths::new(&data).config());
+    for f in config.folders.iter().filter(|f| f.path.contains("essai-factures-")) {
+        state.machine.unshare_folder(&data, &f.name).unwrap();
+    }
+    std::fs::remove_dir_all(&host).ok();
+    crate::machine::Machine::stop(&state).await.unwrap();
+    assert!(asked.lock().unwrap().iter().any(|a| a.contains("lecture seule")), "dossier jamais demandé");
+    assert!(answer.contains("245"), "{answer}");
+}
+
 // --- Outils appelés directement : serveurs, canevas ---
 
 use serde_json::json;

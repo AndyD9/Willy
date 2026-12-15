@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import type { AgentInfo, Project, Session } from "../api";
+import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
 import { ago, agentChats, agentName, formatWork } from "../appHelpers";
 import { APP_NAME } from "../appId";
-import { Branch, Chat, Chevron, Clock, Eye, Folder, Gear, More, Plus, Refresh, Search, Spinner, Terminal, Trash } from "./icons";
+import { Branch, Chat, Chevron, Clock, Code, Eye, Folder, Gear, More, Plus, Refresh, Search, Spinner, Terminal, Trash } from "./icons";
 import { AgentIcon } from "../speaker";
 import { Kbd, MOD } from "./Kbd";
 
@@ -17,6 +17,17 @@ export interface ServerStatus {
 }
 
 interface Props {
+  /** Partie affichée : les conversations de l'Assistant, ou les projets de Code. */
+  space: Space;
+  /** L'Assistant est possible ici : sans lui, pas de bascule, Willy n'a que Code. */
+  assistant: boolean;
+  onSpace: (space: Space) => void;
+  /** Nouvelle conversation de l'Assistant. */
+  onNewChat: () => void;
+  /** Nouvel objectif de l'Assistant. */
+  onNewObjective: () => void;
+  /** Conversations qui portent un objectif. */
+  objectives: Set<string>;
   projects: Project[];
   sessions: Record<string, Session[]>;
   activeSession: string | null;
@@ -99,6 +110,162 @@ function RenameInput({ s, onRename }: { s: Session; onRename: Props["onRename"] 
   );
 }
 
+/** Bascule entre l'Assistant et Code, dans la barre de titre. */
+function SpaceSwitch({ space, onSpace }: { space: Space; onSpace: (space: Space) => void }) {
+  const item = (value: Space, label: string, hint: string, icon: ReactNode) => (
+    <button
+      title={hint}
+      aria-label={label}
+      aria-pressed={space === value}
+      onClick={() => onSpace(value)}
+      className={`h-6 w-8 flex items-center justify-center ${
+        space === value ? "bg-raised text-fg" : "text-faint hover:bg-hover hover:text-fg"
+      }`}
+    >
+      {icon}
+    </button>
+  );
+  // Après les boutons de la fenêtre de macOS, posés par-dessus la barre.
+  return (
+    <div className="ml-16 mr-auto flex border border-line divide-x divide-line">
+      {item("assistant", "Assistant", "Assistant : un chat pour le quotidien, l'agent travaille dans sa machine", <Chat />)}
+      {item("code", "Code", "Code : l'agent travaille dans tes dossiers", <Code />)}
+    </div>
+  );
+}
+
+/** Conversations de l'Assistant, les plus récentes d'abord. */
+function AssistantList({ p }: { p: Props }) {
+  const list = [...(p.sessions[ASSISTANT_PROJECT] ?? [])].sort((a, b) => b.updated_at - a.updated_at);
+  if (list.length === 0)
+    return (
+      <div className="px-3 py-2 text-xs text-faint leading-5">
+        Demande ce que tu veux à l'Assistant : écrire, organiser, chercher une idée. Tes conversations s'affichent ici.
+      </div>
+    );
+  return <SessionList list={list} p={p} />;
+}
+
+/** Sessions d'un projet ou conversations de l'Assistant, avec un intertitre quand la date change. */
+function SessionList({ list, p }: { list: Session[]; p: Props }) {
+  return (
+    <>
+      {list.map((s, i) => {
+        const active = s.id === p.activeSession;
+        // Intertitre de date quand la tranche change (seulement s'il y en a plusieurs).
+        const label = period(s.updated_at);
+        const showLabel =
+          list.some((x) => period(x.updated_at) !== label) &&
+          (i === 0 || period(list[i - 1].updated_at) !== label);
+        const isRunning = p.running.has(s.id);
+        const isUnread = !active && p.unread.has(s.id);
+        // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
+        // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
+        const inChat = agentChats(p.agents, s.agent);
+        const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent && !inChat);
+        return (
+          <Fragment key={s.id}>
+          {showLabel && (
+            <div className="label h-8 flex items-end pb-1 pl-9 pr-3">{label}</div>
+          )}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-current={active ? "page" : undefined}
+            onClick={() => p.onSelectSession(s)}
+            onDoubleClick={() => p.onStartRename(s.id)}
+            title="Double-clic pour renommer"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                p.onSelectSession(s);
+              }
+            }}
+            className={`group flex items-center gap-2 pl-2 pr-2 h-8 border-l-4 cursor-default ${
+              active ? "border-fg bg-raised text-fg" : "border-transparent text-muted hover:bg-hover hover:text-fg"
+            }`}
+          >
+            {isWaiting ? (
+              <span className="w-4 flex justify-center" title="Attend ta réponse">
+                <span className="mark bg-fg dot-pulse" />
+              </span>
+            ) : isRunning ? (
+              <span className="w-4 flex justify-center" title="En cours">
+                <span className="mark bg-ok dot-pulse" />
+              </span>
+            ) : isUnread ? (
+              <span className="w-4 flex justify-center" title="Terminé, pas encore vu">
+                <span className="mark bg-fg" />
+              </span>
+            ) : s.agent ? (
+              <span title={`Menée par ${agentName(p.agents, s.agent)}${s.branch ? ` · branche ${s.branch}` : ""}`}>
+                {inChat ? (
+                  <AgentIcon agent={s.agent} tinted />
+                ) : (
+                  <Terminal className="text-muted" />
+                )}
+              </span>
+            ) : s.branch ? (
+              <span title={`Session isolée : branche ${s.branch}`}>
+                <Branch className="text-muted" />
+              </span>
+            ) : p.objectives.has(s.id) ? (
+              <span title="Objectif : il y travaille seul, à ses heures">
+                <Clock className="text-muted" />
+              </span>
+            ) : (
+              <Chat className="text-faint" />
+            )}
+            {p.renaming === s.id ? (
+              <RenameInput s={s} onRename={p.onRename} />
+            ) : (
+              <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
+                {s.title}
+              </span>
+            )}
+            {s.supervisor && !s.supervision_off && p.renaming !== s.id && (
+              <span
+                className="shrink-0 max-w-20 truncate text-xs text-link group-hover:hidden"
+                title={`Pilotée par ${s.supervisor}`}
+              >
+                {s.supervisor}
+              </span>
+            )}
+            {formatWork(s.work_ms) && (
+              <span
+                className={`flex items-center gap-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
+                title="Temps de travail de l'agent dans cette session (sans l'attente des autorisations)"
+              >
+                <Clock className="w-3 h-3" />
+                {formatWork(s.work_ms)}
+              </span>
+            )}
+            <span
+              className={`pr-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
+              title="Dernière activité"
+            >
+              {ago(s.updated_at)}
+            </span>
+            <button
+              title="Supprimer la session"
+              aria-label={`Supprimer « ${s.title} »`}
+              className="btn-icon btn-icon-sm hidden group-hover:inline-flex group-focus-visible:inline-flex group-has-[:focus-visible]:inline-flex text-faint hover:text-bad"
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onDeleteSession(s);
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <Trash />
+            </button>
+          </div>
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
 export function Sidebar(p: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<string | null>(null);
@@ -124,6 +291,7 @@ export function Sidebar(p: Props) {
     <aside className="w-64 shrink-0 h-full flex flex-col bg-panel border-r border-line">
       {/* Zone de déplacement de la fenêtre (barre de titre masquée sur macOS) */}
       <div data-tauri-drag-region className="h-10 shrink-0 flex items-center justify-end gap-2 px-3 border-b border-line">
+        {p.assistant && <SpaceSwitch space={p.space} onSpace={p.onSpace} />}
         <span data-tauri-drag-region className="size-4 bg-fg text-bg font-mono text-xs leading-4 font-semibold text-center" aria-hidden="true">
           W
         </span>
@@ -139,6 +307,25 @@ export function Sidebar(p: Props) {
           <Kbd>{MOD}K</Kbd>
         </span>
       </button>
+      {p.space === "assistant" ? (
+        <>
+          <button onClick={p.onNewChat} className={ROW}>
+            <Plus />
+            Nouvelle conversation
+            <span className="ml-auto">
+              <Kbd>{MOD}N</Kbd>
+            </span>
+          </button>
+          <button onClick={p.onNewObjective} className={ROW}>
+            <Clock />
+            Nouvel objectif
+          </button>
+          <div className="flex-1 overflow-y-auto py-2">
+            <AssistantList p={p} />
+          </div>
+        </>
+      ) : (
+      <>
       <button onClick={p.onAddProject} className={ROW}>
         <Plus />
         Ajouter un dossier
@@ -285,120 +472,15 @@ export function Sidebar(p: Props) {
               {!isCollapsed && (
                 <div className="mb-2">
                   {list.length === 0 && <div className="h-8 flex items-center pl-9 text-xs text-faint">Aucune session</div>}
-                  {list.map((s, i) => {
-                    const active = s.id === p.activeSession;
-                    // Intertitre de date quand la tranche change (seulement s'il y en a plusieurs).
-                    const label = period(s.updated_at);
-                    const showLabel =
-                      list.some((x) => period(x.updated_at) !== label) &&
-                      (i === 0 || period(list[i - 1].updated_at) !== label);
-                    const isRunning = p.running.has(s.id);
-                    const isUnread = !active && p.unread.has(s.id);
-                    // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
-                    // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
-                    const inChat = agentChats(p.agents, s.agent);
-                    const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent && !inChat);
-                    return (
-                      <Fragment key={s.id}>
-                      {showLabel && (
-                        <div className="label h-8 flex items-end pb-1 pl-9 pr-3">{label}</div>
-                      )}
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        aria-current={active ? "page" : undefined}
-                        onClick={() => p.onSelectSession(s)}
-                        onDoubleClick={() => p.onStartRename(s.id)}
-                        title="Double-clic pour renommer"
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            p.onSelectSession(s);
-                          }
-                        }}
-                        className={`group flex items-center gap-2 pl-2 pr-2 h-8 border-l-4 cursor-default ${
-                          active ? "border-fg bg-raised text-fg" : "border-transparent text-muted hover:bg-hover hover:text-fg"
-                        }`}
-                      >
-                        {isWaiting ? (
-                          <span className="w-4 flex justify-center" title="Attend ta réponse">
-                            <span className="mark bg-fg dot-pulse" />
-                          </span>
-                        ) : isRunning ? (
-                          <span className="w-4 flex justify-center" title="En cours">
-                            <span className="mark bg-ok dot-pulse" />
-                          </span>
-                        ) : isUnread ? (
-                          <span className="w-4 flex justify-center" title="Terminé, pas encore vu">
-                            <span className="mark bg-fg" />
-                          </span>
-                        ) : s.agent ? (
-                          <span title={`Menée par ${agentName(p.agents, s.agent)}${s.branch ? ` · branche ${s.branch}` : ""}`}>
-                            {inChat ? (
-                              <AgentIcon agent={s.agent} tinted />
-                            ) : (
-                              <Terminal className="text-muted" />
-                            )}
-                          </span>
-                        ) : s.branch ? (
-                          <span title={`Session isolée : branche ${s.branch}`}>
-                            <Branch className="text-muted" />
-                          </span>
-                        ) : (
-                          <Chat className="text-faint" />
-                        )}
-                        {p.renaming === s.id ? (
-                          <RenameInput s={s} onRename={p.onRename} />
-                        ) : (
-                          <span className={`flex-1 truncate text-xs ${isUnread ? "text-fg font-medium" : ""}`}>
-                            {s.title}
-                          </span>
-                        )}
-                        {s.supervisor && !s.supervision_off && p.renaming !== s.id && (
-                          <span
-                            className="shrink-0 max-w-20 truncate text-xs text-link group-hover:hidden"
-                            title={`Pilotée par ${s.supervisor}`}
-                          >
-                            {s.supervisor}
-                          </span>
-                        )}
-                        {formatWork(s.work_ms) && (
-                          <span
-                            className={`flex items-center gap-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
-                            title="Temps de travail de l'agent dans cette session (sans l'attente des autorisations)"
-                          >
-                            <Clock className="w-3 h-3" />
-                            {formatWork(s.work_ms)}
-                          </span>
-                        )}
-                        <span
-                          className={`pr-1 text-xs text-faint font-mono ${HIDE_ON_HOVER}`}
-                          title="Dernière activité"
-                        >
-                          {ago(s.updated_at)}
-                        </span>
-                        <button
-                          title="Supprimer la session"
-                          aria-label={`Supprimer « ${s.title} »`}
-                          className="btn-icon btn-icon-sm hidden group-hover:inline-flex group-focus-visible:inline-flex group-has-[:focus-visible]:inline-flex text-faint hover:text-bad"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            p.onDeleteSession(s);
-                          }}
-                          onKeyDown={(e) => e.stopPropagation()}
-                        >
-                          <Trash />
-                        </button>
-                      </div>
-                      </Fragment>
-                    );
-                  })}
+                  <SessionList list={list} p={p} />
                 </div>
               )}
             </div>
           );
         })}
       </div>
+      </>
+      )}
 
       <div className="shrink-0 border-t border-line">
         {p.notice}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Project, type Session } from "../api";
+import { api, ASSISTANT_PROJECT, type Project, type Session } from "../api";
 import { emptyView, fromStored, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 import { disposeAgentTerminal } from "../components/AgentTerminal";
@@ -17,6 +17,8 @@ interface Options {
 /** Projets, sessions, session ouverte et sessions non lues ; création, suppression, renommage. */
 export function useSessions({ views, ask, showError, onSwitch }: Options) {
   const [projects, setProjects] = useState<Project[]>([]);
+  /** Projet caché des conversations de l'Assistant ; ses sessions sont dans `sessions` sous son id. */
+  const [assistant, setAssistant] = useState<Project | null>(null);
   const [sessions, setSessions] = useState<Record<string, Session[]>>({});
   const [active, setActive] = useState<Session | null>(null);
   /** Session dont le titre est en cours de modification dans la barre latérale. */
@@ -35,12 +37,13 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     setActive((cur) => (cur ? (list.find((s) => s.id === cur.id) ?? cur) : cur));
   }, []);
 
-  /** Chargement initial des projets et de leurs sessions. */
+  /** Chargement initial des projets et de leurs sessions, et des conversations de l'Assistant. */
   async function loadProjects() {
-    const ps = await api.listProjects();
+    const [ps, a] = await Promise.all([api.listProjects(), api.assistantProject()]);
     setProjects(ps);
+    setAssistant(a);
     const all: Record<string, Session[]> = {};
-    for (const p of ps) all[p.id] = await api.listSessions(p.id);
+    for (const p of [...ps, a]) all[p.id] = await api.listSessions(p.id);
     setSessions(all);
   }
 
@@ -103,7 +106,9 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
   async function deleteSession(s: Session) {
     const ok = await ask({
       title: `Supprimer « ${s.title} » ?`,
-      message: s.worktree
+      message: s.project_id === ASSISTANT_PROJECT
+        ? "La conversation est effacée."
+        : s.worktree
         ? `La conversation est effacée et le dossier de travail de cette session isolée est supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`
         : "La conversation est effacée. Les fichiers du dossier ne sont pas touchés.",
       confirmLabel: "Supprimer",
@@ -153,6 +158,7 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
 
   return {
     projects,
+    assistant,
     sessions,
     sessionsRef,
     active,
