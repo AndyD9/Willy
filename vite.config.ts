@@ -1,13 +1,37 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * Aperçu sans Tauri (docs/captures.html) : les maquettes de démo demandées avec `?inspect=1`
+ * reçoivent le script de retouche, comme le fait le serveur du canevas (src-tauri/src/canvas/server.rs).
+ */
+function demoRetouch(): Plugin {
+  return {
+    name: "willy-demo-retouch",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const [path, query = ""] = (req.url ?? "").split("?");
+        if (!path.startsWith("/docs/demo-design/") || path.includes("..") || !path.endsWith(".html") || !query.split("&").includes("inspect=1")) return next();
+        const root = server.config.root;
+        const page = readFileSync(`${root}${path}`, "utf8");
+        const script = `<script id="__willy_inspect">${readFileSync(`${root}/src-tauri/src/canvas/inspect.js`, "utf8")}</script>`;
+        const at = page.toLowerCase().lastIndexOf("</body>");
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.end(at < 0 ? page + script : page.slice(0, at) + script + page.slice(at));
+      });
+    },
+  };
+}
+
 // https://tauri.app/start/frontend/vite/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), demoRetouch()],
   clearScreen: false,
   server: {
     port: 1420,

@@ -381,6 +381,34 @@ export interface Changes {
   files: FileChange[];
 }
 
+/** Un serveur lancé par l'agent (`server_start`), qui tourne à côté de la session. */
+export interface DevServer {
+  name: string;
+  command: string;
+  /** Adresse qu'il sert ; null tant qu'elle n'est pas trouvée. */
+  url: string | null;
+  /** Comment il s'est arrêté ; null s'il tourne. */
+  exit: string | null;
+}
+
+/** Un cadre d'un canevas de design : une page HTML posée sur le plan. */
+export interface CanvasFrame {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Date de modification de son fichier (ms) : la page se recharge quand elle change. */
+  version: number;
+}
+
+export interface CanvasOverview {
+  /** Les cadres de la session sont servis à `<base_url>/<canevas>/<cadre>.html`. */
+  base_url: string;
+  canvases: { name: string; frames: CanvasFrame[] }[];
+}
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
@@ -448,6 +476,16 @@ export const api = {
   addDocSource: (projectId: string, path: string) => invoke<void>("add_doc_source", { projectId, path }),
   removeDocSource: (projectId: string, path: string) => invoke<void>("remove_doc_source", { projectId, path }),
   searchDocs: (projectId: string, query: string) => invoke<DocHit[]>("search_docs", { projectId, query }),
+  canvasList: (sessionId: string) => invoke<CanvasOverview>("canvas_list", { sessionId }),
+  /** Enregistre un cadre retouché, s'il est encore à la version `base` ; renvoie sa nouvelle version. */
+  canvasSave: (sessionId: string, canvas: string, id: string, html: string, base: number) =>
+    invoke<number>("canvas_save", { sessionId, canvas, id, html, base }),
+  /** Enregistre la place d'un cadre que l'utilisateur a déplacé ou redimensionné. */
+  canvasPlace: (sessionId: string, canvas: string, id: string, place: { x: number; y: number; width: number; height: number }) =>
+    invoke<void>("canvas_place", { sessionId, canvas, id, place }),
+  listServers: (sessionId: string) => invoke<DevServer[]>("list_servers", { sessionId }),
+  /** Arrête un serveur de la session (ou retire de la liste un serveur déjà arrêté). */
+  stopServer: (sessionId: string, name: string) => invoke<void>("stop_server", { sessionId, name }),
   termOpen: (sessionId: string, cols: number, rows: number) => invoke<string>("term_open", { sessionId, cols, rows }),
   termWrite: (id: string, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: string, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),

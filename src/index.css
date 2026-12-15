@@ -139,6 +139,10 @@ select {
   .btn-ghost {
     @apply border-transparent;
   }
+  /* Action qui retire ou écrase quelque chose. */
+  .btn-danger {
+    @apply border-bad/60 text-bad hover:text-bad hover:bg-bad/10;
+  }
   .btn-on {
     @apply text-bg bg-fg border-fg hover:bg-fg hover:text-bg;
   }

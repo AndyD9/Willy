@@ -2,6 +2,7 @@ mod agent;
 mod agents;
 mod batch;
 mod browser;
+mod canvas;
 mod checkpoint;
 mod clock;
 mod commands;
@@ -16,6 +17,7 @@ mod mcp;
 mod orchestrator;
 mod runner;
 mod secrets;
+mod servers;
 mod skills;
 #[cfg(test)]
 mod mock_llm;
@@ -84,6 +86,7 @@ pub fn run() {
             });
             let started = state.clone();
             tauri::async_runtime::spawn(async move {
+                servers::close_orphans(&started.data_dir);
                 browser::close_orphans(&started.data_dir).await;
                 supervise::apply(&started).await
             });
@@ -161,6 +164,11 @@ pub fn run() {
             commands::agents::set_session_agent,
             commands::agents::agent_attach,
             commands::agents::agent_open,
+            commands::canvas::canvas_list,
+            commands::canvas::canvas_place,
+            commands::canvas::canvas_save,
+            commands::servers::list_servers,
+            commands::servers::stop_server,
             commands::terminal::term_open,
             commands::terminal::term_write,
             commands::terminal::term_resize,
@@ -169,9 +177,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
         .run(|app, event| {
-            // Les navigateurs sans fenêtre ne doivent pas survivre à l'app.
+            // Les navigateurs sans fenêtre et les serveurs lancés par l'agent ne doivent pas survivre à l'app.
             if let tauri::RunEvent::Exit = event {
-                app.state::<Arc<AppState>>().browsers.close_all();
+                let state = app.state::<Arc<AppState>>();
+                state.browsers.close_all();
+                state.servers.close_all();
             }
         });
 }

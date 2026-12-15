@@ -303,10 +303,8 @@ impl Browsers {
 }
 
 fn size_arg(args: &Value, current: (u32, u32)) -> (u32, u32) {
-    // Un petit modèle écrit parfois le nombre entre guillemets.
     let side = |key: &str, range: std::ops::RangeInclusive<u32>, current: u32| {
-        let asked = args[key].as_u64().or_else(|| args[key].as_str().and_then(|s| s.trim().parse().ok()));
-        asked.map_or(current, |v| (v.min(u32::MAX as u64) as u32).clamp(*range.start(), *range.end()))
+        crate::tools::number_in(&args[key], &range).unwrap_or(current)
     };
     (side("width", WIDTH, current.0), side("height", HEIGHT, current.1))
 }

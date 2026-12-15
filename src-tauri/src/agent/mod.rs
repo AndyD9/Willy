@@ -292,10 +292,15 @@ fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
     ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
 }
 
-/// Ajoute ce qui dépend du poste et du projet : le navigateur intégré s'il y a un navigateur à
-/// piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search` s'ils sont
-/// nombreux) ; en lecture seule, pas de navigateur, et seulement les outils MCP sans effet.
+/// Ajoute ce qui dépend du poste et du projet : les serveurs, le canevas de design, le navigateur intégré s'il y a un
+/// navigateur à piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search`
+/// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur, et seulement les outils MCP
+/// sans effet.
 pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+    if !read_only {
+        specs.extend(crate::servers::specs());
+        specs.extend(crate::canvas::specs(crate::browser::available()));
+    }
     if !read_only && crate::browser::available() {
         specs.extend(crate::browser::specs());
     }

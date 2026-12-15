@@ -23,6 +23,12 @@ const OWN_TOOLS: &str = "- Work with the tools you are given and nothing else. N
     agent's tooling, to get a capability you lack (for example Orca, another agent's CLI, or skills found in another \
     agent's folder), unless the user names it. Say what is missing instead.\n";
 
+/// Une demande de maquette va sur le canevas, pas dans un fichier rangé n'importe où. L'utilisateur
+/// retouche aussi les cadres à la main : les réécrire de mémoire effacerait ses retouches.
+const DESIGN: &str = "- For a design, mockup or UI exploration, draw it on the canvas with canvas_frame when it is listed: one \
+    frame per screen or variant, the shared look in the canvas styles.css. The user also retouches frames by hand (inline \
+    styles, text): read a frame's file before changing it, and keep their changes.\n";
+
 /// Pour un modèle qui ne lit pas les images.
 const BLIND: &str = "- You cannot see images: an image returned by a tool is shown to the user, you only get its mention. To \
     look at a web page or at what the project renders, use browser_open when it is listed: you get the page as text \
@@ -138,7 +144,7 @@ pub(super) fn system_text(
     let date = crate::clock::today();
     let root = root_path.display();
     let role = if sub_agent { RoleName::Subagent } else { RoleName::Main };
-    let limits = format!("{OWN_TOOLS}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
+    let limits = format!("{OWN_TOOLS}{DESIGN}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
     let mut p = if sub_agent {
         format!(
             "You are a sub-agent of Willy, a local coding and research assistant. \

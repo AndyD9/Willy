@@ -59,5 +59,9 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# Arrêt d'un serveur lancé par l'agent avec toute sa descendance (servers/process.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

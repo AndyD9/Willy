@@ -133,6 +133,20 @@
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
       ];
+      // Serveurs lancés par l'agent (server_start), dans la session « Arrondi des températures ».
+      let devServers = {
+        arrondi: [
+          { name: "dev", command: "npm run dev", url: "http://localhost:5173/", exit: null },
+          { name: "api", command: "python -m meteo.api --port 8000", url: null, exit: "code de sortie 1" },
+        ],
+      };
+      // Canevas de design de la session « Arrondi des températures » : les cadres sont dans docs/demo-design/.
+      const canvases = {
+        arrondi: [{ name: "main", frames: [
+          { id: "home", title: "Accueil · mobile", x: 0, y: 0, width: 390, height: 640, version: 1 },
+          { id: "week", title: "Semaine · bureau", x: 470, y: 0, width: 1024, height: 420, version: 1 },
+        ] }],
+      };
       const handlers = {};
       const table = {
         get_settings: () => settings,
@@ -248,6 +262,26 @@
           demoFiles[a.path] = a.text;
           return a.text;
         },
+        canvas_list: (a) => ({ base_url: "/docs/demo-design", canvases: canvases[a.sessionId] ?? [] }),
+        canvas_place: (a) => {
+          const frame = (canvases[a.sessionId] ?? []).find((c) => c.name === a.canvas)?.frames.find((f) => f.id === a.id);
+          if (frame) Object.assign(frame, a.place);
+          return null;
+        },
+        // Les pages de démo sont statiques : la retouche est gardée en mémoire, pour l'inspecter.
+        canvas_save: (a) => {
+          const frame = (canvases[a.sessionId] ?? []).find((c) => c.name === a.canvas)?.frames.find((f) => f.id === a.id);
+          if (!frame) throw `aucun cadre « ${a.id} »`;
+          if (frame.version !== a.base) throw `le cadre « ${a.id} » a changé entre-temps`;
+          (window.__retouched ??= {})[a.id] = a.html;
+          return ++frame.version;
+        },
+        list_servers: (a) => devServers[a.sessionId] ?? [],
+        stop_server: (a) => {
+          devServers[a.sessionId] = (devServers[a.sessionId] ?? []).filter((s) => s.name !== a.name);
+          (handlers.servers ?? []).forEach((id) => window["_" + id]({ event: "servers", id, payload: a.sessionId }));
+          return null;
+        },
         mcp_status: connectorsOverview,
         mcp_restart: connectorsOverview,
         mcp_add: (a) => {
@@ -293,6 +327,8 @@
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        servers: async () => { await click("Arrondi des températures"); },
+        design: async () => { await click("Arrondi des températures"); await click("Design"); },
         permission: async () => {
           await click("Export CSV par semaine");
           // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à

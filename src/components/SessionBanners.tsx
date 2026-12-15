@@ -1,9 +1,10 @@
 import type { Supervision } from "../api";
-import { files, later, type Draft } from "../appHelpers";
+import { later, type Draft } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
+import { RestoreChoice } from "./RestoreChoice";
 import { PermissionButtons } from "./transcript/Permission";
 import { useSpeaker } from "../speaker";
 
@@ -111,22 +112,7 @@ export function SessionBanners(p: {
             À l'envoi, {p.editing === 0 ? "la suite de la conversation est remplacée" : `la conversation reprend de là : ${later(p.editing)} sont retirés du fil`}
             {p.restorable.length === 0 && " ; les fichiers déjà modifiés restent tels quels"}.
             {p.restorable.length > 0 && (
-              <label
-                className="flex items-center gap-2 mt-1 text-fg cursor-pointer"
-                title={`Remet dans leur état d'avant : ${p.restorable.join(", ")}. Tes propres modifications de ces fichiers seraient perdues. Hors d'un dépôt git, ce qu'une commande du terminal a changé n'est pas couvert.`}
-              >
-                <input type="checkbox" checked={p.restore} onChange={(e) => p.onRestore(e.target.checked)} />
-                Remettre aussi {files(p.restorable.length)} dans {p.restorable.length > 1 ? "leur" : "son"} état d'avant
-                <button
-                  className="h-6 px-1 text-muted underline hover:text-fg"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    p.onPreviewRestore();
-                  }}
-                >
-                  Voir ce qui change
-                </button>
-              </label>
+              <RestoreChoice restorable={p.restorable} restore={p.restore} onRestore={p.onRestore} onPreview={p.onPreviewRestore} />
             )}
           </span>
           <span className="flex items-center gap-2 text-faint">

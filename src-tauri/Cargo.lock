@@ -5782,6 +5782,7 @@ dependencies = [
  "ignore",
  "image",
  "keyring",
+ "libc",
  "pdf-extract",
  "portable-pty",
  "regex",

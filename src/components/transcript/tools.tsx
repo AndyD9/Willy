@@ -1,5 +1,5 @@
 // Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
-import { Book, Bot, Eye, FileIcon, Folder, ListCheck, Pencil, Search, Terminal } from "../icons";
+import { Book, Bot, Eye, FileIcon, Folder, Globe, ListCheck, Pencil, Search, Terminal } from "../icons";
 
 export function parseArgs(raw: string): Record<string, unknown> {
   try {
@@ -28,6 +28,9 @@ export const TOOL_LABELS: Record<string, string> = {
   browser_click: "Clic dans la page",
   browser_type: "Saisie dans la page",
   browser_look: "Regard sur la page",
+  server_start: "Serveur",
+  server_stop: "Arrêt du serveur",
+  server_logs: "Sortie du serveur",
 };
 
 export function toolIcon(name: string) {
@@ -56,6 +59,10 @@ export function toolIcon(name: string) {
     case "browser_type":
     case "browser_look":
       return <Eye />;
+    case "server_start":
+    case "server_stop":
+    case "server_logs":
+      return <Globe />;
     default:
       return <Terminal />;
   }
@@ -91,6 +98,12 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
       return `${str(a.target)} : ${str(a.text)}`;
     case "browser_look":
       return [a.width && `${str(a.width)} px de large`, a.scroll && `défilement ${str(a.scroll)}`, a.full_page && "page entière"].filter(Boolean).join(", ");
+    case "server_start":
+      return `${str(a.name) || "dev"} : ${str(a.command)}`;
+    case "server_stop":
+      return str(a.name);
+    case "server_logs":
+      return str(a.name) || "tous";
     default:
       return "";
   }
