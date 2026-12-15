@@ -1,11 +1,13 @@
-# Vérifications à chaque push et pull request : interface (TypeScript, build, tests), cœur Rust
-# (clippy sans avertissement, tests). Les tests qui demandent un vrai serveur de modèles sont
+# Vérifications de chaque pull request et de main : interface (TypeScript, build, tests), cœur
+# Rust (clippy sans avertissement, tests). Les tests qui demandent un vrai serveur de modèles sont
 # marqués #[ignore] et ne tournent pas ici.
 name: CI
 
+# Une branche est vérifiée par sa pull request, pas aussi à chaque push : sinon chaque commit
+# demande deux machines macOS, qui manquent souvent chez GitHub.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
