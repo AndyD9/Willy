@@ -90,7 +90,7 @@ pub struct ExternalAgent {
 }
 
 /// Port par défaut du serveur MCP de supervision.
-pub const DEFAULT_SUPERVISE_PORT: u16 = 47321;
+pub const DEFAULT_SUPERVISE_PORT: u16 = 47322;
 
 /// Réglages globaux de Willy, enregistrés dans SQLite.
 #[derive(Clone, Debug, Serialize, Deserialize)]

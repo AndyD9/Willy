@@ -1,7 +1,7 @@
 {
-  "name": "willy",
+  "name": "willyagent",
   "private": true,
-  "version": "0.5.2",
+  "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -44,7 +44,7 @@ pub fn instructions_file(root: &Path) -> Option<&'static str> {
     INSTRUCTIONS_NAMES.into_iter().find(|n| root.join(n).is_file())
 }
 
-/// Fichier d'instructions de l'utilisateur pour tous ses projets (`~/.willy/WILLY.md`).
+/// Fichier d'instructions de l'utilisateur pour tous ses projets (`~/.willyagent/WILLY.md`).
 pub fn global_instructions_path() -> PathBuf {
     tools::willy_dir().join(INSTRUCTIONS_NAMES[0])
 }

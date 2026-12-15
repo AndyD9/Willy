@@ -90,13 +90,15 @@ fn parse(args: &[String]) -> Result<Option<Args>> {
     Ok(Some(Args { file, dir, mode, json, out, quiet, verbose }))
 }
 
+/// Identifiant de l'app, celui de `tauri.conf.json` (un test vérifie qu'ils restent égaux).
+const APP_ID: &str = "dev.willyagent.app";
+
 /// Dossier de données de l'app, le même que celui de la fenêtre (`app_data_dir` de Tauri).
 /// `WILLY_DATA_DIR` le remplace (tests, installations portables).
 fn data_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("WILLY_DATA_DIR") {
         return Ok(PathBuf::from(d));
     }
-    const ID: &str = "dev.willy.app";
     let base = if cfg!(target_os = "macos") {
         tools::home_dir().map(|h| h.join("Library/Application Support"))
     } else if cfg!(windows) {
@@ -104,7 +106,7 @@ fn data_dir() -> Result<PathBuf> {
     } else {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| tools::home_dir().map(|h| h.join(".local/share")))
     };
-    Ok(base.ok_or_else(|| anyhow!("dossier de données introuvable"))?.join(ID))
+    Ok(base.ok_or_else(|| anyhow!("dossier de données introuvable"))?.join(APP_ID))
 }
 
 /// Première ligne non vide, sans marques Markdown : titre de la session.
@@ -312,6 +314,13 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Sans fenêtre, Willy doit lire la même base que l'app : même identifiant que Tauri.
+    #[test]
+    fn app_id_matches_tauri_config() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], APP_ID);
     }
 
     #[test]

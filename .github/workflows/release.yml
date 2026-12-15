@@ -1,11 +1,11 @@
-# Publication d'une version : installateur Windows et app macOS, signés pour les mises à jour
-# automatiques, dans une release GitHub avec le latest.json que lit Willy.
+# Publication d'une version : app macOS (Apple Silicon), signée pour les mises à jour
+# automatiques, dans une release GitHub avec le latest.json que lit WillyAgent.
 #
 # Lancer : nouveautés dans src/changelog.ts, puis `npm version patch` (ou minor) et
 # `git push --follow-tags` (voir « Mises à jour » dans le README).
 # Le tag doit correspondre à la version de package.json (v0.2.0 ↔ 0.2.0).
 #
-# Secrets requis : TAURI_SIGNING_PRIVATE_KEY (contenu de ~/.tauri/willy.key) ;
+# Secrets requis : TAURI_SIGNING_PRIVATE_KEY (contenu de ~/.tauri/willyagent.key) ;
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD seulement si la clé a un mot de passe.
 name: Release
 
@@ -35,8 +35,8 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      # Brouillon tant que les deux plateformes ne sont pas construites : les Willy installés
-      # ne voient la version qu'une fois la release publiée.
+      # Brouillon tant que l'app n'est pas construite : les WillyAgent installés ne voient la
+      # version qu'une fois la release publiée.
       - id: create
         uses: actions/github-script@v7
         with:
@@ -56,12 +56,11 @@ jobs:
               repo: context.repo.repo,
               tag_name: tag,
               target_commitish: context.sha,
-              name: `Willy ${process.env.VERSION}`,
+              name: `WillyAgent ${process.env.VERSION}`,
               body: [
-                "Willy se met à jour tout seul à partir de cette version (au démarrage, ou ⌘K → « Rechercher des mises à jour »).",
+                "WillyAgent se met à jour tout seul à partir de cette version (au démarrage, ou ⌘K → « Rechercher des mises à jour »).",
                 "",
-                "- **Windows** : `Willy_*_x64-setup.exe`. Non signé : SmartScreen → « Informations complémentaires » → « Exécuter quand même ».",
-                "- **macOS** (Apple Silicon) : `Willy_*_aarch64.dmg`. Non notarisé : clic droit sur Willy.app → « Ouvrir ».",
+                "- **macOS** (Apple Silicon) : `WillyAgent_*_aarch64.dmg`. Non notarisé : clic droit sur WillyAgent.app → « Ouvrir ».",
               ].join("\n"),
               draft: true,
               prerelease: false,
@@ -74,8 +73,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            args: --bundles nsis
           - platform: macos-latest
             args: --bundles app,dmg
     runs-on: ${{ matrix.platform }}
@@ -100,8 +97,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # Construit, signe les paquets de mise à jour et les joint à la release. latest.json est
-      # écrit une seule fois par « publish » : quand les deux constructions finissaient en même
-      # temps, chacune réécrivait le fichier et l'une effaçait l'autre (0.2.2 sans Windows).
+      # écrit une seule fois par « publish », qui rend la release visible.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -122,7 +118,7 @@ jobs:
           RELEASE_ID: ${{ needs.create-release.outputs.id }}
         with:
           script: |
-            // latest.json, que lisent les Willy installés, à partir des paquets signés de la release.
+            // latest.json, que lisent les WillyAgent installés, à partir des paquets signés de la release.
             const { owner, repo } = context.repo;
             const release_id = Number(process.env.RELEASE_ID);
             const { data: rel } = await github.rest.repos.getRelease({ owner, repo, release_id });
@@ -139,15 +135,12 @@ jobs:
                 url: `https://github.com/${owner}/${repo}/releases/latest/download/${pkg.name}`,
               };
             };
-            const windows = await entry("_x64-setup.exe");
             const mac = await entry("_aarch64.app.tar.gz");
             const json = {
               version,
               notes: "",
               pub_date: new Date().toISOString(),
               platforms: {
-                "windows-x86_64": windows,
-                "windows-x86_64-nsis": windows,
                 "darwin-aarch64": mac,
                 "darwin-aarch64-app": mac,
               },

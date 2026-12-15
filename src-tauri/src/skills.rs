@@ -2,7 +2,7 @@
 //!
 //! Même format que les skills de Claude : un dossier par skill, un `SKILL.md` qui commence par
 //! un en-tête `name` / `description`, et à côté les fichiers dont il parle. Willy les lit dans
-//! `~/.willy/skills` (tous les projets), puis dans `.willy/skills` et `.claude/skills` du projet.
+//! `~/.willyagent/skills` (tous les projets), puis dans `.willy/skills` et `.claude/skills` du projet.
 //!
 //! Le prompt système ne contient que le nom et la description de chaque skill ; le texte complet
 //! n'entre dans le contexte que si le modèle appelle l'outil `skill`, ou si l'utilisateur écrit

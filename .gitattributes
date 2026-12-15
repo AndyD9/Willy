@@ -1,0 +1,3 @@
+# Le journal des nouveautés est propre à WillyAgent : à la refusion de Willy (upstream), garder le
+# nôtre. Il faut une fois par clone : git config merge.ours.driver true
+src/changelog.ts merge=ours

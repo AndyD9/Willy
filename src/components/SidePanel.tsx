@@ -304,7 +304,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           onOpen={() => onOpenInstructions(false)}
         />
         <InstructionsRow
-          name={view.instructions.global ? "~/.willy/WILLY.md" : null}
+          name={view.instructions.global ? "~/.willyagent/WILLY.md" : null}
           clipped={view.instructions.global_clipped}
           sent={view.instructions.global_sent}
           empty="Pas d'instructions globales"

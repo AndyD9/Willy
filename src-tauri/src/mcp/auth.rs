@@ -19,7 +19,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Port de l'adresse de retour d'un client enregistré à la main, s'il n'en précise pas : le
 /// service n'accepte que l'adresse exacte qu'on lui a déclarée.
-pub const DEFAULT_CALLBACK_PORT: u16 = 47323;
+pub const DEFAULT_CALLBACK_PORT: u16 = 47324;
 
 /// Un jeton est renouvelé s'il expire dans moins de temps que ça.
 const EXPIRY_MARGIN: u64 = 60;
@@ -276,7 +276,7 @@ async fn register(http: &reqwest::Client, ep: &Endpoints, redirect_uri: &str) ->
         .post(registration)
         .timeout(HTTP_TIMEOUT)
         .json(&json!({
-            "client_name": "Willy",
+            "client_name": "WillyAgent",
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -387,7 +387,7 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
             Some(Err(_)) => ("400 Bad Request", "La connexion a échoué. Reviens à Willy pour voir pourquoi."),
         };
         let page = format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>Willy</title>\
+            "<!doctype html><meta charset=\"utf-8\"><title>WillyAgent</title>\
              <body style=\"font-family:system-ui;background:#0a0a0a;color:#eee;padding:3rem\"><p>{message}</p></body>"
         );
         let reply = format!(

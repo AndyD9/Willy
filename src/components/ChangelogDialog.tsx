@@ -9,7 +9,7 @@ export function ChangelogDialog({ version, onClose }: { version: string; onClose
         {CHANGELOG.map((v) => (
           <section key={v.version} className="space-y-2">
             <h2 className="flex items-center gap-2 text-xs font-mono">
-              <span className={v.version === version ? "text-fg" : "text-muted"}>WillyAlpha-{v.version}</span>
+              <span className={v.version === version ? "text-fg" : "text-muted"}>WillyAgent {v.version}</span>
               {v.version === version && <span className="text-xs font-sans text-link">installée</span>}
             </h2>
             <ul className="space-y-1 text-sm text-muted list-disc pl-4">

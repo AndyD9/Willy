@@ -12,7 +12,7 @@ export function Welcome(p: { projects: Project[]; model: string | undefined; onA
         <div className="mx-auto mb-4 size-12 bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
           W
         </div>
-        <div className="label mb-2">Willy</div>
+        <div className="label mb-2">WillyAgent</div>
         <h1 className="text-xl font-medium tracking-tight mb-2">Un agent dans tes dossiers</h1>
         <p className="text-sm text-muted mb-6">
           Il travaille avec tes modèles locaux.

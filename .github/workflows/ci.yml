@@ -15,13 +15,12 @@ concurrency:
 
 jobs:
   check:
-    # macOS et Windows : les deux plateformes des releases, sans paquets système à installer.
-    # Windows vérifie entre autres `willy run` (chemins, console) sur la plateforme où il n'a
-    # jamais été essayé à la main.
+    # macOS seulement : la machine de WillyAgent repose sur Virtualization.framework, propre à
+    # macOS (docs/PLAN-willyagent.md).
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest]
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
