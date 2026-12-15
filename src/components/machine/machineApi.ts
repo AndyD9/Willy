@@ -1,4 +1,4 @@
-// La machine de WillyAgent (src-tauri/src/machine.rs) : ses commandes, à part de api.ts pour
+// La machine de l'Assistant (src-tauri/src/machine.rs) : ses commandes, à part de api.ts pour
 // que les fusions de Willy n'y touchent pas.
 import { invoke } from "@tauri-apps/api/core";
 

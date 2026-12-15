@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WillyAgent",
+  "productName": "Willy",
   "version": "../package.json",
-  "identifier": "dev.willyagent.app",
+  "identifier": "dev.willy.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "WillyAgent",
+        "title": "Willy",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
@@ -58,18 +58,18 @@
     ],
     "macOS": {
       "signingIdentity": "-",
-      "entitlements": "WillyAgent.entitlements",
-      "minimumSystemVersion": "14.0"
+      "entitlements": "Willy.entitlements",
+      "minimumSystemVersion": "11.0"
     },
     "category": "DeveloperTool",
-    "shortDescription": "Agent local qui a son propre ordinateur",
+    "shortDescription": "Agent de code pour modèles locaux",
     "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1MTU2QUM5NDgxOUQzMkIKUldRcjB4bEl5V29WWlNkWmpWTlUrYUQzbWNCTkEwYk1senBJWFQ1ZHk4VjN2L1htOW5IRE8za0IK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3Njg0MkJBQkNGOUQ2MTMKUldRVDF2bTh1a0pvNStsWGVRWm12aGRUc3I1YUtDaHMrZXM2TDN5U0dkNGtjdmZqOGo1bjM1SzkK",
       "endpoints": [
-        "https://github.com/AndyD9/WillyAgentic/releases/latest/download/latest.json"
+        "https://github.com/AndyD9/Willy/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Machine de WillyAgent : Virtualization.framework refuse de démarrer une VM sans lui. -->
+	<!-- Machine de l'Assistant : Virtualization.framework refuse de démarrer une VM sans lui. -->
 	<key>com.apple.security.virtualization</key>
 	<true/>
 </dict>

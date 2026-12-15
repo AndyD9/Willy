@@ -29,9 +29,6 @@ export interface Role {
 
 export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
 
-/** Port du serveur MCP de pilotage, le même que `DEFAULT_SUPERVISE_PORT` dans types.rs. */
-export const DEFAULT_SUPERVISE_PORT = 47322;
-
 export interface Settings {
   servers: Server[];
   roles: Record<RoleName, Role>;
@@ -47,7 +44,6 @@ export interface Settings {
   useful_context: number;
   /** Serveur MCP local qui laisse un agent CLI piloter Willy. */
   supervise_enabled: boolean;
-  /** Par défaut DEFAULT_SUPERVISE_PORT. */
   supervise_port: number;
   /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
   agents: ExternalAgent[];
@@ -171,7 +167,7 @@ export interface ServerInfo {
 /** Id du projet caché qui porte les conversations de l'Assistant. */
 export const ASSISTANT_PROJECT = "assistant";
 
-/** Les deux parties de WillyAgent : l'Assistant (un chat, sa machine) et Code (tes dossiers). */
+/** Les deux parties de Willy : l'Assistant (un chat, sa machine) et Code (tes dossiers). */
 export type Space = "assistant" | "code";
 
 export interface Project {
@@ -274,7 +270,7 @@ export interface Instructions {
   clipped: boolean;
   /** Caractères de ce fichier envoyés au modèle à chaque tour. */
   sent: number;
-  /** Le fichier commun à tous les projets (~/.willyagent/WILLY.md) existe. */
+  /** Le fichier commun à tous les projets (~/.willy/WILLY.md) existe. */
   global: boolean;
   global_clipped: boolean;
   global_sent: number;

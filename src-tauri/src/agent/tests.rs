@@ -873,7 +873,7 @@ async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
 
 /// Avec un vrai modèle et la vraie machine : une conversation de l'Assistant allume la machine,
 /// y écrit un fichier dans le dossier d'échange et regarde l'écran. Réglages du modèle :
-/// `test_settings` (WILLY_TEST_*) ; machine : celle de l'app, ou `WILLYAGENT_DATA_DIR`.
+/// `test_settings` (WILLY_TEST_*) ; machine : celle de l'app, ou `WILLY_MACHINE_DATA_DIR`.
 /// `cargo test --lib real_model_uses_its_computer -- --ignored --nocapture`
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
@@ -881,7 +881,7 @@ async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
 async fn real_model_uses_its_computer() {
     let real = crate::machine::RealMachine::open();
     let (state, data) = (real.state.clone(), real.data.clone());
-    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
     let session = state.store.create_session(&project.id).unwrap();
     let settings = crate::types::test_settings();
     state.store.save_settings(&settings).unwrap();
@@ -937,7 +937,7 @@ async fn real_model_uses_its_computer() {
 async fn real_model_asks_for_internet() {
     let real = crate::machine::RealMachine::open();
     let (state, data) = (real.state.clone(), real.data.clone());
-    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
     let session = state.store.create_session(&project.id).unwrap();
     let settings = crate::types::test_settings();
     state.store.save_settings(&settings).unwrap();
@@ -990,12 +990,12 @@ async fn real_model_pursues_an_objective() {
     let (state, data) = (real.state.clone(), real.data.clone());
     // La mémoire et les objectifs sont ceux de l'app de dev : remis comme avant à la fin.
     let memory = crate::machine::Paths::new(&data).memory();
-    let backup = std::env::temp_dir().join(format!("willyagent-memoire-{}", uuid::Uuid::new_v4()));
+    let backup = std::env::temp_dir().join(format!("willy-memoire-{}", uuid::Uuid::new_v4()));
     if memory.exists() {
         std::fs::rename(&memory, &backup).unwrap();
     }
     std::fs::create_dir_all(&memory).unwrap();
-    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
     let session = state.store.create_session(&project.id).unwrap();
     let sid = session.id.clone();
     state.store.save_settings(&crate::types::test_settings()).unwrap();
@@ -1075,7 +1075,7 @@ async fn real_model_asks_for_a_folder() {
     let host = crate::machine::exchange_dir().parent().unwrap().join(format!("essai-factures-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&host).unwrap();
     std::fs::write(host.join("factures.csv"), "date;montant\n2026-10-02;120\n2026-11-05;80\n2026-12-01;45\n").unwrap();
-    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willy-assistant")).unwrap();
     let session = state.store.create_session(&project.id).unwrap();
     let settings = crate::types::test_settings();
     state.store.save_settings(&settings).unwrap();
@@ -1098,7 +1098,7 @@ async fn real_model_asks_for_a_folder() {
     };
     let (ctx, _) = with_live_servers(ctx).await;
     println!("le modèle lit les images : {}", ctx.settings.sees_images(RoleName::Main));
-    let shown = format!("~/WillyAgent/{}", host.file_name().unwrap().to_string_lossy());
+    let shown = format!("~/Willy/{}", host.file_name().unwrap().to_string_lossy());
     run_turn(ctx, format!("Sur mon Mac, dans {shown}, il y a factures.csv : quel est le total des montants ?"), vec![]).await;
 
     for m in state.store.all_messages(&session.id).unwrap() {

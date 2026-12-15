@@ -1,13 +1,13 @@
 // « Pilotage par un agent CLI » : le serveur MCP local qui laisse Claude Code, Codex, Gemini CLI…
 // lancer des sessions, regarder le modèle local, le recadrer et répondre aux autorisations.
 import { useEffect, useState } from "react";
-import { api, DEFAULT_SUPERVISE_PORT, type Settings, type SuperviseInfo } from "../../api";
+import { api, type Settings, type SuperviseInfo } from "../../api";
 import { Copy } from "../icons";
 import { SectionTitle, field } from "./fields";
 
-/** Commande qui ajoute WillyAgent aux serveurs MCP de Claude Code. */
+/** Commande qui ajoute Willy aux serveurs MCP de Claude Code. */
 function claudeCommand(port: number, token: string) {
-  return `claude mcp add --transport http willyagent http://127.0.0.1:${port}/mcp --header "Authorization: Bearer ${token}"`;
+  return `claude mcp add --transport http willy http://127.0.0.1:${port}/mcp --header "Authorization: Bearer ${token}"`;
 }
 
 export function SuperviseSection({ settings: s, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
@@ -56,7 +56,7 @@ export function SuperviseSection({ settings: s, onChange }: { settings: Settings
               min={1024}
               max={65535}
               value={s.supervise_port}
-              onChange={(e) => onChange({ supervise_port: Math.min(65535, Math.max(1024, Number(e.target.value) || DEFAULT_SUPERVISE_PORT)) })}
+              onChange={(e) => onChange({ supervise_port: Math.min(65535, Math.max(1024, Number(e.target.value) || 47321)) })}
             />
             <p className="text-xs text-faint leading-5">
               Port.{" "}

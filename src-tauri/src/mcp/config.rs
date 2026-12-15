@@ -1,4 +1,4 @@
-//! Configuration des serveurs MCP : `~/.willyagent/mcp.json` et `.mcp.json` du projet.
+//! Configuration des serveurs MCP : `~/.willy/mcp.json` et `.mcp.json` du projet.
 
 use super::*;
 
@@ -15,7 +15,7 @@ pub enum ServerConfig {
 pub struct OAuthClient {
     pub client_id: String,
     pub client_secret: Option<String>,
-    /// Port local de l'adresse de retour déclarée au service ; 47324 par défaut.
+    /// Port local de l'adresse de retour déclarée au service ; 47323 par défaut.
     pub callback_port: Option<u16>,
 }
 

@@ -145,13 +145,14 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-#[cfg(test)]
+// Les fichiers creux se mesurent en blocs (Unix) ; la machine ne tourne que sur macOS.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
 
     fn temp() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("willyagent-image-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-image-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

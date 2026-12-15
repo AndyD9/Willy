@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn missing_or_broken_file_gives_defaults_and_values_are_clamped() {
-        let dir = std::env::temp_dir().join(format!("willyagent-config-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-config-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("machine.json");
         assert_eq!(Config::load(&path), Config::default());

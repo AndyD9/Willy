@@ -31,10 +31,9 @@ pub const CLAUDE: &str = "claude";
 
 /// Outils retirés au CLI dans ce mode :
 /// - `AskUserQuestion` : ses questions à choix n'ont pas d'écran ici, il les pose en texte ;
-/// - ceux du serveur MCP de WillyAgent (`claude mcp add … willyagent`, voir `supervise/`) et de
-///   Willy installé à côté (`willy`), s'ils sont déclarés chez l'utilisateur : l'agent que
-///   WillyAgent lance ne pilote ni l'un ni l'autre.
-const DISALLOWED_TOOLS: &str = "AskUserQuestion,mcp__willy,mcp__willyagent";
+/// - ceux du serveur MCP de Willy (`claude mcp add … willy`, voir `supervise/`), s'il est déclaré
+///   chez l'utilisateur : l'agent que Willy lance ne pilote pas Willy.
+const DISALLOWED_TOOLS: &str = "AskUserQuestion,mcp__willy";
 /// Taille maximale d'un résultat d'outil gardé pour l'affichage.
 const RESULT_CHARS: usize = 20_000;
 /// Ce que Willy garde de ce que le CLI écrit hors JSON (sortie d'erreur, lignes parasites), pour

@@ -131,7 +131,7 @@ export function SkillsSection({ projectId, onChange }: { projectId: string | nul
               commence par <span className="font-mono">name</span> et <span className="font-mono">description</span>,
               et à côté les fichiers dont il parle. Les skills d'un projet vivent dans{" "}
               <span className="font-mono">.willy/skills</span> (et <span className="font-mono">.claude/skills</span>,
-              lu aussi) ; les autres dans <span className="font-mono">~/.willyagent/skills</span>.
+              lu aussi) ; les autres dans <span className="font-mono">~/.willy/skills</span>.
             </>
           }
         >

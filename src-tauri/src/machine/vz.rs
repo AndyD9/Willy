@@ -76,7 +76,7 @@ pub struct ListenerIvars {
 define_class!(
     // Appelé sur la file de la VM quand la machine ouvre une connexion vers un port écouté.
     #[unsafe(super(NSObject))]
-    #[name = "WillyAgentVsockListener"]
+    #[name = "WillyVsockListener"]
     #[ivars = ListenerIvars]
     pub struct Listener;
 
@@ -95,9 +95,14 @@ fn nat() -> Retained<VZNetworkDeviceAttachment> {
     Retained::into_super(unsafe { VZNATNetworkDeviceAttachment::new() })
 }
 
-/// La virtualisation est-elle possible ici (Apple Silicon, hyperviseur disponible) ?
+/// La machine peut-elle tourner ici : Apple Silicon (l'image est arm64), macOS 14 au moins
+/// (l'app, elle, démarre dès macOS 11) et hyperviseur disponible. Vérifié avant tout appel au
+/// framework, dont des classes manquent sur les macOS plus anciens.
 pub fn supported() -> bool {
-    unsafe { VZVirtualMachine::isSupported() }
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+    let recent = NSProcessInfo::processInfo()
+        .isOperatingSystemAtLeastVersion(NSOperatingSystemVersion { majorVersion: 14, minorVersion: 0, patchVersion: 0 });
+    cfg!(target_arch = "aarch64") && recent && unsafe { VZVirtualMachine::isSupported() }
 }
 
 /// Les dossiers du Mac donnés à la machine, en un seul partage. Un nom que le framework refuse
@@ -261,7 +266,7 @@ impl Vm {
     /// Construit la VM, arrêtée.
     pub fn create(spec: &Spec) -> Result<Vm> {
         let config = OnQueue(configuration(spec)?);
-        let queue = DispatchQueue::new("dev.willyagent.machine", None);
+        let queue = DispatchQueue::new("dev.willy.machine", None);
         let mut vm = None;
         let q = queue.clone();
         queue.exec_sync(|| {

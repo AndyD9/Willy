@@ -18,6 +18,8 @@ export interface ServerStatus {
 interface Props {
   /** Partie affichée : les conversations de l'Assistant, ou les projets de Code. */
   space: Space;
+  /** L'Assistant est possible ici : sans lui, pas de bascule, Willy n'a que Code. */
+  assistant: boolean;
   onSpace: (space: Space) => void;
   /** Nouvelle conversation de l'Assistant. */
   onNewChat: () => void;
@@ -288,12 +290,12 @@ export function Sidebar(p: Props) {
     <aside className="w-64 shrink-0 h-full flex flex-col bg-panel border-r border-line">
       {/* Zone de déplacement de la fenêtre (barre de titre masquée sur macOS) */}
       <div data-tauri-drag-region className="h-10 shrink-0 flex items-center justify-end gap-2 px-3 border-b border-line">
-        <SpaceSwitch space={p.space} onSpace={p.onSpace} />
+        {p.assistant && <SpaceSwitch space={p.space} onSpace={p.onSpace} />}
         <span data-tauri-drag-region className="size-4 bg-fg text-bg font-mono text-xs leading-4 font-semibold text-center" aria-hidden="true">
           W
         </span>
         <span data-tauri-drag-region className="label text-fg">
-          WillyAgent
+          Willy
         </span>
       </div>
 

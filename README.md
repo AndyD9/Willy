@@ -1,34 +1,162 @@
-# WillyAgent
+# Willy
 
-Fork de [Willy](https://github.com/AndyD9/Willy) (à partir de la 0.5.2) en deux parties, qu'on
-choisit en haut de la barre latérale :
+Agent de bureau pour LLM locaux, dans l'esprit d'Orca : on discute avec un agent qui travaille dans
+tes dossiers (lecture, recherche, modification de fichiers, commandes), avec plan, sous-agents
+et demandes d'autorisation. Pas d'OpenCode ni de CLI intermédiaire : Willy a sa propre boucle d'agent.
+Une session peut aussi être confiée à un agent CLI que tu as déjà (Claude Code, Gemini CLI…), sur
+ton abonnement, et repasser au modèle local en cours de route.
 
-- **Assistant** : un chat pour le quotidien (écrire, organiser, chercher une idée), sans projet ni
-  dossier. À terme, l'agent y a son propre ordinateur : une VM Linux avec un bureau, lancée par
-  l'app elle-même, où il installe, navigue, clique et laisse tourner ce qu'il veut sans toucher à
-  ton Mac.
-- **Code** : Willy tel quel, l'agent dans tes dossiers de projet.
+Deux parties, qu'on choisit en haut de la barre latérale. **Code**, l'agent dans tes dossiers de
+projet : tout ce qui suit. **Assistant** (macOS 14 et plus, Apple Silicon), un chat pour le
+quotidien où l'agent a son propre ordinateur : une machine Linux avec un bureau, lancée par l'app
+elle-même, où il installe, navigue, clique et laisse tourner ce qu'il veut sans toucher à ton Mac.
+Il garde une mémoire et mène seul des objectifs sur la durée (voir [L'Assistant](#lassistant) et
+[La machine](#la-machine) ; le plan est dans [docs/PLAN-assistant.md](docs/PLAN-assistant.md)).
+Sous Windows, sur un Mac Intel ou avant macOS 14, Willy n'a que Code.
 
-Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
-travaille dans sa machine (commandes, fichiers, écran, clavier et souris), et tu peux regarder son
-écran en direct, y prendre la main, revenir à un instantané, couper son Internet et lire le journal
-de ce qu'elle demande. Il garde une mémoire d'une conversation à l'autre, et mène seul des
-objectifs sur la durée, en se programmant ses réveils.
+![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
 
-WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
-(`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
-skills, connecteurs), son entrée du trousseau, son serveur MCP (port 47322, nom `willyagent`), son
-port de retour OAuth (47324) et ses mises à jour. macOS seulement, Apple Silicon.
+## En images
 
-**Suivre Willy.** Willy est le remote `upstream`. Pour reprendre ses nouveautés :
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/permission.png" alt="Demande d'autorisation avant une modification, avec le diff proposé"></td>
+    <td width="50%"><img src="docs/images/changes.png" alt="Fenêtre des modifications d'une session isolée : fichiers changés et diff"></td>
+  </tr>
+  <tr>
+    <td><b>Autorisations</b> : en mode Manuel, chaque modification montre son diff avant d'être appliquée (Entrée autorise, Échap refuse).</td>
+    <td><b>Modifications</b> : une session isolée travaille sur sa branche <code>willy/…</code> ; le diff se relit avant de fusionner.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/settings.png" width="70%" alt="Page des réglages, section Modèles : le serveur de modèles et un modèle par rôle"><br><b>Un modèle par rôle</b> : agent principal, sous-agents, résumés, titres et embeddings, chacun sur son serveur.</td>
+  </tr>
+</table>
+
+<sub>Captures faites avec des données de démo (`scripts/captures.sh`, voir plus bas).</sub>
+
+## Lancer
 
 ```bash
-git fetch upstream && git merge upstream/main
+pnpm install
+pnpm tauri dev
 ```
 
-Le code propre à WillyAgent va dans ses propres modules, pour que ces fusions restent simples.
-`src/changelog.ts` garde toujours notre version (`.gitattributes`) ; il faut une fois par clone
-`git config merge.ours.driver true`.
+Le mode développement a sa propre base (`willy-dev.db`, copiée de celle de l'app au premier
+lancement) : les essais ne touchent pas aux vraies sessions.
+
+Pour regarder l'interface sans Tauri, serveur de développement lancé :
+`http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
+données de démo. `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
+Chrome).
+
+Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
+
+```bash
+TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/willy.key)" pnpm tauri build
+open src-tauri/target/release/bundle/dmg
+```
+
+La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la fin.
+
+L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
+**Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+
+Pour Windows et macOS, le plus simple est la dernière [release](https://github.com/AndyD9/Willy/releases/latest) :
+`Willy_*_x64-setup.exe` ou `Willy_*_aarch64.dmg`. L'installateur Windows n'est pas signé : SmartScreen
+demande « Informations complémentaires » → **Exécuter quand même**. Pour un build d'essai Windows sans
+publier : onglet **Actions** → « Build Windows » → **Run workflow**, puis l'artefact « Willy-windows ».
+Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
+PowerShell.
+
+### Mises à jour
+
+Willy vérifie au démarrage, puis toutes les 6 heures, s'il existe une release plus récente. Si oui, une
+carte en bas de la barre latérale propose **Installer et redémarrer** (sous Windows, l'installateur
+tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
+
+Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
+soient prêts) :
+
+```bash
+npm version patch
+git push --follow-tags
+```
+
+`npm version` change la version de `package.json` (que reprend l'app), fait des nouveautés en
+attente (`UPCOMING`, dans `src/changelog.ts`) l'entrée de cette version, reporte le numéro dans
+`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête s'il n'y a rien en attente.
+
+Le numéro ne change qu'à ce moment-là, jamais dans une PR : chaque changement visible ajoute
+seulement sa ligne à `UPCOMING`. Le choix du numéro suit un semver lent : `patch` par défaut
+(corrections et petits ajouts), `minor` pour une version qui apporte une capacité marquante, `major`
+quand une mise à jour casse quelque chose pour qui l'installe (données, réglages).
+Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
+`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
+elle, les Willy installés ne pourront plus accepter de mise à jour.
+
+Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
+
+Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
+réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
+`--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
+qui fixe combien de sous-agents tournent en même temps.
+
+Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
+avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
+chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
+le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
+travaille avec le contexte de son modèle.
+
+## Lancer Willy depuis un script
+
+Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un
+orchestrateur, une tâche planifiée) écrit un fichier d'instructions, lance Willy, et récupère
+un résumé quand c'est fini. Le modèle et le serveur sont ceux des réglages de l'app.
+
+```bash
+willy run tache.md --dir ~/code/mon-projet --mode auto --json
+```
+
+- **Avancement** sur la sortie d'erreur, **résultat** sur la sortie standard : le résumé de
+  l'agent, ou avec `--json` un objet `{status, summary, files_changed, plan, session_id}`.
+  `--out resultat.json` l'écrit aussi dans un fichier.
+- **Personne ne peut répondre** : l'agent ne pose pas de question et fait des choix raisonnables.
+  Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
+  `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
+  `full` (tout, shell compris).
+- **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
+- La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
+- `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
+
+Dans l'app, le mode **Yolo** (sélecteur sous la zone de saisie, en violet) fait la même chose dans
+une session : aucune question, tout est autorisé, plan et sous-agents enchaînés, vérifications, puis
+un résumé. Joins ton fichier d'instructions avec `@`. Yolo reste propre à la session : les nouvelles
+sessions gardent le mode par défaut.
+
+Le programme `willy` est dans l'app : `/Applications/Willy.app/Contents/MacOS/willy` sur macOS,
+l'exécutable du dossier d'installation sur Windows (avec `--out` si la sortie ne s'affiche pas).
+
+## Piloter Willy depuis un agent CLI
+
+Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) peut faire travailler le modèle local
+de Willy et le superviser : il lance une session, regarde ce que fait le modèle, le recadre en cours de
+route, répond aux demandes d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le
+diff. Le gros du travail se fait en local ; le CLI passe par son propre compte, sans clé d'API.
+
+Réglages → **Pilotage par un agent CLI** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement,
+avec un jeton), puis copier la commande affichée, par exemple pour Claude Code :
+
+```bash
+claude mcp add --transport http willy http://127.0.0.1:47321/mcp --header "Authorization: Bearer <jeton>"
+```
+
+Ensuite, dans le CLI : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
+suivent une session (`willy_start`, `willy_wait`), la recadrent (`willy_send`), répondent aux demandes
+(`willy_permission`) et montrent le diff (`willy_changes`). Pas de fusion ni de suppression : elles
+restent à toi. La session s'affiche en direct dans l'app, les messages du superviseur marqués comme
+tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
+Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
 ## L'Assistant
 
@@ -60,11 +188,11 @@ machine. « Démarrer » la lance avec Virtualization.framework, le framework d'
 installer. Au premier démarrage, elle installe le bureau Xfce et Chromium (environ 1,5 Go depuis
 les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une dizaine de secondes.
 
-- **Où** : `~/Library/Application Support/dev.willyagent.app/machine/` (disque creux de 20 Go au plus,
+- **Où** : `~/Library/Application Support/dev.willy.app/machine/` (disque creux de 20 Go au plus,
   environ 4 Go réellement écrits après l'installation). « Supprimer la machine » efface tout.
 - **Dedans** : l'utilisateur `willy`, sans mot de passe, administrateur (`sudo`), session ouverte
   automatiquement ; la langue, le clavier et le fuseau du Mac. Internet par le NAT de macOS.
-- **Dossier d'échange** : `~/WillyAgent/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
+- **Dossier d'échange** : `~/Willy/Échange` sur le Mac, `~/Échange` dans la machine. C'est le
   seul dossier de ton Mac qu'elle voit d'office.
 - **Dossiers du Mac**, sur demande : l'agent en demande un avec `request_folder` (chemin, raison,
   écriture ou non), tu réponds sur la carte d'autorisation, et il apparaît dans `~/Mac/<nom>`,
@@ -117,158 +245,14 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
 
 En développement, `cargo run`, `pnpm tauri dev` et `cargo test` signent le programme avec
 l'entitlement de virtualisation (`src-tauri/.cargo/config.toml`, `scripts/run-signed.sh`) ; l'app
-construite le reçoit de `src-tauri/WillyAgent.entitlements`. Essai de bout en bout, qui télécharge
+construite le reçoit de `src-tauri/Willy.entitlements`. Essai de bout en bout, qui télécharge
 l'image, démarre la vraie machine et passe par chaque opération de willy-guest (sa capture d'écran
-est écrite dans le dossier temporaire ; `WILLYAGENT_PROBE='une commande'` y lance en plus une
+est écrite dans le dossier temporaire ; `WILLY_MACHINE_PROBE='une commande'` y lance en plus une
 commande et affiche sa sortie, pour examiner la machine) :
 
 ```bash
 cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
 ```
-
-Ce qui suit est la documentation de Willy, adaptée aux noms de WillyAgent.
-
-![Une session de Willy : le fil de l'agent avec exploration, sous-agent, écritures et tests, le plan et l'occupation du contexte à droite](docs/images/session.png)
-
-## En images
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/permission.png" alt="Demande d'autorisation avant une modification, avec le diff proposé"></td>
-    <td width="50%"><img src="docs/images/changes.png" alt="Fenêtre des modifications d'une session isolée : fichiers changés et diff"></td>
-  </tr>
-  <tr>
-    <td><b>Autorisations</b> : en mode Manuel, chaque modification montre son diff avant d'être appliquée (Entrée autorise, Échap refuse).</td>
-    <td><b>Modifications</b> : une session isolée travaille sur sa branche <code>willy/…</code> ; le diff se relit avant de fusionner.</td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><img src="docs/images/settings.png" width="70%" alt="Page des réglages, section Modèles : le serveur de modèles et un modèle par rôle"><br><b>Un modèle par rôle</b> : agent principal, sous-agents, résumés, titres et embeddings, chacun sur son serveur.</td>
-  </tr>
-</table>
-
-<sub>Captures faites avec des données de démo (`scripts/captures.sh`, voir plus bas).</sub>
-
-## Lancer
-
-```bash
-pnpm install
-pnpm tauri dev
-```
-
-Le mode développement a sa propre base (`willy-dev.db`, copiée de celle de l'app au premier
-lancement) : les essais ne touchent pas aux vraies sessions.
-
-Pour regarder l'interface sans Tauri, serveur de développement lancé :
-`http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
-données de démo. `sh scripts/captures.sh` s'en sert pour refaire les captures de ce README (il faut
-Chrome).
-
-Pour une app installable (`WillyAgent.app` et `.dmg`, Apple Silicon, signature ad hoc) :
-
-```bash
-TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/willyagent.key)" pnpm tauri build
-open src-tauri/target/release/bundle/dmg
-```
-
-La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la fin.
-
-L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur WillyAgent.app →
-**Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
-
-Le plus simple est la dernière [release](https://github.com/AndyD9/WillyAgentic/releases/latest) :
-`WillyAgent_*_aarch64.dmg`.
-
-### Mises à jour
-
-WillyAgent vérifie au démarrage, puis toutes les 6 heures, s'il existe une release plus récente. Si oui, une
-carte en bas de la barre latérale propose **Installer et redémarrer**. Vérification à la main : ⌘K → « Rechercher des mises à jour ».
-**Le dépôt est privé pour l'instant** : l'app ne peut pas lire les releases d'un dépôt privé, donc la
-mise à jour automatique ne marche pas avant qu'il passe en public. En attendant, installer le `.dmg`
-de la release à la main.
-
-Publier une version (construite sur GitHub, en brouillon jusqu'à ce qu'elle soit prête) :
-
-```bash
-npm version patch
-git push --follow-tags
-```
-
-WillyAgent part de la 0.0.0 : la première release se fait avec `npm version minor` (0.1.0).
-
-`npm version` change la version de `package.json` (que reprend l'app), fait des nouveautés en
-attente (`UPCOMING`, dans `src/changelog.ts`) l'entrée de cette version, reporte le numéro dans
-`src-tauri/Cargo.toml`, commite et crée le tag `v…`. Il s'arrête s'il n'y a rien en attente.
-
-Le numéro ne change qu'à ce moment-là, jamais dans une PR : chaque changement visible ajoute
-seulement sa ligne à `UPCOMING`. Le choix du numéro suit un semver lent : `patch` par défaut
-(corrections et petits ajouts), `minor` pour une version qui apporte une capacité marquante, `major`
-quand une mise à jour casse quelque chose pour qui l'installe (données, réglages).
-Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
-`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willyagent.key`. Garde une copie de cette clé : sans
-elle, les WillyAgent installés ne pourront plus accepter de mise à jour.
-
-Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
-
-Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
-réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
-`--api-key`. Willy lit sur `/props` la taille du contexte (`-c`) et le nombre de slots (`--parallel`),
-qui fixe combien de sous-agents tournent en même temps.
-
-Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
-avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
-chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
-le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
-n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
-travaille avec le contexte de son modèle.
-
-## Lancer Willy depuis un script
-
-Willy peut travailler sans fenêtre, comme un script : un autre programme (Claude Code, un
-orchestrateur, une tâche planifiée) écrit un fichier d'instructions, lance Willy, et récupère
-un résumé quand c'est fini. Le modèle et le serveur sont ceux des réglages de l'app.
-
-```bash
-willy run tache.md --dir ~/code/mon-projet --mode auto --json
-```
-
-- **Avancement** sur la sortie d'erreur, **résultat** sur la sortie standard : le résumé de
-  l'agent, ou avec `--json` un objet `{status, summary, files_changed, plan, session_id}`.
-  `--out resultat.json` l'écrit aussi dans un fichier.
-- **Personne ne peut répondre** : l'agent ne pose pas de question et fait des choix raisonnables.
-  Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
-  `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
-  `full` (tout, shell compris).
-- **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
-- La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
-- `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
-
-Dans l'app, le mode **Yolo** (sélecteur sous la zone de saisie, en violet) fait la même chose dans
-une session : aucune question, tout est autorisé, plan et sous-agents enchaînés, vérifications, puis
-un résumé. Joins ton fichier d'instructions avec `@`. Yolo reste propre à la session : les nouvelles
-sessions gardent le mode par défaut.
-
-Le programme `willy` est dans l'app : `/Applications/WillyAgent.app/Contents/MacOS/willy`.
-
-## Piloter Willy depuis un agent CLI
-
-Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) peut faire travailler le modèle local
-de Willy et le superviser : il lance une session, regarde ce que fait le modèle, le recadre en cours de
-route, répond aux demandes d'autorisation (avec la raison d'un refus, transmise au modèle) et relit le
-diff. Le gros du travail se fait en local ; le CLI passe par son propre compte, sans clé d'API.
-
-Réglages → **Pilotage par un agent CLI** : activer le serveur MCP de Willy (sur 127.0.0.1 seulement,
-avec un jeton), puis copier la commande affichée, par exemple pour Claude Code :
-
-```bash
-claude mcp add --transport http willyagent http://127.0.0.1:47322/mcp --header "Authorization: Bearer <jeton>"
-```
-
-Ensuite, dans le CLI : « fais corriger tel bug par Willy et vérifie ». Les outils `willy_*` lancent et
-suivent une session (`willy_start`, `willy_wait`), la recadrent (`willy_send`), répondent aux demandes
-(`willy_permission`) et montrent le diff (`willy_changes`). Pas de fusion ni de suppression : elles
-restent à toi. La session s'affiche en direct dans l'app, les messages du superviseur marqués comme
-tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
-Conception et suite : [docs/PLAN-superviseur.md](docs/PLAN-superviseur.md).
 
 ## Choisir qui travaille : le modèle local ou un agent CLI
 
@@ -365,7 +349,7 @@ src-tauri/src/           Cœur en Rust
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
                          et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
-  secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willyagent/secrets.json
+  secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
@@ -382,7 +366,7 @@ src-tauri/src/           Cœur en Rust
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
-  machine.rs             La machine de WillyAgent : préparation, démarrage, arrêt, état ; machine/vz.rs
+  machine.rs             La machine de l'Assistant : préparation, démarrage, arrêt, état ; machine/vz.rs
                          (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
                          (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
@@ -407,14 +391,14 @@ Points propres aux modèles locaux :
   le modèle doit conclure.
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
-- Instructions lues à chaque tour : celles de tous tes projets (`~/.willyagent/WILLY.md`), puis celles du
+- Instructions lues à chaque tour : celles de tous tes projets (`~/.willy/WILLY.md`), puis celles du
   projet (`WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier, le premier trouvé). Chaque
   fichier est coupé au-delà de 6 000 caractères.
 
 ## Fonctions
 
 - **Instructions** : le panneau latéral ouvre le fichier d'instructions du projet et celui de tous
-  tes projets (`~/.willyagent/WILLY.md`), ou les crée, et prévient quand l'un d'eux est trop long pour
+  tes projets (`~/.willy/WILLY.md`), ou les crée, et prévient quand l'un d'eux est trop long pour
   partir en entier ; au survol, ce que chacun coûte en tokens à chaque tour. `/init` fait explorer le projet au modèle, puis écrire ou compléter le fichier du
   projet.
 - **Pièces jointes seules** : un message peut partir sans texte ; le modèle dit ce que sont les
@@ -497,7 +481,7 @@ Points propres aux modèles locaux :
   note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
   `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description
   de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`
-  au début d'un message les lui donne d'office. Willy les lit dans `~/.willyagent/skills` (tous les projets),
+  au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
   et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
   ou en supprimer.
 - **Navigateur intégré** : les outils `browser_open`, `browser_click`, `browser_type` et `browser_look`
@@ -527,16 +511,16 @@ Points propres aux modèles locaux :
 - **Connecteurs (MCP)** : Réglages → **Connecteurs** ajoute d'un clic Figma, Notion, Linear, Sentry,
   Context7 ou Playwright, ou n'importe quel serveur MCP par son adresse ou sa commande, pour tous les
   projets ou pour un seul. Un service distant qui demande une connexion ouvre le navigateur (OAuth) ;
-  le jeton va dans le trousseau du système (dans `~/.willyagent/secrets.json` s'il n'y en a pas, et en
+  le jeton va dans le trousseau du système (dans `~/.willy/secrets.json` s'il n'y en a pas, et en
   développement) et se renouvelle seul. Un jeton d'accès ou un secret de client saisi dans les réglages
   y va aussi : le fichier de configuration n'en garde qu'une référence (`${secret:…}`). Sur un poste
   qui n'a pas ce secret (un `.mcp.json` partagé par git), le connecteur le signale et le fait ressaisir ;
   un secret écrit en clair à la main (en-tête, variable d'environnement d'un serveur local, secret de
   client) est signalé, avec un bouton pour le mettre dans le trousseau. Pour un service qui n'enregistre pas ses clients tout seul, crée
-  une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47324/callback`, et donne
+  une application OAuth chez lui avec l'adresse de retour `http://127.0.0.1:47323/callback`, et donne
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration
-  est au format de Claude Code (`mcpServers`), dans `~/.willyagent/mcp.json` ou le `.mcp.json` du projet, en
+  est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
   `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
@@ -556,6 +540,11 @@ WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MO
 `WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
 demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
 `real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
+Sur un Mac Apple Silicon, ils lancent aussi ceux de la machine (`machine::tests::real_machine`,
+`real_model_uses_its_computer`, `real_model_asks_for_internet`, `real_model_pursues_an_objective`,
+`real_model_asks_for_a_folder`) : la première fois, ils préparent la machine (environ 2 Go
+téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_model_asks_for
+--skip real_model_pursues` les écarte.
 
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
 `real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :

@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn only_folders_inside_home_and_not_secret_ones_are_given() {
         let home = Path::new("/Users/demo");
-        let data = Path::new("/Users/demo/Library/Application Support/dev.willyagent.app");
+        let data = Path::new("/Users/demo/Library/Application Support/dev.willy.app");
         let ok = |p: &str| check(Path::new(p), home, data).is_ok();
         assert!(ok("/Users/demo/Documents/Factures"));
         assert!(ok("/Volumes/Photos/2026"));
@@ -135,9 +135,12 @@ mod tests {
         }
     }
 
+    // Sous Windows, un chemin canonique (`\\?\C:\…`) ne coupe pas aux « / » : sans objet, la
+    // machine ne tourne que sur macOS.
+    #[cfg(unix)]
     #[test]
     fn paths_resolve_from_home() {
-        let home = std::env::temp_dir().join(format!("willyagent-home-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!("willy-home-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(home.join("Documents/Factures")).unwrap();
         let real = home.canonicalize().unwrap();
         assert_eq!(resolve("~/Documents/Factures", &home).unwrap(), real.join("Documents/Factures"));

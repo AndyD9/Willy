@@ -47,7 +47,7 @@ pub fn instructions_file(root: &Path) -> Option<&'static str> {
     INSTRUCTIONS_NAMES.into_iter().find(|n| root.join(n).is_file())
 }
 
-/// Fichier d'instructions de l'utilisateur pour tous ses projets (`~/.willyagent/WILLY.md`).
+/// Fichier d'instructions de l'utilisateur pour tous ses projets (`~/.willy/WILLY.md`).
 pub fn global_instructions_path() -> PathBuf {
     tools::willy_dir().join(INSTRUCTIONS_NAMES[0])
 }
@@ -236,7 +236,7 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
          options, finding things out, and doing tasks for the user in your computer. Answer simple questions directly, \
          without tools.\n\
          - Your tools act only in your computer, never on the user's Mac. ~/Échange is shared with the user: it is \
-         ~/WillyAgent/Échange on their Mac: read what they put there, save what you make for them there and tell them \
+         ~/Willy/Échange on their Mac: read what they put there, save what you make for them there and tell them \
          its name. When a task needs files from another folder of their Mac, ask for that folder with request_folder: \
          it then appears in ~/Mac (empty and unreadable until then).\n\
          - Prefer bash and files when they do the job: faster and more reliable than the screen. Use the screen for \

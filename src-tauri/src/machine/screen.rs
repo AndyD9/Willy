@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
 use tauri::AppHandle;
 
-const TITLE: &str = "Machine de WillyAgent";
+const TITLE: &str = "Machine de Willy";
 /// Taille de la fenêtre à l'ouverture : l'écran de la machine (1440×900) aux quatre cinquièmes.
 const OPEN_SIZE: (f64, f64) = (1152.0, 720.0);
 
@@ -47,7 +47,7 @@ thread_local! {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "WillyAgentScreenDelegate"]
+    #[name = "WillyScreenDelegate"]
     struct Delegate;
 
     unsafe impl NSObjectProtocol for Delegate {}
@@ -100,7 +100,7 @@ fn create(mtm: MainThreadMarker) -> Window {
         window.setContentView(Some(&content));
         window.setContentAspectRatio(NSSize::new(1440.0, 900.0));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        window.setFrameAutosaveName(&NSString::from_str("WillyAgentMachineScreen"));
+        window.setFrameAutosaveName(&NSString::from_str("WillyMachineScreen"));
     }
     window.center();
     Window { window, view, shield, _delegate: delegate }

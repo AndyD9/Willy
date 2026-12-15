@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     fn machine() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("willyagent-instantanes-{}", uuid::Uuid::new_v4()));
+        let d = std::env::temp_dir().join(format!("willy-instantanes-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("disk.raw"), "disque v1").unwrap();
         std::fs::write(d.join("efi-vars"), "efi v1").unwrap();

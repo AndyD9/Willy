@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn objectives_are_kept_on_disk() {
-        let dir = std::env::temp_dir().join(format!("willyagent-objectifs-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-objectifs-{}", uuid::Uuid::new_v4()));
         let o = Objective {
             session_id: "s1".into(),
             goal: "surveiller".into(),

@@ -232,7 +232,7 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 let state = app.state::<Arc<AppState>>();
                 state.browsers.close_all();
-                // La machine s'éteint proprement avec l'app (WillyAgent).
+                // La machine s'éteint proprement avec l'app.
                 state.machine.shutdown();
             }
             _ => {}

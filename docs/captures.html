@@ -8,6 +8,7 @@
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
       Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #assistant (rien : l'accueil de l'Assistant).
+      ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
       // Chrome sans fenêtre, en temps virtuel, ne sert pas requestAnimationFrame : l'interface, qui
@@ -22,7 +23,7 @@
       });
       const sessions = {
         meteo: [
-          sess("cache", "meteo", "Cache des prévisions", 2 * MIN, { branch: "willy/cache-previsions", worktree: "/Users/demo/.willyagent/worktrees/cache", base: "a41c9e2", work_ms: 194000 }),
+          sess("cache", "meteo", "Cache des prévisions", 2 * MIN, { branch: "willy/cache-previsions", worktree: "/Users/demo/.willy/worktrees/cache", base: "a41c9e2", work_ms: 194000 }),
           sess("arrondi", "meteo", "Arrondi des températures", DAY + 2 * MIN),
           sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
         ],
@@ -148,7 +149,7 @@
         supervise_enabled: false, supervise_port: 0, agents: [],
       };
       const connector = (name, transport, state, tools, extra = {}) => ({
-        name, scope: "global", source: "/Users/demo/.willyagent/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
+        name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
         remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
       });
       let connectors = [
@@ -156,15 +157,15 @@
         connector("notion", "http · https://mcp.notion.com/mcp", "à connecter", []),
         connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
       ];
-      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willyagent/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47324/callback" });
+      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
       const skills = [
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
-        { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willyagent/skills/revue-de-pr" },
+        { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
       ];
       const handlers = {};
       const machine = {
         state: "running", step: null, progress: null, installed: true, ready: true, error: null,
-        disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/WillyAgent/Échange", supported: true,
+        disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/Willy/Échange", supported: !location.search.includes("sansmachine"),
         config: { cpus: 4, memory_gb: 4, disk_gb: 20, mac: "02:5e:1a:7c:00:42", installed: true, internet: true, folders: [{ name: "Factures", path: "/Users/demo/Documents/Factures", write: false }] },
         control: false,
         snapshots: [
@@ -182,7 +183,7 @@
           { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
         ],
         list_sessions: (a) => sessions[a.projectId] ?? [],
-        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willyagent.app/assistant", created_at: now, is_git: false }),
+        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
         list_agents: () => [],
         get_session_data: (a) => dataOf(a.id),
         create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
@@ -297,10 +298,10 @@
         mcp_remove: (a) => { connectors = connectors.filter((c) => c.name !== a.name); return connectorsOverview(); },
         mcp_login: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "prêt", signed_in: true, tools: ["search", "fetch"] }); return connectorsOverview(); },
         mcp_logout: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "à connecter", signed_in: false, tools: [] }); return connectorsOverview(); },
-        skills_list: () => ({ skills, global_dir: "/Users/demo/.willyagent/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
-        mcp_config_file: () => "~/.willyagent/mcp.json",
+        skills_list: () => ({ skills, global_dir: "/Users/demo/.willy/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
+        mcp_config_file: () => "~/.willy/mcp.json",
         supervise_info: () => ({ enabled: false, port: 0, running: false, error: null, token: "", url: "" }),
-        // Machine de WillyAgent : allumée, premier démarrage fini (src/components/machine/machineApi.ts).
+        // Machine de l'Assistant : allumée, premier démarrage fini (src/components/machine/machineApi.ts).
         machine_status: () => structuredClone(machine),
         machine_set_resources: (a) => { Object.assign(machine.config, { cpus: a.cpus, memory_gb: a.memoryGb }); return machine.config; },
         machine_stop: () => { Object.assign(machine, { state: "stopped", ready: false }); },
@@ -400,7 +401,7 @@
         },
       };
       // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.
-      localStorage.setItem("willyagent.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
+      localStorage.setItem("willy.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
       window.addEventListener("load", async () => {
         const scene = scenes[location.hash.slice(1)];
         if (scene) await scene();

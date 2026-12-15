@@ -262,7 +262,7 @@ mod serve {
         };
         if !crate::machine::Config::load(&Paths::new(&state.data_dir).config()).internet {
             refuse(&mut entry, "Internet coupé");
-            return reply(&mut stream, "403 Forbidden", "Internet est coupé dans la machine de WillyAgent.").await;
+            return reply(&mut stream, "403 Forbidden", "Internet est coupé dans la machine de Willy.").await;
         }
         let addrs: Vec<_> = match tokio::time::timeout(CONNECT_WAIT, tokio::net::lookup_host((req.host.as_str(), req.port))).await {
             Ok(Ok(a)) => a.collect(),
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_journal_is_summed_by_hour_domain_and_conversation() {
-        let dir = std::env::temp_dir().join(format!("willyagent-reseau-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-reseau-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let e = |t: u64, host: &str, session: Option<&str>, blocked: bool| Entry {
             t,

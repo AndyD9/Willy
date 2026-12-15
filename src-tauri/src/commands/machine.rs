@@ -1,4 +1,4 @@
-//! La machine de WillyAgent : état, préparation, démarrage, arrêt (voir `machine.rs`).
+//! La machine de l'Assistant : état, préparation, démarrage, arrêt (voir `machine.rs`).
 
 use super::{S, e};
 use crate::machine::guest::Stats;

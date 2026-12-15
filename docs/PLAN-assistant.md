@@ -1,4 +1,4 @@
-# WillyAgent : Willy avec un ordinateur à lui (plan)
+# L'Assistant : Willy avec un ordinateur à lui (plan)
 
 Plan du 15 décembre 2026.
 
@@ -7,7 +7,14 @@ Plan du 15 décembre 2026.
 Les questions ouvertes sont tranchées (fin du plan), et les dossiers du Mac se donnent sur
 demande. Reste ce qui a été remis à plus tard dans chaque étape.
 
-**L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
+**Intégré à Willy 0.6.0 (15 décembre 2026).** Le fork, mené à part pour essayer, est refondu dans
+Willy : même nom, mêmes données (`dev.willy.app`), mêmes mises à jour, Windows compris. L'Assistant
+n'apparaît que sur un Mac Apple Silicon sous macOS 14 ou plus (`vz::supported`) ; ailleurs, Willy
+n'a que Code. Le dossier d'échange devient `~/Willy/Échange`. Les noms internes à la machine
+(`/opt/willyagent`, services `willyagent-*`) restent, pour qu'une machine déjà installée démarre.
+L'étape 0 ci-dessous décrit le fork tel qu'il était.
+
+**L'idée.** Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
 c'est un chat pour le quotidien, moins tourné vers le code, où l'agent a sa propre machine : une VM Linux avec un bureau,
 lancée par l'app elle-même. Dedans, il fait ce qu'il veut sans rien demander : installer des
@@ -87,7 +94,7 @@ l'éteint et la supprime.
 - **Matériel** : 4 cœurs et 4 Go (réglables), NAT, écran virtio 1440×900, clavier et souris USB,
   prise vsock (pour `willy-guest`), console série dans `console.log`.
 - **Dossiers partagés** (virtiofs) : `system/` (fichiers d'état et script de démarrage déposé par
-  l'app à chaque démarrage, modifiable sans réinstaller) et `~/WillyAgent/Échange`, vu comme
+  l'app à chaque démarrage, modifiable sans réinstaller) et `~/Willy/Échange` (au temps du fork `~/WillyAgent/Échange`), vu comme
   `~/Échange` dans la machine.
 - **États suivis** : démarrage vu, installation finie, bureau prêt (la session Xfce de `willy` est
   ouverte). La machine s'éteint proprement avec l'app (10 s, puis de force).
@@ -254,7 +261,7 @@ l'éteint et la supprime.
 ## Questions tranchées (15 décembre 2026)
 
 1. **RAM** : 4 Go par défaut, à côté de llama.cpp. Gardé.
-2. **Images** : ton modèle les lit (le serveur charge `--mmproj`). WillyAgent le voit tout seul
+2. **Images** : ton modèle les lit (le serveur charge `--mmproj`). Willy le voit tout seul
    (`/props` de llama.cpp, réglage « Auto ») et envoie les captures de `computer_*` au modèle.
    Vérifié avec Qwen4 35B-A3B.
 3. **Une machine ou plusieurs** : une seule pour le moment, un dossier par objectif

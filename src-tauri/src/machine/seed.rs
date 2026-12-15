@@ -98,7 +98,7 @@ fn timezone() -> Option<String> {
 pub fn boot_script(host: &Host) -> String {
     format!(
         r#"#!/bin/sh
-# Écrit par WillyAgent à chaque démarrage de la machine : ne pas modifier ici.
+# Écrit par Willy à chaque démarrage de la machine : ne pas modifier ici.
 if grep -q "^{locale} " /usr/share/i18n/SUPPORTED && ! grep -qx "LANG={locale}" /etc/default/locale; then
   sed -i "s/^# *{locale} /{locale} /" /etc/locale.gen
   grep -q "^{locale} " /etc/locale.gen || echo "{locale} UTF-8" >> /etc/locale.gen
@@ -122,7 +122,7 @@ printf 'Acquire::http::Proxy "{proxy}";\nAcquire::https::Proxy "{proxy}";\n' > /
 [ -n "$relogin" ] && systemctl restart lightdm.service
 cat > /etc/systemd/system/willy-guest.service <<'UNIT'
 [Unit]
-Description=WillyAgent : willy-guest
+Description=Willy : willy-guest
 RequiresMountsFor={sys}
 [Service]
 User=willy
@@ -157,7 +157,7 @@ cat /proc/sys/kernel/random/boot_id > {sys}/{booted}
 }
 
 pub fn meta_data(instance_id: &str) -> String {
-    format!("instance-id: {instance_id}\nlocal-hostname: willyagent\n")
+    format!("instance-id: {instance_id}\nlocal-hostname: willy\n")
 }
 
 pub fn user_data(host: &Host) -> String {
@@ -166,14 +166,14 @@ pub fn user_data(host: &Host) -> String {
     let timezone = host.timezone.as_deref().map(|tz| format!("timezone: {tz}\n")).unwrap_or_default();
     format!(
         r#"#cloud-config
-hostname: willyagent
+hostname: willy
 {timezone}locale: {locale}
 keyboard:
   layout: {layout}
   variant: "{variant}"
 users:
   - name: willy
-    gecos: WillyAgent
+    gecos: Willy
     shell: /bin/bash
     groups: [sudo, audio, video, netdev]
     sudo: "ALL=(ALL) NOPASSWD:ALL"
@@ -191,7 +191,7 @@ write_files:
   - path: /etc/systemd/system/willyagent-etat.service
     content: |
       [Unit]
-      Description=WillyAgent : le bureau est prêt
+      Description=Willy : le bureau est prêt
       After=lightdm.service
       RequiresMountsFor={sys}
       [Service]
@@ -323,9 +323,10 @@ mod tests {
         assert!(b.contains(&format!("> {GUEST_SYSTEM}/{STATE_BOOTED}")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn iso_is_built_with_hdiutil() {
-        let dir = std::env::temp_dir().join(format!("willyagent-seed-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-seed-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let host = Host { keyboard: ("us".into(), "".into()), locale: "en_US.UTF-8".into(), timezone: None };
         let iso = build_iso(&dir, &host, "essai").unwrap();

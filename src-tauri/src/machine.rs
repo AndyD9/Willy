@@ -1,12 +1,17 @@
-//! La machine de WillyAgent : une VM Linux (Debian, bureau Xfce) que l'app crée, démarre et
-//! arrête elle-même avec Virtualization.framework. Plan : `docs/PLAN-willyagent.md`, étape 1.
+//! La machine de l'Assistant : une VM Linux (Debian, bureau Xfce) que l'app crée, démarre et
+//! arrête elle-même avec Virtualization.framework. Plan : `docs/PLAN-assistant.md`, étape 1.
 //!
 //! Tout vit dans `<données de l'app>/machine/` : le disque (`disk.raw`, fichier creux), les
 //! variables EFI, l'identifiant de la machine, la configuration du premier démarrage, la console
 //! et `machine.json`. Dossiers partagés avec elle : `system/`, où elle écrit ses fichiers d'état,
-//! `memoire/` (sa mémoire), le dossier d'échange `~/WillyAgent/Échange`, et les dossiers du Mac
+//! `memoire/` (sa mémoire), le dossier d'échange `~/Willy/Échange`, et les dossiers du Mac
 //! que tu lui donnes, sur demande (`folders.rs`).
 //! L'app parle à la machine allumée par `willy-guest` (`guest.rs`), sur vsock.
+//!
+//! Elle ne tourne que sur macOS (Virtualization.framework). Ailleurs (Windows, Linux), le module
+//! n'est compilé que pour ses bouchons, qui disent « macOS seulement » : ce qui ne sert qu'à la
+//! vraie machine y est inutilisé, sans que ce soit une erreur.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 mod config;
 pub mod folders;
@@ -31,7 +36,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Étiquettes des dossiers partagés, telles que la machine les monte.
+/// Étiquettes des dossiers partagés, telles que la machine les monte. Les noms internes à la
+/// machine (cette étiquette, `/opt/willyagent`, les services `willyagent-*`) viennent de sa
+/// première version : gardés, pour qu'une machine déjà installée démarre toujours.
 pub const TAG_SYSTEM: &str = "willyagent";
 pub const TAG_EXCHANGE: &str = "echange";
 /// La mémoire de l'agent : `~/memoire` dans la machine, `machine/memoire` sur le Mac, où l'app la
@@ -148,27 +155,37 @@ impl Paths {
 }
 
 /// Les dossiers donnés, au format du partage : nom, dossier, lecture seule.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn folder_shares(list: &[folders::Folder]) -> Vec<(String, PathBuf, bool)> {
     list.iter().map(|f| (f.name.clone(), PathBuf::from(&f.path), !f.write)).collect()
 }
 
-/// Le dossier d'échange, partagé avec la machine : `~/WillyAgent/Échange`.
+/// Le dossier d'échange, partagé avec la machine : `~/Willy/Échange`.
 pub fn exchange_dir() -> PathBuf {
-    crate::tools::home_dir().unwrap_or_default().join("WillyAgent").join("Échange")
+    crate::tools::home_dir().unwrap_or_default().join("Willy").join("Échange")
 }
 
 /// Place libre sur le volume qui contient `path`.
+#[cfg(unix)]
 fn free_space(path: &Path) -> Option<u64> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
 }
 
-/// Octets réellement écrits d'un fichier creux.
+#[cfg(not(unix))]
+fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+/// Octets réellement écrits d'un fichier creux (sa taille, hors Unix).
 fn allocated(path: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).map(|m| m.blocks() * 512).unwrap_or(0)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).map(|m| m.blocks() * 512).unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
 /// Adresse MAC administrée localement, tirée au hasard.
@@ -271,19 +288,6 @@ impl Machine {
         Ok((folder, self.apply_folders(&config)))
     }
 
-    /// Attend que la machine allumée voie le dossier `name` sous `~/Mac` : juste après un
-    /// changement, elle répond « Opération non permise » ou « introuvable » un court instant.
-    pub async fn folder_settled(&self, name: &str) {
-        let Ok(g) = self.guest() else { return };
-        let cmd = format!("ls -A ~/Mac/{} >/dev/null 2>&1", tools::quoted(name));
-        for _ in 0..FOLDER_SETTLE_TRIES {
-            if g.exec(&cmd, None, Some(Duration::from_secs(5)), |_| {}).await.is_ok_and(|r| r.exit == Some(0)) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
     /// Retire un dossier du Mac de la machine.
     pub fn unshare_folder(&self, data_dir: &Path, name: &str) -> Result<()> {
         let paths = Paths::new(data_dir);
@@ -364,7 +368,7 @@ impl Machine {
     /// du premier démarrage. L'interface suit par le signal « machine ».
     pub fn prepare(state: &Arc<AppState>) -> Result<()> {
         if !supported() {
-            bail!("ce Mac ne peut pas faire tourner de machine virtuelle (Apple Silicon et macOS 14 au moins)");
+            bail!("ce Mac ne peut pas faire tourner la machine (Apple Silicon et macOS 14 au moins)");
         }
         let cancel = CancellationToken::new();
         {
@@ -532,6 +536,19 @@ impl Machine {
     }
 
     /// `willy-guest` de la machine allumée.
+    /// Attend que la machine allumée voie le dossier `name` sous `~/Mac` : juste après un
+    /// changement, elle répond « Opération non permise » ou « introuvable » un court instant.
+    pub async fn folder_settled(&self, name: &str) {
+        let Ok(g) = self.guest() else { return };
+        let cmd = format!("ls -A ~/Mac/{} >/dev/null 2>&1", tools::quoted(name));
+        for _ in 0..FOLDER_SETTLE_TRIES {
+            if g.exec(&cmd, None, Some(Duration::from_secs(5)), |_| {}).await.is_ok_and(|r| r.exit == Some(0)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     pub fn guest(&self) -> Result<guest::Guest> {
         match self.vm() {
             Some(vm) if vm.state() == vz::State::Running => Ok(guest::Guest::new(vm)),
@@ -808,7 +825,7 @@ async fn watch(state: Arc<AppState>, vm: Arc<vz::Vm>) {
 }
 
 #[cfg(not(target_os = "macos"))]
-const MAC_ONLY: &str = "la machine de WillyAgent ne tourne que sur macOS";
+const MAC_ONLY: &str = "la machine de l'Assistant ne tourne que sur macOS";
 
 #[cfg(not(target_os = "macos"))]
 impl Machine {
@@ -846,7 +863,7 @@ impl Machine {
 }
 
 /// Pour un essai sur la vraie machine : l'état de l'app sur ses vraies données (là où est sa
-/// machine, ou `WILLYAGENT_DATA_DIR`), avec une base neuve hors de ces données, effacée à la fin.
+/// machine, ou `WILLY_MACHINE_DATA_DIR`), avec une base neuve hors de ces données, effacée à la fin.
 #[cfg(test)]
 pub struct RealMachine {
     pub state: Arc<AppState>,
@@ -857,11 +874,11 @@ pub struct RealMachine {
 #[cfg(test)]
 impl RealMachine {
     pub fn open() -> RealMachine {
-        let data = std::env::var_os("WILLYAGENT_DATA_DIR")
+        let data = std::env::var_os("WILLY_MACHINE_DATA_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willyagent.app"));
+            .unwrap_or_else(|| crate::tools::home_dir().unwrap().join("Library/Application Support/dev.willy.app"));
         std::fs::create_dir_all(&data).unwrap();
-        let db = std::env::temp_dir().join(format!("willyagent-essai-{}.db", uuid::Uuid::new_v4()));
+        let db = std::env::temp_dir().join(format!("willy-essai-{}.db", uuid::Uuid::new_v4()));
         let store = crate::store::Store::open(&db).unwrap();
         RealMachine { state: Arc::new(AppState::new(store, data.clone())), data, db }
     }
@@ -910,7 +927,7 @@ mod tests {
 
     #[test]
     fn status_of_a_new_machine_is_absent() {
-        let dir = std::env::temp_dir().join(format!("willyagent-machine-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("willy-machine-{}", uuid::Uuid::new_v4()));
         let m = Machine::default();
         let s = m.status(&dir);
         assert_eq!((s.state, s.installed, s.ready, s.disk_used), ("absent", false, false, 0));
@@ -924,6 +941,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn free_space_is_read() {
         assert!(free_space(&std::env::temp_dir()).is_some_and(|f| f > 0));
@@ -932,7 +950,7 @@ mod tests {
     /// La vraie machine, de bout en bout : préparation (téléchargement de l'image, environ
     /// 300 Mo), premier démarrage jusqu'au bureau (installation, environ 1,5 Go depuis les
     /// dépôts Debian), arrêt propre. Elle est préparée dans les données de l'app, qui la
-    /// retrouve ensuite telle quelle (`WILLYAGENT_DATA_DIR` pour un autre dossier).
+    /// retrouve ensuite telle quelle (`WILLY_MACHINE_DATA_DIR` pour un autre dossier).
     ///
     /// Ce que `willy-guest` sait faire, dans la machine allumée. Les captures vont dans le dossier
     /// temporaire, pour les regarder.
@@ -950,8 +968,8 @@ mod tests {
         eprintln!("willy-guest {}", version.unwrap());
         let stats = g.stats(true).await.unwrap();
         assert!(stats.mem_used > 0 && stats.mem_used < stats.mem_total && stats.disk_used < stats.disk_total, "{stats:?}");
-        // Une commande à lancer dans la machine pour l'examiner : `WILLYAGENT_PROBE='locale'`.
-        if let Ok(probe) = std::env::var("WILLYAGENT_PROBE") {
+        // Une commande à lancer dans la machine pour l'examiner : `WILLY_MACHINE_PROBE='locale'`.
+        if let Ok(probe) = std::env::var("WILLY_MACHINE_PROBE") {
             let r = g.exec(&probe, None, None, |_| {}).await.unwrap();
             eprintln!("--- sonde\n{}---", r.output);
         }
@@ -986,7 +1004,7 @@ mod tests {
         assert_eq!(r.output, "écrit-par-willy\n", "la frappe n'est pas arrivée dans le terminal");
         let shot = g.screenshot(Some(720)).await.unwrap();
         assert_eq!((&shot.png[1..4], shot.width, shot.height), (&b"PNG"[..], 720, 450));
-        let file = std::env::temp_dir().join("willyagent-ecran.png");
+        let file = std::env::temp_dir().join("willy-ecran.png");
         std::fs::write(&file, &shot.png).unwrap();
         eprintln!("capture : {}", file.display());
         // Viser un élément de l'arbre par son numéro, cliquer, faire glisser, défiler.
@@ -1001,7 +1019,7 @@ mod tests {
 
     /// `cargo test --lib machine::tests::real_machine -- --ignored --nocapture`
     /// Un dossier du Mac donné machine allumée : visible dans `~/Mac`, en lecture seule, puis en
-    /// écriture, puis retiré. Le dossier d'essai est dans `~/WillyAgent` (seul ce qui est dans le
+    /// écriture, puis retiré. Le dossier d'essai est dans `~/Willy` (seul ce qui est dans le
     /// dossier personnel peut être donné).
     #[cfg(target_os = "macos")]
     async fn check_folders(state: &Arc<AppState>, g: &guest::Guest) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# willy-guest : l'agent de WillyAgent dans sa machine. L'app réécrit ce fichier dans le dossier
+# willy-guest : l'agent de Willy dans sa machine. L'app réécrit ce fichier dans le dossier
 # partagé à chaque démarrage de la machine : ne pas le modifier ici.
 #
 # Il écoute sur vsock (port PORT). Une connexion = une demande : l'app envoie une ligne JSON,

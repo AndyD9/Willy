@@ -1,4 +1,4 @@
-// Réglages → Machine : la machine de WillyAgent, son état et ses commandes. Tout s'applique
+// Réglages → Machine : la machine de l'Assistant, son état et ses commandes. Tout s'applique
 // tout de suite, sans passer par « Enregistrer ».
 import { listen } from "@tauri-apps/api/event";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -74,7 +74,7 @@ export function MachineSection() {
   return (
     <>
       <section className="space-y-3">
-        <SectionTitle hint="Un ordinateur à WillyAgent : Debian 13 avec le bureau Xfce, qui tourne sur ton Mac sans toucher à tes fichiers. Elle ne voit de ton Mac que le dossier d'échange, et les dossiers que tu lui donnes.">
+        <SectionTitle hint="Un ordinateur à l'Assistant : Debian 13 avec le bureau Xfce, qui tourne sur ton Mac sans toucher à tes fichiers. Elle ne voit de ton Mac que le dossier d'échange, et les dossiers que tu lui donnes.">
           La machine
         </SectionTitle>
         {!s.supported ? (

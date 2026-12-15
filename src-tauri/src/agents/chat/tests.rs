@@ -323,7 +323,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         assert!(first.starts_with("-p --input-format stream-json") && first.ends_with(&format!("--session-id {}", f.session)), "{first}");
         assert!(first.contains("--permission-prompt-tool stdio --permission-mode default"), "{first}");
         // Ni questions à choix, ni outils de Willy lui-même.
-        assert!(first.contains("--disallowedTools AskUserQuestion,mcp__willy,mcp__willyagent "), "{first}");
+        assert!(first.contains("--disallowedTools AskUserQuestion,mcp__willy "), "{first}");
         assert!(second.ends_with(&format!("--resume {}", f.session)), "{second}");
         assert_eq!(f.seen().iter().filter(|e| e.starts_with("Error")).count(), 0, "{:?}", f.seen());
     }

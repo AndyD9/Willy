@@ -1,6 +1,6 @@
 //! Client MCP (Model Context Protocol) : JSON-RPC sur stdio ou HTTP (« streamable HTTP »).
 //!
-//! Configuration au format de Claude Code (`mcpServers`), dans `~/.willyagent/mcp.json` (global)
+//! Configuration au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` (global)
 //! et `.mcp.json` à la racine du projet. Les serveurs sont lancés à la première utilisation,
 //! relancés s'ils s'arrêtent, et leurs outils apparaissent sous le nom `mcp__serveur__outil`.
 //! Un serveur distant qui demande une connexion passe par OAuth (`auth.rs`).

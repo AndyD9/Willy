@@ -66,7 +66,7 @@ import {
 } from "./components/icons";
 
 /** Clé du stockage local qui garde la partie affichée. */
-const SPACE_KEY = "willyagent.space";
+const SPACE_KEY = "willy.space";
 
 /** Colonne de lecture, centrée et bordée de deux filets : le fil, la zone de saisie, l'accueil de session. */
 const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
@@ -76,7 +76,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [newObjective, setNewObjective] = useState(false);
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
-  const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "code" ? "code" : "assistant"));
+  // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
+  const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "assistant" ? "assistant" : "code"));
   /** Dernière session ouverte dans chaque partie, rouverte en y revenant. */
   const lastIn = useRef<Record<Space, string | null>>({ assistant: null, code: null });
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -548,6 +549,11 @@ export default function App() {
   const chat = active?.project_id === ASSISTANT_PROJECT;
   /** La machine de l'Assistant, pour sa barre dans l'en-tête. */
   const machine = useMachine();
+  /** L'Assistant n'existe que là où sa machine peut tourner (Mac Apple Silicon, macOS 14 et plus). */
+  const assistantOk = machine.status?.supported === true;
+  useEffect(() => {
+    if (machine.status && !machine.status.supported && space === "assistant") setSpace("code");
+  }, [machine.status?.supported]);
   const objectives = useObjectives();
   const objective = active && chat ? objectives.find((o) => o.session_id === active.id) : undefined;
   const openObjective = (id: string) => {
@@ -595,8 +601,10 @@ export default function App() {
 
   const paletteActions: PaletteAction[] = [];
   const here = (chat ? undefined : project) ?? projects[0];
-  paletteActions.push({ id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: newChat });
-  paletteActions.push({ id: "objective", label: "Nouvel objectif de l'Assistant", icon: <Clock />, run: () => setNewObjective(true) });
+  if (assistantOk) {
+    paletteActions.push({ id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: newChat });
+    paletteActions.push({ id: "objective", label: "Nouvel objectif de l'Assistant", icon: <Clock />, run: () => setNewObjective(true) });
+  }
   if (objectives.some((o) => o.state === "active"))
     paletteActions.push({
       id: "stop-all",
@@ -649,6 +657,7 @@ export default function App() {
     <div className="h-full flex">
       <Sidebar
         space={space}
+        assistant={assistantOk}
         onSpace={switchSpace}
         onNewChat={async () => {
           if (await leaveSettings()) newChat();
@@ -923,6 +932,7 @@ export default function App() {
             settings={settings}
             projectId={(chat ? null : active?.project_id) ?? projects[0]?.id ?? null}
             onSkillsChange={loadSkills}
+            assistant={assistantOk}
             onSave={saveSettings}
             onDirty={setSettingsDirty}
             onClose={leaveSettings}

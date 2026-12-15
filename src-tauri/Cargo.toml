@@ -1,7 +1,7 @@
 [package]
 name = "willy"
-version = "0.0.0"
-description = "WillyAgent — Willy avec son propre ordinateur"
+version = "0.5.2"
+description = "Willy — agent local pour LLM locaux"
 authors = ["you"]
 edition = "2024"
 
@@ -49,7 +49,7 @@ tauri-plugin-process = "2"
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 tokio-tungstenite = "0.30.0"
-# Machine de WillyAgent : image Debian (.tar.xz) décompressée sans outil externe (machine/image.rs).
+# Machine de l'Assistant : image Debian (.tar.xz) décompressée sans outil externe (machine/image.rs).
 lzma-rust2 = { version = "0.25", features = ["xz"] }
 tar = "0.4"
 libc = "0.2"
@@ -63,7 +63,7 @@ opt-level = 3
 panic = "abort"
 strip = true
 
-# Machine de WillyAgent : Virtualization.framework d'Apple (machine/vz.rs).
+# Machine de l'Assistant : Virtualization.framework d'Apple (machine/vz.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
