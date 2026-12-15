@@ -273,7 +273,8 @@ cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --noc
 Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
 la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
 OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
-quand le projet est un dépôt git.
+quand le projet est un dépôt git. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui l'embarque,
+quand il n'est pas dans le PATH ou que son installation npm est incomplète.
 
 L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
