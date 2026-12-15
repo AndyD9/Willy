@@ -12,7 +12,8 @@ choisit en haut de la barre latérale :
 Le plan est dans [docs/PLAN-willyagent.md](docs/PLAN-willyagent.md). **Pour l'instant**, l'Assistant
 travaille dans sa machine (commandes, fichiers, écran, clavier et souris), et tu peux regarder son
 écran en direct, y prendre la main, revenir à un instantané, couper son Internet et lire le journal
-de ce qu'elle demande. L'autonomie (objectifs et tâches planifiées) viendra ensuite.
+de ce qu'elle demande. Il garde une mémoire d'une conversation à l'autre, et mène seul des
+objectifs sur la durée, en se programmant ses réveils.
 
 WillyAgent s'installe à côté de Willy sans rien partager avec lui : ses données
 (`~/Library/Application Support/dev.willyagent.app`), son dossier `~/.willyagent` (instructions,
@@ -90,6 +91,20 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   ferme le proxy ; l'agent peut alors demander à le rebrancher (`request_internet`, avec sa
   raison). Limite : l'agent est administrateur de sa machine et peut se passer du proxy tant
   qu'Internet est branché.
+- **Mémoire** : `~/memoire` dans la machine, gardé sur le Mac (`machine/memoire`, monté à chaque
+  démarrage). L'app donne `MEMOIRE.md` au modèle au début de chaque conversation de l'Assistant,
+  sans démarrer la machine, avec le nom des autres fichiers. L'accueil de l'Assistant l'ouvre dans
+  le Finder (« Sa mémoire »).
+- **Objectifs** (« Nouvel objectif ») : une conversation que l'Assistant mène seul. Il a trois
+  outils de plus : `schedule_wake` (dans N minutes, à « HH:MM » ou à une date, répété chaque heure,
+  jour ou semaine), `objective_log` (journal de bord) et `objective_done`. L'app le relance à
+  l'heure dite tant qu'elle tourne : avec un réveil en attente, fermer la fenêtre la cache (le
+  Dock la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
+  retard. Budget de travail seul par jour (60 min par défaut) : le tour est arrêté au bout, et le
+  réveil suivant attend le lendemain. En tête de la conversation : état, prochain réveil, budget,
+  « Réveiller », « Pause » et le journal ; sur l'accueil, ce qui a été fait depuis ta dernière
+  visite, et l'arrêt d'urgence (objectifs en pause, tours arrêtés, machine en pause). Gardés dans
+  `assistant/objectifs.json`.
 - Elle s'éteint proprement avec l'app. Sa console (`console.log`, dans son dossier) aide si elle
   ne démarre pas.
 
@@ -338,6 +353,7 @@ src-tauri/src/           Cœur en Rust
   batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
+  objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
   supervise/             Serveur MCP pour un agent CLI superviseur : server.rs (HTTP, jeton) · tools.rs
                          (outils willy_*) · journal.rs (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio

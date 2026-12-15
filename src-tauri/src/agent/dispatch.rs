@@ -46,6 +46,9 @@ pub(crate) async fn run_tool(
     let mut args = tools::parse_args(&call.arguments)?;
     tools::validate_args(&call.name, &mut args)?;
     if ctx.state.store.is_assistant(&ctx.session_id) {
+        if let Some(out) = crate::objectives::execute(&ctx.state, &ctx.session_id, &call.name, &args) {
+            return out.map(ToolOutput::from);
+        }
         return run_in_machine(ctx, parent, &call.name, &args).await;
     }
     if call.name == "todo_write" {

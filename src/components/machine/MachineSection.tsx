@@ -42,7 +42,7 @@ export function MachineSection() {
     const ok = await confirm({
       title: "Supprimer la machine",
       message:
-        "Son disque et ses instantanés sont effacés, avec tout ce que l'agent y a installé ou écrit. Ça ne se rattrape pas. Le dossier d'échange reste, avec ses fichiers.",
+        "Son disque, ses instantanés et sa mémoire sont effacés, avec tout ce que l'agent y a installé ou écrit. Ça ne se rattrape pas. Le dossier d'échange reste, avec ses fichiers.",
       confirmLabel: "Supprimer",
       danger: true,
     });

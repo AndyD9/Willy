@@ -32,6 +32,9 @@ use tokio_util::sync::CancellationToken;
 /// Étiquettes des dossiers partagés, telles que la machine les monte.
 pub const TAG_SYSTEM: &str = "willyagent";
 pub const TAG_EXCHANGE: &str = "echange";
+/// La mémoire de l'agent : `~/memoire` dans la machine, `machine/memoire` sur le Mac, où l'app la
+/// lit pour la donner au modèle sans démarrer la machine.
+pub const TAG_MEMORY: &str = "memoire";
 /// Fichiers d'état écrits par la machine dans `system/` : démarrage vu (à chaque démarrage,
 /// tôt), installation finie (une fois), bureau prêt (à chaque démarrage, avec l'id du démarrage).
 pub const STATE_SEEN: &str = "vue";
@@ -131,6 +134,9 @@ impl Paths {
     }
     fn system(&self) -> PathBuf {
         self.dir.join("system")
+    }
+    pub fn memory(&self) -> PathBuf {
+        self.dir.join("memoire")
     }
     fn state_file(&self, name: &str) -> PathBuf {
         self.system().join(name)
@@ -504,6 +510,7 @@ impl Machine {
             }
         }
         std::fs::create_dir_all(paths.system())?;
+        std::fs::create_dir_all(paths.memory())?;
         std::fs::create_dir_all(exchange_dir())?;
         for name in [STATE_SEEN, STATE_BOOTED] {
             std::fs::remove_file(paths.state_file(name)).ok();
@@ -521,7 +528,7 @@ impl Machine {
             machine_id: paths.dir.join("machine-id"),
             mac: config.mac.clone(),
             console: paths.dir.join("console.log"),
-            shares: vec![(TAG_SYSTEM, paths.system(), false), (TAG_EXCHANGE, exchange_dir(), false)],
+            shares: vec![(TAG_SYSTEM, paths.system(), false), (TAG_EXCHANGE, exchange_dir(), false), (TAG_MEMORY, paths.memory(), false)],
             screen: SCREEN,
             network: config.internet,
         };

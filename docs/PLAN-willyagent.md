@@ -2,9 +2,9 @@
 
 Plan du 15 décembre 2026.
 
-**État (15 décembre 2026)** : étapes 0 à 6 faites : le fork, la machine, le mode Assistant,
-`willy-guest`, les outils de l'Assistant dans la machine, son écran et son réseau. Prochaine :
-l'étape 7, l'autonomie.
+**État (15 décembre 2026)** : étapes 0 à 7 faites : le fork, la machine, le mode Assistant,
+`willy-guest`, les outils de l'Assistant dans la machine, son écran, son réseau et son autonomie.
+Reste : les questions ouvertes ci-dessous, et ce qui a été remis à plus tard dans chaque étape.
 
 **L'idée.** WillyAgent est un fork de Willy en deux parties, comme la bascule Chat / Code de l'app
 Claude. **Code**, c'est Willy tel quel : l'agent travaille dans tes dossiers de projet. **Assistant**,
@@ -219,20 +219,35 @@ l'éteint et la supprime.
   avec Qwen4 35B-A3B : Internet coupé, le modèle demande à le rebrancher en disant pourquoi, puis
   lit la page.
 
-## Étape 7 : autonomie (L)
+## Étape 7 : autonomie (L), faite
 
-- **Objectifs** : une liste d'objectifs longs (« surveille tel site et résume chaque lundi »,
-  « monte un serveur de notes »), chacun avec sa session, son état et son journal de bord.
-- **Réveils** : l'agent programme lui-même son prochain passage (dans une heure, chaque matin).
-  L'app le relance à l'heure dite, même sans fenêtre ouverte (à voir : petit processus résident ou
-  tâche `launchd`).
-- **Mémoire** : un dossier `~/memoire` dans la machine, lu au début de chaque session, que l'agent
-  tient à jour, comme `WILLY.md`.
-- **Garde-fous** : budget par objectif (temps de travail, tokens), arrêt d'urgence global, et un
-  résumé de ce qui a été fait depuis ta dernière visite.
+- **Objectifs** : `objectives.rs`. Un objectif est une conversation de l'Assistant (créée par
+  « Nouvel objectif », son but en premier message), avec son état (actif, en pause, fini), son
+  journal de bord (500 lignes gardées, les 12 dernières dans le prompt), son budget et son
+  prochain réveil. Dans `assistant/objectifs.json`.
+- **Réveils** : l'agent les programme (`schedule_wake` : dans N minutes, à une heure locale ou une
+  date, répétés chaque heure, jour ou semaine ; un seul à la fois). L'app regarde toutes les 20 s.
+  **Pas de `launchd`** : l'app doit tourner. Avec un réveil en attente, fermer la fenêtre la cache
+  au lieu de quitter ; un réveil manqué app fermée part au lancement suivant, signalé en retard.
+  Un petit processus résident ne vaut le coup que si ça gêne à l'usage. Le texte du réveil donne
+  l'heure : sans elle, un réveil avancé faisait croire au modèle que son horloge retardait.
+- **Mémoire** : `~/memoire`, un dossier partagé gardé sur le Mac (`machine/memoire`), monté par le
+  script de démarrage (donc aussi sur une machine d'avant). L'app lit `MEMOIRE.md` (16 Ko au plus)
+  sans démarrer la machine et le met dans le prompt de chaque conversation de l'Assistant, avec le
+  nom des autres fichiers. Hors des instantanés (ils ne copient que le disque) ; effacée avec la
+  machine.
+- **Garde-fous** : budget par jour en minutes de travail seul (le tour d'un réveil est arrêté au
+  bout, le réveil suivant reporté au lendemain) ; les tours que tu lances ne comptent pas, ni
+  « Réveiller ». Pas de budget en tokens : le temps suffit avec un modèle local. Arrêt d'urgence
+  (accueil et palette) : objectifs en pause, tours de l'Assistant arrêtés, machine en pause.
+  « Depuis ta dernière visite » sur l'accueil, à partir du journal non lu.
+- **Pendant un réveil**, personne ne regarde : la consigne lui dit de noter ses questions au
+  journal. Une demande d'Internet (`request_internet`) attend ta réponse jusqu'à la fin du budget.
 - **Ce qu'on ne peut pas garantir** : une fois en ligne, rien n'empêche techniquement la machine
   d'envoyer un message ou de publier quelque chose. Les consignes lui demandent de passer par toi
   pour tout ce qui sort en ton nom, le journal réseau le montre après coup, l'interrupteur l'arrête.
+- **Vérifié** avec Qwen4 35B-A3B et la vraie machine : premier tour (travail, journal, réveil
+  quotidien à 8 h, mémoire tenue), puis un réveil qui relance un tour seul, compté dans le budget.
 
 ## Questions encore ouvertes
 

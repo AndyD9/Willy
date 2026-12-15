@@ -21,6 +21,10 @@ interface Props {
   onSpace: (space: Space) => void;
   /** Nouvelle conversation de l'Assistant. */
   onNewChat: () => void;
+  /** Nouvel objectif de l'Assistant. */
+  onNewObjective: () => void;
+  /** Conversations qui portent un objectif. */
+  objectives: Set<string>;
   projects: Project[];
   sessions: Record<string, Session[]>;
   activeSession: string | null;
@@ -202,6 +206,10 @@ function SessionList({ list, p }: { list: Session[]; p: Props }) {
               <span title={`Session isolée : branche ${s.branch}`}>
                 <Branch className="text-muted" />
               </span>
+            ) : p.objectives.has(s.id) ? (
+              <span title="Objectif : il y travaille seul, à ses heures">
+                <Clock className="text-muted" />
+              </span>
             ) : (
               <Chat className="text-faint" />
             )}
@@ -304,6 +312,10 @@ export function Sidebar(p: Props) {
             <span className="ml-auto">
               <Kbd>{MOD}N</Kbd>
             </span>
+          </button>
+          <button onClick={p.onNewObjective} className={ROW}>
+            <Clock />
+            Nouvel objectif
           </button>
           <div className="flex-1 overflow-y-auto py-2">
             <AssistantList p={p} />

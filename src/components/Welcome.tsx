@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
 import type { Project, Session } from "../api";
 import { ago } from "../appHelpers";
-import { Chat, Folder, Plus } from "./icons";
+import { Chat, Clock, Folder, Plus } from "./icons";
+import { SinceLastVisit } from "./objectives/SinceLastVisit";
+import type { Objective } from "./objectives/objectivesApi";
 import { Kbd, MOD } from "./Kbd";
 
 /** Accueil d'une partie sans session ouverte : logo, titre, phrase, modèle actuel, puis le bouton. */
-function Intro(p: { label: string; title: string; text: string; model: string | undefined; children: ReactNode }) {
+function Intro(p: { label: string; title: string; text: string; model: string | undefined; children: ReactNode; below?: ReactNode }) {
   return (
-    <div className="flex-1 flex items-center justify-center">
+    <div className="flex-1 flex flex-col items-center justify-center overflow-y-auto p-8">
       <div className="text-center max-w-sm">
         <div className="mx-auto mb-4 size-12 bg-fg text-bg flex items-center justify-center font-mono text-xl font-medium">
           W
@@ -25,23 +27,37 @@ function Intro(p: { label: string; title: string; text: string; model: string | 
         </p>
         {p.children}
       </div>
+      {p.below}
     </div>
   );
 }
 
 /** Partie Assistant, aucune conversation ouverte. */
-export function AssistantWelcome(p: { model: string | undefined; onNewChat: () => void }) {
+export function AssistantWelcome(p: {
+  model: string | undefined;
+  onNewChat: () => void;
+  onNewObjective: () => void;
+  objectives: Objective[];
+  onOpenObjective: (sessionId: string) => void;
+}) {
   return (
     <Intro
       label="Assistant"
       title="Un assistant pour tous les jours"
       text="Écrire, organiser, chercher une idée : il répond avec tes modèles locaux."
       model={p.model}
+      below={<SinceLastVisit objectives={p.objectives} onOpen={p.onOpenObjective} />}
     >
-      <button onClick={p.onNewChat} className="btn btn-primary h-8 px-4 text-sm">
-        <Chat />
-        Nouvelle conversation
-      </button>
+      <div className="flex justify-center gap-2">
+        <button onClick={p.onNewChat} className="btn btn-primary h-8 px-4 text-sm">
+          <Chat />
+          Nouvelle conversation
+        </button>
+        <button onClick={p.onNewObjective} className="btn h-8 px-4 text-sm" title="Un travail qu'il mène seul, sur la durée">
+          <Clock />
+          Nouvel objectif
+        </button>
+      </div>
     </Intro>
   );
 }

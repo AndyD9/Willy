@@ -40,6 +40,9 @@ import { useSessionViews } from "./hooks/useSessionViews";
 import { useServer } from "./hooks/useServer";
 import { useSessions } from "./hooks/useSessions";
 import { useChanges } from "./hooks/useChanges";
+import { NewObjective } from "./components/objectives/NewObjective";
+import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
+import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { useAgentEvents } from "./hooks/useAgentEvents";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useStickToBottom } from "./hooks/useStickToBottom";
@@ -48,6 +51,7 @@ import {
   Book,
   Branch,
   Chat as ChatIcon,
+  Clock,
   Columns,
   Diff,
   Folder,
@@ -57,6 +61,7 @@ import {
   Plus,
   Refresh,
   Search,
+  Stop,
   Terminal as TermIcon,
 } from "./components/icons";
 
@@ -69,6 +74,7 @@ const COLUMN = "max-w-3xl mx-auto px-6 border-x border-line";
 export default function App() {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
+  const [newObjective, setNewObjective] = useState(false);
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
   const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "code" ? "code" : "assistant"));
   /** Dernière session ouverte dans chaque partie, rouverte en y revenant. */
@@ -491,7 +497,7 @@ export default function App() {
       return next;
     });
   useShortcuts({
-    blocked: !!(dialog || editedFile || showSettings || confirmNode || renaming),
+    blocked: !!(dialog || newObjective || editedFile || showSettings || confirmNode || renaming),
     palette,
     active,
     view,
@@ -542,6 +548,12 @@ export default function App() {
   const chat = active?.project_id === ASSISTANT_PROJECT;
   /** La machine de l'Assistant, pour sa barre dans l'en-tête. */
   const machine = useMachine();
+  const objectives = useObjectives();
+  const objective = active && chat ? objectives.find((o) => o.session_id === active.id) : undefined;
+  const openObjective = (id: string) => {
+    const s = (sessions[ASSISTANT_PROJECT] ?? []).find((x) => x.id === id);
+    if (s) selectSession(s);
+  };
   const project = active ? (chat ? (assistant ?? undefined) : projects.find((p) => p.id === active.project_id)) : undefined;
 
   // Skills du projet ouvert, pour les proposer après « / ».
@@ -584,6 +596,14 @@ export default function App() {
   const paletteActions: PaletteAction[] = [];
   const here = (chat ? undefined : project) ?? projects[0];
   paletteActions.push({ id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: newChat });
+  paletteActions.push({ id: "objective", label: "Nouvel objectif de l'Assistant", icon: <Clock />, run: () => setNewObjective(true) });
+  if (objectives.some((o) => o.state === "active"))
+    paletteActions.push({
+      id: "stop-all",
+      label: "Arrêt d'urgence de l'Assistant",
+      icon: <Stop />,
+      run: () => objectivesApi.stopAll().catch((e) => showError("Arrêt d'urgence impossible", e)),
+    });
   if (here) {
     paletteActions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: space === "code" ? `${MOD}N` : undefined, run: () => newSession(here.id) });
     if (here.is_git)
@@ -633,6 +653,10 @@ export default function App() {
         onNewChat={async () => {
           if (await leaveSettings()) newChat();
         }}
+        onNewObjective={async () => {
+          if (await leaveSettings()) setNewObjective(true);
+        }}
+        objectives={new Set(objectives.map((o) => o.session_id))}
         projects={projects}
         sessions={sessions}
         activeSession={active?.id ?? null}
@@ -691,6 +715,7 @@ export default function App() {
           )}
         </header>
         {chat && machine.status?.control && <HandBack />}
+        {objective && <ObjectiveBar objective={objective} />}
 
         {active && view && project ? (
           <>
@@ -876,7 +901,13 @@ export default function App() {
             )}
           </>
         ) : space === "assistant" ? (
-          <AssistantWelcome model={settings?.roles.main.model} onNewChat={newChat} />
+          <AssistantWelcome
+            model={settings?.roles.main.model}
+            onNewChat={newChat}
+            onNewObjective={() => setNewObjective(true)}
+            objectives={objectives}
+            onOpenObjective={openObjective}
+          />
         ) : (
           <Welcome
             projects={projects}
@@ -968,6 +999,16 @@ export default function App() {
             selectSession(s);
           }}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {newObjective && (
+        <NewObjective
+          onClose={() => setNewObjective(false)}
+          onCreated={async (s) => {
+            setNewObjective(false);
+            await refreshSessions(ASSISTANT_PROJECT);
+            await selectSession(s);
+          }}
         />
       )}
       {dialog === "changelog" && <ChangelogDialog version={updater.version} onClose={() => setDialog(null)} />}

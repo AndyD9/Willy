@@ -71,6 +71,9 @@ pub(crate) async fn delete_session(
             .map_err(e)?;
     }
     state.store.delete_session(&id).map_err(e)?;
+    // Un objectif disparaît avec sa conversation.
+    state.objectives.with(&state.data_dir, |l| l.retain(|o| o.session_id != id));
+    state.signal("objectives", "");
     state.forget(&id);
     Ok(())
 }

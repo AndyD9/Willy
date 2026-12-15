@@ -15,7 +15,7 @@
       window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
       window.cancelAnimationFrame = (id) => clearTimeout(id);
       const now = Date.now();
-      const MIN = 60e3, DAY = 86400e3;
+      const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
         permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
@@ -30,9 +30,26 @@
         assistant: [
           sess("menus", "assistant", "Menus de la semaine", 20 * MIN),
           sess("lettre", "assistant", "Lettre au syndic", 2 * DAY),
+          sess("velos", "assistant", "Vélos cargo d'occasion près de Lyon", 3 * HOUR),
         ],
       };
       const m = (message, parent = null) => ({ parent, message });
+      // Un objectif : la conversation « velos », réveillée chaque matin.
+      const sec = (ms) => Math.floor(ms / 1000);
+      const today = new Date(now);
+      const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      const tomorrow8 = new Date(now); tomorrow8.setDate(tomorrow8.getDate() + 1); tomorrow8.setHours(8, 0, 0, 0);
+      const objectives = [{
+        session_id: "velos", goal: "Surveille les annonces de vélos cargo d'occasion près de Lyon (moins de 1 500 €) et fais-m'en un résumé chaque lundi.",
+        state: "active", created: sec(now - 2 * DAY), budget_minutes: 60, used_day: day, used_secs: 14 * 60, seen: sec(now - 5 * HOUR),
+        wake: { at: sec(tomorrow8.getTime()), note: "relever les nouvelles annonces", repeat: "daily" },
+        log: [
+          { t: sec(now - 2 * DAY), kind: "agent", text: "Sites retenus : leboncoin, Troc Vélo, groupe Vélo Cargo Lyon. Notes dans ~/objectifs/velos/sources.md." },
+          { t: sec(now - 3 * HOUR), kind: "reveil", text: "relever les nouvelles annonces" },
+          { t: sec(now - 3 * HOUR + 600), kind: "agent", text: "3 nouvelles annonces, dont un Babboe Big à 1 200 € à Villeurbanne." },
+          { t: sec(now - 3 * HOUR + 700), kind: "agent", text: "Question pour toi : je contacte le vendeur du Babboe ? Je ne le fais pas sans ton accord." },
+        ],
+      }];
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
       const ok = (id, content = "ok") => m({ role: "tool", tool_call_id: id, content });
       const todos = ["Écrire le décorateur de cache disque", "Brancher le cache sur fetch_forecast", "Tests : hit, expiration, fichier corrompu", "Lancer la suite de tests"];
@@ -301,6 +318,13 @@
         machine_snapshot: () => { const s = { id: `${Date.now()}-abcdef`, created: Date.now() / 1000, auto: false }; machine.snapshots.unshift(s); return s; },
         machine_restore: () => { Object.assign(machine, { state: "stopped", ready: false }); },
         machine_set_internet: (a) => { machine.config.internet = a.on; },
+        objectives_list: () => structuredClone(objectives),
+        objective_set_state: (a) => { objectives.find((o) => o.session_id === a.sessionId).state = a.value; },
+        objective_set_budget: (a) => { objectives.find((o) => o.session_id === a.sessionId).budget_minutes = a.minutes; },
+        objective_seen: (a) => { objectives.find((o) => o.session_id === a.sessionId).seen = Math.floor(Date.now() / 1000); },
+        objective_wake_now: () => {},
+        objectives_stop_all: () => { objectives.forEach((o) => { if (o.state === "active") o.state = "paused"; }); },
+        memory_open: () => {},
         machine_network: () => {
           const h = Math.floor(now / 3600000) * 3600;
           const row = (hour, host, requests, blocked = 0, session = "menus", title = "Menus de la semaine") => ({ hour, host, session, title, requests, blocked });
@@ -325,6 +349,9 @@
           // Comme le backend : une commande qui change la machine la signale.
           if (cmd.startsWith("machine_") && !["machine_status", "machine_stats"].includes(cmd)) {
             (handlers.machine ?? []).forEach((id) => window["_" + id]({ event: "machine", id, payload: "" }));
+          }
+          if (/^objectives?_/.test(cmd) && cmd !== "objectives_list") {
+            (handlers.objectives ?? []).forEach((id) => window["_" + id]({ event: "objectives", id, payload: "" }));
           }
           return out;
         },

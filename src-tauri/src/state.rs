@@ -90,6 +90,8 @@ pub struct AppState {
     pub acp: crate::agents::acp::Connections,
     /// La machine de WillyAgent (voir `machine.rs`).
     pub machine: crate::machine::Machine,
+    /// Les objectifs de l'Assistant et leurs réveils (voir `objectives.rs`).
+    pub objectives: crate::objectives::Objectives,
 }
 
 impl AppState {
@@ -110,6 +112,7 @@ impl AppState {
             agent_runs: crate::agents::Runs::default(),
             acp: Default::default(),
             machine: Default::default(),
+            objectives: Default::default(),
         }
     }
 

@@ -7,13 +7,15 @@
 //! clavier et le fuseau du Mac, les deux dossiers partagés, et les fichiers d'état que lit l'app.
 
 use super::guest::{PACKAGES as GUEST_PACKAGES, SCRIPT_NAME as GUEST_SCRIPT};
-use super::{BOOT_SCRIPT, STATE_BOOTED, STATE_INSTALLED, STATE_SEEN, TAG_EXCHANGE, TAG_SYSTEM};
+use super::{BOOT_SCRIPT, STATE_BOOTED, STATE_INSTALLED, STATE_SEEN, TAG_EXCHANGE, TAG_MEMORY, TAG_SYSTEM};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
 /// Dans la machine : le dossier partagé de l'app (fichiers d'état) et le dossier d'échange.
 pub const GUEST_SYSTEM: &str = "/opt/willyagent";
 pub const GUEST_EXCHANGE: &str = "/srv/echange";
+/// La mémoire de l'agent, montée à chaque démarrage (une machine d'avant elle l'a aussi).
+pub const GUEST_MEMORY: &str = "/home/willy/memoire";
 
 /// Ce qui change d'un Mac à l'autre.
 #[derive(Debug, Clone)]
@@ -112,6 +114,9 @@ if ! grep -qx "https_proxy={proxy}" /etc/environment; then
   for v in no_proxy NO_PROXY; do echo "$v=localhost,127.0.0.1,::1" >> /etc/environment; done
   relogin=1
 fi
+# La mémoire de l'agent, gardée sur le Mac.
+mkdir -p {memory} && chown willy:willy {memory}
+mountpoint -q {memory} || mount -t virtiofs {tag_memory} {memory}
 printf 'Acquire::http::Proxy "{proxy}";\nAcquire::https::Proxy "{proxy}";\n' > /etc/apt/apt.conf.d/90willyagent-proxy
 [ -n "$relogin" ] && systemctl restart lightdm.service
 cat > /etc/systemd/system/willy-guest.service <<'UNIT'
@@ -143,6 +148,8 @@ cat /proc/sys/kernel/random/boot_id > {sys}/{booted}
         packages = GUEST_PACKAGES.join(" "),
         locale = host.locale,
         proxy = super::network::GUEST_PROXY,
+        memory = GUEST_MEMORY,
+        tag_memory = TAG_MEMORY,
     )
 }
 
@@ -294,6 +301,7 @@ mod tests {
         // La langue du Mac, générée si elle manque, puis la session rouverte.
         assert!(b.contains("grep -qx \"LANG=fr_FR.UTF-8\" /etc/default/locale"));
         assert!(b.contains("locale-gen && update-locale LANG=fr_FR.UTF-8 && relogin=1"));
+        assert!(b.contains("mountpoint -q /home/willy/memoire || mount -t virtiofs memoire /home/willy/memoire"));
         // Le proxy de l'app pour tout, apt compris ; la session rouverte s'il vient d'être posé.
         assert!(b.contains("echo \"$v=http://127.0.0.1:3128\" >> /etc/environment"));
         assert!(b.contains("Acquire::https::Proxy \"http://127.0.0.1:3128\""));

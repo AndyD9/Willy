@@ -976,3 +976,88 @@ async fn real_model_asks_for_internet() {
     assert!(msgs.last().unwrap().message.content.contains("Example Domain"));
     crate::machine::Machine::stop(&state).await.unwrap();
 }
+
+/// Avec un vrai modèle et la vraie machine : un objectif. Au premier tour, le modèle travaille,
+/// écrit au journal de bord, se programme un réveil et tient sa mémoire (`~/memoire`, lue sur le
+/// Mac). Puis le réveil, forcé à maintenant, relance un tour tout seul.
+/// `cargo test --lib real_model_pursues_an_objective -- --ignored --nocapture`
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle et vraie machine"]
+async fn real_model_pursues_an_objective() {
+    use crate::objectives::{Objective, State};
+    let real = crate::machine::RealMachine::open();
+    let (state, data) = (real.state.clone(), real.data.clone());
+    // La mémoire et les objectifs sont ceux de l'app de dev : remis comme avant à la fin.
+    let memory = crate::machine::Paths::new(&data).memory();
+    let backup = std::env::temp_dir().join(format!("willyagent-memoire-{}", uuid::Uuid::new_v4()));
+    if memory.exists() {
+        std::fs::rename(&memory, &backup).unwrap();
+    }
+    std::fs::create_dir_all(&memory).unwrap();
+    let project = state.store.assistant_project(&std::env::temp_dir().join("willyagent-assistant")).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let sid = session.id.clone();
+    state.store.save_settings(&crate::types::test_settings()).unwrap();
+    state.objectives.with(&data, |l| {
+        l.push(Objective {
+            session_id: sid.clone(),
+            goal: "Chaque matin à 8 h, note la météo de Lyon (curl -s 'wttr.in/Lyon?format=3') à la fin de ~/objectifs/meteo/journal.txt.".into(),
+            state: State::Active,
+            created: crate::clock::now_secs(),
+            wake: None,
+            budget_minutes: 10,
+            used_day: String::new(),
+            used_secs: 0,
+            seen: 0,
+            log: vec![],
+        })
+    });
+    let wait_idle = |state: Arc<AppState>, sid: String| async move {
+        for _ in 0..600 {
+            if !state.is_running(&sid) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        panic!("tour trop long");
+    };
+    let print = |state: &AppState, sid: &str| {
+        for m in state.store.all_messages(sid).unwrap() {
+            let calls: Vec<_> = m.message.tool_calls.iter().map(|t| format!("{}({})", t.name, t.arguments)).collect();
+            println!("{} {:?} {:?} {}", m.message.role, m.message.origin, calls, m.message.content.chars().take(200).collect::<String>());
+        }
+    };
+
+    crate::runner::send(&state, &sid, "Nouvel objectif : le premier relevé maintenant, s'il te plaît. Et retiens que j'habite à Lyon.".into(), vec![]).unwrap();
+    wait_idle(state.clone(), sid.clone()).await;
+    print(&state, &sid);
+    let o = state.objectives.get(&data, &sid).unwrap();
+    println!("objectif : {:?} {:?}\nmémoire : {:?}", o.wake, o.log, std::fs::read_to_string(memory.join("MEMOIRE.md")));
+    let wake = o.wake.clone().expect("aucun réveil programmé");
+    assert!(o.log.iter().any(|e| e.kind == "agent"), "rien au journal de bord");
+    assert!(std::fs::read_to_string(memory.join("MEMOIRE.md")).unwrap_or_default().contains("Lyon"), "mémoire pas tenue");
+
+    // Le réveil, forcé à maintenant : un tour part seul, et son temps est compté.
+    state.objectives.update(&data, &sid, |o| o.wake = Some(crate::objectives::Wake { at: 1, ..wake })).unwrap();
+    let before = state.store.all_messages(&sid).unwrap().len();
+    crate::objectives::tick(&state, 0);
+    assert!(state.is_running(&sid), "le réveil n'a pas lancé de tour");
+    wait_idle(state.clone(), sid.clone()).await;
+    // Le temps du tour est compté juste après sa fin.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let msgs = state.store.all_messages(&sid).unwrap();
+    print(&state, &sid);
+    let o = state.objectives.get(&data, &sid).unwrap();
+    println!("après le réveil : {:?} {} s, journal {:?}", o.wake, o.used_secs, o.log.iter().rev().take(3).collect::<Vec<_>>());
+    assert!(msgs[before..].iter().any(|m| m.message.origin.as_deref() == Some(crate::objectives::WAKE_ORIGIN)));
+    assert!(o.used_secs > 0);
+    assert!(o.wake.is_some_and(|w| w.at > crate::clock::now_secs()), "plus de réveil à venir");
+
+    state.objectives.with(&data, |l| l.retain(|o| o.session_id != sid));
+    crate::machine::Machine::stop(&state).await.unwrap();
+    std::fs::remove_dir_all(&memory).ok();
+    if backup.exists() {
+        std::fs::rename(&backup, &memory).unwrap();
+    }
+}

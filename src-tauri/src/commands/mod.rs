@@ -10,6 +10,7 @@ pub(crate) mod files;
 pub(crate) mod index;
 pub(crate) mod machine;
 pub(crate) mod mcp;
+pub(crate) mod objectives;
 pub(crate) mod projects;
 pub(crate) mod sessions;
 pub(crate) mod settings;
