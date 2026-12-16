@@ -20,8 +20,7 @@ pub async fn launch(
     state: &Arc<AppState>,
     project_id: &str,
     engines: Vec<Option<String>>,
-    text: String,
-    attachments: Vec<String>,
+    message: Draft,
 ) -> Result<Vec<Session>> {
     let settings = state.store.settings()?;
     if engines.len() < 2 {
@@ -66,13 +65,9 @@ pub async fn launch(
         }
     }
     for session in &sessions {
-        if let Err(err) = runner::send(state, &session.id, text.clone(), attachments.clone()) {
+        if let Err(err) = runner::send(state, &session.id, message.clone()) {
             // Les autres moteurs partent quand même ; celui-ci dit pourquoi dans son fil.
-            (state.emitter())(EventEnvelope {
-                session_id: session.id.clone(),
-                parent: None,
-                event: AgentEvent::Error { message: format!("{err:#}") },
-            });
+            runner::not_started(state, &session.id, format!("{err:#}"));
         }
     }
     Ok(sessions)

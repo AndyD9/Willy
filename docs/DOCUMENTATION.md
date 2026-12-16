@@ -17,7 +17,7 @@ lancement) : les essais ne touchent pas aux vraies sessions.
 Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
-retouche comme le ferait Willy). `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+retouche comme le ferait Willy). La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
 Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
 exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
@@ -300,7 +300,9 @@ Dans les deux cas, le diff se relit dans la fenêtre des modifications. Concepti
 
 ```
 src/                     Interface React + Tailwind
-  App.tsx                État des sessions, écoute des événements de l'agent, raccourcis
+  App.tsx                Assemble l'écran : sessions, fil, panneaux, raccourcis
+  backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
+  sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
   appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
@@ -340,7 +342,11 @@ src-tauri/src/           Cœur en Rust
   agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
   batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)
-  runner.rs              Lancer un tour ou créer une session hors de l'interface (commandes, superviseur)
+  runner.rs              Lancer un tour ou créer une session, d'où que vienne la demande ; message en attente
+                         pendant un tour
+  feed.rs                Ce qui se passe, diffusé à tous les clients : événements numérotés, reprise après une
+                         coupure ; feed/live.rs (ce qu'un tour a de visible sans être encore en base)
+  awake.rs               « Garder ce Mac éveillé » (caffeinate)
   objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
   supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
                          (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
@@ -379,11 +385,21 @@ src-tauri/src/           Cœur en Rust
                          avec la session ou l'app ; servers/process.rs (arrêt de toute la descendance, serveurs
                          laissés par un Willy tué)
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
-                         mcp, skills, index, terminal, servers, canvas, machine, objectives
+                         mcp, skills, index, terminal, servers, canvas, machine, objectives, system
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
+
+Comment une fenêtre suit un tour :
+
+- Chaque événement du cœur porte un numéro. `get_session_data` rend les messages enregistrés, ce qui
+  ne l'est pas encore (réponse en cours, demandes d'accord, erreur du dernier tour) sous forme
+  d'événements à rejouer, et le dernier numéro compris. Le client y ajoute les numéros suivants.
+- Un message est enregistré **puis** annoncé, d'un seul geste (`Ctx::record`) : une session lue à cet
+  instant ne l'a ni deux fois, ni pas du tout. Tout nouvel enregistrement passe par là.
+- Un client affiche son message sans attendre, avec un `sent_id` de son choix. Le cœur l'annonce à
+  tous avec ce même `sent_id` : celui qui l'a écrit le reconnaît, les autres l'ajoutent.
 
 Points propres aux modèles locaux :
 
@@ -449,7 +465,11 @@ ignore les marges d'un `<select>` nu.
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
   avancement sur llama.cpp, réflexion, rédaction, outil) et depuis combien de temps. Quand la fenêtre
   n'est pas au premier plan, une notification prévient d'une demande d'autorisation ou de la fin d'un
-  tour, et le Dock affiche le nombre de sessions qui t'attendent.
+  tour (terminé, échoué ou arrêté), et le Dock affiche le nombre de sessions qui t'attendent. Une
+  session qui travaille sans que tu l'aies ouverte (objectif, superviseur) compte aussi.
+- **Laisser Willy travailler seul** : Réglages → **Système**. « Garder ce Mac éveillé » l'empêche de
+  s'endormir tant que Willy est ouvert (l'écran peut s'éteindre ; un portable fermé s'endort quand
+  même). « Ouvrir Willy à la connexion » le relance après un redémarrage, une fois ta session ouverte.
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, ASSISTANT_PROJECT, type Project, type Session } from "../api";
-import { emptyView, fromStored, startTurn, type SessionView } from "../blocks";
+import { api, ASSISTANT_PROJECT, type Draft, type Project, type Session } from "../api";
+import { emptyView, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
+import type { SessionViews } from "../sessionViews";
 
 interface Options {
   views: RefObject<Map<string, SessionView>>;
+  threads: SessionViews;
   ask: (o: ConfirmOptions) => Promise<boolean>;
   showError: (title: string, e: unknown) => Promise<void>;
   /** Appelé quand on ouvre une autre session ou qu'on en crée une : la modification en cours est abandonnée. */
@@ -13,7 +15,7 @@ interface Options {
 }
 
 /** Projets, sessions, session ouverte et sessions non lues ; création, suppression, renommage. */
-export function useSessions({ views, ask, showError, onSwitch }: Options) {
+export function useSessions({ views, threads, ask, showError, onSwitch }: Options) {
   const [projects, setProjects] = useState<Project[]>([]);
   /** Projet caché des conversations de l'Assistant ; ses sessions sont dans `sessions` sous son id. */
   const [assistant, setAssistant] = useState<Project | null>(null);
@@ -43,6 +45,8 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
     const all: Record<string, Session[]> = {};
     for (const p of [...ps, a]) all[p.id] = await api.listSessions(p.id);
     setSessions(all);
+    // Fenêtre rechargée en plein travail : les sessions qui tournent, et celles qui attendent un accord.
+    for (const id of await api.runningSessions()) threads.open(id).catch(() => {});
   }
 
   // Retour sur la fenêtre : la session ouverte est vue.
@@ -56,10 +60,7 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
   }, []);
 
   async function selectSession(s: Session) {
-    if (!views.current.has(s.id)) {
-      const data = await api.getSessionData(s.id);
-      views.current.set(s.id, fromStored(data));
-    }
+    await threads.open(s.id);
     if (s.id !== active?.id) onSwitch();
     setUnread((u) => (u.has(s.id) ? new Set([...u].filter((x) => x !== s.id)) : u));
     setActive(s);
@@ -133,11 +134,11 @@ export function useSessions({ views, ask, showError, onSwitch }: Options) {
    * session vide `replaced` : celle-ci disparaît, et la première du lot s'ouvre. Chaque fil
    * commence comme après un envoi ordinaire : la demande, et le tour en cours.
    */
-  async function adoptBatch(batch: Session[], replaced: Session, first: { text: string; attachments: string[] }) {
+  async function adoptBatch(batch: Session[], replaced: Session, first: Draft) {
     for (const s of batch) {
-      const view = { ...emptyView(), agent: s.agent };
-      startTurn(view, first.text, first.attachments);
-      views.current.set(s.id, view);
+      const view = await threads.open(s.id);
+      // La demande s'affiche sans attendre d'être enregistrée.
+      if (view.running && view.blocks.length === 0) startTurn(view, first);
     }
     await dropSession(replaced);
     onSwitch();

@@ -43,10 +43,9 @@ fn take_steer(ctx: &Ctx, history: &mut Vec<Message>) -> Result<()> {
     }
     let origin = crate::runner::supervisor_name(&ctx.state, &ctx.session_id);
     for text in texts {
-        let mut msg = Message::supervisor(text.clone(), &origin);
-        msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+        let mut msg = Message::supervisor(text, &origin);
+        msg.db_id = Some(say(ctx, &msg, None)?);
         history.push(msg);
-        ctx.emit(None, AgentEvent::UserMessage { text, origin: origin.clone() });
     }
     Ok(())
 }
@@ -227,9 +226,8 @@ pub(crate) async fn agent_loop(
             tool_calls: calls.clone(),
             ..Default::default()
         };
-        assistant.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &assistant)?);
+        assistant.db_id = Some(ctx.record(parent, &assistant, AgentEvent::AssistantEnd)?);
         history.push(assistant);
-        ctx.emit(parent, AgentEvent::AssistantEnd);
         if !content.trim().is_empty() {
             last_text = content;
         }
@@ -317,9 +315,9 @@ pub(crate) async fn agent_loop(
                     msg.image_tokens = crate::images::cost(&ctx.state.data_dir, &ctx.session_id, &images, max);
                 }
                 msg.images = images.clone();
-                msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &msg)?);
+                let event = AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images };
+                msg.db_id = Some(ctx.record(parent, &msg, event)?);
                 history.push(msg);
-                ctx.emit(parent, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images });
             }
             i = j;
         }

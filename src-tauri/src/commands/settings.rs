@@ -14,7 +14,7 @@ pub(crate) async fn save_settings(state: S<'_>, settings: Settings) -> Result<()
     state.store.save_settings(&settings).map_err(e)?;
     // Le serveur du superviseur suit les réglages (activé, port).
     crate::supervise::apply(&state).await;
-    Ok(())
+    state.awake.set(settings.keep_awake).map_err(|err| format!("impossible de changer la veille du Mac : {err}"))
 }
 
 #[tauri::command]

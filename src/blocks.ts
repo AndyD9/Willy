@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { ContextUsage, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
+import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
 
 export interface PermissionAsk {
   requestId: string;
@@ -15,7 +15,16 @@ export interface PermissionAsk {
 type Authored = { agent?: string | null };
 
 export type Block =
-  | { kind: "user"; text: string; attachments: string[]; origin?: string; /** Images jointes, gardées par Willy. */ images?: string[] }
+  | {
+      kind: "user";
+      text: string;
+      attachments: string[];
+      origin?: string;
+      /** Images jointes, gardées par Willy. */
+      images?: string[];
+      /** Affiché ici avant d'être enregistré (voir `Draft.sent_id`). */
+      sentId?: string;
+    }
   | ({ kind: "assistant"; text: string; reasoning: string; streaming: boolean } & Authored)
   | ({
       kind: "tool";
@@ -71,6 +80,12 @@ export interface SessionView {
   supervision: Supervision | null;
   /** Moteur actuel de la session (agent CLI, ou null pour le modèle local) : l'auteur des blocs à venir. */
   agent: string | null;
+  /** Message qui partira à la fin du tour. */
+  queued: Draft | null;
+  /** Dernier événement du cœur compris dans ce fil. */
+  seq: number;
+  /** Suivie parce qu'un tour y a commencé, sans avoir été ouverte ici : sa fin ne s'annonce pas. */
+  quiet: boolean;
 }
 
 /** Auteur d'un bloc de réponse (null : le modèle local, ou un bloc qui n'en a pas). */
@@ -92,6 +107,9 @@ export function emptyView(): SessionView {
     activity: null,
     supervision: null,
     agent: null,
+    queued: null,
+    seq: 0,
+    quiet: false,
   };
 }
 
@@ -120,8 +138,12 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, usage, instructions, supervision, agent } = data;
-  const view: SessionView = { ...emptyView(), plan, pins, carriedFiles: data.carried_files, running, usage, instructions, supervision, agent };
+  const { messages, plan, pins, running, usage, instructions, supervision, agent, queued, seq } = data;
+  const view: SessionView = {
+    ...emptyView(),
+    ...{ plan, pins, running, usage, instructions, supervision, agent, queued, seq },
+    carriedFiles: data.carried_files,
+  };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
@@ -144,6 +166,7 @@ export function fromStored(data: SessionData): SessionView {
   }
   if (!running) closeRunning(view.blocks);
   else view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
+  for (const env of data.live) play(view, env);
   return view;
 }
 
@@ -170,7 +193,7 @@ function setPhase(view: SessionView, phase: Activity["phase"], sub: boolean, too
   return view.activity;
 }
 
-function trackActivity(view: SessionView, env: EventEnvelope) {
+function trackActivity(view: SessionView, env: AgentEnvelope) {
   const ev = env.event;
   const sub = env.parent != null;
   switch (ev.type) {
@@ -203,7 +226,14 @@ function trackActivity(view: SessionView, env: EventEnvelope) {
   }
 }
 
+/** Ajoute un événement du cœur au fil, sauf s'il y est déjà compris. */
 export function applyEvent(view: SessionView, env: EventEnvelope) {
+  if (env.seq <= view.seq) return;
+  view.seq = env.seq;
+  play(view, env);
+}
+
+function play(view: SessionView, env: AgentEnvelope) {
   const list = target(view, env.parent);
   trackActivity(view, env);
   const before = view.blocks.length;
@@ -213,7 +243,7 @@ export function applyEvent(view: SessionView, env: EventEnvelope) {
   for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.agent = view.agent;
 }
 
-function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
+function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
   const ev = env.event;
   switch (ev.type) {
     case "turn_start":
@@ -245,7 +275,8 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     }
     case "tool_call":
-      list.push(newTool(ev.id, ev.name, ev.arguments));
+      // Déjà là si le fil a été lu entre l'enregistrement de l'appel et son lancement.
+      if (findTool(view.blocks, ev.id)?.status !== "running") list.push(newTool(ev.id, ev.name, ev.arguments));
       break;
     case "tool_result": {
       const t = findTool(view.blocks, ev.id);
@@ -258,7 +289,9 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     }
     case "permission_request": {
-      const tool = [...list].reverse().find((b): b is ToolBlock => b.kind === "tool" && b.status === "running");
+      const tool =
+        (ev.call && findTool(view.blocks, ev.call)) ||
+        [...list].reverse().find((b): b is ToolBlock => b.kind === "tool" && b.status === "running");
       if (tool) tool.permission = { requestId: ev.request_id, title: ev.title, detail: ev.detail, resolved: null };
       break;
     }
@@ -273,15 +306,15 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       visit(view.blocks);
       break;
     }
-    case "user_message":
-      view.blocks.push({ kind: "user", text: ev.text, attachments: [], origin: ev.origin });
-      break;
-    case "user_images": {
-      // Le message vient d'être affiché par l'interface : ses images arrivent une fois gardées.
-      const last = view.blocks.filter((b) => b.kind === "user").pop();
-      if (last) last.images = ev.images;
+    case "user_message": {
+      const mine = ev.sent_id ? view.blocks.find((b): b is UserBlock => b.kind === "user" && b.sentId === ev.sent_id) : undefined;
+      if (mine) mine.images = ev.images;
+      else view.blocks.push({ kind: "user", text: ev.text, attachments: ev.attachments ?? [], origin: ev.origin, images: ev.images });
       break;
     }
+    case "queued":
+      view.queued = ev.message;
+      break;
     case "supervision":
       view.supervision = { by: ev.by, active: ev.active };
       break;
@@ -363,9 +396,9 @@ export function userBlocksAfter(blocks: Block[], block: UserBlock): number | nul
   return at < 0 ? null : blocks.slice(at + 1).filter((b) => b.kind === "user").length;
 }
 
-/** Un message de l'utilisateur vient de partir : il s'affiche, et le tour commence. */
-export function startTurn(view: SessionView, text: string, attachments: string[]) {
-  view.blocks.push({ kind: "user", text, attachments });
+/** Un message part d'ici : il s'affiche et le tour commence, sans attendre que le cœur l'annonce. */
+export function startTurn(view: SessionView, message: Draft) {
+  view.blocks.push({ kind: "user", text: message.text, attachments: message.attachments, sentId: message.sent_id });
   view.running = true;
   view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
 }

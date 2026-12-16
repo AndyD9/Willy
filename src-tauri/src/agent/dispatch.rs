@@ -439,6 +439,21 @@ fn refused(ctx: &Ctx, decision: &Decision) -> anyhow::Error {
 /// Demande l'autorisation à l'utilisateur et au superviseur s'il y en a un : le premier qui
 /// répond l'emporte. Un refus revient en erreur, avec la raison du superviseur s'il en a donné une.
 pub(crate) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> Result<()> {
+    // Dans un fil, la boucle de Willy ne lance qu'un outil à la fois : c'est lui qui demande.
+    let call = ctx.state.feed.open_call(&ctx.session_id, parent);
+    ask_permission_for(ctx, parent, call, tool, title, detail).await
+}
+
+/// La même, quand on sait quel appel (`call`) la demande : un agent CLI peut en avoir plusieurs en
+/// route.
+pub(crate) async fn ask_permission_for(
+    ctx: &Ctx,
+    parent: Option<&str>,
+    call: Option<String>,
+    tool: &str,
+    title: String,
+    detail: String,
+) -> Result<()> {
     if !ctx.state.interactive {
         ctx.emit(parent, AgentEvent::Notice { message: format!("Refusé sans utilisateur pour répondre : {title}") });
         return Err(refused(ctx, &Decision::default()));
@@ -448,7 +463,7 @@ pub(crate) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, 
     ctx.state.pending.lock().unwrap().insert(request_id.clone(), tx);
     ctx.emit(
         parent,
-        AgentEvent::PermissionRequest { request_id: request_id.clone(), tool: tool.into(), title: title.clone(), detail },
+        AgentEvent::PermissionRequest { request_id: request_id.clone(), call, tool: tool.into(), title: title.clone(), detail },
     );
     let asked = std::time::Instant::now();
     let decision = tokio::select! {

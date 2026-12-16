@@ -1,11 +1,13 @@
 //! Sessions : création (isolée ou non), suppression, modifications, contenu affiché.
 
 use super::{e, S};
+use crate::state::AppState;
 use crate::terminal::Terminals;
 use crate::types::*;
 use crate::{agent, tools, worktree};
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::State;
 
 #[tauri::command]
@@ -22,13 +24,14 @@ pub(crate) async fn create_session(
     isolated: bool,
     agent: Option<String>,
 ) -> Result<Session, String> {
-    let Some(agent) = agent else {
-        return crate::runner::create_session(&state, &project_id, isolated).await.map_err(e);
-    };
     // L'agent est vérifié avant de créer la session (et son worktree).
-    let agent = super::agents::known(&state, &agent)?;
-    let session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
-    super::agents::assign(&state, &session, &agent)
+    let agent = agent.map(|a| super::agents::known(&state, &a)).transpose()?;
+    let mut session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
+    if let Some(agent) = agent {
+        session = super::agents::assign(&state, &session, &agent)?;
+    }
+    state.signal("sessions", &project_id);
+    Ok(session)
 }
 
 /// Lance la même demande sur plusieurs moteurs (null = le modèle local), une session isolée par
@@ -38,10 +41,9 @@ pub(crate) async fn launch_batch(
     state: S<'_>,
     project_id: String,
     engines: Vec<Option<String>>,
-    text: String,
-    attachments: Vec<String>,
+    message: Draft,
 ) -> Result<Vec<Session>, String> {
-    crate::batch::launch(&state, &project_id, engines, text, attachments).await.map_err(e)
+    crate::batch::launch(&state, &project_id, engines, message).await.map_err(e)
 }
 
 /// Garde le travail d'une session isolée : fusionne sa branche dans la branche courante du projet.
@@ -63,7 +65,7 @@ pub(crate) async fn delete_session(
     }
     state.acp.close(&id);
     let session = state.store.session(&id).map_err(e)?;
-    if let Some(wt) = session.worktree {
+    if let Some(wt) = session.worktree.clone() {
         let project = state.store.project(&session.project_id).map_err(e)?;
         tauri::async_runtime::spawn_blocking(move || worktree::remove(&PathBuf::from(project.path), &PathBuf::from(wt)))
             .await
@@ -75,6 +77,7 @@ pub(crate) async fn delete_session(
     state.objectives.with(&state.data_dir, |l| l.retain(|o| o.session_id != id));
     state.signal("objectives", "");
     state.forget(&id);
+    state.signal("sessions", &session.project_id);
     Ok(())
 }
 
@@ -116,12 +119,23 @@ pub(crate) fn set_session_mode(state: S, id: String, mode: String) -> Result<(),
     if !["manual", "auto", "full", "yolo"].contains(&mode.as_str()) {
         return Err(format!("mode inconnu : {mode}"));
     }
-    state.store.set_session_mode(&id, &mode).map_err(e)
+    state.store.set_session_mode(&id, &mode).map_err(e)?;
+    changed(&state, &id);
+    Ok(())
+}
+
+/// La session a changé : les clients relisent la liste de son projet.
+fn changed(state: &S, id: &str) {
+    if let Ok(session) = state.store.session(id) {
+        state.signal("sessions", &session.project_id);
+    }
 }
 
 #[tauri::command]
 pub(crate) fn rename_session(state: S, id: String, title: String) -> Result<(), String> {
-    state.store.rename_session(&id, &title).map_err(e)
+    state.store.rename_session(&id, &title).map_err(e)?;
+    changed(&state, &id);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -133,6 +147,12 @@ pub(crate) struct SessionData {
     /// Fichiers modifiés dans la session dont celle-ci est la suite.
     carried_files: Vec<String>,
     running: bool,
+    /// Ce qui n'est pas encore en base : réponse en cours d'écriture, demandes d'accord, erreur du
+    /// dernier tour. À rejouer après `messages`, puis les événements de numéro supérieur à `seq`.
+    live: Vec<EventEnvelope>,
+    seq: u64,
+    /// Message qui partira à la fin du tour.
+    queued: Option<Draft>,
     /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
     instructions: agent::Instructions,
     usage: Option<ContextUsage>,
@@ -144,19 +164,34 @@ pub(crate) struct SessionData {
 
 #[tauri::command]
 pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, String> {
-    let root = state.store.session_root(&id).map_err(e)?;
-    let settings = state.store.settings().map_err(e)?;
+    session_data(&state, &id).map_err(e)
+}
+
+/// Tout ce qu'il faut pour afficher une session, même en plein tour.
+fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
+    let root = state.store.session_root(id)?;
+    let settings = state.store.settings()?;
+    let (now, messages) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id)));
     Ok(SessionData {
-        messages: state.store.all_messages(&id).map_err(e)?,
-        plan: state.store.plan(&id).map_err(e)?,
-        pins: state.store.pins(&id).map_err(e)?,
-        carried_files: state.store.carried_files(&id).map_err(e)?,
-        running: state.is_running(&id),
+        messages: messages?,
+        live: now.live,
+        seq: now.seq,
+        queued: state.session(id, |s| s.queued.clone()),
+        plan: state.store.plan(id)?,
+        pins: state.store.pins(id)?,
+        carried_files: state.store.carried_files(id)?,
+        running: state.is_running(id),
         instructions: agent::instructions_state(&root),
-        usage: agent::estimate_usage(&state, &id, &root, &settings).ok(),
-        supervision: crate::supervise::supervision_of(&state, &id),
-        agent: state.store.session(&id).map_err(e)?.agent,
+        usage: agent::estimate_usage(state, id, &root, &settings).ok(),
+        supervision: crate::supervise::supervision_of(state, id),
+        agent: state.store.session(id)?.agent,
     })
+}
+
+/// Sessions où un tour est en cours, qu'elles soient ouvertes dans l'interface ou non.
+#[tauri::command]
+pub(crate) fn running_sessions(state: S) -> Vec<String> {
+    state.running()
 }
 
 /// Ouvre dans l'éditeur par défaut le fichier d'instructions de la session, ou celui de tous les
@@ -188,4 +223,94 @@ pub(crate) async fn search_files(state: S<'_>, session_id: String, query: String
     tauri::async_runtime::spawn_blocking(move || tools::search_paths(&root, &query))
         .await
         .map_err(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock_llm::{MockLlm, Reply};
+    use crate::store::Store;
+
+    /// Un client arrive en plein tour, une demande d'accord affichée : il a tout, et la suite
+    /// s'ajoute à ce qu'il a lu.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_read_during_a_turn_is_complete() {
+        let mock = MockLlm::start(|_req, n| {
+            if n == 0 { Reply::call("bash", serde_json::json!({"command": "echo bonjour"})) } else { Reply::text("Fait.") }
+        })
+        .await;
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let id = store.create_session(&project.id).unwrap().id;
+        let settings = Settings { permission_mode: "manual".into(), ..Settings::single("openai", &mock.url, "mock", 32768) };
+        store.save_settings(&settings).unwrap();
+        let state = Arc::new(AppState::new(store, dir.clone()));
+        crate::runner::send(&state, &id, "Lance-le.".into()).unwrap();
+        while state.feed.asks(&id).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        crate::runner::send(&state, &id, "Puis résume.".into()).unwrap();
+
+        let data = session_data(&state, &id).unwrap();
+        assert!(data.running);
+        assert_eq!(state.running(), std::slice::from_ref(&id));
+        assert_eq!(data.queued.unwrap().text, "Puis résume.");
+        let roles: Vec<&str> = data.messages.iter().map(|m| m.message.role.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant"]);
+        let call = &data.messages[1].message.tool_calls[0].id;
+        let Some(AgentEvent::PermissionRequest { call: asked_by, detail, request_id, .. }) = data.live.last().map(|e| &e.event) else {
+            panic!("pas de demande d'accord : {:?}", data.live)
+        };
+        assert_eq!((asked_by.as_ref(), detail.as_str()), (Some(call), "echo bonjour"));
+
+        // La réponse et la suite portent des numéros plus grands : rien n'est rejoué deux fois.
+        let next: Arc<std::sync::Mutex<Vec<u64>>> = Arc::default();
+        let sink = next.clone();
+        let (_link, _) = state.feed.subscribe(None, Box::new(move |e| sink.lock().unwrap().push(e.seq)));
+        let tx = state.pending.lock().unwrap().remove(request_id).unwrap();
+        tx.send(crate::state::Decision::from_user("allow".into())).unwrap();
+        while state.is_running(&id) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(next.lock().unwrap().first(), Some(&(data.seq + 1)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Relue sans arrêt pendant que l'agent écrit : chaque réponse est soit enregistrée, soit en
+    /// cours d'écriture, jamais les deux ni aucune.
+    #[test]
+    fn a_reply_is_never_read_twice_nor_missed() {
+        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let id = store.create_session(&project.id).unwrap().id;
+        let state = Arc::new(AppState::new(store, dir.clone()));
+        let ctx = crate::agent::Ctx {
+            emitter: state.emitter(),
+            state: state.clone(),
+            session_id: id.clone(),
+            root: dir.clone(),
+            settings: Settings::default(),
+            cancel: Default::default(),
+        };
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                for n in 0..300 {
+                    ctx.emit(None, AgentEvent::TextDelta { text: n.to_string() });
+                    let reply = Message { role: "assistant".into(), content: n.to_string(), ..Default::default() };
+                    ctx.record(None, &reply, AgentEvent::AssistantEnd).unwrap();
+                }
+            });
+            while !writer.is_finished() {
+                let data = session_data(&state, &id).unwrap();
+                let live = data.live.iter().filter_map(|e| if let AgentEvent::TextDelta { text } = &e.event { Some(text.clone()) } else { None });
+                let seen: Vec<String> = data.messages.into_iter().map(|m| m.message.content).chain(live).collect();
+                assert_eq!(seen, (0..seen.len()).map(|n| n.to_string()).collect::<Vec<_>>());
+            }
+        });
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

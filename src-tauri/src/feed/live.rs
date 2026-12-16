@@ -1,0 +1,93 @@
+//! Ce qu'une session a de visible sans que ce soit en base. Gardé sous forme d'événements, que le
+//! client rejoue après les messages enregistrés : il n'a qu'une façon de construire son fil.
+
+use crate::types::*;
+
+struct Writing {
+    parent: Option<String>,
+    reasoning: String,
+    text: String,
+}
+
+#[derive(Default)]
+pub struct Live {
+    /// Outils en route.
+    calls: Vec<EventEnvelope>,
+    /// Résumés du contexte en cours.
+    compacting: Vec<EventEnvelope>,
+    /// Réponses en cours d'écriture, une par fil (agent principal, sous-agents).
+    writing: Vec<Writing>,
+    /// Demandes d'accord sans réponse.
+    asks: Vec<EventEnvelope>,
+    /// Erreur qui a arrêté le dernier tour : elle n'est enregistrée nulle part ailleurs.
+    error: Option<EventEnvelope>,
+}
+
+fn call_id(env: &EventEnvelope) -> &str {
+    if let AgentEvent::ToolCall { id, .. } = &env.event { id } else { "" }
+}
+
+fn request_of(env: &EventEnvelope) -> &str {
+    if let AgentEvent::PermissionRequest { request_id, .. } = &env.event { request_id } else { "" }
+}
+
+impl Live {
+    pub fn record(&mut self, env: &EventEnvelope) {
+        match &env.event {
+            AgentEvent::TurnStart => *self = Live::default(),
+            AgentEvent::TurnEnd { .. } => *self = Live { error: self.error.take(), ..Live::default() },
+            AgentEvent::TextDelta { text } => self.writing(&env.parent).text.push_str(text),
+            AgentEvent::ReasoningDelta { text } => self.writing(&env.parent).reasoning.push_str(text),
+            AgentEvent::ClearText => self.writing(&env.parent).text.clear(),
+            AgentEvent::AssistantEnd => self.writing.retain(|w| w.parent != env.parent),
+            AgentEvent::ToolCall { .. } => self.calls.push(env.clone()),
+            AgentEvent::ToolResult { id, .. } => {
+                self.calls.retain(|c| call_id(c) != id);
+                // Un sous-agent arrêté en pleine phrase ne la finira pas.
+                self.writing.retain(|w| w.parent.as_ref() != Some(id));
+            }
+            AgentEvent::Compacting => self.compacting.push(env.clone()),
+            AgentEvent::Compacted { .. } => self.compacting.retain(|c| c.parent != env.parent),
+            AgentEvent::PermissionRequest { .. } => self.asks.push(env.clone()),
+            AgentEvent::PermissionResolved { request_id, .. } => self.asks.retain(|a| request_of(a) != request_id),
+            AgentEvent::Error { .. } => self.error = Some(env.clone()),
+            _ => {}
+        }
+    }
+
+    fn writing(&mut self, parent: &Option<String>) -> &mut Writing {
+        let at = self.writing.iter().position(|w| &w.parent == parent).unwrap_or_else(|| {
+            self.writing.push(Writing { parent: parent.clone(), reasoning: String::new(), text: String::new() });
+            self.writing.len() - 1
+        });
+        &mut self.writing[at]
+    }
+
+    /// Les événements qui refont cet état, le texte en un seul morceau par réponse.
+    pub fn replay(&self, session: &str) -> Vec<EventEnvelope> {
+        let mut out: Vec<EventEnvelope> = self.calls.iter().chain(&self.compacting).cloned().collect();
+        for w in &self.writing {
+            let mut push = |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), event });
+            if !w.reasoning.is_empty() {
+                push(AgentEvent::ReasoningDelta { text: w.reasoning.clone() });
+            }
+            if !w.text.is_empty() {
+                push(AgentEvent::TextDelta { text: w.text.clone() });
+            }
+        }
+        out.extend(self.asks.iter().chain(&self.error).cloned());
+        out
+    }
+
+    pub fn asks(&self) -> Vec<String> {
+        self.asks.iter().map(|a| request_of(a).to_string()).collect()
+    }
+
+    pub fn open_call(&self, parent: Option<&str>) -> Option<String> {
+        self.calls.iter().rev().find(|c| c.parent.as_deref() == parent).map(|c| call_id(c).to_string())
+    }
+
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+}

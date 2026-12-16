@@ -150,7 +150,7 @@
         servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
         permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 65536,
-        supervise_enabled: false, supervise_port: 4141, agents: [],
+        supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true,
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
       settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("gemini", "Gemini CLI", "gemini", "acp"), cli("opencode", "OpenCode", "opencode")];
@@ -183,6 +183,12 @@
         ] }],
       };
       const handlers = {};
+      /** Numéro du dernier événement, et les tours en cours : ce qui n'est pas encore en base, la file d'attente. */
+      let seq = 0;
+      const turns = {};
+      /** Demandes d'accord sans réponse. */
+      const answers = {};
+      let openAtLogin = false;
       const machine = {
         state: "running", step: null, progress: null, installed: true, ready: true, error: null,
         disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/Willy/Échange", supported: !location.search.includes("sansmachine"),
@@ -205,23 +211,29 @@
         list_sessions: (a) => sessions[a.projectId] ?? [],
         assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
         list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: a.id !== "opencode", chat: a.chat !== "" })),
-        get_session_data: (a) => dataOf(a.id),
+        // Les messages en base, ce qui ne l'est pas encore, et le dernier numéro d'événement : comme le cœur.
+        get_session_data: (a) => {
+          const t = turns[a.id];
+          const d = dataOf(a.id);
+          return structuredClone({ ...d, running: d.running || !!t, queued: t?.queued ?? null, live: t?.live ?? [], seq });
+        },
+        running_sessions: () => [...new Set([...Object.keys(turns), ...Object.keys(data).filter((id) => data[id].running)])],
+        system_status: () => ({ open_at_login: openAtLogin, can_keep_awake: true }),
+        set_open_at_login: (a) => { openAtLogin = a.on; },
         create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
         set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
-        // Un tour simulé : le message est enregistré, puis une courte réponse arrive par évènements.
+        // Un tour simulé (voir `runTurn`), ou la file d'attente pendant un tour.
         send_message: (a) => {
-          const d = dataOf(a.sessionId);
-          d.messages.push(m({ role: "user", content: a.text, attachments: a.attachments }));
-          const reply = a.text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : a.text ? "Réponse de démonstration à : " + a.text.split("\n").pop() : "Tu m'envoies " + a.attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
-          setTimeout(() => {
-            emit(a.sessionId, { type: "turn_start" });
-            emit(a.sessionId, { type: "text_delta", text: reply });
-            emit(a.sessionId, { type: "assistant_end" });
-            d.messages.push(m({ role: "assistant", content: reply }));
-            emit(a.sessionId, { type: "turn_end" });
-          }, 300);
-          return null;
+          const t = turns[a.sessionId];
+          if (!t) { void runTurn(a.sessionId, a.message); return true; }
+          t.queued = t.queued
+            ? { text: [t.queued.text, a.message.text].filter(Boolean).join("\n\n"), attachments: [...new Set([...t.queued.attachments, ...a.message.attachments])] }
+            : { text: a.message.text, attachments: a.message.attachments };
+          emit(a.sessionId, { type: "queued", message: t.queued });
+          return false;
         },
+        cancel_queued: (a) => { if (turns[a.sessionId]) { turns[a.sessionId].queued = null; emit(a.sessionId, { type: "queued", message: null }); } },
+        respond_permission: (a) => { answers[a.requestId]?.(a.decision !== "deny"); delete answers[a.requestId]; },
         rewind_session: (a) => {
           const d = dataOf(a.sessionId);
           const users = userMessages(a.sessionId);
@@ -229,6 +241,7 @@
           if (!target || target.message.content !== a.expected) return null;
           const restored = a.restore ? demoRestorable(a.sessionId) : [];
           d.messages.splice(target.at);
+          signal("session-reload", a.sessionId);
           return { text: target.message.content, attachments: target.message.attachments ?? [], restored, not_restored: [] };
         },
         restorable_files: (a) => demoRestorable(a.sessionId),
@@ -252,6 +265,7 @@
         edit_summary: (a) => {
           const m = [...dataOf(a.sessionId).messages].reverse().find((x) => x.message.is_summary);
           if (m) m.message.content = "[Résumé]\n\n" + a.text.trim();
+          signal("session-reload", a.sessionId);
         },
         search_messages: (a) => {
           const q = a.query.toLowerCase();
@@ -281,7 +295,7 @@
           data[next.id] = { ...empty(), instructions: d.instructions, plan: d.plan, pins: [...d.pins], carried_files: [...demoRestorable(a.sessionId), ...d.carried_files, "src/meteo/format.py"], messages: [
             m({ role: "user", is_summary: true, content: `[Résumé de la session précédente (${d.messages.length} messages), dont celle-ci est la suite]\n\nRésumé de démonstration de « ${from.title} ».` }),
           ] };
-          emit(a.sessionId, { type: "turn_end" });
+          emit(a.sessionId, { type: "turn_end", outcome: "done", next: false });
           return next;
         },
         session_changes: (a) => (a.id === "cache" ? { branch: "willy/cache-previsions", base: "a41c9e2", commits: 0, files: [
@@ -326,7 +340,7 @@
         list_servers: (a) => devServers[a.sessionId] ?? [],
         stop_server: (a) => {
           devServers[a.sessionId] = (devServers[a.sessionId] ?? []).filter((s) => s.name !== a.name);
-          (handlers.servers ?? []).forEach((id) => window["_" + id]({ event: "servers", id, payload: a.sessionId }));
+          signal("servers", a.sessionId);
           return null;
         },
         mcp_status: connectorsOverview,
@@ -396,10 +410,10 @@
           const out = table[cmd] ? table[cmd](args ?? {}) : null;
           // Comme le backend : une commande qui change la machine la signale.
           if (cmd.startsWith("machine_") && !["machine_status", "machine_stats"].includes(cmd)) {
-            (handlers.machine ?? []).forEach((id) => window["_" + id]({ event: "machine", id, payload: "" }));
+            signal("machine", "");
           }
           if (/^objectives?_/.test(cmd) && cmd !== "objectives_list") {
-            (handlers.objectives ?? []).forEach((id) => window["_" + id]({ event: "objectives", id, payload: "" }));
+            signal("objectives", "");
           }
           return out;
         },
@@ -407,8 +421,60 @@
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
       // --- Scènes : quelques clics et évènements, comme le ferait l'utilisateur et le backend.
-      const emit = (session_id, event) => (handlers.agent ?? []).forEach((id) => window["_" + id]({ event: "agent", id, payload: { session_id, parent: null, event } }));
+      const signal = (event, payload) => (handlers[event] ?? []).forEach((id) => window["_" + id]({ event, id, payload }));
+      function emit(session_id, event) {
+        const env = { session_id, parent: null, event };
+        // Ce qu'une fenêtre rechargée en plein tour doit retrouver (src-tauri/src/feed/live.rs).
+        const live = turns[session_id]?.live;
+        if (live && ["text_delta", "permission_request"].includes(event.type)) live.push(env);
+        if (live && event.type === "assistant_end") live.splice(0, live.length, ...live.filter((e) => e.event.type !== "text_delta"));
+        if (live && event.type === "permission_resolved") live.splice(0, live.length, ...live.filter((e) => e.event.request_id !== event.request_id));
+        signal("agent", { seq: ++seq, ...env });
+      }
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      /** Enregistre un message et l'annonce, d'un seul geste. */
+      const record = (id, message, event) => { dataOf(id).messages.push(m(message)); emit(id, event); };
+      /** Demande l'accord pour ce geste, et attend la réponse. */
+      async function askFor(id, request) {
+        const request_id = "ask" + Date.now();
+        const allowed = new Promise((done) => { answers[request_id] = done; });
+        emit(id, { type: "permission_request", request_id, ...request });
+        emit(id, { type: "permission_resolved", request_id, allowed: await allowed });
+        return allowed;
+      }
+      /**
+       * Un tour simulé : le message est enregistré, puis une courte réponse arrive par évènements.
+       * « accord » dans le message : il lance une commande qui demande l'accord ; « lent » : il écrit lentement.
+       */
+      async function runTurn(id, message) {
+        const t = (turns[id] = { live: [], queued: null });
+        const { text, attachments, sent_id } = message;
+        await wait(300);
+        emit(id, { type: "turn_start" });
+        record(id, { role: "user", content: text, attachments }, { type: "user_message", text, attachments, sent_id });
+        if (text.includes("accord")) {
+          const call = { id: "call" + Date.now(), name: "bash", arguments: JSON.stringify({ command: "pytest -q" }) };
+          record(id, { role: "assistant", content: "", tool_calls: [call] }, { type: "assistant_end" });
+          emit(id, { type: "tool_call", ...call });
+          const ok = await askFor(id, { call: call.id, tool: "bash", title: "Exécuter une commande", detail: "pytest -q" });
+          const content = ok ? "24 passed" : "Refusé par l'utilisateur.";
+          record(id, { role: "tool", tool_call_id: call.id, content, is_error: !ok }, { type: "tool_result", id: call.id, content, is_error: !ok });
+        }
+        const reply = text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : text ? "Réponse de démonstration à : " + text.split("\n").pop() : "Tu m'envoies " + attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
+        for (const word of text.includes("lent") ? reply.match(/\S+\s*/g) : [reply]) {
+          emit(id, { type: "text_delta", text: word });
+          if (word !== reply) await wait(400);
+        }
+        record(id, { role: "assistant", content: reply }, { type: "assistant_end" });
+        endTurn(id);
+      }
+      /** Fin d'un tour ; le message en attente part aussitôt. */
+      function endTurn(id) {
+        const t = turns[id];
+        delete turns[id];
+        emit(id, { type: "turn_end", outcome: "done", next: !!t.queued });
+        if (t.queued) { emit(id, { type: "queued", message: null }); void runTurn(id, t.queued); }
+      }
       /** Clique le plus petit élément dont le texte contient `text`. */
       async function click(text) {
         for (let i = 0; i < 50; i++) {
@@ -419,7 +485,20 @@
         }
         throw new Error(`introuvable : ${text}`);
       }
+      /** Fenêtre ouverte en plein tour : l'agent attendait déjà un accord, et un message attend la fin. */
+      async function resumed() {
+        data.export.running = false;
+        turns.export = { live: [], queued: { text: "Puis lance les tests.", attachments: [] } };
+        const ok = await askFor("export", { call: "x4", tool: "edit_file", title: "Modifier src/meteo/export.py", detail: "+ def export(rows, out, weekly=False):" });
+        const content = ok ? "ok" : "Refusé par l'utilisateur.";
+        record("export", { role: "tool", tool_call_id: "x4", content, is_error: !ok }, { type: "tool_result", id: "x4", content, is_error: !ok });
+        emit("export", { type: "text_delta", text: "Option ajoutée." });
+        record("export", { role: "assistant", content: "Option ajoutée." }, { type: "assistant_end" });
+        endTurn("export");
+      }
+      if (location.hash === "#reprise") void resumed();
       const scenes = {
+        reprise: async () => { await click("Export CSV par semaine"); },
         // Les étapes du tour sont repliées une fois qu'il est fini : la capture les montre dépliées.
         session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
@@ -430,17 +509,13 @@
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {
           await click("Export CSV par semaine");
-          // Un évènement arrivé avant que la session soit chargée est perdu : on le renvoie jusqu'à
-          // ce que la demande s'affiche.
-          for (let i = 0; i < 50 && !document.querySelector("[id^=perm-]"); i++) {
-            emit("export", { type: "stats", stats: { prompt_tokens: 9400, cached_tokens: 8930, prompt_ms: 300, gen_tokens: 412, gen_ms: 7500 } });
-            emit("export", { type: "permission_request", request_id: "demo", tool: "edit_file", title: "Modifier src/meteo/export.py", detail: [
-              "- def export(rows, out):", "-     writer = csv.writer(out)", "-     writer.writerows(rows)",
-              "+ def export(rows, out, weekly=False):", "+     writer = csv.writer(out)", "+     if weekly:",
-              "+         rows = aggregate_by_week(rows)  # min, max, moyenne", "+     writer.writerows(rows)",
-            ].join("\n") });
-            await wait(200);
-          }
+          emit("export", { type: "stats", stats: { prompt_tokens: 9400, cached_tokens: 8930, prompt_ms: 300, gen_tokens: 412, gen_ms: 7500 } });
+          void askFor("export", { tool: "edit_file", title: "Modifier src/meteo/export.py", detail: [
+            "- def export(rows, out):", "-     writer = csv.writer(out)", "-     writer.writerows(rows)",
+            "+ def export(rows, out, weekly=False):", "+     writer = csv.writer(out)", "+     if weekly:",
+            "+         rows = aggregate_by_week(rows)  # min, max, moyenne", "+     writer.writerows(rows)",
+          ].join("\n") });
+          await wait(300);
         },
       };
       // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.

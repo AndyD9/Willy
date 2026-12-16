@@ -14,6 +14,7 @@ import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
 import { SkillsSection } from "./settings/SkillsSection";
 import { SuperviseSection } from "./settings/SuperviseSection";
+import { SystemSection } from "./settings/SystemSection";
 import { detectedContext, modelOn, withoutServer, type Probe } from "./settings/logic";
 
 interface Props {
@@ -32,7 +33,7 @@ interface Props {
   onTab: (tab: SettingsTab) => void;
 }
 
-export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look";
+export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system";
 
 const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; label: string }[] }[] = [
   {
@@ -41,6 +42,7 @@ const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; 
       { id: "models", label: "Modèles" },
       { id: "agent", label: "Agent" },
       { id: "look", label: "Apparence" },
+      { id: "system", label: "Système" },
     ],
   },
   {
@@ -202,6 +204,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     ),
     agent: () => <AgentSections settings={s} onChange={patch} />,
     look: () => <LookSection />,
+    system: () => <SystemSection settings={s} onChange={patch} />,
     skills: () => <SkillsSection projectId={projectId} onChange={onSkillsChange} />,
     mcp: () => <ConnectorsSection projectId={projectId} />,
     cli: () => <AgentsSection settings={s} onChange={patch} />,

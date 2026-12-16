@@ -25,12 +25,70 @@ pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
     begin(state, session_id, settings)
 }
 
-/// Lance le tour d'un message de l'utilisateur : par le modèle local, ou par l'agent CLI qui
-/// mène la session, dans le même fil.
-pub fn send(state: &Arc<AppState>, session_id: &str, text: String, attachments: Vec<String>) -> Result<()> {
+/// Envoie un message de l'utilisateur, d'où qu'il l'ait écrit : il lance un tour si la session est
+/// au repos, sinon il attend la fin de celui en cours. Renvoie true si un tour a été lancé.
+pub fn send(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<bool> {
+    if enqueue(state, session_id, &message) {
+        return Ok(false);
+    }
+    match send_now(state, session_id, message.clone()) {
+        Ok(()) => Ok(true),
+        // Un tour vient de commencer entre-temps : le message attend sa fin.
+        Err(_) if enqueue(state, session_id, &message) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Met le message en attente si un tour est en cours, à la suite de celui qui attend déjà.
+fn enqueue(state: &Arc<AppState>, session_id: &str, message: &Draft) -> bool {
+    let waiting = state.session(session_id, |s| {
+        s.running.as_ref()?;
+        let queued = s.queued.get_or_insert_default();
+        // Pas encore dans le fil : chaque client l'y mettra quand il partira.
+        queued.append(Draft { sent_id: None, ..message.clone() });
+        Some(queued.clone())
+    });
+    let Some(waiting) = waiting else { return false };
+    tell(state, session_id, AgentEvent::Queued { message: Some(waiting) });
+    true
+}
+
+/// Retire le message qui attendait la fin du tour.
+pub fn cancel_queued(state: &Arc<AppState>, session_id: &str) {
+    if state.session(session_id, |s| s.queued.take()).is_some() {
+        tell(state, session_id, AgentEvent::Queued { message: None });
+    }
+}
+
+/// Fin d'un tour : le message qui attendait part. S'il ne peut pas, il reste au moins dans le fil,
+/// avec la raison.
+pub fn send_queued(state: &Arc<AppState>, session_id: &str, message: Option<Draft>) {
+    let Some(message) = message else { return };
+    tell(state, session_id, AgentEvent::Queued { message: None });
+    if let Err(e) = send(state, session_id, message.clone()) {
+        let Draft { text, attachments, .. } = message;
+        tell(state, session_id, AgentEvent::UserMessage { text, attachments, images: vec![], origin: None, sent_id: None });
+        not_started(state, session_id, format!("Message non envoyé : {e:#}"));
+    }
+}
+
+/// Un tour annoncé n'a pas pu commencer : les clients qui l'attendaient en voient la fin et la raison.
+pub fn not_started(state: &Arc<AppState>, session_id: &str, message: String) {
+    tell(state, session_id, AgentEvent::Error { message });
+    tell(state, session_id, AgentEvent::TurnEnd { outcome: Outcome::Failed, next: false });
+}
+
+/// Un événement de la session hors de tout tour.
+fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
+    (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, event });
+}
+
+/// Lance le tour d'un message : par le modèle local, ou par l'agent CLI qui mène la session, dans
+/// le même fil.
+fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<()> {
     let Some(agent_id) = state.store.session(session_id)?.agent else {
         let ctx = start(state, session_id)?;
-        spawn(ctx, |ctx| agent::run_turn(ctx, text, attachments));
+        spawn(ctx, |ctx| agent::run_turn_as(ctx, message, None));
         return Ok(());
     };
     let settings = state.store.settings()?;
@@ -42,7 +100,7 @@ pub fn send(state: &Arc<AppState>, session_id: &str, text: String, attachments: 
         bail!("{} tourne dans son terminal pour cette session : ferme-le pour continuer ici.", agent.name);
     }
     let ctx = begin(state, session_id, settings)?;
-    tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, text, attachments));
+    tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, message));
     Ok(())
 }
 
@@ -109,7 +167,7 @@ pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String)
     match start(state, session_id) {
         Ok(ctx) => {
             let origin = supervisor_name(state, session_id);
-            spawn(ctx, move |ctx| agent::run_turn_as(ctx, text, vec![], Some(origin)));
+            spawn(ctx, move |ctx| agent::run_turn_as(ctx, text.into(), Some(origin)));
             Ok(true)
         }
         // Un tour vient de commencer entre-temps : le message attend dans la file.
@@ -132,12 +190,7 @@ pub fn follow_up(state: &Arc<AppState>, session_id: &str, texts: Vec<String>) {
         return;
     }
     if let Err(e) = supervisor_message(state, session_id, texts.join("\n\n")) {
-        let message = format!("Message du superviseur non transmis : {e:#}");
-        (state.emitter())(EventEnvelope {
-            session_id: session_id.to_string(),
-            parent: None,
-            event: AgentEvent::Error { message },
-        });
+        not_started(state, session_id, format!("Message du superviseur non transmis : {e:#}"));
     }
 }
 
@@ -188,7 +241,7 @@ mod tests {
         // Son CLI tourne dans le terminal : un message dans le fil arriverait à une seconde
         // instance de la même conversation.
         state.agent_runs.start(&cli.id, "t1");
-        let err = format!("{:#}", send(&state, &cli.id, "bonjour".into(), vec![]).err().unwrap());
+        let err = format!("{:#}", send(&state, &cli.id, "bonjour".into()).err().unwrap());
         assert!(err.contains("ferme-le pour continuer ici"), "{err}");
         assert!(!state.is_running(&cli.id));
         std::fs::remove_dir_all(&dir).ok();

@@ -9,6 +9,7 @@ fn kind(event: &AgentEvent) -> String {
         AgentEvent::ToolResult { content, is_error, .. } => format!("result {is_error} {content}"),
         AgentEvent::Notice { message } => format!("notice {message}"),
         AgentEvent::Error { message } => format!("Error {message}"),
+        AgentEvent::UserMessage { text, .. } => format!("user {text}"),
         other => format!("{other:?}"),
     }
 }
@@ -16,11 +17,14 @@ fn kind(event: &AgentEvent) -> String {
 fn shown(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
-        .map(|s| match s {
-            Step::Keep(pictures) => format!("keep {}", pictures.len()),
-            Step::Emit(event) => kind(event),
-            Step::Store(m) => format!("store {} {}{}", m.role, m.content, m.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))),
-            Step::Plan(items) => format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(",")),
+        .flat_map(|s| match s {
+            Step::Keep(pictures) => vec![format!("keep {}", pictures.len())],
+            Step::Emit(event) => vec![kind(event)],
+            Step::Store(m, event) => {
+                let calls: String = m.tool_calls.iter().map(|c| format!("[{}]", c.name)).collect();
+                vec![format!("store {} {}{calls}", m.role, m.content), kind(event)]
+            }
+            Step::Plan(items) => vec![format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(","))],
         })
         .collect()
 }
@@ -36,7 +40,7 @@ fn a_reply_is_shown_as_it_comes_and_stored_once() {
     steps.extend(t.update(&json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "jour."}})));
     steps.extend(t.update(&json!({"sessionUpdate": "available_commands_update", "availableCommands": []})));
     steps.extend(t.finish());
-    assert_eq!(shown(&steps), ["reasoning Je réfléchis.", "text Bon", "text jour.", "end", "store assistant Bonjour."]);
+    assert_eq!(shown(&steps), ["reasoning Je réfléchis.", "text Bon", "text jour.", "store assistant Bonjour.", "end"]);
     assert!(t.finish().is_empty(), "rien à fermer deux fois");
 }
 
@@ -73,17 +77,17 @@ fn a_tool_is_announced_once_and_always_gets_a_result() {
     // La demande d'autorisation arrive avant l'annonce.
     let (steps, tool, _, _) = t.asked(&call);
     assert_eq!(tool, "read_file");
-    assert_eq!(shown(&steps), [r#"call read_file {"path":"a.rs"}"#, "store assistant [read_file]"]);
+    assert_eq!(shown(&steps), ["store assistant [read_file]", r#"call read_file {"path":"a.rs"}"#]);
     let mut announce = call.clone();
     announce["sessionUpdate"] = json!("tool_call");
     assert!(t.update(&announce).is_empty());
     let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "fn main() {}"}}]});
-    assert_eq!(shown(&t.update(&done)), ["result false fn main() {}", "store tool fn main() {}"]);
+    assert_eq!(shown(&t.update(&done)), ["store tool fn main() {}", "result false fn main() {}"]);
     assert!(t.update(&done).is_empty(), "un seul résultat");
     // Un outil connu par sa seule mise à jour, puis jamais terminé.
     let late = json!({"sessionUpdate": "tool_call_update", "toolCallId": "t2", "kind": "execute", "title": "sleep 100", "status": "in_progress"});
-    assert_eq!(shown(&t.update(&late)), [r#"call bash {"command":"sleep 100"}"#, "store assistant [bash]"]);
-    assert_eq!(shown(&t.finish()), ["result true interrompu", "store tool interrompu"]);
+    assert_eq!(shown(&t.update(&late)), ["store assistant [bash]", r#"call bash {"command":"sleep 100"}"#]);
+    assert_eq!(shown(&t.finish()), ["store tool interrompu", "result true interrompu"]);
 }
 
 #[test]
@@ -230,7 +234,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         }
 
         async fn turn(&self, text: &str) {
-            run_turn(self.ctx(), self.agent.clone(), text.into(), vec![]).await
+            run_turn(self.ctx(), self.agent.clone(), text.into()).await
         }
 
         fn seen(&self) -> Vec<String> {
@@ -297,6 +301,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         f.turn("Quel est le mot ?").await;
         let seen = f.seen();
         let expected = [
+            "user Quel est le mot ?",
             "reasoning Voyons.",
             "text Je lis.",
             "end",
@@ -358,7 +363,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         f.turn("Écris neuf.txt").await;
         answered.await.unwrap();
         let seen = f.seen();
-        assert_eq!(seen[1], r#"call write_file {"path":"neuf.txt","content":"bonjour"}"#, "{seen:#?}");
+        assert_eq!(seen[2], r#"call write_file {"path":"neuf.txt","content":"bonjour"}"#, "{seen:#?}");
         assert!(seen.iter().any(|e| e.contains("PermissionRequest") && e.contains("Écrire neuf.txt")), "{seen:#?}");
         assert!(seen.iter().any(|e| e == "result false ok"), "{seen:#?}");
         assert_eq!(std::fs::read_to_string(f.dir.join("neuf.txt")).unwrap(), "bonjour\n");
@@ -385,7 +390,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         let f = Fixture::new(WAITS);
         let ctx = f.ctx();
         let cancel = ctx.cancel.clone();
-        let turn = tokio::spawn(run_turn(ctx, f.agent.clone(), "Attends".into(), vec![]));
+        let turn = tokio::spawn(run_turn(ctx, f.agent.clone(), "Attends".into()));
         while !f.seen().iter().any(|e| e.starts_with("call bash")) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -443,8 +448,7 @@ fn a_picture_in_a_tool_result_is_kept_for_the_transcript() {
     let steps = t.update(&done);
     assert_eq!(shown(&steps)[0], "keep 1");
     let Step::Keep(pictures) = &steps[0] else { panic!() };
-    let Step::Emit(AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
-    let Step::Store(stored) = &steps[2] else { panic!() };
+    let Step::Store(stored, AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
     assert_eq!(images, &[pictures[0].name.clone()]);
     assert_eq!(&stored.images, images);
 }

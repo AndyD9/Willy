@@ -1,6 +1,7 @@
 mod agent;
 mod agents;
 mod app_id;
+mod awake;
 mod batch;
 mod browser;
 mod canvas;
@@ -9,6 +10,7 @@ mod clock;
 mod commands;
 mod compact;
 mod editor;
+mod feed;
 mod headless;
 mod images;
 mod index;
@@ -32,7 +34,8 @@ mod tools;
 mod types;
 mod worktree;
 
-use state::{AppState, UiSink};
+use feed::Happening;
+use state::AppState;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -79,19 +82,27 @@ pub fn run() {
             // Mises à jour depuis les releases GitHub (voir plugins.updater dans tauri.conf.json).
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_autostart::Builder::new().build())?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&database_path(&dir))?;
             let state = Arc::new(AppState::new(store, dir));
-            let (a, b) = (app.handle().clone(), app.handle().clone());
-            let _ = state.ui.set(UiSink {
-                agent: Arc::new(move |env| {
-                    let _ = a.emit("agent", env);
+            // La fenêtre est un client comme un autre, abonné tant que l'app tourne.
+            let window = app.handle().clone();
+            let (watching, _) = state.feed.subscribe(
+                None,
+                Box::new(move |event| {
+                    let _ = match &event.what {
+                        Happening::Agent(_) => window.emit("agent", event),
+                        Happening::Signal { name, payload } => window.emit(name, payload),
+                    };
                 }),
-                signal: Arc::new(move |name, payload| {
-                    let _ = b.emit(name, payload.to_string());
-                }),
-            });
+            );
+            app.manage(watching);
+            if state.store.settings()?.keep_awake && let Err(e) = state.awake.set(true) {
+                eprintln!("impossible de garder le Mac éveillé : {e}");
+            }
             let started = state.clone();
             tauri::async_runtime::spawn(async move {
                 servers::close_orphans(&started.data_dir);
@@ -119,6 +130,8 @@ pub fn run() {
             commands::settings::save_settings,
             commands::settings::list_models,
             commands::settings::server_info,
+            commands::system::system_status,
+            commands::system::set_open_at_login,
             commands::projects::list_projects,
             commands::projects::assistant_project,
             commands::projects::add_project,
@@ -134,6 +147,7 @@ pub fn run() {
             commands::sessions::launch_batch,
             commands::sessions::keep_session,
             commands::sessions::get_session_data,
+            commands::sessions::running_sessions,
             commands::sessions::search_files,
             commands::sessions::open_instructions,
             commands::sessions::instructions_state,
@@ -141,6 +155,7 @@ pub fn run() {
             commands::files::save_file,
             commands::files::find_files,
             commands::turns::send_message,
+            commands::turns::cancel_queued,
             commands::turns::rewind_session,
             commands::turns::restorable_files,
             commands::turns::restore_preview,
@@ -249,6 +264,7 @@ pub fn run() {
                 state.browsers.close_all();
                 state.servers.close_all();
                 state.machine.shutdown();
+                let _ = state.awake.set(false);
             }
             _ => {}
         });

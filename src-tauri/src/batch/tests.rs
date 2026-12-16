@@ -107,7 +107,7 @@ async fn a_request_runs_on_each_engine_in_its_own_worktree() {
     settings.agents.push(fake_cli(&tools));
     let f = Fixture::new(settings);
 
-    let sessions = launch(&f.state, &f.project, vec![None, Some("faux".into())], "Écris un fichier.".into(), vec![]).await.unwrap();
+    let sessions = launch(&f.state, &f.project, vec![None, Some("faux".into())], "Écris un fichier.".into()).await.unwrap();
     f.idle(&sessions).await;
 
     let sessions: Vec<Session> = sessions.iter().map(|s| f.state.store.session(&s.id).unwrap()).collect();
@@ -137,7 +137,7 @@ async fn a_refused_batch_creates_nothing() {
     let f = Fixture::new(settings);
     let refused = |engines: Vec<Option<String>>| {
         let (state, project) = (f.state.clone(), f.project.clone());
-        async move { launch(&state, &project, engines, "x".into(), vec![]).await.err().unwrap().to_string() }
+        async move { launch(&state, &project, engines, "x".into()).await.err().unwrap().to_string() }
     };
     assert!(refused(vec![None]).await.contains("au moins deux moteurs"));
     assert!(refused(vec![None, None]).await.contains("qu'une fois"));

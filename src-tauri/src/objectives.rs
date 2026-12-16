@@ -398,7 +398,7 @@ fn start_wake(state: &Arc<AppState>, session_id: &str, text: &str, limit: Option
                 cancel.cancel();
             })
         });
-        crate::agent::run_turn_as(ctx, text, vec![], Some(WAKE_ORIGIN.into())).await;
+        crate::agent::run_turn_as(ctx, text.into(), Some(WAKE_ORIGIN.into())).await;
         if let Some(w) = watchdog {
             w.abort();
         }

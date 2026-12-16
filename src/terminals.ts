@@ -1,10 +1,10 @@
 // Terminaux xterm.js de l'app : le shell d'une session (TerminalPanel) et le CLI d'un agent
 // (AgentTerminal). Chacun est gardé en mémoire quand on change de session ou qu'on le masque.
-import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
+import { follow } from "./backend";
 import { onThemeChange } from "./theme";
 
 export interface TermEntry {
@@ -37,20 +37,20 @@ export function decode(b64: string) {
   return out;
 }
 
-listen<{ id: string; data: string }>("term", ({ payload }) => {
-  const data = decode(payload.data);
-  const e = byId.get(payload.id);
+follow<{ id: string; data: string }>("term", ({ id, data: b64 }) => {
+  const data = decode(b64);
+  const e = byId.get(id);
   if (e) return e.term.write(data);
-  const kept = early.get(payload.id);
+  const kept = early.get(id);
   if (kept) return void kept.push(data);
   if (early.size >= EARLY_TERMINALS) early.delete(early.keys().next().value!);
-  early.set(payload.id, [data]);
+  early.set(id, [data]);
 });
-listen<string>("term-exit", ({ payload }) => {
-  early.delete(payload);
-  const e = byId.get(payload);
+follow("term-exit", (id) => {
+  early.delete(id);
+  const e = byId.get(id);
   if (!e) return;
-  byId.delete(payload);
+  byId.delete(id);
   e.id = null;
   e.onExit();
 });

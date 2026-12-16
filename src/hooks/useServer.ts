@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { follow } from "../backend";
 import { api, serverOf, type Provider, type ServerInfo, type Settings } from "../api";
 import { hostOf } from "../appHelpers";
 
@@ -61,14 +61,11 @@ export function useServer() {
 
   // Willy a repris des valeurs sur le serveur avant un tour (contexte, slots) : on relit les réglages.
   useEffect(() => {
-    const un = listen("settings", async () => {
+    return follow("settings", async () => {
       // Après nos propres écritures : sinon on relirait les réglages d'avant.
       await saving.current.catch(() => {});
       setSettings(await api.getSettings());
     });
-    return () => {
-      un.then((f) => f());
-    };
   }, []);
 
   // Serveur injoignable : nouvel essai toutes les 15 s, et au retour sur la fenêtre.

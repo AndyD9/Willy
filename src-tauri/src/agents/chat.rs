@@ -11,7 +11,7 @@
 //!   événements relevés sur le vrai CLI) ;
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
-use crate::agent::{ask_permission, in_turn, Ctx};
+use crate::agent::{ask_permission_for, in_turn, say, Ctx};
 use crate::app_id;
 use crate::images::Picture;
 use crate::terminal;
@@ -51,16 +51,21 @@ const STDERR_GRACE: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Un tour : le message de l'utilisateur, puis la réponse du CLI dans le fil.
-pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, text: String, attachments: Vec<String>) {
-    in_turn(&ctx, turn(&ctx, &agent, text, attachments)).await
+pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, message: Draft) {
+    in_turn(&ctx, turn(&ctx, &agent, message)).await
 }
 
-async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<String>) -> Result<()> {
+async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
+    let Draft { text, attachments, sent_id } = message;
     // La conversation a pu avancer sans lui, avec le modèle local : il en reçoit le compte rendu
     // avant le message (ni enregistré ni affiché, comme la consigne de reprise du modèle local).
     let known = ctx.state.store.session(&ctx.session_id)?.agent_started;
     let relay = super::relay::relay(&ctx.state.store.history(&ctx.session_id)?, &agent.id, known);
     let mut prompt = prompt_text(&text, &attachments);
+    let user =
+        Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
+    say(ctx, &user, sent_id)?;
+    ctx.state.store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
     if let Some(relay) = relay {
         prompt.insert_str(0, &relay.text);
         let message = format!(
@@ -69,10 +74,6 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<S
         );
         ctx.emit(None, AgentEvent::Notice { message });
     }
-    let user =
-        Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
-    ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-    ctx.state.store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
     // La conversation existe-t-elle déjà côté CLI ? Willy le note, mais c'est le CLI qui sait
     // (une conversation créée dans son terminal, ou un premier tour qui a échoué) : s'il n'est
     // pas d'accord, on recommence une fois dans l'autre sens.
@@ -116,7 +117,8 @@ pub enum Step {
     Emit(Option<String>, AgentEvent),
     /// Images d'un résultat d'outil, à garder avant d'afficher ce résultat.
     Keep(Vec<Picture>),
-    Store(Option<String>, Message),
+    /// Enregistre le message, et l'annonce par cet événement.
+    Store(Option<String>, Box<Message>, AgentEvent),
     Plan(Vec<TodoItem>),
     /// Le CLI demande s'il peut utiliser un outil.
     Ask(Ask),
@@ -136,6 +138,8 @@ pub struct Ask {
     /// Arguments d'origine, renvoyés tels quels au CLI si c'est accepté.
     pub input: Value,
     pub parent: Option<String>,
+    /// L'appel d'outil qui la pose.
+    pub call: Option<String>,
 }
 
 /// Traduit les événements d'un tour. `name` : nom de l'agent, pour les messages.
@@ -262,11 +266,12 @@ impl Translator {
                     if !already_shown(&mut shown.text, &text) {
                         steps.push(Step::Emit(parent.clone(), AgentEvent::TextDelta { text: text.clone() }));
                     }
-                    steps.push(Step::Emit(parent.clone(), AgentEvent::AssistantEnd));
-                    if !text.trim().is_empty() {
+                    steps.push(if text.trim().is_empty() {
+                        Step::Emit(parent.clone(), AgentEvent::AssistantEnd)
+                    } else {
                         let message = Message { role: "assistant".into(), content: text, ..Default::default() };
-                        steps.push(Step::Store(parent.clone(), message));
-                    }
+                        Step::Store(parent.clone(), Box::new(message), AgentEvent::AssistantEnd)
+                    });
                 }
                 Some("tool_use") => {
                     let id = block["id"].as_str().unwrap_or_default().to_string();
@@ -275,13 +280,10 @@ impl Translator {
                     let arguments = args.to_string();
                     // Une réflexion affichée sans texte reste ouverte : on la ferme avant la carte.
                     steps.push(Step::Emit(parent.clone(), AgentEvent::AssistantEnd));
-                    steps.push(Step::Emit(
-                        parent.clone(),
-                        AgentEvent::ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() },
-                    ));
-                    let call = ToolCall { id, name: name.clone(), arguments };
+                    let call = ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() };
                     let message = Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() };
-                    steps.push(Step::Store(parent.clone(), message));
+                    let event = AgentEvent::ToolCall { id, name: name.clone(), arguments };
+                    steps.push(Step::Store(parent.clone(), Box::new(message), event));
                     if name == "todo_write" && parent.is_none() {
                         let items: Vec<TodoItem> = serde_json::from_value(args["todos"].clone()).unwrap_or_default();
                         steps.push(Step::Plan(items));
@@ -309,11 +311,9 @@ impl Translator {
             if !pictures.is_empty() {
                 steps.push(Step::Keep(pictures));
             }
-            steps.push(Step::Emit(
-                parent.clone(),
-                AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error, images: images.clone() },
-            ));
-            steps.push(Step::Store(parent.clone(), Message { images, ..Message::tool_result(id, &name, text, is_error) }));
+            let message = Message { images: images.clone(), ..Message::tool_result(id, &name, text.clone(), is_error) };
+            let event = AgentEvent::ToolResult { id: id.to_string(), content: text, is_error, images };
+            steps.push(Step::Store(parent.clone(), Box::new(message), event));
         }
         steps
     }
@@ -325,10 +325,11 @@ impl Translator {
             return vec![Step::Unsupported(request_id)];
         }
         let input = request["input"].clone();
-        let parent = request["tool_use_id"].as_str().and_then(|id| self.tools.get(id)).and_then(|(_, parent)| parent.clone());
+        let call = request["tool_use_id"].as_str().filter(|id| self.tools.contains_key(*id)).map(String::from);
+        let parent = call.as_ref().and_then(|id| self.tools.get(id)).and_then(|(_, parent)| parent.clone());
         let (tool, args) = translate_tool(&self.roots, request["tool_name"].as_str().unwrap_or_default(), &input);
         let (title, detail) = crate::tools::describe(&tool, &args);
-        vec![Step::Ask(Ask { request_id, tool, title, detail: crate::tools::clip(&detail, 4000), input, parent })]
+        vec![Step::Ask(Ask { request_id, tool, title, detail: crate::tools::clip(&detail, 4000), input, parent, call })]
     }
 
     fn result(&self, v: &Value) -> Result<(), String> {
@@ -505,9 +506,9 @@ async fn apply(ctx: &Ctx, agent: &ExternalAgent, stdin: &mut ChildStdin, step: S
         Step::Keep(pictures) => {
             crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
         }
-        Step::Store(parent, mut message) => {
+        Step::Store(parent, mut message, event) => {
             message.agent = Some(agent.id.clone());
-            ctx.state.store.add_message(&ctx.session_id, parent.as_deref(), &message)?;
+            ctx.record(parent.as_deref(), &message, event)?;
         }
         Step::Plan(items) => {
             ctx.state.store.set_plan(&ctx.session_id, &items)?;
@@ -599,7 +600,7 @@ async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
     let verdict = if always {
         Ok(())
     } else {
-        ask_permission(ctx, ask.parent.as_deref(), &ask.tool, ask.title.clone(), ask.detail.clone()).await
+        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone()).await
     };
     match verdict {
         Ok(()) => json!({ "behavior": "allow", "updatedInput": ask.input }),

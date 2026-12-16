@@ -136,7 +136,7 @@ impl Journal {
             let parent = env.parent.clone();
             match &env.event {
                 AgentEvent::TurnStart => log.push(parent, Item::TurnStart),
-                AgentEvent::UserMessage { text, origin } => {
+                AgentEvent::UserMessage { text, origin: Some(origin), .. } => {
                     log.push(parent, Item::Supervisor { text: text.clone(), origin: origin.clone() })
                 }
                 AgentEvent::TextDelta { text } => log.append(parent, text, false),
@@ -158,7 +158,7 @@ impl Journal {
                     let content = tools::clip(content.trim(), RESULT_CHARS);
                     log.push(parent, Item::ToolResult { name, content, is_error: *is_error });
                 }
-                AgentEvent::PermissionRequest { request_id, tool, title, detail } => log.push(
+                AgentEvent::PermissionRequest { request_id, tool, title, detail, .. } => log.push(
                     parent,
                     Item::Permission {
                         request_id: request_id.clone(),
@@ -177,13 +177,14 @@ impl Journal {
                     Item::Notice { message: format!("Contexte résumé ({covered} messages remplacés par un résumé).") },
                 ),
                 AgentEvent::Error { message } => log.push(parent, Item::Error { message: message.clone() }),
-                AgentEvent::TurnEnd => log.push(parent, Item::TurnEnd),
+                AgentEvent::TurnEnd { .. } => log.push(parent, Item::TurnEnd),
                 AgentEvent::Usage { .. }
                 | AgentEvent::Stats { .. }
                 | AgentEvent::PromptProgress { .. }
                 | AgentEvent::Title { .. }
                 | AgentEvent::Compacting
-                | AgentEvent::UserImages { .. }
+                | AgentEvent::UserMessage { .. }
+                | AgentEvent::Queued { .. }
                 | AgentEvent::Supervision { .. } => return,
             }
         }
@@ -197,22 +198,6 @@ impl Journal {
         // Seule la dernière entrée change de numéro (texte en cours) : l'ordre reste croissant.
         let entries = log.entries.iter().filter(|e| e.seq >= since).cloned().collect();
         (entries, log.next + 1)
-    }
-
-    /// Demandes d'autorisation encore sans réponse.
-    pub fn pending_permissions(&self, session: &str) -> Vec<String> {
-        let logs = self.logs.lock().unwrap();
-        let Some(log) = logs.get(session) else { return Vec::new() };
-        let mut open: Vec<String> = Vec::new();
-        for e in &log.entries {
-            match &e.item {
-                Item::Permission { request_id, .. } => open.push(request_id.clone()),
-                Item::PermissionResolved { request_id, .. } => open.retain(|r| r != request_id),
-                Item::TurnEnd => open.clear(),
-                _ => {}
-            }
-        }
-        open
     }
 
     pub fn forget(&self, session: &str) {
@@ -316,6 +301,15 @@ mod tests {
         EventEnvelope { session_id: "s".into(), parent: None, event }
     }
 
+    /// Ce qui rend la main à un superviseur qui attend.
+    #[test]
+    fn a_permission_request_is_decisive() {
+        let j = Journal::default();
+        let (tool, title, detail) = ("bash".into(), "Exécuter une commande".into(), "cargo test".into());
+        j.record(&env(AgentEvent::PermissionRequest { request_id: "p1".into(), call: None, tool, title, detail }));
+        assert!(j.since("s", 0).0.iter().all(Entry::is_decisive));
+    }
+
     #[test]
     fn streamed_text_becomes_one_entry_and_tools_are_condensed() {
         let j = Journal::default();
@@ -358,23 +352,5 @@ mod tests {
         let (again, _) = j.since("s", next);
         assert_eq!(again.len(), 1);
         assert!(matches!(&again[0].item, Item::Text { text, streaming: true } if text == "Début et fin."), "{again:?}");
-    }
-
-    #[test]
-    fn open_permission_requests_are_tracked() {
-        let j = Journal::default();
-        let ask = |id: &str| AgentEvent::PermissionRequest {
-            request_id: id.into(),
-            tool: "bash".into(),
-            title: "Exécuter une commande".into(),
-            detail: "cargo test".into(),
-        };
-        j.record(&env(ask("p1")));
-        j.record(&env(ask("p2")));
-        j.record(&env(AgentEvent::PermissionResolved { request_id: "p1".into(), allowed: true }));
-        assert_eq!(j.pending_permissions("s"), vec!["p2".to_string()]);
-        assert!(j.since("s", 0).0.iter().any(Entry::is_decisive));
-        j.record(&env(AgentEvent::TurnEnd));
-        assert!(j.pending_permissions("s").is_empty());
     }
 }

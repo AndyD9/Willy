@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { follow } from "../backend";
 import { api, type AgentInfo, type AgentStatus, type Session } from "../api";
 
 interface Options {
@@ -25,17 +25,13 @@ export function useAgents({ activeRef, setUnread }: Options) {
   }, []);
 
   useEffect(() => {
-    const un = listen<{ session_id: string; status: AgentStatus }>("agent-status", ({ payload }) => {
-      const { session_id: id, status: next } = payload;
+    return follow<{ session_id: string; status: AgentStatus }>("agent-status", ({ session_id: id, status: next }) => {
       const before = statusRef.current[id];
       statusRef.current = { ...statusRef.current, [id]: next };
       setStatus(statusRef.current);
       const unseen = !document.hasFocus() || activeRef.current?.id !== id;
       if (before === "working" && next !== "working" && unseen) setUnread((u) => new Set(u).add(id));
     });
-    return () => {
-      un.then((f) => f());
-    };
   }, [activeRef, setUnread]);
 
   return { agents, agentsRef, installed: agents.filter((a) => a.found), status, loadAgents };

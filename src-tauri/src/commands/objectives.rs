@@ -42,7 +42,7 @@ pub(crate) fn objective_create(state: S, goal: String, budget_minutes: Option<u3
         })
     });
     state.signal("objectives", "");
-    crate::runner::send(&state, &session.id, format!("Nouvel objectif : {goal}"), vec![]).map_err(e)?;
+    crate::runner::send(&state, &session.id, format!("Nouvel objectif : {goal}").into()).map_err(e)?;
     state.store.session(&session.id).map_err(e)
 }
 

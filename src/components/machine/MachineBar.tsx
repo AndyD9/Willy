@@ -1,7 +1,7 @@
 // La machine dans une conversation de l'Assistant : son état dans l'en-tête (mémoire, disque,
 // réseau), l'écran en direct, et la main que l'utilisateur prend et rend.
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
+import { follow } from "../../backend";
 import { machineApi, stateDot, stateLabel, usage, type MachineStats, type MachineStatus } from "./machineApi";
 
 /** État de la machine, suivi par le signal « machine » ; mémoire et disque relus toutes les
@@ -12,10 +12,7 @@ export function useMachine(): { status: MachineStatus | null; stats: MachineStat
   useEffect(() => {
     const refresh = () => machineApi.status().then(setStatus, () => setStatus(null));
     refresh();
-    const un = listen("machine", refresh);
-    return () => {
-      un.then((f) => f());
-    };
+    return follow("machine", refresh);
   }, []);
   const on = status?.state === "running" && status.ready;
   useEffect(() => {

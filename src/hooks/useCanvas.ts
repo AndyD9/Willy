@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { follow } from "../backend";
 import { api, type CanvasOverview } from "../api";
 
 /** Relecture du canevas tant qu'il est affiché : un cadre modifié hors de Willy (éditeur, commande) apparaît aussi. */
@@ -33,14 +33,11 @@ export function useCanvas(sessionId: string | undefined, open: boolean, onDrawn:
     last.current = "";
     setOverview(null);
     reload();
-    const un = listen<string>("canvas", ({ payload }) => {
-      if (payload !== sessionId) return;
+    return follow("canvas", (id) => {
+      if (id !== sessionId) return;
       reload();
       drawn.current();
     });
-    return () => {
-      un.then((f) => f());
-    };
   }, [sessionId, reload]);
 
   useEffect(() => {

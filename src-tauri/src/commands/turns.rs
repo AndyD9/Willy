@@ -1,12 +1,19 @@
 //! Tours de l'agent : message, plan, résumé du contexte, retour arrière, arrêt, permissions.
 
 use super::{e, S};
+use crate::types::Draft;
 use crate::{agent, runner};
 use serde::Serialize;
 
 #[tauri::command]
-pub(crate) fn send_message(state: S, session_id: String, text: String, attachments: Vec<String>) -> Result<(), String> {
-    runner::send(&state, &session_id, text, attachments).map_err(e)
+pub(crate) fn send_message(state: S, session_id: String, message: Draft) -> Result<bool, String> {
+    runner::send(&state, &session_id, message).map_err(e)
+}
+
+/// Retire le message qui attend la fin du tour.
+#[tauri::command]
+pub(crate) fn cancel_queued(state: S, session_id: String) {
+    runner::cancel_queued(&state, &session_id);
 }
 
 #[derive(Serialize)]
@@ -39,7 +46,7 @@ pub(crate) fn rewind_session(
         return Err("Willy travaille encore dans cette session.".into());
     }
     let Some(m) = state.store.rewind_user(&session_id, back.unwrap_or(0), &expected).map_err(e)? else { return Ok(None) };
-    state.prune_images(&session_id);
+    state.rewound(&session_id);
     let turn = m.db_id.unwrap_or(i64::MAX);
     let restored = if restore == Some(true) {
         crate::checkpoint::restore_since(&state.data_dir, &session_id, turn)
@@ -118,7 +125,9 @@ pub(crate) fn edit_summary(state: S, session_id: String, text: String) -> Result
     if text.trim().is_empty() {
         return Err("Un résumé vide ferait tout oublier au modèle.".into());
     }
-    state.store.update_last_summary(&session_id, |content| crate::compact::replace_summary(content, &text)).map_err(e)
+    state.store.update_last_summary(&session_id, |content| crate::compact::replace_summary(content, &text)).map_err(e)?;
+    state.signal("session-reload", &session_id);
+    Ok(())
 }
 
 /// Fichiers que Willy peut remettre dans leur état d'avant si la conversation reprend au message
@@ -138,9 +147,9 @@ pub(crate) fn compact_session(state: S, session_id: String) -> Result<(), String
 }
 
 #[tauri::command]
-pub(crate) fn plan_task(state: S, session_id: String, text: String) -> Result<(), String> {
+pub(crate) fn plan_task(state: S, session_id: String, message: Draft) -> Result<(), String> {
     let ctx = runner::start(&state, &session_id).map_err(e)?;
-    runner::spawn(ctx, |ctx| agent::run_plan(ctx, text));
+    runner::spawn(ctx, |ctx| agent::run_plan(ctx, message));
     Ok(())
 }
 

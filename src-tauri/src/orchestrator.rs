@@ -196,12 +196,11 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             })
             .collect();
         let mut assistant = Message { role: "assistant".into(), tool_calls: calls.clone(), ..Default::default() };
-        assistant.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &assistant)?);
+        assistant.db_id = Some(ctx.record(None, &assistant, AgentEvent::AssistantEnd)?);
         history.push(assistant);
         for c in &calls {
             ctx.emit(None, AgentEvent::ToolCall { id: c.id.clone(), name: c.name.clone(), arguments: c.arguments.clone() });
         }
-        ctx.emit(None, AgentEvent::AssistantEnd);
 
         let results = futures_util::future::join_all(calls.iter().enumerate().map(|(n, call)| {
             let slot = pinned.then(|| 1 + (n as u32) % free_slots);
@@ -226,9 +225,9 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             };
             let out = tools::clip(&out, 24_000);
             let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
-            msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+            let event = AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images: vec![] };
+            msg.db_id = Some(ctx.record(None, &msg, event)?);
             history.push(msg);
-            ctx.emit(None, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images: vec![] });
         }
         save_plan(ctx, &items)?;
 
@@ -242,9 +241,8 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             );
             ctx.emit(None, AgentEvent::TextDelta { text: text.clone() });
             let mut msg = Message { role: "assistant".into(), content: text, ..Default::default() };
-            msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+            msg.db_id = Some(ctx.record(None, &msg, AgentEvent::AssistantEnd)?);
             history.push(msg);
-            ctx.emit(None, AgentEvent::AssistantEnd);
             return Ok(false);
         }
         i = j;

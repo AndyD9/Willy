@@ -15,7 +15,7 @@
 //! - `Connection` : le processus, les demandes et leurs réponses ;
 //! - `turn` : un tour, de la demande au `stopReason`.
 
-use crate::agent::{ask_permission, in_turn, Ctx};
+use crate::agent::{ask_permission_for, in_turn, say, Ctx};
 use crate::images::Picture;
 use crate::terminal;
 use crate::types::*;
@@ -47,8 +47,8 @@ const RESULT_CHARS: usize = 20_000;
 const SHOWN_CHARS: usize = 600;
 
 /// Un tour : le message de l'utilisateur, puis la réponse de l'agent dans le fil.
-pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, text: String, attachments: Vec<String>) {
-    in_turn(&ctx, turn(&ctx, &agent, text, attachments)).await
+pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, message: Draft) {
+    in_turn(&ctx, turn(&ctx, &agent, message)).await
 }
 
 /// Mode de l'agent pour celui de la session Willy (ids de Gemini CLI ; un agent qui ne les
@@ -69,7 +69,8 @@ pub enum Step {
     Emit(AgentEvent),
     /// Images d'un résultat d'outil, à garder avant d'afficher ce résultat.
     Keep(Vec<Picture>),
-    Store(Box<Message>),
+    /// Enregistre le message, et l'annonce par cet événement.
+    Store(Box<Message>, AgentEvent),
     Plan(Vec<TodoItem>),
 }
 
@@ -140,12 +141,12 @@ impl Translator {
             return vec![];
         }
         self.open = false;
-        let mut steps = vec![Step::Emit(AgentEvent::AssistantEnd)];
         let text = std::mem::take(&mut self.text);
-        if !text.trim().is_empty() {
-            steps.push(Step::Store(Box::new(Message { role: "assistant".into(), content: text, ..Default::default() })));
+        if text.trim().is_empty() {
+            return vec![Step::Emit(AgentEvent::AssistantEnd)];
         }
-        steps
+        let message = Message { role: "assistant".into(), content: text, ..Default::default() };
+        vec![Step::Store(Box::new(message), AgentEvent::AssistantEnd)]
     }
 
     /// Affiche et enregistre l'appel d'outil, s'il ne l'est pas déjà.
@@ -158,9 +159,9 @@ impl Translator {
         self.tools.insert(id.clone(), (name.clone(), false));
         let arguments = args.to_string();
         let mut steps = self.flush();
-        steps.push(Step::Emit(AgentEvent::ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() }));
-        let call = ToolCall { id, name, arguments };
-        steps.push(Step::Store(Box::new(Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() })));
+        let call = ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() };
+        let message = Message { role: "assistant".into(), tool_calls: vec![call], ..Default::default() };
+        steps.push(Step::Store(Box::new(message), AgentEvent::ToolCall { id, name, arguments }));
         steps
     }
 
@@ -183,8 +184,9 @@ impl Translator {
         if !pictures.is_empty() {
             steps.push(Step::Keep(pictures));
         }
-        steps.push(Step::Emit(AgentEvent::ToolResult { id: id.to_string(), content: text.clone(), is_error, images: images.clone() }));
-        steps.push(Step::Store(Box::new(Message { images, ..Message::tool_result(id, name, text, is_error) })));
+        let message = Message { images: images.clone(), ..Message::tool_result(id, name, text.clone(), is_error) };
+        let event = AgentEvent::ToolResult { id: id.to_string(), content: text, is_error, images };
+        steps.push(Step::Store(Box::new(message), event));
         steps
     }
 
@@ -206,8 +208,9 @@ impl Translator {
         for (id, (name, done)) in open {
             *done = true;
             let text = "interrompu".to_string();
-            steps.push(Step::Emit(AgentEvent::ToolResult { id: id.clone(), content: text.clone(), is_error: true, images: vec![] }));
-            steps.push(Step::Store(Box::new(Message::tool_result(id, name, text, true))));
+            let message = Message::tool_result(id, name, text.clone(), true);
+            let event = AgentEvent::ToolResult { id: id.clone(), content: text, is_error: true, images: vec![] };
+            steps.push(Step::Store(Box::new(message), event));
         }
         steps
     }
@@ -505,13 +508,14 @@ fn login_hint(agent: &ExternalAgent, error: &str) -> String {
 
 // ---------- tour ----------
 
-async fn turn(ctx: &Ctx, agent: &ExternalAgent, text: String, attachments: Vec<String>) -> Result<()> {
+async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
+    let Draft { text, attachments, sent_id } = message;
     let store = &ctx.state.store;
     let history = store.history(&ctx.session_id)?;
     let mut prompt = super::chat::prompt_text(&text, &attachments);
     let user =
         Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
-    store.add_message(&ctx.session_id, None, &user)?;
+    say(ctx, &user, sent_id)?;
     store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
 
     // L'agent déjà ouvert pour cette session, s'il tourne encore ; sinon il est lancé.
@@ -564,9 +568,9 @@ fn apply(ctx: &Ctx, agent: &ExternalAgent, steps: Vec<Step>) -> Result<()> {
             Step::Keep(pictures) => {
                 crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
             }
-            Step::Store(mut message) => {
+            Step::Store(mut message, event) => {
                 message.agent = Some(agent.id.clone());
-                ctx.state.store.add_message(&ctx.session_id, None, &message)?;
+                ctx.record(None, &message, event)?;
             }
             Step::Plan(items) => {
                 ctx.state.store.set_plan(&ctx.session_id, &items)?;
@@ -620,7 +624,8 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
                 let (steps, tool, title, detail) = translator.asked(&params["toolCall"]);
                 apply(ctx, agent, steps)?;
                 let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&tool));
-                let allowed = always || ask_permission(ctx, None, &tool, title, detail).await.is_ok();
+                let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
+                let allowed = always || ask_permission_for(ctx, None, call, &tool, title, detail).await.is_ok();
                 let outcome = match option_for(&params["options"], allowed) {
                     Some(option) if !ctx.cancel.is_cancelled() => json!({ "outcome": "selected", "optionId": option }),
                     _ => json!({ "outcome": "cancelled" }),

@@ -286,9 +286,9 @@ pub(super) async fn summarize_into(
     let facts = if parent.is_none() { compact::facts_text(&tracked_facts(ctx)) } else { String::new() };
     let until = if parent.is_none() { history[..cut].iter().rev().find_map(|m| m.db_id) } else { None };
     let mut msg = compact::summary_message(&summary, &facts, cut, until);
-    msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, parent, &msg)?);
+    let event = AgentEvent::Compacted { summary: format!("{summary}{facts}"), covered: cut };
+    msg.db_id = Some(ctx.record(parent, &msg, event)?);
     history.splice(..cut, [msg]);
-    ctx.emit(parent, AgentEvent::Compacted { summary: format!("{summary}{facts}"), covered: cut });
     Ok(())
 }
 

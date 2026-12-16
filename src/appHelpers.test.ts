@@ -17,19 +17,23 @@ import {
   later,
   replayLoss,
   replayNeedsChoice,
-  queueDraft,
   restoredNote,
   sessionStatus,
   sessionTitle,
   sharesHistory,
   speakerName,
   takeOverAgents,
+  turnEnded,
   turnSummary,
 } from "./appHelpers";
 import { emptyView, type Block, type SessionView } from "./blocks";
 
 const user = (text: string): Block => ({ kind: "user", text, attachments: [] });
 const reply = (text: string): Block => ({ kind: "assistant", text, reasoning: "", streaming: false });
+
+it("dit comment un tour s'est terminé", () => {
+  expect((["done", "failed", "stopped"] as const).map((o) => turnEnded("Willy", o))).toEqual(["Willy a terminé", "Willy a échoué", "Willy s'est arrêté"]);
+});
 
 describe("turnSummary", () => {
   it("reprend la première ligne de la dernière réponse, sans markdown", () => {
@@ -66,24 +70,6 @@ describe("hostOf", () => {
 
   it("rend tel quel ce qui n'est pas une URL", () => {
     expect(hostOf("pas une url")).toBe("pas une url");
-  });
-});
-
-describe("queueDraft", () => {
-  it("met le premier message en file tel quel", () => {
-    expect(queueDraft(undefined, "a", ["x"])).toEqual({ text: "a", attachments: ["x"] });
-  });
-
-  it("ajoute le suivant à la suite, sans pièce jointe en double", () => {
-    expect(queueDraft({ text: "a", attachments: ["x", "y"] }, "b", ["y", "z"])).toEqual({
-      text: "a\n\nb",
-      attachments: ["x", "y", "z"],
-    });
-  });
-
-  it("n'ajoute pas de lignes vides pour un message sans texte", () => {
-    expect(queueDraft({ text: "a", attachments: [] }, "", ["x"])).toEqual({ text: "a", attachments: ["x"] });
-    expect(queueDraft({ text: "", attachments: ["x"] }, "b", [])).toEqual({ text: "b", attachments: ["x"] });
   });
 });
 

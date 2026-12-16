@@ -1,6 +1,6 @@
 // Petites fonctions et constantes de l'écran principal.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { AgentInfo, AgentStatus, Changes, FileChange, PermissionMode, Session } from "./api";
+import type { AgentInfo, AgentStatus, Changes, FileChange, Outcome, PermissionMode, Session } from "./api";
 import { authorOf, hasPendingPermission, type Block, type SessionView } from "./blocks";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
@@ -13,8 +13,6 @@ export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
     hint: "Autonome : ne pose aucune question, enchaîne plan, sous-agents et vérifications, puis fait un résumé",
   },
 ];
-
-export type Draft = { text: string; attachments: string[] };
 
 export function hostOf(url: string) {
   try {
@@ -33,6 +31,11 @@ export async function notify(title: string, body: string) {
   } catch {
     /* notifications indisponibles */
   }
+}
+
+/** Titre de la notification de fin de tour. */
+export function turnEnded(who: string, outcome: Outcome) {
+  return `${who} ${{ done: "a terminé", failed: "a échoué", stopped: "s'est arrêté" }[outcome]}`;
 }
 
 /** Une ligne pour résumer la fin d'un tour : l'erreur, ou le début de la dernière réponse. */
@@ -112,13 +115,6 @@ export function restoredNote(restored: string[], failed: string[]) {
   if (restored.length) parts.push(`${files(restored.length)} remis dans ${restored.length > 1 ? "leur" : "son"} état d'avant : ${restored.join(", ")}.`);
   if (failed.length) parts.push(`Pas pu restaurer : ${failed.join(", ")}.`);
   return parts.join(" ");
-}
-
-/** Ajoute un message à celui déjà en file : textes à la suite, pièces jointes sans doublon. */
-export function queueDraft(cur: Draft | undefined, text: string, attachments: string[]): Draft {
-  return cur
-    ? { text: [cur.text, text].filter(Boolean).join("\n\n"), attachments: [...new Set([...cur.attachments, ...attachments])] }
-    : { text, attachments };
 }
 
 /** Ce qu'on perd en reprenant la conversation `n` messages plus haut : « le message envoyé depuis et ses réponses ». */

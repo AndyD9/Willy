@@ -118,6 +118,8 @@ pub struct Settings {
     pub supervise_port: u16,
     /// Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main.
     pub agents: Vec<ExternalAgent>,
+    /// Empêcher le Mac de s'endormir tant que Willy est ouvert (voir `awake.rs`).
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
@@ -135,6 +137,7 @@ impl Default for Settings {
             supervise_enabled: false,
             supervise_port: crate::app_id::DEFAULT_SUPERVISE_PORT,
             agents: crate::agents::presets(),
+            keep_awake: false,
         }
     }
 }
@@ -529,7 +532,47 @@ pub struct StoredMessage {
     pub message: Message,
 }
 
-/// Événements envoyés à l'interface pendant un tour d'agent.
+/// Un message de l'utilisateur à envoyer, ou qui attend la fin du tour en cours.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    /// Donné par le client qui l'écrit et l'affiche déjà : il reconnaît son message quand Willy
+    /// l'annonce à tous (`UserMessage`), et ne l'affiche pas deux fois.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_id: Option<String>,
+}
+
+impl Draft {
+    /// Ajoute un message à celui-ci : textes à la suite, pièces jointes sans doublon.
+    pub fn append(&mut self, other: Draft) {
+        self.text = [self.text.as_str(), &other.text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+        for a in other.attachments {
+            if !self.attachments.contains(&a) {
+                self.attachments.push(a);
+            }
+        }
+    }
+}
+
+impl<T: Into<String>> From<T> for Draft {
+    fn from(text: T) -> Self {
+        Draft { text: text.into(), ..Draft::default() }
+    }
+}
+
+/// Comment un tour s'est terminé. À chaque client de choisir comment le dire.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Done,
+    Failed,
+    /// Arrêté par l'utilisateur, le superviseur ou le budget d'un objectif.
+    Stopped,
+}
+
+/// Événements envoyés aux clients pendant un tour d'agent (voir `feed.rs`).
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -548,14 +591,32 @@ pub enum AgentEvent {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
     },
-    PermissionRequest { request_id: String, tool: String, title: String, detail: String },
+    PermissionRequest {
+        request_id: String,
+        /// L'appel d'outil qui la demande, sous lequel la montrer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        tool: String,
+        title: String,
+        detail: String,
+    },
     PermissionResolved { request_id: String, allowed: bool },
-    /// Message envoyé par le superviseur (l'interface n'affiche d'elle-même que ceux de
-    /// l'utilisateur).
-    UserMessage { text: String, origin: String },
-    /// Images jointes au message que l'utilisateur vient d'envoyer, gardées par `images` : le fil
-    /// les montre sous ce message.
-    UserImages { images: Vec<String> },
+    /// Un message vient d'être enregistré : de l'utilisateur, ou d'`origin` (superviseur, réveil).
+    UserMessage {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+        /// Images jointes, gardées par `images` : le fil les montre sous ce message.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
+        /// Voir `Draft::sent_id`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sent_id: Option<String>,
+    },
+    /// Le message qui partira à la fin du tour ; aucun s'il est parti ou annulé.
+    Queued { message: Option<Draft> },
     /// Un agent CLI (`by`) pilote la session ; `active` = false quand l'utilisateur a repris la main.
     Supervision { by: String, active: bool },
     Plan { items: Vec<TodoItem> },
@@ -570,7 +631,8 @@ pub enum AgentEvent {
     Error { message: String },
     /// Information non bloquante (gestion du contexte, etc.).
     Notice { message: String },
-    TurnEnd,
+    /// `next` : un autre tour suit aussitôt (message en attente).
+    TurnEnd { outcome: Outcome, next: bool },
 }
 
 /// Occupation du contexte de l'agent principal, par catégorie (en tokens).

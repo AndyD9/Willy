@@ -1,5 +1,5 @@
-import type { Supervision } from "../api";
-import { later, type Draft } from "../appHelpers";
+import type { Draft, Supervision } from "../api";
+import { later } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
@@ -21,7 +21,7 @@ export function SessionBanners(p: {
   onRetryServer: () => void;
   onOpenSettings: () => void;
   pending: ToolBlock | null;
-  queued: Draft | undefined;
+  queued: Draft | null;
   onCancelQueued: () => void;
   /** Messages envoyés après celui qu'on modifie (0 : c'est le dernier) ; null : aucune modification en cours. */
   editing: number | null;

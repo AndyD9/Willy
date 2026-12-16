@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "./backend";
 
 export type Provider = "ollama" | "openai";
 export type PermissionMode = "manual" | "auto" | "full" | "yolo";
@@ -46,6 +46,8 @@ export interface Settings {
   supervise_enabled: boolean;
   /** Port de ce serveur ; DEFAULT_SUPERVISE_PORT (appId.ts) au départ. */
   supervise_port: number;
+  /** Empêcher le Mac de s'endormir tant que Willy est ouvert. */
+  keep_awake: boolean;
   /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
   agents: ExternalAgent[];
 }
@@ -277,8 +279,29 @@ export interface Instructions {
   global_sent: number;
 }
 
+/** Un message à envoyer, ou qui attend la fin du tour. */
+export interface Draft {
+  text: string;
+  attachments: string[];
+  /** Donné par l'écran qui l'affiche déjà : il le reconnaît quand le cœur l'annonce à tous. */
+  sent_id?: string;
+}
+
+/** Ce que Willy règle sur le poste. */
+export interface SystemStatus {
+  /** Willy s'ouvre à la connexion ; null pour une version de développement. */
+  open_at_login: boolean | null;
+  can_keep_awake: boolean;
+}
+
 export interface SessionData {
   messages: StoredMessage[];
+  /** Ce qui n'est pas encore en base (réponse en cours, demande d'accord…), à rejouer après `messages`. */
+  live: AgentEnvelope[];
+  /** Dernier événement compris dans cette lecture : seuls les suivants s'y ajoutent. */
+  seq: number;
+  /** Message qui partira à la fin du tour. */
+  queued: Draft | null;
   plan: TodoItem[];
   /** Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte. */
   pins: string[];
@@ -329,10 +352,12 @@ export type AgentEvent =
   | { type: "assistant_end" }
   | { type: "tool_call"; id: string; name: string; arguments: string }
   | { type: "tool_result"; id: string; content: string; is_error: boolean; images?: string[] }
-  | { type: "user_images"; images: string[] }
-  | { type: "permission_request"; request_id: string; tool: string; title: string; detail: string }
+  /** `call` : l'appel d'outil sous lequel la montrer. */
+  | { type: "permission_request"; request_id: string; call?: string; tool: string; title: string; detail: string }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
-  | { type: "user_message"; text: string; origin: string }
+  /** Un message vient d'être enregistré ; `origin` : d'un superviseur ou d'un réveil, pas de l'utilisateur. */
+  | { type: "user_message"; text: string; attachments?: string[]; images?: string[]; origin?: string; sent_id?: string }
+  | { type: "queued"; message: Draft | null }
   | { type: "supervision"; by: string; active: boolean }
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
@@ -343,12 +368,21 @@ export type AgentEvent =
   | { type: "compacted"; summary: string; covered: number }
   | { type: "error"; message: string }
   | { type: "notice"; message: string }
-  | { type: "turn_end" };
+  /** `next` : un autre tour suit aussitôt. */
+  | { type: "turn_end"; outcome: Outcome; next: boolean };
 
-export interface EventEnvelope {
+/** Comment un tour s'est terminé. */
+export type Outcome = "done" | "failed" | "stopped";
+
+export interface AgentEnvelope {
   session_id: string;
   parent: string | null;
   event: AgentEvent;
+}
+
+/** Un événement diffusé par le cœur, avec son numéro (croissant, toutes sessions confondues). */
+export interface EventEnvelope extends AgentEnvelope {
+  seq: number;
 }
 
 export interface IndexStatus {
@@ -419,104 +453,108 @@ export interface CanvasOverview {
 }
 
 export const api = {
-  getSettings: () => invoke<Settings>("get_settings"),
-  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
-  listModels: (server: Server) => invoke<string[]>("list_models", { server }),
+  getSettings: () => call<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
+  listModels: (server: Server) => call<string[]>("list_models", { server }),
   /** `model` : le modèle dont on veut le contexte (LM Studio, Ollama) ; sans lui, le modèle chargé. */
-  serverInfo: (server: Server, model?: string) => invoke<ServerInfo>("server_info", { server, model }),
-  listProjects: () => invoke<Project[]>("list_projects"),
+  serverInfo: (server: Server, model?: string) => call<ServerInfo>("server_info", { server, model }),
+  listProjects: () => call<Project[]>("list_projects"),
   /** Projet caché des conversations de l'Assistant, créé au premier appel. */
-  assistantProject: () => invoke<Project>("assistant_project"),
-  addProject: (path: string) => invoke<Project>("add_project", { path }),
-  removeProject: (id: string) => invoke<void>("remove_project", { id }),
-  listSessions: (projectId: string) => invoke<Session[]>("list_sessions", { projectId }),
+  assistantProject: () => call<Project>("assistant_project"),
+  addProject: (path: string) => call<Project>("add_project", { path }),
+  removeProject: (id: string) => call<void>("remove_project", { id }),
+  listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
   /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
   createSession: (projectId: string, isolated: boolean, agent: string | null = null) =>
-    invoke<Session>("create_session", { projectId, isolated, agent }),
-  listAgents: () => invoke<AgentInfo[]>("list_agents"),
+    call<Session>("create_session", { projectId, isolated, agent }),
+  listAgents: () => call<AgentInfo[]>("list_agents"),
   /**
    * Change le moteur d'une session : un agent CLI (conversation vide, ou dont il a échangé le
    * dernier message), ou le modèle local (null), qui reprend la conversation où elle en est.
    */
-  setSessionAgent: (id: string, agent: string | null) => invoke<Session>("set_session_agent", { id, agent }),
+  setSessionAgent: (id: string, agent: string | null) => call<Session>("set_session_agent", { id, agent }),
   /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */
   agentAttach: (sessionId: string) =>
-    invoke<{ id: string; replay: string; status: AgentStatus } | null>("agent_attach", { sessionId }),
+    call<{ id: string; replay: string; status: AgentStatus } | null>("agent_attach", { sessionId }),
   /** Lance le CLI de la session (`resume` : reprendre sa conversation) et renvoie l'id de son terminal. */
   agentOpen: (sessionId: string, cols: number, rows: number, resume: boolean) =>
-    invoke<string>("agent_open", { sessionId, cols, rows, resume }),
+    call<string>("agent_open", { sessionId, cols, rows, resume }),
   /** Arrête le CLI qui tourne dans le terminal de la session. */
-  agentClose: (sessionId: string) => invoke<void>("agent_close", { sessionId }),
-  compactSession: (sessionId: string) => invoke<void>("compact_session", { sessionId }),
-  planTask: (sessionId: string, text: string) => invoke<void>("plan_task", { sessionId, text }),
-  skipStep: (sessionId: string, index: number) => invoke<void>("skip_step", { sessionId, index }),
-  mcpStatus: (projectId: string, start: boolean) => invoke<McpOverview>("mcp_status", { projectId, start }),
-  mcpRestart: (projectId: string) => invoke<McpOverview>("mcp_restart", { projectId }),
-  mcpConfigFile: (projectId: string | null) => invoke<string>("mcp_config_file", { projectId }),
+  agentClose: (sessionId: string) => call<void>("agent_close", { sessionId }),
+  compactSession: (sessionId: string) => call<void>("compact_session", { sessionId }),
+  planTask: (sessionId: string, message: Draft) => call<void>("plan_task", { sessionId, message }),
+  skipStep: (sessionId: string, index: number) => call<void>("skip_step", { sessionId, index }),
+  mcpStatus: (projectId: string, start: boolean) => call<McpOverview>("mcp_status", { projectId, start }),
+  mcpRestart: (projectId: string) => call<McpOverview>("mcp_restart", { projectId }),
+  mcpConfigFile: (projectId: string | null) => call<string>("mcp_config_file", { projectId }),
   /** Ajoute un connecteur : pour tous les projets (`global`), ou dans le `.mcp.json` de celui-ci. */
   mcpAdd: (projectId: string, global: boolean, name: string, server: McpServerConfig, secrets: McpSecrets = {}) =>
-    invoke<McpOverview>("mcp_add", { projectId, global, name, server, ...secrets }),
-  mcpRemove: (projectId: string, name: string) => invoke<McpOverview>("mcp_remove", { projectId, name }),
+    call<McpOverview>("mcp_add", { projectId, global, name, server, ...secrets }),
+  mcpRemove: (projectId: string, name: string) => call<McpOverview>("mcp_remove", { projectId, name }),
   /** Ouvre le navigateur et attend que la connexion aboutisse, soit refusée ou annulée. */
-  mcpLogin: (projectId: string, name: string) => invoke<McpOverview>("mcp_login", { projectId, name }),
-  mcpLoginCancel: () => invoke<void>("mcp_login_cancel"),
-  mcpLogout: (projectId: string, name: string) => invoke<McpOverview>("mcp_logout", { projectId, name }),
+  mcpLogin: (projectId: string, name: string) => call<McpOverview>("mcp_login", { projectId, name }),
+  mcpLoginCancel: () => call<void>("mcp_login_cancel"),
+  mcpLogout: (projectId: string, name: string) => call<McpOverview>("mcp_logout", { projectId, name }),
   /** Saisit sur ce poste un secret que la configuration du connecteur désigne. */
   mcpSetSecret: (projectId: string, name: string, id: string, value: string) =>
-    invoke<McpOverview>("mcp_set_secret", { projectId, name, id, value }),
+    call<McpOverview>("mcp_set_secret", { projectId, name, id, value }),
   /** Déplace dans le trousseau les secrets écrits en clair dans la configuration du connecteur. */
-  mcpProtect: (projectId: string, name: string) => invoke<McpOverview>("mcp_protect", { projectId, name }),
-  skillsList: (projectId: string | null) => invoke<SkillsOverview>("skills_list", { projectId }),
+  mcpProtect: (projectId: string, name: string) => call<McpOverview>("mcp_protect", { projectId, name }),
+  skillsList: (projectId: string | null) => call<SkillsOverview>("skills_list", { projectId }),
   /** Crée un skill à compléter ; renvoie le chemin de son `SKILL.md`. */
   skillCreate: (projectId: string | null, global: boolean, name: string, description: string) =>
-    invoke<string>("skill_create", { projectId, global, name, description }),
+    call<string>("skill_create", { projectId, global, name, description }),
   /** Copie un skill existant ; renvoie le dossier créé. */
   skillImport: (projectId: string | null, global: boolean, path: string) =>
-    invoke<string>("skill_import", { projectId, global, path }),
-  skillRemove: (projectId: string | null, dir: string) => invoke<void>("skill_remove", { projectId, dir }),
-  sessionChanges: (id: string) => invoke<Changes | null>("session_changes", { id }),
+    call<string>("skill_import", { projectId, global, path }),
+  skillRemove: (projectId: string | null, dir: string) => call<void>("skill_remove", { projectId, dir }),
+  sessionChanges: (id: string) => call<Changes | null>("session_changes", { id }),
   /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
-  launchBatch: (projectId: string, engines: Engine[], text: string, attachments: string[]) =>
-    invoke<Session[]>("launch_batch", { projectId, engines, text, attachments }),
+  launchBatch: (projectId: string, engines: Engine[], message: Draft) =>
+    call<Session[]>("launch_batch", { projectId, engines, message }),
   /** Fusionne la branche d'une session isolée dans la branche courante du projet. */
-  keepSession: (id: string) => invoke<Kept>("keep_session", { id }),
-  sessionDiff: (id: string) => invoke<string>("session_diff", { id }),
-  indexStatus: (projectId: string) => invoke<IndexStatus>("index_status", { projectId }),
-  indexRunning: (projectId: string) => invoke<boolean>("index_running", { projectId }),
-  indexProject: (projectId: string) => invoke<void>("index_project", { projectId }),
-  addDocSource: (projectId: string, path: string) => invoke<void>("add_doc_source", { projectId, path }),
-  removeDocSource: (projectId: string, path: string) => invoke<void>("remove_doc_source", { projectId, path }),
-  searchDocs: (projectId: string, query: string) => invoke<DocHit[]>("search_docs", { projectId, query }),
-  canvasList: (sessionId: string) => invoke<CanvasOverview>("canvas_list", { sessionId }),
+  keepSession: (id: string) => call<Kept>("keep_session", { id }),
+  sessionDiff: (id: string) => call<string>("session_diff", { id }),
+  indexStatus: (projectId: string) => call<IndexStatus>("index_status", { projectId }),
+  indexRunning: (projectId: string) => call<boolean>("index_running", { projectId }),
+  indexProject: (projectId: string) => call<void>("index_project", { projectId }),
+  addDocSource: (projectId: string, path: string) => call<void>("add_doc_source", { projectId, path }),
+  removeDocSource: (projectId: string, path: string) => call<void>("remove_doc_source", { projectId, path }),
+  searchDocs: (projectId: string, query: string) => call<DocHit[]>("search_docs", { projectId, query }),
+  canvasList: (sessionId: string) => call<CanvasOverview>("canvas_list", { sessionId }),
   /** Enregistre un cadre retouché, s'il est encore à la version `base` ; renvoie sa nouvelle version. */
   canvasSave: (sessionId: string, canvas: string, id: string, html: string, base: number) =>
-    invoke<number>("canvas_save", { sessionId, canvas, id, html, base }),
+    call<number>("canvas_save", { sessionId, canvas, id, html, base }),
   /** Enregistre la place d'un cadre que l'utilisateur a déplacé ou redimensionné. */
   canvasPlace: (sessionId: string, canvas: string, id: string, place: { x: number; y: number; width: number; height: number }) =>
-    invoke<void>("canvas_place", { sessionId, canvas, id, place }),
-  listServers: (sessionId: string) => invoke<DevServer[]>("list_servers", { sessionId }),
+    call<void>("canvas_place", { sessionId, canvas, id, place }),
+  listServers: (sessionId: string) => call<DevServer[]>("list_servers", { sessionId }),
   /** Arrête un serveur de la session (ou retire de la liste un serveur déjà arrêté). */
-  stopServer: (sessionId: string, name: string) => invoke<void>("stop_server", { sessionId, name }),
-  termOpen: (sessionId: string, cols: number, rows: number) => invoke<string>("term_open", { sessionId, cols, rows }),
-  termWrite: (id: string, data: string) => invoke<void>("term_write", { id, data }),
-  termResize: (id: string, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
-  termClose: (id: string) => invoke<void>("term_close", { id }),
-  deleteSession: (id: string) => invoke<void>("delete_session", { id }),
+  stopServer: (sessionId: string, name: string) => call<void>("stop_server", { sessionId, name }),
+  termOpen: (sessionId: string, cols: number, rows: number) => call<string>("term_open", { sessionId, cols, rows }),
+  termWrite: (id: string, data: string) => call<void>("term_write", { id, data }),
+  termResize: (id: string, cols: number, rows: number) => call<void>("term_resize", { id, cols, rows }),
+  termClose: (id: string) => call<void>("term_close", { id }),
+  deleteSession: (id: string) => call<void>("delete_session", { id }),
   /** Octets d'une image renvoyée par un outil de la session. */
-  readImage: (sessionId: string, name: string) => invoke<ArrayBuffer>("read_image", { sessionId, name }),
-  renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
+  readImage: (sessionId: string, name: string) => call<ArrayBuffer>("read_image", { sessionId, name }),
+  renameSession: (id: string, title: string) => call<void>("rename_session", { id, title }),
   /** Change le mode d'une session ; il devient aussi celui des prochaines. */
-  setSessionMode: (id: string, mode: PermissionMode) => invoke<void>("set_session_mode", { id, mode }),
-  getSessionData: (id: string) => invoke<SessionData>("get_session_data", { id }),
-  sendMessage: (sessionId: string, text: string, attachments: string[]) =>
-    invoke<void>("send_message", { sessionId, text, attachments }),
-  /** Retire le dernier message de l'utilisateur et la suite, s'il a bien le texte `expected`. */
+  setSessionMode: (id: string, mode: PermissionMode) => call<void>("set_session_mode", { id, mode }),
+  getSessionData: (id: string) => call<SessionData>("get_session_data", { id }),
+  /** Sessions où un tour est en cours, ouvertes ici ou non. */
+  runningSessions: () => call<string[]>("running_sessions"),
+  /** Envoie un message. false : un tour est en cours, le message partira à sa fin. */
+  sendMessage: (sessionId: string, message: Draft) => call<boolean>("send_message", { sessionId, message }),
+  /** Retire le message qui attend la fin du tour. */
+  cancelQueued: (sessionId: string) => call<void>("cancel_queued", { sessionId }),
   /**
+   * Retire un message de l'utilisateur et la suite, s'il a bien le texte `expected`.
    * `back` : combien de messages de l'utilisateur sauter en partant du dernier (0 = le dernier).
    * `restore` : les fichiers écrits par l'agent depuis reviennent à leur état d'avant.
    */
   rewindSession: (sessionId: string, expected: string, back = 0, restore = false) =>
-    invoke<{ text: string; attachments: string[]; restored: string[]; not_restored: string[] } | null>("rewind_session", {
+    call<{ text: string; attachments: string[]; restored: string[]; not_restored: string[] } | null>("rewind_session", {
       sessionId,
       expected,
       back,
@@ -524,44 +562,46 @@ export const api = {
     }),
   /** Ce que restaurer les fichiers changerait : un diff unifié, de l'état actuel vers l'état restauré. */
   restorePreview: (sessionId: string, expected: string, back: number) =>
-    invoke<string>("restore_preview", { sessionId, expected, back }),
+    call<string>("restore_preview", { sessionId, expected, back }),
   /** Session neuve qui reprend la conversation jusqu'à ce message, lui non compris ; l'original reste entier. */
   forkSession: (sessionId: string, expected: string, back: number) =>
-    invoke<{ session: Session; text: string; attachments: string[] }>("fork_session", { sessionId, expected, back }),
+    call<{ session: Session; text: string; attachments: string[] }>("fork_session", { sessionId, expected, back }),
   /** Texte du dernier résumé de la session, sans ce que Willy y ajoute. */
-  summaryText: (sessionId: string) => invoke<string | null>("summary_text", { sessionId }),
-  editSummary: (sessionId: string, text: string) => invoke<void>("edit_summary", { sessionId, text }),
+  summaryText: (sessionId: string) => call<string | null>("summary_text", { sessionId }),
+  editSummary: (sessionId: string, text: string) => call<void>("edit_summary", { sessionId, text }),
   /** Sessions dont un message contient tous les mots cherchés, avec le passage trouvé. */
   searchMessages: (query: string) =>
-    invoke<{ session_id: string; snippet: string; by_user: boolean }[]>("search_messages", { query }),
+    call<{ session_id: string; snippet: string; by_user: boolean }[]>("search_messages", { query }),
   /** Fichiers que Willy peut remettre dans leur état d'avant si la conversation reprend à ce message. */
   restorableFiles: (sessionId: string, expected: string, back: number) =>
-    invoke<string[]>("restorable_files", { sessionId, expected, back }),
+    call<string[]>("restorable_files", { sessionId, expected, back }),
   /** Résume la session et ouvre sa suite dans une session neuve (null : le résumé a échoué, l'erreur est dans le fil). */
-  continueSession: (sessionId: string) => invoke<Session | null>("continue_session", { sessionId }),
+  continueSession: (sessionId: string) => call<Session | null>("continue_session", { sessionId }),
   /** Épingle un passage ; renvoie la liste à jour. */
-  addPin: (sessionId: string, text: string) => invoke<string[]>("add_pin", { sessionId, text }),
-  removePin: (sessionId: string, index: number) => invoke<string[]>("remove_pin", { sessionId, index }),
-  cancelTurn: (sessionId: string) => invoke<void>("cancel_turn", { sessionId }),
+  addPin: (sessionId: string, text: string) => call<string[]>("add_pin", { sessionId, text }),
+  removePin: (sessionId: string, index: number) => call<string[]>("remove_pin", { sessionId, index }),
+  cancelTurn: (sessionId: string) => call<void>("cancel_turn", { sessionId }),
   respondPermission: (requestId: string, decision: "allow" | "always" | "deny") =>
-    invoke<void>("respond_permission", { requestId, decision }),
-  searchFiles: (sessionId: string, query: string) => invoke<string[]>("search_files", { sessionId, query }),
+    call<void>("respond_permission", { requestId, decision }),
+  searchFiles: (sessionId: string, query: string) => call<string[]>("search_files", { sessionId, query }),
   /** Fichiers à ouvrir dans l'éditeur : comme `searchFiles`, sans les dossiers, avec les fichiers que git ignore (.env). */
-  findFiles: (sessionId: string, query: string) => invoke<string[]>("find_files", { sessionId, query }),
+  findFiles: (sessionId: string, query: string) => call<string[]>("find_files", { sessionId, query }),
   /** Ouvre un fichier texte du dossier de la session (chemin relatif ou absolu). */
-  openFile: (sessionId: string, path: string) => invoke<OpenedFile>("open_file", { sessionId, path }),
+  openFile: (sessionId: string, path: string) => call<OpenedFile>("open_file", { sessionId, path }),
   /** Enregistre et renvoie la nouvelle empreinte ; null, sans rien écrire, si le fichier a changé depuis sa lecture (sauf `force`). */
   saveFile: (sessionId: string, path: string, text: string, version: string, force: boolean) =>
-    invoke<string | null>("save_file", { sessionId, path, text, version, force }),
+    call<string | null>("save_file", { sessionId, path, text, version, force }),
   /**
    * Ouvre le fichier d'instructions de la session, ou celui de tous les projets (`global`), créé
    * s'il manque. Renvoie l'état des deux fichiers.
    */
-  openInstructions: (sessionId: string, global: boolean) => invoke<Instructions>("open_instructions", { sessionId, global }),
-  instructionsState: (sessionId: string) => invoke<Instructions>("instructions_state", { sessionId }),
-  superviseInfo: () => invoke<SuperviseInfo>("supervise_info"),
+  openInstructions: (sessionId: string, global: boolean) => call<Instructions>("open_instructions", { sessionId, global }),
+  instructionsState: (sessionId: string) => call<Instructions>("instructions_state", { sessionId }),
+  superviseInfo: () => call<SuperviseInfo>("supervise_info"),
   /** Nouveau jeton : les agents CLI déjà configurés devront reprendre la commande. */
-  superviseNewToken: () => invoke<SuperviseInfo>("supervise_new_token"),
+  superviseNewToken: () => call<SuperviseInfo>("supervise_new_token"),
   /** `active` = false : reprendre la main sur la session ; true : la rendre au superviseur. */
-  setSupervision: (sessionId: string, active: boolean) => invoke<void>("set_supervision", { sessionId, active }),
+  setSupervision: (sessionId: string, active: boolean) => call<void>("set_supervision", { sessionId, active }),
+  systemStatus: () => call<SystemStatus>("system_status"),
+  setOpenAtLogin: (on: boolean) => call<void>("set_open_at_login", { on }),
 };

@@ -18,6 +18,7 @@ pub(crate) mod servers;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod supervise;
+pub(crate) mod system;
 pub(crate) mod terminal;
 pub(crate) mod turns;
 

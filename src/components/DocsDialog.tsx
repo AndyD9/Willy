@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { follow } from "../backend";
 import { api, type DocHit, type IndexProgress, type IndexStatus, type Project, type Settings } from "../api";
 import { Book, FileIcon, Folder, Plus, Search, Spinner, Trash } from "./icons";
 import { Dialog } from "./Dialog";
@@ -30,7 +30,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   useEffect(() => {
     refresh();
     api.indexRunning(project.id).then(setRunning);
-    const un = listen<IndexProgress>("index", ({ payload }) => {
+    const stop = follow<IndexProgress>("index", (payload) => {
       if (payload.project_id !== project.id) return;
       if (payload.phase === "done") {
         setRunning(false);
@@ -47,7 +47,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
       }
     });
     return () => {
-      un.then((f) => f());
+      stop();
     };
   }, [project.id]);
 

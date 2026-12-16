@@ -35,7 +35,7 @@ async fn full_turn_reads_a_file() {
     }
     let evs = events.lock().unwrap();
     assert!(matches!(evs.first().map(|e| &e.event), Some(AgentEvent::TurnStart)));
-    assert!(matches!(evs.last().map(|e| &e.event), Some(AgentEvent::TurnEnd)));
+    assert!(matches!(evs.last().map(|e| &e.event), Some(AgentEvent::TurnEnd { outcome: Outcome::Done, next: false })));
     assert!(msgs.iter().any(|m| m.message.tool_calls.iter().any(|t| t.name == "read_file")), "read_file jamais appelé");
     let last = msgs.last().unwrap();
     assert_eq!(last.message.role, "assistant");
@@ -1029,7 +1029,7 @@ async fn real_model_pursues_an_objective() {
         }
     };
 
-    crate::runner::send(&state, &sid, "Nouvel objectif : le premier relevé maintenant, s'il te plaît. Et retiens que j'habite à Lyon.".into(), vec![]).unwrap();
+    crate::runner::send(&state, &sid, "Nouvel objectif : le premier relevé maintenant, s'il te plaît. Et retiens que j'habite à Lyon.".into()).unwrap();
     wait_idle(state.clone(), sid.clone()).await;
     print(&state, &sid);
     let o = state.objectives.get(&data, &sid).unwrap();
@@ -1132,10 +1132,16 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
     let state = Arc::new(state);
     let signals: Arc<Mutex<Vec<String>>> = Arc::default();
     let sink = signals.clone();
-    let _ = state.ui.set(crate::state::UiSink {
-        agent: Arc::new(|_| {}),
-        signal: Arc::new(move |name, payload| sink.lock().unwrap().push(format!("{name}:{payload}"))),
-    });
+    let watch = state.feed.subscribe(
+        None,
+        Box::new(move |event| {
+            if let crate::feed::Happening::Signal { name, payload } = &event.what {
+                sink.lock().unwrap().push(format!("{name}:{payload}"));
+            }
+        }),
+    );
+    // Gardé jusqu'à la fin du test.
+    std::mem::forget(watch);
     let ctx = Ctx {
         emitter: Arc::new(|_| {}),
         state,
@@ -1222,5 +1228,114 @@ async fn real_browser_looks_at_a_design_frame_with_its_styles() {
     assert!(out.text.contains("Accueil"), "{}", out.text);
     assert_eq!(out.images.len(), 1, "la capture est gardée");
     ctx.state.browsers.close_all();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Plusieurs clients : file d'attente, session relue en plein tour ---
+
+/// Un projet et sa session, avec ce modèle et ce mode, comme dans l'app.
+fn app_with(mock: &MockLlm, mode: &str) -> (Arc<AppState>, String, PathBuf) {
+    let state = temp_state(false);
+    let dir = state.data_dir.clone();
+    let project = state.store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = state.store.create_session(&project.id).unwrap();
+    let settings = Settings { permission_mode: mode.into(), ..Settings::single("openai", &mock.url, "mock", 32768) };
+    state.store.save_settings(&settings).unwrap();
+    (Arc::new(state), session.id, dir)
+}
+
+async fn until(what: &str, ready: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("jamais arrivé : {what}");
+}
+
+/// Tous les événements d'agent de l'app, tels qu'un client les reçoit.
+fn watch(state: &AppState) -> (crate::feed::Subscription, Arc<Mutex<Vec<AgentEvent>>>) {
+    let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
+    let sink = seen.clone();
+    let (sub, _) = state.feed.subscribe(
+        None,
+        Box::new(move |e| {
+            if let crate::feed::Happening::Agent(env) = &e.what {
+                sink.lock().unwrap().push(env.event.clone());
+            }
+        }),
+    );
+    (sub, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
+    let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
+    let (state, id, dir) = app_with(&mock, "manual");
+    let (_link, seen) = watch(&state);
+    let from = |text: &str, sent: &str| Draft { sent_id: Some(sent.into()), ..text.into() };
+    assert!(crate::runner::send(&state, &id, from("Lance true.", "a1")).unwrap());
+    until("demande d'accord", || !state.feed.asks(&id).is_empty()).await;
+
+    // Deux clients écrivent pendant le tour ; un message annulé ne part pas.
+    assert!(!crate::runner::send(&state, &id, from("oubli", "a2")).unwrap());
+    crate::runner::cancel_queued(&state, &id);
+    assert!(!crate::runner::send(&state, &id, from("Puis ceci.", "a3")).unwrap());
+    assert!(!crate::runner::send(&state, &id, from("Et cela.", "b1")).unwrap());
+    assert_eq!(state.session(&id, |s| s.queued.clone()).unwrap().text, "Puis ceci.\n\nEt cela.");
+
+    // Deux réponses à la même demande : la première compte, la seconde ne trouve plus rien.
+    let request = state.feed.asks(&id).remove(0);
+    let answer = |verdict: &str| match state.pending.lock().unwrap().remove(&request) {
+        Some(tx) => tx.send(Decision::from_user(verdict.into())).is_ok(),
+        None => false,
+    };
+    assert!(answer("allow"));
+    assert!(!answer("deny"));
+
+    let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
+    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+    let asked: Vec<String> =
+        state.store.all_messages(&id).unwrap().into_iter().filter(|m| m.message.role == "user").map(|m| m.message.content).collect();
+    assert_eq!(asked, ["Lance true.", "Puis ceci.\n\nEt cela."]);
+    let seen = seen.lock().unwrap();
+    let said: Vec<(&str, Option<&str>)> = seen
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::UserMessage { text, sent_id, .. } => Some((text.as_str(), sent_id.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [("Lance true.", Some("a1")), ("Puis ceci.\n\nEt cela.", None)]);
+    let ended: Vec<(Outcome, bool)> =
+        seen.iter().filter_map(|e| if let AgentEvent::TurnEnd { outcome, next } = e { Some((*outcome, *next)) } else { None }).collect();
+    assert_eq!(ended, [(Outcome::Done, true), (Outcome::Done, false)]);
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::PermissionResolved { allowed: true, .. })));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Le modèle a disparu des réglages pendant le tour : le message en attente n'est pas perdu.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_message_that_cannot_leave_stays_in_the_thread_with_the_reason() {
+    let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
+    let (state, id, dir) = app_with(&mock, "manual");
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "Lance true.".into()).unwrap();
+    until("demande d'accord", || !state.feed.asks(&id).is_empty()).await;
+    crate::runner::send(&state, &id, "Et après ?".into()).unwrap();
+    let mut settings = state.store.settings().unwrap();
+    settings.roles.main.model.clear();
+    state.store.save_settings(&settings).unwrap();
+    state.cancel(&id);
+    until("échec annoncé", || {
+        matches!(seen.lock().unwrap().last(), Some(AgentEvent::TurnEnd { outcome: Outcome::Failed, next: false }))
+    })
+    .await;
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: true })));
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::UserMessage { text, .. } if text == "Et après ?")));
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Error { message } if message.contains("Aucun modèle choisi"))));
+    assert!(!state.is_running(&id));
     std::fs::remove_dir_all(&dir).ok();
 }

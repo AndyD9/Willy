@@ -1,11 +1,13 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { api, type AgentInfo, type EventEnvelope, type Session } from "../api";
-import { applyEvent, fromStored, lastUserBlock, startTurn, type SessionView, type UserBlock } from "../blocks";
-import { notify, projectsOf, queueDraft, restoredNote, sessionTitle, speakerName, turnSummary, type Draft } from "../appHelpers";
+import { api, type AgentInfo, type Draft, type EventEnvelope, type Session } from "../api";
+import { notify, projectsOf, restoredNote, sessionTitle, speakerName, turnEnded, turnSummary } from "../appHelpers";
+import { follow } from "../backend";
+import { lastUserBlock, startTurn, type SessionView, type UserBlock } from "../blocks";
+import type { SessionViews } from "../sessionViews";
 
 interface Options {
   views: RefObject<Map<string, SessionView>>;
+  threads: SessionViews;
   rerender: () => void;
   sessionsRef: RefObject<Record<string, Session[]>>;
   agentsRef: RefObject<AgentInfo[]>;
@@ -18,11 +20,11 @@ interface Options {
 
 /**
  * Échanges avec l'agent : écoute de ses événements (appliqués aux vues, notifications, sessions
- * non lues), envoi des messages avec leur file d'attente pendant un tour, commandes et retour
- * en arrière.
+ * non lues), envoi des messages, commandes et retour en arrière.
  */
 export function useAgentEvents({
   views,
+  threads,
   rerender,
   sessionsRef,
   agentsRef,
@@ -32,109 +34,101 @@ export function useAgentEvents({
   refreshChanges,
   showError,
 }: Options) {
-  /** Message mis en file pendant un tour, envoyé à la fin de celui-ci. */
-  const queued = useRef(new Map<string, Draft>());
+  /** Retours en arrière demandés ici, dont le signal « session-reload » reste à venir. */
+  const rewinding = useRef(new Map<string, number>());
+  const countRewind = (sessionId: string, by: 1 | -1) =>
+    rewinding.current.set(sessionId, Math.max(0, (rewinding.current.get(sessionId) ?? 0) + by));
 
-  /** Envoie un message ; pendant un tour, le met en file (fusionné avec celui déjà en file). */
+  /** Envoie un message. Pendant un tour, le cœur le garde pour la fin de celui-ci et l'annonce. */
   async function sendTo(sessionId: string, text: string, attachments: string[]) {
     const view = views.current.get(sessionId);
     if (!view) return;
-    if (view.running) {
-      queued.current.set(sessionId, queueDraft(queued.current.get(sessionId), text, attachments));
-      rerender();
-      return;
-    }
-    startTurn(view, text, attachments);
+    const message = { text, attachments, sent_id: crypto.randomUUID() };
+    const shown = !view.running;
+    if (shown) startTurn(view, message);
     rerender();
     try {
-      await api.sendMessage(sessionId, text, attachments);
+      const started = await api.sendMessage(sessionId, message);
+      // Un tour venait de commencer, lancé d'ailleurs : le message attend avec les autres.
+      const v = views.current.get(sessionId);
+      if (!started && shown && v) v.blocks = v.blocks.filter((b) => b.kind !== "user" || b.sentId !== message.sent_id);
     } catch (e) {
+      fail(sessionId, e, shown);
+    }
+    rerender();
+  }
+
+  /** L'action n'a pas pu partir : la raison va dans le fil. `ended` : le tour affiché n'a pas eu lieu. */
+  function fail(sessionId: string, e: unknown, ended = true) {
+    const view = views.current.get(sessionId);
+    if (!view) return;
+    if (ended) {
       view.running = false;
       view.activity = null;
-      view.blocks.push({ kind: "error", message: String(e), agent: view.agent });
-      rerender();
     }
+    view.blocks.push({ kind: "error", message: String(e), agent: view.agent });
+    rerender();
   }
-  // L'écouteur, posé une seule fois, envoie le message en file avec la version la plus récente.
-  const sendToRef = useRef(sendTo);
-  sendToRef.current = sendTo;
 
+  useEffect(
+    () =>
+      follow<EventEnvelope>("agent", (env) => {
+        const { session_id: id, event: ev } = env;
+        const projects = () => projectsOf(sessionsRef.current, id);
+        threads.receive(env, (view) => {
+          const title = () => sessionTitle(sessionsRef.current, id);
+          const who = () => speakerName(sessionsRef.current, agentsRef.current, id);
+          if (ev.type === "permission_request" && !document.hasFocus()) {
+            notify(`${who()} attend ton accord`, `${title()} : ${ev.title}`);
+          }
+          if (ev.type === "turn_end" && !ev.next && !view.quiet) {
+            if (!document.hasFocus()) notify(`${turnEnded(who(), ev.outcome)} · ${title()}`, turnSummary(view.blocks));
+            if (!document.hasFocus() || activeRef.current?.id !== id) setUnread((u) => new Set(u).add(id));
+          }
+        });
+        if (ev.type === "turn_end" && id === activeRef.current?.id) refreshChanges(id);
+        if (ev.type === "title" || ev.type === "turn_end") for (const pid of projects()) refreshSessions(pid);
+      }),
+    [threads, sessionsRef, agentsRef, activeRef, setUnread, refreshSessions, refreshChanges],
+  );
+
+  // Ce qui a changé sans passer par cette fenêtre : session créée, renommée, changée de mode
+  // (liste des sessions du projet à relire), retour en arrière (fil à relire).
   useEffect(() => {
-    const un = listen<EventEnvelope>("agent", ({ payload }) => {
-      const view = views.current.get(payload.session_id);
-      if (!view) return;
-      applyEvent(view, payload);
-      rerender();
-      const ev = payload.event;
-      const title = () => sessionTitle(sessionsRef.current, payload.session_id);
-      const who = () => speakerName(sessionsRef.current, agentsRef.current, payload.session_id);
-      if (ev.type === "permission_request" && !document.hasFocus()) {
-        notify(`${who()} attend ton accord`, `${title()} : ${ev.title}`);
-      }
-      if (ev.type === "turn_end") {
-        const next = queued.current.get(payload.session_id);
-        if (next) {
-          queued.current.delete(payload.session_id);
-          sendToRef.current(payload.session_id, next.text, next.attachments);
-        } else {
-          if (!document.hasFocus()) notify(`${who()} a terminé · ${title()}`, turnSummary(view.blocks));
-          if (!document.hasFocus() || activeRef.current?.id !== payload.session_id)
-            setUnread((u) => new Set(u).add(payload.session_id));
-        }
-      }
-      if (ev.type === "title") {
-        for (const pid of projectsOf(sessionsRef.current, payload.session_id)) refreshSessions(pid);
-      }
-      if (ev.type === "turn_end") {
-        if (payload.session_id === activeRef.current?.id) refreshChanges(payload.session_id);
-        for (const pid of projectsOf(sessionsRef.current, payload.session_id)) refreshSessions(pid);
-      }
+    const stopSessions = follow("sessions", (projectId) => {
+      if (projectId) refreshSessions(projectId);
+    });
+    const stopReload = follow("session-reload", (id) => {
+      if (rewinding.current.get(id)) return void countRewind(id, -1);
+      if (views.current.has(id)) threads.reload(id).catch(() => {});
     });
     return () => {
-      un.then((f) => f());
+      stopSessions();
+      stopReload();
     };
-  }, [views, rerender, sessionsRef, agentsRef, activeRef, setUnread, refreshSessions, refreshChanges]);
-
-  // Le superviseur agit sans passer par l'interface : session créée ou mode changé (liste des
-  // sessions du projet à relire), retour en arrière (fil à relire).
-  useEffect(() => {
-    const unSessions = listen<string>("sessions", ({ payload }) => {
-      if (payload) refreshSessions(payload);
-    });
-    const unReload = listen<string>("session-reload", async ({ payload }) => {
-      if (!views.current.has(payload)) return;
-      views.current.set(payload, fromStored(await api.getSessionData(payload)));
-      rerender();
-    });
-    return () => {
-      unSessions.then((f) => f());
-      unReload.then((f) => f());
-    };
-  }, [views, rerender, refreshSessions]);
+  }, [views, threads, refreshSessions]);
 
   /** `/compact` ou `/plan …` dans la session. */
   async function runCommand(sessionId: string, command: string) {
     const view = views.current.get(sessionId)!;
     const plan = command.startsWith("/plan ") ? command.slice(6).trim() : null;
     if (command !== "/compact" && !plan) return;
-    if (plan) view.blocks.push({ kind: "user", text: plan, attachments: [] });
-    view.running = true;
-    view.activity = { phase: command === "/compact" ? "compacting" : "prompt", since: Date.now(), chars: 0, sub: false };
+    const message = { text: plan ?? "", attachments: [], sent_id: crypto.randomUUID() };
+    if (plan) startTurn(view, message);
+    else compacting(view);
     rerender();
     try {
-      if (plan) await api.planTask(sessionId, plan);
+      if (plan) await api.planTask(sessionId, message);
       else await api.compactSession(sessionId);
     } catch (e) {
-      view.running = false;
-      view.blocks.push({ kind: "error", message: String(e) });
-      rerender();
+      fail(sessionId, e);
     }
   }
 
-  /** Recharge le fil d'une session depuis la base (après un retour en arrière). */
-  async function reloadView(sessionId: string) {
-    views.current.set(sessionId, fromStored(await api.getSessionData(sessionId)));
-    rerender();
+  /** Un résumé commence, sans attendre que le cœur l'annonce. */
+  function compacting(view: SessionView) {
+    view.running = true;
+    view.activity = { phase: "compacting", since: Date.now(), chars: 0, sub: false };
   }
 
   /**
@@ -147,17 +141,22 @@ export function useAgentEvents({
     const block = from?.block ?? (v ? lastUserBlock(v.blocks) : null);
     if (!block) return;
     const back = from?.back ?? 0;
+    countRewind(sessionId, 1);
     try {
       // Le serveur ne retire le message que s'il est bien celui enregistré à cette place. Pour le
       // dernier, un envoi refusé d'emblée ne l'est pas : rien à retirer, on renvoie simplement.
-      const removed = await api.rewindSession(sessionId, block.text, back, from?.restore);
+      const removed = await api.rewindSession(sessionId, block.text, back, from?.restore).catch((e) => {
+        countRewind(sessionId, -1);
+        throw e;
+      });
+      if (!removed) countRewind(sessionId, -1);
       if (!removed && back > 0) throw "Ce message n'est plus à cette place dans la conversation enregistrée.";
-      await reloadView(sessionId);
+      await threads.reload(sessionId);
       const note = restoredNote(removed?.restored ?? [], removed?.not_restored ?? []);
       if (note) views.current.get(sessionId)?.blocks.push({ kind: "notice", message: note });
     } catch (e) {
       showError("Impossible de revenir en arrière", e);
-      await reloadView(sessionId);
+      await threads.reload(sessionId);
       return;
     }
     const msg = replacement ?? { text: block.text, attachments: block.attachments };
@@ -171,24 +170,15 @@ export function useAgentEvents({
   async function continueIn(sessionId: string) {
     const view = views.current.get(sessionId);
     if (!view || view.running) return null;
-    view.running = true;
-    view.activity = { phase: "compacting", since: Date.now(), chars: 0, sub: false };
+    compacting(view);
     rerender();
     try {
       return await api.continueSession(sessionId);
     } catch (e) {
-      view.running = false;
-      view.activity = null;
-      view.blocks.push({ kind: "error", message: String(e) });
-      rerender();
+      fail(sessionId, e);
       return null;
     }
   }
 
-  function cancelQueued(sessionId: string) {
-    queued.current.delete(sessionId);
-    rerender();
-  }
-
-  return { queued, sendTo, runCommand, rewindAndSend, continueIn, cancelQueued, reloadView };
+  return { sendTo, runCommand, rewindAndSend, continueIn };
 }

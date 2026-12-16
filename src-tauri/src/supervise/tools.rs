@@ -218,7 +218,7 @@ fn claim(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
 }
 
 fn status(state: &AppState, id: &str) -> &'static str {
-    if !state.journal.pending_permissions(id).is_empty() {
+    if !state.feed.asks(id).is_empty() {
         "waiting_permission"
     } else if state.is_running(id) {
         "running"
@@ -303,7 +303,7 @@ async fn wait(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Strin
                 (all[all.len().saturating_sub(RECENT_ENTRIES)..].to_vec(), next)
             }
         };
-        let decisive = entries.iter().any(Entry::is_decisive) || !state.journal.pending_permissions(&id).is_empty();
+        let decisive = entries.iter().any(Entry::is_decisive) || !state.feed.asks(&id).is_empty();
         let done = decisive || since.is_none() || !state.is_running(&id) || Instant::now() >= deadline;
         if done {
             return Ok(wait_report(state, &id, &entries, next, reasoning));
@@ -319,7 +319,7 @@ fn wait_report(state: &AppState, id: &str, entries: &[Entry], next: u64, reasoni
     let mut out = format!("status: {} — next: {next}\n", status(state, id));
     let body = journal::render(entries, reasoning);
     out.push_str(if body.is_empty() { "(nothing new)\n" } else { &body });
-    let pending = state.journal.pending_permissions(id);
+    let pending = state.feed.asks(id);
     if !pending.is_empty() {
         let _ = writeln!(out, "Waiting for an answer (willy_permission): {}", pending.join(", "));
     }
@@ -333,7 +333,7 @@ fn permission(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Strin
     if !["allow", "always", "deny"].contains(&verdict) {
         bail!("unknown decision: {verdict} (allow, always or deny)");
     }
-    if !state.journal.pending_permissions(&id).iter().any(|r| r == request_id) {
+    if !state.feed.asks(&id).iter().any(|r| r == request_id) {
         bail!("no pending request {request_id} in this session (already answered, or the turn ended)");
     }
     let Some(tx) = state.pending.lock().unwrap().remove(request_id) else {
@@ -359,9 +359,8 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let Some(removed) = state.store.rewind_user(&id, 0, &last.message.content)? else {
         bail!("nothing was removed");
     };
-    state.prune_images(&id);
     crate::checkpoint::discard_since(&state.data_dir, &id, removed.db_id.unwrap_or(i64::MAX));
-    state.signal("session-reload", &id);
+    state.rewound(&id);
     Ok(format!(
         "Removed the last message and everything after it: \"{}\". Files changed by the local model are not restored. \
          Send the new version with willy_send.",

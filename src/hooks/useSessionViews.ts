@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import type { SessionView } from "../blocks";
+import { api } from "../api";
+import { listening } from "../backend";
+import { SessionViews } from "../sessionViews";
 
 /**
  * Vues des sessions, modifiées sur place par les événements (rapide pendant le streaming) ;
@@ -7,7 +9,6 @@ import type { SessionView } from "../blocks";
  */
 export function useSessionViews() {
   const [, setTick] = useState(0);
-  const views = useRef(new Map<string, SessionView>());
   const frame = useRef<number | null>(null);
   const rerender = useCallback(() => {
     if (frame.current != null) return;
@@ -16,5 +17,14 @@ export function useSessionViews() {
       setTick((t) => t + 1);
     });
   }, []);
-  return { views, rerender };
+  const [threads] = useState(
+    () =>
+      new SessionViews(async (id) => {
+        // Les événements d'abord : ce qui arrive pendant la lecture n'est pas perdu.
+        await listening();
+        return api.getSessionData(id);
+      }, rerender),
+  );
+  const views = useRef(threads.map);
+  return { views, threads, rerender };
 }

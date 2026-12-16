@@ -1,6 +1,5 @@
 // Les objectifs de l'Assistant : des conversations qu'il mène seul, réveillé à l'heure qu'il a dite.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { call, follow } from "../../backend";
 import { useEffect, useState } from "react";
 import type { Session } from "../../api";
 
@@ -35,14 +34,14 @@ export interface Objective {
 }
 
 export const objectivesApi = {
-  list: () => invoke<Objective[]>("objectives_list"),
-  create: (goal: string, budgetMinutes: number) => invoke<Session>("objective_create", { goal, budgetMinutes }),
-  setState: (sessionId: string, value: ObjectiveState) => invoke<void>("objective_set_state", { sessionId, value }),
-  setBudget: (sessionId: string, minutes: number) => invoke<void>("objective_set_budget", { sessionId, minutes }),
-  wakeNow: (sessionId: string) => invoke<void>("objective_wake_now", { sessionId }),
-  seen: (sessionId: string) => invoke<void>("objective_seen", { sessionId }),
-  stopAll: () => invoke<void>("objectives_stop_all"),
-  openMemory: () => invoke<void>("memory_open"),
+  list: () => call<Objective[]>("objectives_list"),
+  create: (goal: string, budgetMinutes: number) => call<Session>("objective_create", { goal, budgetMinutes }),
+  setState: (sessionId: string, value: ObjectiveState) => call<void>("objective_set_state", { sessionId, value }),
+  setBudget: (sessionId: string, minutes: number) => call<void>("objective_set_budget", { sessionId, minutes }),
+  wakeNow: (sessionId: string) => call<void>("objective_wake_now", { sessionId }),
+  seen: (sessionId: string) => call<void>("objective_seen", { sessionId }),
+  stopAll: () => call<void>("objectives_stop_all"),
+  openMemory: () => call<void>("memory_open"),
 };
 
 /** Les objectifs, relus au signal « objectives ». */
@@ -51,10 +50,7 @@ export function useObjectives(): Objective[] {
   useEffect(() => {
     const refresh = () => objectivesApi.list().then(setList, () => setList([]));
     refresh();
-    const un = listen("objectives", refresh);
-    return () => {
-      un.then((f) => f());
-    };
+    return follow("objectives", refresh);
   }, []);
   return list;
 }

@@ -1,8 +1,8 @@
 use crate::store::Store;
-use crate::types::EventEnvelope;
+use crate::types::{Draft, EventEnvelope};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +27,8 @@ pub struct SessionState {
     /// Messages du superviseur arrivés pendant un tour, glissés au modèle avant son étape
     /// suivante (voir `agent_loop`).
     pub steer: Vec<String>,
+    /// Message de l'utilisateur arrivé pendant un tour : il part à la fin de celui-ci.
+    pub queued: Option<Draft>,
     /// Attente des réponses aux demandes d'autorisation pendant le tour en cours (ms), retirée
     /// de son temps de travail.
     pub waited_ms: u64,
@@ -50,17 +52,6 @@ impl Decision {
 /// Émetteur d'événements d'agent (interface, journal, tests).
 pub type Emitter = Arc<dyn Fn(EventEnvelope) + Send + Sync>;
 
-/// Signal à l'interface : nom de l'événement et texte qui l'accompagne.
-pub type Signal = Arc<dyn Fn(&str, &str) + Send + Sync>;
-
-/// Ce que l'app branche au démarrage pour prévenir l'interface : les événements d'agent, et des
-/// signaux (« settings », « sessions », « session-reload ») qui lui demandent de relire quelque
-/// chose, avec un texte (l'id d'une session, ou rien).
-pub struct UiSink {
-    pub agent: Emitter,
-    pub signal: Signal,
-}
-
 pub struct AppState {
     pub store: Store,
     /// false pour `willy run` : personne ne peut répondre aux demandes d'autorisation.
@@ -76,8 +67,13 @@ pub struct AppState {
     pub indexing: Mutex<HashSet<String>>,
     /// Serveurs MCP lancés.
     pub mcp: crate::mcp::Manager,
-    /// Interface de l'app ; absente pour `willy run` et les tests.
-    pub ui: OnceLock<UiSink>,
+    /// Ce qui se passe, pour la fenêtre et les autres clients ; sans abonné pour `willy run`.
+    pub feed: crate::feed::Feed,
+    /// Tenu pendant qu'un message est enregistré et annoncé, et pendant qu'une session est relue
+    /// (voir `recorded`).
+    recording: Mutex<()>,
+    /// Empêche le Mac de s'endormir (réglage `keep_awake`).
+    pub awake: crate::awake::Awake,
     /// Journal des événements de chaque session, lu par le superviseur.
     pub journal: crate::supervise::Journal,
     /// Serveur MCP du superviseur.
@@ -109,7 +105,9 @@ impl AppState {
             pending: Mutex::new(HashMap::new()),
             indexing: Mutex::new(HashSet::new()),
             mcp: crate::mcp::Manager::default(),
-            ui: OnceLock::new(),
+            feed: Default::default(),
+            recording: Default::default(),
+            awake: Default::default(),
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
             browsers: Default::default(),
@@ -122,22 +120,27 @@ impl AppState {
         }
     }
 
-    /// Émetteur des tours lancés dans l'app : chaque événement va au journal, puis à l'interface.
+    /// Émetteur des tours lancés dans l'app : chaque événement va aux clients, puis au journal (qui
+    /// réveille le superviseur).
     pub fn emitter(self: &Arc<Self>) -> Emitter {
         let state = self.clone();
         Arc::new(move |env: EventEnvelope| {
+            state.feed.agent(&env);
             state.journal.record(&env);
-            if let Some(ui) = state.ui.get() {
-                (ui.agent)(env);
-            }
         })
     }
 
-    /// Demande à l'interface de relire quelque chose (voir `UiSink`).
+    /// Enregistre et annonce, ou relit, d'un seul geste : un client qui ouvre une session en plein
+    /// tour a chaque message une fois, dans ce qu'il lit ou dans ce qui suit. `f` ne doit pas
+    /// revenir ici.
+    pub fn recorded<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _held = self.recording.lock().unwrap();
+        f()
+    }
+
+    /// Demande aux clients de relire quelque chose (voir `feed::Happening::Signal`).
     pub fn signal(&self, name: &str, payload: &str) {
-        if let Some(ui) = self.ui.get() {
-            (ui.signal)(name, payload);
-        }
+        self.feed.signal(name, payload);
     }
 
     /// Prévient l'interface qu'un serveur de la session a changé (barre des serveurs à relire).
@@ -163,6 +166,11 @@ impl AppState {
         self.sessions.lock().unwrap().get(id).is_some_and(|s| s.running.is_some())
     }
 
+    /// Sessions où un tour est en cours.
+    pub fn running(&self) -> Vec<String> {
+        self.sessions.lock().unwrap().iter().filter(|(_, s)| s.running.is_some()).map(|(id, _)| id.clone()).collect()
+    }
+
     /// Interrompt le tour en cours, s'il y en a un.
     pub fn cancel(&self, id: &str) {
         if let Some(t) = self.sessions.lock().unwrap().get(id).and_then(|s| s.running.as_ref()) {
@@ -170,8 +178,15 @@ impl AppState {
         }
     }
 
-    /// Des messages viennent d'être retirés du fil : leurs images partent avec eux.
-    pub fn prune_images(&self, id: &str) {
+    /// Des messages viennent d'être retirés du fil : leurs images partent avec eux, l'erreur du
+    /// dernier tour aussi, et les clients relisent le fil.
+    pub fn rewound(&self, id: &str) {
+        self.prune_images(id);
+        self.feed.clear_error(id);
+        self.signal("session-reload", id);
+    }
+
+    fn prune_images(&self, id: &str) {
         if let Ok(messages) = self.store.all_messages(id) {
             let cited = messages.into_iter().flat_map(|m| m.message.images).collect();
             crate::images::prune(&self.data_dir, id, &cited);
@@ -186,6 +201,7 @@ impl AppState {
             t.cancel();
         }
         self.journal.forget(id);
+        self.feed.forget(id);
         crate::images::forget(&self.data_dir, id);
         self.browsers.forget(&self.data_dir, id);
         self.servers.forget(id);

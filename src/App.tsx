@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, ASSISTANT_PROJECT, type Space, type Session, type Instructions, type OpenedFile, type PermissionMode, type Skill } from "./api";
+import { api, ASSISTANT_PROJECT, type Draft, type Space, type Session, type Instructions, type OpenedFile, type PermissionMode, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -23,7 +23,7 @@ import { usePref } from "./hooks/usePref";
 import { APP_NAME } from "./appId";
 import { useConfirm } from "./components/Confirm";
 import { useUpdater } from "./updates";
-import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus, type Draft } from "./appHelpers";
+import { agentChats, agentName, badgeCount, batchOf, files, lastAuthor, later, sharesHistory, takeOverAgents, locateFile, sessionStatus } from "./appHelpers";
 import { PaneHeader, SessionHeader } from "./components/SessionHeader";
 import { HandBack, MachineBar, useMachine } from "./components/machine/MachineBar";
 import { SessionBanners } from "./components/SessionBanners";
@@ -142,7 +142,7 @@ export default function App() {
     setDraft(null);
   }
 
-  const { views, rerender } = useSessionViews();
+  const { views, threads, rerender } = useSessionViews();
   const {
     settings,
     setSettings,
@@ -177,7 +177,7 @@ export default function App() {
     dropSession,
     adoptBatch,
     renameSession,
-  } = useSessions({ views, ask, showError, onSwitch: stopEditing });
+  } = useSessions({ views, threads, ask, showError, onSwitch: stopEditing });
   const { agents, agentsRef, installed, status: agentStatus, loadAgents } = useAgents({ activeRef, setUnread });
   /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
@@ -185,8 +185,9 @@ export default function App() {
   const devServers = useDevServers(active?.id);
   // Le canevas s'ouvre de lui-même quand l'agent y dessine.
   const canvas = useCanvas(active?.id, showCanvas, () => setShowCanvas(true));
-  const { queued, sendTo, runCommand: runIn, rewindAndSend, continueIn, cancelQueued, reloadView } = useAgentEvents({
+  const { sendTo, runCommand: runIn, rewindAndSend, continueIn } = useAgentEvents({
     views,
+    threads,
     rerender,
     sessionsRef,
     agentsRef,
@@ -643,7 +644,6 @@ export default function App() {
     !!view &&
     view.blocks.length === 0 &&
     chatAgents.length + (settings?.roles.main.model ? 1 : 0) >= 2;
-  const queuedMsg = active ? queued.current.get(active.id) : undefined;
   /** Session ouverte et encore vide : le titre, la zone de saisie, puis les raccourcis. */
   const empty = !!view && view.blocks.length === 0;
   const startActions: StartAction[] = [];
@@ -943,8 +943,8 @@ export default function App() {
                   onRetryServer={() => checkServer()}
                   onOpenSettings={() => setShowSettings(true)}
                   pending={pending}
-                  queued={queuedMsg}
-                  onCancelQueued={() => cancelQueued(active.id)}
+                  queued={view.queued}
+                  onCancelQueued={() => api.cancelQueued(active.id).catch((e) => showError("Impossible d'annuler le message", e))}
                   editing={editing ? (userBlocksAfter(view.blocks, editing) ?? 0) : null}
                   restorable={restorable}
                   restore={restore}
@@ -1170,7 +1170,7 @@ export default function App() {
         />
       )}
       {dialog === "summary" && active && (
-        <SummaryDialog sessionId={active.id} onSaved={() => reloadView(active.id)} onClose={() => setDialog(null)} />
+        <SummaryDialog sessionId={active.id} onClose={() => setDialog(null)} />
       )}
       {dialog === "docs" && active && project && settings && (
         <DocsDialog project={project} settings={settings} onClose={() => setDialog(null)} />

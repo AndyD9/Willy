@@ -45,6 +45,7 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     permission_mode: "manual",
     parallel_agents: 1,
     supervise_enabled: false,
+  keep_awake: false,
     supervise_port: DEFAULT_SUPERVISE_PORT,
     pin_slots: false,
     auto_split: false,

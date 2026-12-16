@@ -76,3 +76,5 @@ dispatch2 = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+# « Ouvrir Willy à la connexion » (commands/system.rs).
+tauri-plugin-autostart = "2"

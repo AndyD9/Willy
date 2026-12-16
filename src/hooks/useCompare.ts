@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Engine, type Session } from "../api";
+import { api, type Draft, type Engine, type Session } from "../api";
 import type { ConfirmOptions } from "../components/Confirm";
 
 interface Options {
@@ -9,7 +9,7 @@ interface Options {
   /** Nom du moteur d'une session, pour les questions posées à l'utilisateur. */
   engineName: (s: Session) => string;
   /** Les sessions du lot remplacent la session vide d'où la demande est partie. */
-  adoptBatch: (batch: Session[], replaced: Session, first: { text: string; attachments: string[] }) => Promise<void>;
+  adoptBatch: (batch: Session[], replaced: Session, first: Draft) => Promise<void>;
   /** Supprime une session sans poser de question. */
   dropSession: (s: Session) => Promise<void>;
   /** Le dossier du projet a changé : ses modifications sont à relire. */
@@ -30,8 +30,8 @@ export function useCompare({ active, ask, showError, engineName, adoptBatch, dro
   async function launch(text: string, attachments: string[]) {
     if (!active || !engines) return false;
     try {
-      const batch = await api.launchBatch(active.project_id, engines, text, attachments);
-      await adoptBatch(batch, active, { text, attachments });
+      const message = { text, attachments, sent_id: crypto.randomUUID() };
+      await adoptBatch(await api.launchBatch(active.project_id, engines, message), active, message);
       setEngines(null);
       return true;
     } catch (e) {

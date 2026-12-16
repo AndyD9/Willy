@@ -199,10 +199,10 @@ pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
 }
 
 /// Un tour dans le fil de la session, par le protocole de l'agent.
-pub async fn chat_turn(ctx: crate::agent::Ctx, agent: ExternalAgent, text: String, attachments: Vec<String>) {
+pub async fn chat_turn(ctx: crate::agent::Ctx, agent: ExternalAgent, message: crate::types::Draft) {
     match agent.chat.as_str() {
-        acp::ACP => acp::run_turn(ctx, agent, text, attachments).await,
-        _ => chat::run_turn(ctx, agent, text, attachments).await,
+        acp::ACP => acp::run_turn(ctx, agent, message).await,
+        _ => chat::run_turn(ctx, agent, message).await,
     }
 }
 

@@ -29,7 +29,7 @@ pub use context::run_continue;
 pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
 pub(crate) use step_loop::agent_loop;
 use context::*;
-pub(crate) use dispatch::{ask_permission, permission_mode};
+pub(crate) use dispatch::{ask_permission_for, permission_mode};
 use dispatch::*;
 use prompt::*;
 
@@ -38,7 +38,7 @@ const SUB_MAX_STEPS: usize = 30;
 
 #[derive(Clone)]
 pub struct Ctx {
-    /// Envoie un événement à l'interface (injecté pour pouvoir tester sans fenêtre).
+    /// Envoie un événement aux clients (injecté pour pouvoir tester sans fenêtre).
     pub emitter: Arc<dyn Fn(EventEnvelope) + Send + Sync>,
     pub state: Arc<AppState>,
     pub session_id: String,
@@ -51,6 +51,15 @@ impl Ctx {
     pub(crate) fn emit(&self, parent: Option<&str>, event: AgentEvent) {
         (self.emitter)(EventEnvelope { session_id: self.session_id.clone(), parent: parent.map(String::from), event });
     }
+
+    /// Enregistre un message et l'annonce (voir `AppState::recorded`). Renvoie son id.
+    pub(crate) fn record(&self, parent: Option<&str>, message: &Message, event: AgentEvent) -> Result<i64> {
+        self.state.recorded(|| {
+            let id = self.state.store.add_message(&self.session_id, parent, message)?;
+            self.emit(parent, event);
+            Ok(id)
+        })
+    }
 }
 
 /// Un tour tel que l'interface le voit : début, travail, erreur éventuelle (« Interrompu. » si
@@ -59,21 +68,30 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
     let started = std::time::Instant::now();
     ctx.state.session(&ctx.session_id, |s| s.waited_ms = 0);
     ctx.emit(None, AgentEvent::TurnStart);
-    if let Err(e) = work.await {
-        let message = if ctx.cancel.is_cancelled() { "Interrompu.".to_string() } else { format!("{e:#}") };
-        ctx.emit(None, AgentEvent::Error { message });
-    }
-    // Libéré en même temps que la file est relevée : un recadrage arrivé après lance un tour.
-    let (leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
+    let outcome = match work.await {
+        Ok(()) => Outcome::Done,
+        Err(_) if ctx.cancel.is_cancelled() => {
+            ctx.emit(None, AgentEvent::Error { message: "Interrompu.".into() });
+            Outcome::Stopped
+        }
+        Err(e) => {
+            ctx.emit(None, AgentEvent::Error { message: format!("{e:#}") });
+            Outcome::Failed
+        }
+    };
+    // Libéré en même temps que les files sont relevées : un message arrivé après lance un tour.
+    let (queued, leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
         s.running = None;
-        (std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
+        (s.queued.take(), std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
     });
     // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
     let worked = (started.elapsed().as_millis() as u64).saturating_sub(waited) as i64;
     if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
         ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
     }
-    ctx.emit(None, AgentEvent::TurnEnd);
+    ctx.emit(None, AgentEvent::TurnEnd { outcome, next: queued.is_some() || !leftover.is_empty() });
+    // Le message de l'utilisateur d'abord : ceux du superviseur se glissent dans son tour.
+    crate::runner::send_queued(&ctx.state, &ctx.session_id, queued);
     crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
 }
 
@@ -96,13 +114,27 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
     (ctx, changed)
 }
 
+#[cfg(test)]
 pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
-    run_turn_as(ctx, text, attachments, None).await
+    run_turn_as(ctx, Draft { text, attachments, sent_id: None }, None).await
 }
 
 /// Un tour lancé par l'utilisateur (`origin` vide) ou par le superviseur (son nom).
-pub async fn run_turn_as(ctx: Ctx, text: String, attachments: Vec<String>, origin: Option<String>) {
-    in_turn(&ctx, turn(&ctx, text, attachments, origin)).await
+pub async fn run_turn_as(ctx: Ctx, message: Draft, origin: Option<String>) {
+    in_turn(&ctx, turn(&ctx, message, origin)).await
+}
+
+/// Enregistre le message qui ouvre un tour (ou le recadre), puis l'annonce à tous les clients.
+/// `sent_id` : voir `Draft`. Renvoie son id.
+pub(crate) fn say(ctx: &Ctx, message: &Message, sent_id: Option<String>) -> Result<i64> {
+    let event = AgentEvent::UserMessage {
+        text: message.content.clone(),
+        attachments: message.attachments.clone(),
+        images: message.images.clone(),
+        origin: message.origin.clone(),
+        sent_id,
+    };
+    ctx.record(None, message, event)
 }
 
 /// « /init » ou « /init … » : la commande qui fait écrire le fichier d'instructions du projet.
@@ -156,7 +188,8 @@ fn attach_images(ctx: &Ctx, user: &mut Message) {
     }
 }
 
-async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<()> {
+async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
+    let Draft { text, attachments, sent_id } = message;
     // L'Assistant n'a ni skills ni /init : ce sont des outils de projet.
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
@@ -187,16 +220,9 @@ async fn turn(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
     let mut user =
-        Message { role: "user".into(), content: text.clone(), attachments, context, origin: origin.clone(), ..Default::default() };
+        Message { role: "user".into(), content: text.clone(), attachments, context, origin, ..Default::default() };
     attach_images(ctx, &mut user);
-    ctx.state.store.add_message(&ctx.session_id, None, &user)?;
-    if !user.images.is_empty() {
-        ctx.emit(None, AgentEvent::UserImages { images: user.images.clone() });
-    }
-    // L'interface affiche d'elle-même les messages de l'utilisateur, pas ceux du superviseur.
-    if let Some(origin) = origin {
-        ctx.emit(None, AgentEvent::UserMessage { text: text.clone(), origin });
-    }
+    say(ctx, &user, sent_id)?;
     title_session(ctx, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     let handoff = handoff_note(&ctx.settings, &history);
@@ -319,16 +345,17 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
 }
 
 /// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.
-pub async fn run_plan(ctx: Ctx, text: String) {
-    in_turn(&ctx, plan(&ctx, text)).await
+pub async fn run_plan(ctx: Ctx, message: Draft) {
+    in_turn(&ctx, plan(&ctx, message)).await
 }
 
-async fn plan(ctx: &Ctx, text: String) -> Result<()> {
+async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
+    let text = message.text;
     if ctx.state.store.is_assistant(&ctx.session_id) {
         bail!("/plan sert aux sessions de code, pas à l'Assistant");
     }
     let user = Message::user(text.clone());
-    ctx.state.store.add_message(&ctx.session_id, None, &user)?;
+    say(ctx, &user, message.sent_id)?;
     title_session(ctx, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
     // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
