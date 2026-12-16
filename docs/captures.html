@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -189,6 +189,20 @@
       /** Demandes d'accord sans réponse. */
       const answers = {};
       let openAtLogin = false;
+      // Téléphones reliés (src/components/settings/PhoneSection.tsx). Le QR code est un dessin qui y
+      // ressemble : trois repères et des carrés au hasard, toujours les mêmes.
+      const phones = { available: true, online: true, error: null, inviting: false, asking: null, phones: [
+        { key: "k1", name: "iPhone de démo", added: Math.floor(now / 1000) - 864000, seen: Math.floor(now / 1000), linked: true },
+        { key: "k2", name: "Ancien iPhone", added: Math.floor(now / 1000) - 8640000, seen: Math.floor(now / 1000) - 200000, linked: false },
+      ] };
+      const demoQr = () => {
+        const size = 45, at = (x, y) => [[0, 0], [size - 7, 0], [0, size - 7]].some(([a, b]) => x >= a - 1 && x <= a + 7 && y >= b - 1 && y <= b + 7);
+        const eye = (x, y) => [[0, 0], [size - 7, 0], [0, size - 7]].some(([a, b]) => { const r = Math.max(Math.abs(x - a - 3), Math.abs(y - b - 3)); return r === 3 || r < 2; });
+        let path = "", n = 7;
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { n = (n * 1103515245 + 12345) % 2147483648; if (at(x, y) ? eye(x, y) : (n >> 16) % 2) path += `M${x} ${y}h1v1h-1z`; }
+        return { size, path };
+      };
+      const phonesChanged = (patch) => { Object.assign(phones, patch); signal("phones", ""); };
       const machine = {
         state: "running", step: null, progress: null, installed: true, ready: true, error: null,
         disk_used: 4.6 * (1 << 30), exchange: "/Users/demo/Willy/Échange", supported: !location.search.includes("sansmachine"),
@@ -220,6 +234,15 @@
         running_sessions: () => [...new Set([...Object.keys(turns), ...Object.keys(data).filter((id) => data[id].running)])],
         system_status: () => ({ open_at_login: openAtLogin, can_keep_awake: true }),
         set_open_at_login: (a) => { openAtLogin = a.on; },
+        phones_info: () => structuredClone(phones),
+        phone_invite: () => { phonesChanged({ inviting: true }); return { link: "willy://telephone/demo/demo", seconds: 120, ...demoQr() }; },
+        phone_invite_cancel: () => phonesChanged({ inviting: false, asking: null }),
+        phone_answer: (a) => {
+          const { key, name } = phones.asking;
+          if (a.accept) phones.phones.push({ key, name, added: Math.floor(Date.now() / 1000), seen: Math.floor(Date.now() / 1000), linked: true });
+          phonesChanged({ asking: null });
+        },
+        phone_remove: (a) => phonesChanged({ phones: phones.phones.filter((p) => p.key !== a.key) }),
         create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
         set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
         // Un tour simulé (voir `runTurn`), ou la file d'attente pendant un tour.
@@ -505,6 +528,9 @@
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
         assistant: async () => { await click("Menus de la semaine"); },
         machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
+        telephone: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Téléphone"); await click("Ajouter un téléphone"); },
+        // Le téléphone a lu le code : la question remplace le QR code.
+        "telephone-demande": async () => { await scenes.telephone(); phonesChanged({ inviting: false, asking: { key: "k3", name: "iPhone de Léa", number: "482 913" } }); },
         servers: async () => { await click("Arrondi des températures"); },
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {

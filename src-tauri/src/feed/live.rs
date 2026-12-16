@@ -79,6 +79,10 @@ impl Live {
         out
     }
 
+    pub fn waiting(&self) -> impl Iterator<Item = &EventEnvelope> {
+        self.asks.iter()
+    }
+
     pub fn asks(&self) -> Vec<String> {
         self.asks.iter().map(|a| request_of(a).to_string()).collect()
     }

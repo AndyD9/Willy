@@ -1,7 +1,7 @@
 //! La boucle d'agent : appel au modèle, exécution des outils, sous-agents, permissions.
 
 use crate::orchestrator::PlanPolicy;
-use crate::state::{AppState, Decision};
+use crate::state::{AppState, Decision, Verdict};
 use crate::tools::{self, Access};
 use crate::types::*;
 use crate::{compact, llm};

@@ -47,6 +47,11 @@ impl Vault for Keychain {
     }
 }
 
+/// Comparaison sans sortie anticipée, pour ne rien laisser deviner d'un secret par le temps de réponse.
+pub fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 pub struct SecretStore {
     vault: Option<Box<dyn Vault>>,
     /// Fichier de repli.
@@ -55,12 +60,22 @@ pub struct SecretStore {
     file_lock: std::sync::Mutex<()>,
 }
 
+fn fallback_file() -> PathBuf {
+    crate::tools::willy_dir().join("secrets.json")
+}
+
+/// Ce fichier garde-t-il des secrets de Willy, sous ce nom ou par un lien ? L'agent ne le lit pas :
+/// il lit sans demander, et ce qu'il lit part dans la conversation, donc sur un téléphone relié.
+pub fn holds(path: &std::path::Path) -> bool {
+    same_file::is_same_file(path, fallback_file()).unwrap_or(false)
+}
+
 /// Le rangement de l'application.
 pub fn store() -> Arc<SecretStore> {
     static STORE: OnceLock<Arc<SecretStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
-            let path = crate::tools::willy_dir().join("secrets.json");
+            let path = fallback_file();
             let vault: Option<Box<dyn Vault>> = if cfg!(debug_assertions) { None } else { Some(Box::new(Keychain)) };
             Arc::new(SecretStore { vault, path, file_lock: Default::default() })
         })
@@ -189,6 +204,13 @@ pub mod tests {
             self.items.lock().unwrap().remove(key);
             Ok(())
         }
+    }
+
+    #[test]
+    fn two_secrets_are_the_same_only_if_every_letter_is() {
+        assert!(same("abc", "abc"));
+        assert!(!same("abc", "abd"));
+        assert!(!same("abc", "abcd"));
     }
 
     fn temp_file() -> PathBuf {

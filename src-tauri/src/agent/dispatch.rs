@@ -467,16 +467,16 @@ pub(crate) async fn ask_permission_for(
     );
     let asked = std::time::Instant::now();
     let decision = tokio::select! {
-        r = rx => r.unwrap_or_else(|_| Decision::from_user("deny".into())),
-        _ = ctx.cancel.cancelled() => Decision::from_user("deny".into()),
+        r = rx => r.unwrap_or_else(|_| Decision::default()),
+        _ = ctx.cancel.cancelled() => Decision::default(),
     };
     let waited = asked.elapsed().as_millis() as u64;
     ctx.state.session(&ctx.session_id, |s| s.waited_ms += waited);
     ctx.state.pending.lock().unwrap().remove(&request_id);
-    if decision.verdict == "always" {
+    if decision.verdict == Verdict::Always {
         ctx.state.session(&ctx.session_id, |s| s.always_allowed.insert(tool.to_string()));
     }
-    let allowed = decision.verdict != "deny";
+    let allowed = decision.verdict != Verdict::Deny;
     ctx.emit(parent, AgentEvent::PermissionResolved { request_id, allowed });
     if let Some(by) = &decision.by {
         let message = match (allowed, decision.reason.as_deref()) {

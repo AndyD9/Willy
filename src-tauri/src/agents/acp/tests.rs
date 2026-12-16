@@ -114,7 +114,7 @@ fn the_plan_and_the_permission_options() {
 #[cfg(unix)]
 mod process {
     use super::*;
-    use crate::state::AppState;
+    use crate::state::{AppState, Verdict};
     use crate::store::Store;
     use tokio_util::sync::CancellationToken;
 
@@ -271,13 +271,13 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         }
 
         /// Répond à la prochaine demande d'autorisation, comme le ferait l'utilisateur.
-        fn answer(&self, verdict: &'static str) -> tokio::task::JoinHandle<()> {
+        fn answer(&self, verdict: Verdict) -> tokio::task::JoinHandle<()> {
             let state = self.state.clone();
             tokio::spawn(async move {
                 loop {
                     let asked = state.pending.lock().unwrap().drain().next();
                     if let Some((_, tx)) = asked {
-                        let _ = tx.send(crate::state::Decision::from_user(verdict.into()));
+                        let _ = tx.send(crate::state::Decision::from_user(verdict));
                         return;
                     }
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -359,7 +359,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     async fn the_user_answers_the_agent_permission_requests() {
         let f = Fixture::new(WRITES);
         f.state.store.set_session_mode(&f.session, "auto").unwrap();
-        let answered = f.answer("allow");
+        let answered = f.answer(Verdict::Allow);
         f.turn("Écris neuf.txt").await;
         answered.await.unwrap();
         let seen = f.seen();
@@ -375,7 +375,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         // Refus : l'agent le sait, et rien n'est écrit.
         std::fs::remove_file(f.dir.join("neuf.txt")).unwrap();
         f.events.lock().unwrap().clear();
-        let answered = f.answer("deny");
+        let answered = f.answer(Verdict::Deny);
         f.turn("Encore").await;
         answered.await.unwrap();
         assert!(f.log("heard.log").contains(r#""optionId":"non""#));

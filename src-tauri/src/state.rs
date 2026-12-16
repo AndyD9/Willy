@@ -34,17 +34,28 @@ pub struct SessionState {
     pub waited_ms: u64,
 }
 
-/// Réponse à une demande d'autorisation : `allow`, `always` ou `deny`, avec la raison d'un
-/// refus et le nom du superviseur quand c'est lui qui répond.
+/// Réponse à une demande d'autorisation. Sans réponse, c'est non.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// Oui, cette fois.
+    Allow,
+    /// Oui, et l'outil ne demandera plus dans cette session.
+    Always,
+    #[default]
+    Deny,
+}
+
+/// Le verdict, avec la raison d'un refus et le nom du superviseur quand c'est lui qui répond.
 #[derive(Debug, Default)]
 pub struct Decision {
-    pub verdict: String,
+    pub verdict: Verdict,
     pub reason: Option<String>,
     pub by: Option<String>,
 }
 
 impl Decision {
-    pub fn from_user(verdict: String) -> Self {
+    pub fn from_user(verdict: Verdict) -> Self {
         Decision { verdict, ..Default::default() }
     }
 }
@@ -92,6 +103,8 @@ pub struct AppState {
     pub machine: crate::machine::Machine,
     /// Les objectifs de l'Assistant et leurs réveils (voir `objectives.rs`).
     pub objectives: crate::objectives::Objectives,
+    /// Les téléphones reliés (voir `remote/`).
+    pub remote: crate::remote::Service,
 }
 
 impl AppState {
@@ -117,6 +130,7 @@ impl AppState {
             acp: Default::default(),
             machine: Default::default(),
             objectives: Default::default(),
+            remote: Default::default(),
         }
     }
 
@@ -169,6 +183,23 @@ impl AppState {
     /// Sessions où un tour est en cours.
     pub fn running(&self) -> Vec<String> {
         self.sessions.lock().unwrap().iter().filter(|(_, s)| s.running.is_some()).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Répond à une demande d'accord. Faux si elle n'attend plus : la première réponse compte.
+    pub fn answer(&self, request_id: &str, decision: Decision) -> bool {
+        let waiting = self.pending.lock().unwrap().remove(request_id);
+        waiting.is_some_and(|tx| tx.send(decision).is_ok())
+    }
+
+    /// Le dossier de la session, et le commit auquel comparer son travail : son point de départ si
+    /// elle est isolée, sinon le dernier commit.
+    pub fn compared(&self, id: &str) -> anyhow::Result<(PathBuf, String)> {
+        Ok((self.store.session_root(id)?, self.store.session(id)?.base.unwrap_or_else(|| "HEAD".into())))
+    }
+
+    /// Projet caché des conversations de l'Assistant, créé au premier appel.
+    pub fn assistant_project(&self) -> anyhow::Result<crate::types::Project> {
+        self.store.assistant_project(&self.data_dir.join("assistant"))
     }
 
     /// Interrompt le tour en cours, s'il y en a un.

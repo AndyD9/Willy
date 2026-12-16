@@ -294,6 +294,37 @@ export interface SystemStatus {
   can_keep_awake: boolean;
 }
 
+/** Un téléphone relié à ce Mac (Réglages → Téléphone). `key` : sa clé publique. */
+export interface Phone {
+  key: string;
+  name: string;
+  /** Secondes depuis 1970. */
+  added: number;
+  seen: number;
+  linked: boolean;
+}
+
+export interface PhonesInfo {
+  /** Faux tant que l'app mobile n'existe pas, sauf dans une version de développement. */
+  available: boolean;
+  /** Ce Mac est joignable par Internet. */
+  online: boolean;
+  error: string | null;
+  phones: Phone[];
+  /** Un QR code est valable en ce moment. */
+  inviting: boolean;
+  /** Un téléphone a lu le QR code et attend la réponse. `number` : celui qu'il affiche aussi. */
+  asking: { key: string; name: string; number: string } | null;
+}
+
+/** De quoi ajouter un téléphone : ce que dit le QR code, son côté en carrés, et son tracé SVG. */
+export interface PhoneInvite {
+  link: string;
+  size: number;
+  path: string;
+  seconds: number;
+}
+
 export interface SessionData {
   messages: StoredMessage[];
   /** Ce qui n'est pas encore en base (réponse en cours, demande d'accord…), à rejouer après `messages`. */
@@ -604,4 +635,9 @@ export const api = {
   setSupervision: (sessionId: string, active: boolean) => call<void>("set_supervision", { sessionId, active }),
   systemStatus: () => call<SystemStatus>("system_status"),
   setOpenAtLogin: (on: boolean) => call<void>("set_open_at_login", { on }),
+  phonesInfo: () => call<PhonesInfo>("phones_info"),
+  phoneInvite: () => call<PhoneInvite>("phone_invite"),
+  phoneInviteCancel: () => call<void>("phone_invite_cancel"),
+  phoneAnswer: (key: string, accept: boolean) => call<void>("phone_answer", { key, accept }),
+  phoneRemove: (key: string) => call<void>("phone_remove", { key }),
 };

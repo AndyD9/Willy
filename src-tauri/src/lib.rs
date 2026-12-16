@@ -20,6 +20,7 @@ mod machine;
 mod mcp;
 mod objectives;
 mod orchestrator;
+mod remote;
 mod runner;
 mod secrets;
 mod servers;
@@ -90,15 +91,12 @@ pub fn run() {
             let state = Arc::new(AppState::new(store, dir));
             // La fenêtre est un client comme un autre, abonné tant que l'app tourne.
             let window = app.handle().clone();
-            let (watching, _) = state.feed.subscribe(
-                None,
-                Box::new(move |event| {
-                    let _ = match &event.what {
-                        Happening::Agent(_) => window.emit("agent", event),
-                        Happening::Signal { name, payload } => window.emit(name, payload),
-                    };
-                }),
-            );
+            let watching = state.feed.subscribe(Box::new(move |event| {
+                let _ = match &event.what {
+                    Happening::Agent(_) => window.emit("agent", event),
+                    Happening::Signal { name, payload } => window.emit(name, payload),
+                };
+            }));
             app.manage(watching);
             if state.store.settings()?.keep_awake && let Err(e) = state.awake.set(true) {
                 eprintln!("impossible de garder le Mac éveillé : {e}");
@@ -107,7 +105,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 servers::close_orphans(&started.data_dir);
                 browser::close_orphans(&started.data_dir).await;
-                supervise::apply(&started).await
+                supervise::apply(&started).await;
+                remote::apply(&started).await
             });
             // Les réveils des objectifs de l'Assistant, tant que l'app tourne.
             tauri::async_runtime::spawn(objectives::run(state.clone()));
@@ -237,6 +236,11 @@ pub fn run() {
             commands::objectives::objective_seen,
             commands::objectives::objectives_stop_all,
             commands::objectives::memory_open,
+            commands::phones::phones_info,
+            commands::phones::phone_invite,
+            commands::phones::phone_invite_cancel,
+            commands::phones::phone_answer,
+            commands::phones::phone_remove,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
@@ -264,6 +268,7 @@ pub fn run() {
                 state.browsers.close_all();
                 state.servers.close_all();
                 state.machine.shutdown();
+                remote::close(&state);
                 let _ = state.awake.set(false);
             }
             _ => {}

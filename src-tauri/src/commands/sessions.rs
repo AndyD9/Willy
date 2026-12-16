@@ -29,8 +29,8 @@ pub(crate) async fn create_session(
     let mut session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
     if let Some(agent) = agent {
         session = super::agents::assign(&state, &session, &agent)?;
+        state.signal("sessions", &project_id);
     }
-    state.signal("sessions", &project_id);
     Ok(session)
 }
 
@@ -91,26 +91,28 @@ pub(crate) fn read_image(state: S, session_id: String, name: String) -> Result<t
 /// sinon par rapport au dernier commit. None si le dossier n'est pas un dépôt git.
 #[tauri::command]
 pub(crate) async fn session_changes(state: S<'_>, id: String) -> Result<Option<worktree::Changes>, String> {
-    let session = state.store.session(&id).map_err(e)?;
-    let root = state.store.session_root(&id).map_err(e)?;
-    let base = session.base.unwrap_or_else(|| "HEAD".into());
+    changes(&state, &id).await.map_err(e)
+}
+
+pub(crate) async fn changes(state: &AppState, id: &str) -> anyhow::Result<Option<worktree::Changes>> {
+    let (root, base) = state.compared(id)?;
     tauri::async_runtime::spawn_blocking(move || {
         if !worktree::is_repo(&root) {
             return Ok(None);
         }
         worktree::changes(&root, &base).map(Some)
     })
-    .await
-    .map_err(e)?
-    .map_err(e)
+    .await?
 }
 
 #[tauri::command]
 pub(crate) async fn session_diff(state: S<'_>, id: String) -> Result<String, String> {
-    let session = state.store.session(&id).map_err(e)?;
-    let root = state.store.session_root(&id).map_err(e)?;
-    let base = session.base.unwrap_or_else(|| "HEAD".into());
-    tauri::async_runtime::spawn_blocking(move || worktree::diff(&root, &base)).await.map_err(e)?.map_err(e)
+    diff(&state, &id).await.map_err(e)
+}
+
+pub(crate) async fn diff(state: &AppState, id: &str) -> anyhow::Result<String> {
+    let (root, base) = state.compared(id)?;
+    tauri::async_runtime::spawn_blocking(move || worktree::diff(&root, &base)).await?
 }
 
 /// Change le mode d'autorisation d'une session ; il devient aussi celui des prochaines sessions.
@@ -150,7 +152,7 @@ pub(crate) struct SessionData {
     /// Ce qui n'est pas encore en base : réponse en cours d'écriture, demandes d'accord, erreur du
     /// dernier tour. À rejouer après `messages`, puis les événements de numéro supérieur à `seq`.
     live: Vec<EventEnvelope>,
-    seq: u64,
+    pub(crate) seq: u64,
     /// Message qui partira à la fin du tour.
     queued: Option<Draft>,
     /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
@@ -168,7 +170,7 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
 }
 
 /// Tout ce qu'il faut pour afficher une session, même en plein tour.
-fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
+pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
     let root = state.store.session_root(id)?;
     let settings = state.store.settings()?;
     let (now, messages) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id)));
@@ -268,9 +270,9 @@ mod tests {
         // La réponse et la suite portent des numéros plus grands : rien n'est rejoué deux fois.
         let next: Arc<std::sync::Mutex<Vec<u64>>> = Arc::default();
         let sink = next.clone();
-        let (_link, _) = state.feed.subscribe(None, Box::new(move |e| sink.lock().unwrap().push(e.seq)));
+        let _link = state.feed.subscribe(Box::new(move |e| sink.lock().unwrap().push(e.seq)));
         let tx = state.pending.lock().unwrap().remove(request_id).unwrap();
-        tx.send(crate::state::Decision::from_user("allow".into())).unwrap();
+        tx.send(crate::state::Decision::from_user(crate::state::Verdict::Allow)).unwrap();
         while state.is_running(&id) {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }

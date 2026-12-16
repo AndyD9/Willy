@@ -202,14 +202,10 @@ pub(crate) fn skip_step(state: S, session_id: String, index: usize) {
 
 #[tauri::command]
 pub(crate) fn cancel_turn(state: S, session_id: String) {
-    state.cancel(&session_id);
-    // Les recadrages en attente visaient le tour arrêté.
-    state.session(&session_id, |s| s.steer.clear());
+    runner::cancel(&state, &session_id);
 }
 
 #[tauri::command]
-pub(crate) fn respond_permission(state: S, request_id: String, decision: String) {
-    if let Some(tx) = state.pending.lock().unwrap().remove(&request_id) {
-        let _ = tx.send(crate::state::Decision::from_user(decision));
-    }
+pub(crate) fn respond_permission(state: S, request_id: String, decision: crate::state::Verdict) {
+    state.answer(&request_id, crate::state::Decision::from_user(decision));
 }

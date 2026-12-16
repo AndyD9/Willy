@@ -12,6 +12,7 @@ pub(crate) mod index;
 pub(crate) mod machine;
 pub(crate) mod mcp;
 pub(crate) mod objectives;
+pub(crate) mod phones;
 pub(crate) mod projects;
 pub(crate) mod sessions;
 pub(crate) mod servers;

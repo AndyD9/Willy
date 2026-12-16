@@ -10,6 +10,7 @@ import { AgentSections } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { Choice, Group, Row, Select } from "./settings/fields";
+import { PhoneSection } from "./settings/PhoneSection";
 import { RolesSection } from "./settings/RolesSection";
 import { ServersSection } from "./settings/ServersSection";
 import { SkillsSection } from "./settings/SkillsSection";
@@ -33,7 +34,7 @@ interface Props {
   onTab: (tab: SettingsTab) => void;
 }
 
-export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system";
+export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system" | "phone";
 
 const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; label: string }[] }[] = [
   {
@@ -43,6 +44,7 @@ const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; 
       { id: "agent", label: "Agent" },
       { id: "look", label: "Apparence" },
       { id: "system", label: "Système" },
+      { id: "phone", label: "Téléphone" },
     ],
   },
   {
@@ -193,7 +195,11 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     };
   }, [projectId, tab]);
 
-  const groups = SECTIONS.filter((g) => assistant || !g.assistant);
+  // Pas d'app mobile à relier pour l'instant : la section n'est là qu'en développement.
+  const [phone, setPhone] = useState(false);
+  useEffect(() => void api.phonesInfo().then((i) => setPhone(i.available), () => {}), []);
+
+  const groups = SECTIONS.filter((g) => assistant || !g.assistant).map((g) => ({ ...g, items: g.items.filter((t) => phone || t.id !== "phone") }));
   const current = groups.flatMap((g) => g.items).find((t) => t.id === tab) ?? SECTIONS[0].items[0];
   const sections: Record<SettingsTab, () => ReactNode> = {
     models: () => (
@@ -205,6 +211,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     agent: () => <AgentSections settings={s} onChange={patch} />,
     look: () => <LookSection />,
     system: () => <SystemSection settings={s} onChange={patch} />,
+    phone: () => <PhoneSection />,
     skills: () => <SkillsSection projectId={projectId} onChange={onSkillsChange} />,
     mcp: () => <ConnectorsSection projectId={projectId} />,
     cli: () => <AgentsSection settings={s} onChange={patch} />,

@@ -143,6 +143,27 @@ restent à toi. La session s'affiche en direct dans l'app, les messages du super
 tels ; tu peux y écrire aussi, et **Reprendre la main** lui retire l'accès. L'app doit rester ouverte.
 Conception et suite : [docs/PLAN-superviseur.md](PLAN-superviseur.md).
 
+## Willy depuis un téléphone
+
+En préparation ([plan](PLAN-mobile.md)) : le Mac sait répondre, l'app mobile n'existe pas encore. La
+section Réglages → **Téléphone** ne se montre donc que dans une version de développement, et une
+version publiée n'écoute rien.
+
+- **Ajouter** : le Mac affiche un QR code valable deux minutes et une seule fois, puis demande de
+  confirmer le téléphone qui l'a lu. Sans téléphone ajouté, rien n'écoute.
+- **Liaison** : chiffrée d'une clé à l'autre (iroh), en direct si possible, sinon par un relais public
+  qui ne peut pas la lire. Aucun port à ouvrir, aucun compte. La clé du Mac est dans le trousseau.
+- **Droits** : une liste fermée (`remote/src/protocol.rs`). Lire projets, sessions et modifications ;
+  écrire, créer une session ou un objectif, arrêter ; répondre oui ou non à une demande, jamais
+  « toujours ». Ni terminal, ni réglages, ni connecteurs, ni secrets, ni suppression, ni mode.
+- **Retirer** un téléphone coupe sa liaison aussitôt.
+
+Pour l'essayer sans téléphone, avec le lien de « Copier le lien » :
+
+```bash
+cd src-tauri && cargo run -p willy-remote --example phone -- /tmp/faux-telephone 'willy://telephone/…'
+```
+
 ## L'Assistant
 
 **Assistant**, dans la barre latérale, ouvre l'Assistant ; **Sessions** ou un dossier ouvrent Code. La partie
@@ -357,6 +378,9 @@ src-tauri/src/           Cœur en Rust
                          coupure ; feed/live.rs (ce qu'un tour a de visible sans être encore en base)
   awake.rs               « Garder ce Mac éveillé » (caffeinate)
   objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
+  remote/                Liaison avec un téléphone, côté Mac : mod.rs (téléphones connus, ajout, allumage)
+                         · link.rs (une liaison) · commands.rs (commandes permises) · watch.rs (ce qu'il
+                         voit passer). Les messages et le côté téléphone sont dans remote/, à la racine
   supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
                          (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
                          (événements condensés de chaque session)
@@ -616,7 +640,7 @@ ignore les marges d'un `<select>` nu.
 
 ```bash
 cd src-tauri
-cargo test                                # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
+cargo test --workspace                    # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
 cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
   cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server

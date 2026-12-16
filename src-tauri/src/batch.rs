@@ -60,10 +60,13 @@ pub async fn launch(
                 for s in sessions {
                     discard(state, &project.path, s).await;
                 }
+                state.signal("sessions", project_id);
                 return Err(err);
             }
         }
     }
+    // Chaque session est annoncée à sa création, avant de savoir son lot et son moteur.
+    state.signal("sessions", project_id);
     for session in &sessions {
         if let Err(err) = runner::send(state, &session.id, message.clone()) {
             // Les autres moteurs partent quand même ; celui-ci dit pourquoi dans son fil.

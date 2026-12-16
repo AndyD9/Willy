@@ -16,28 +16,27 @@ fn ask(id: &str) -> EventEnvelope {
 /// Ce qu'un client a reçu : le numéro, et le texte ou le genre.
 type Seen = Arc<Mutex<Vec<(u64, String)>>>;
 
+/// Ce qu'un événement dit, en court.
+fn said(e: &Numbered) -> (u64, String) {
+    let what = match &e.what {
+        Happening::Agent(EventEnvelope { event: AgentEvent::TextDelta { text }, .. }) => text.clone(),
+        other => serde_json::to_value(other).unwrap()["kind"].as_str().unwrap().into(),
+    };
+    (e.seq, what)
+}
+
 /// Un client qui note ce qu'il reçoit.
-fn client(feed: &Feed, from: Option<&Position>) -> (Subscription, Resume, Seen) {
+fn client(feed: &Feed) -> (Subscription, Seen) {
     let seen = Seen::default();
     let sink = seen.clone();
-    let (sub, resume) = feed.subscribe(
-        from,
-        Box::new(move |e| {
-            let what = match &e.what {
-                Happening::Agent(EventEnvelope { event: AgentEvent::TextDelta { text }, .. }) => text.clone(),
-                other => serde_json::to_value(other).unwrap()["kind"].as_str().unwrap().into(),
-            };
-            sink.lock().unwrap().push((e.seq, what));
-        }),
-    );
-    (sub, resume, seen)
+    (feed.subscribe(Box::new(move |e| sink.lock().unwrap().push(said(e)))), seen)
 }
 
 #[test]
 fn every_client_gets_the_same_numbered_events_until_it_leaves() {
     let feed = Feed::default();
-    let (_a, _, window) = client(&feed, None);
-    let (b, _, phone) = client(&feed, None);
+    let (_a, window) = client(&feed);
+    let (b, phone) = client(&feed);
     feed.agent(&text("un"));
     feed.signal("settings", "");
     assert_eq!(*window.lock().unwrap(), [(1, "un".to_string()), (2, "signal".into())]);
@@ -51,7 +50,7 @@ fn every_client_gets_the_same_numbered_events_until_it_leaves() {
 #[test]
 fn events_published_from_several_threads_arrive_in_order() {
     let feed = Feed::default();
-    let (_w, _, seen) = client(&feed, None);
+    let (_w, seen) = client(&feed);
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| (0..500).for_each(|_| feed.agent(&text("x"))));
@@ -64,20 +63,14 @@ fn events_published_from_several_threads_arrive_in_order() {
 #[test]
 fn a_client_cut_in_the_middle_of_a_text_gets_the_rest_and_only_that() {
     let feed = Feed::default();
-    let (link, _, before) = client(&feed, None);
     feed.agent(&text("Je "));
     let at = feed.position();
-    drop(link);
     feed.agent(&text("lis "));
-    feed.agent(&text("le "));
-    let (_back, resume, after) = client(&feed, Some(&at));
-    feed.agent(&text("fichier."));
-    assert_eq!(resume, Resume::Continued);
-    let whole: String = before.lock().unwrap().iter().chain(after.lock().unwrap().iter()).map(|e| e.1.as_str()).collect();
-    assert_eq!(whole, "Je lis le fichier.");
+    feed.agent(&text("le fichier."));
+    let missed: Vec<_> = feed.since(&at).unwrap().iter().map(said).collect();
+    assert_eq!(missed, [(2, "lis ".to_string()), (3, "le fichier.".into())]);
     // Rien de manqué : il continue, sans rien recevoir de plus.
-    let (_up_to_date, resume, seen) = client(&feed, Some(&feed.position()));
-    assert_eq!((resume, seen.lock().unwrap().len()), (Resume::Continued, 0));
+    assert!(feed.since(&feed.position()).unwrap().is_empty());
 }
 
 #[test]
@@ -87,17 +80,14 @@ fn a_client_gone_for_too_long_or_from_another_launch_reads_again() {
     let old = feed.position();
     let other = Position { launch: "avant".into(), ..old.clone() };
     let ahead = Position { seq: 99, ..old.clone() };
-    for from in [None, Some(&other), Some(&ahead)] {
-        let (_s, resume, seen) = client(&feed, from);
-        assert_eq!((resume, seen.lock().unwrap().len()), (Resume::Reread, 0), "{from:?}");
-    }
+    assert!(feed.since(&other).is_none() && feed.since(&ahead).is_none());
     // De gros résultats d'outils poussent les plus anciens dehors.
     let content = "x".repeat(KEPT_BYTES / 4);
     for _ in 0..6 {
         feed.agent(&env(AgentEvent::ToolResult { id: "t".into(), content: content.clone(), is_error: false, images: vec![] }));
     }
     assert!(feed.inner.lock().unwrap().recent_bytes <= KEPT_BYTES);
-    assert_eq!(client(&feed, Some(&old)).1, Resume::Reread);
+    assert!(feed.since(&old).is_none());
 }
 
 fn replayed(feed: &Feed) -> Vec<serde_json::Value> {
@@ -121,6 +111,7 @@ fn the_snapshot_holds_what_is_not_stored_yet() {
     feed.agent(&ask("p2"));
     feed.agent(&env(AgentEvent::PermissionResolved { request_id: "p1".into(), allowed: true }));
     assert_eq!(feed.asks("s"), ["p2"]);
+    assert_eq!(feed.all_asks().len(), 1);
     let live = replayed(&feed);
     assert_eq!(live.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["tool_call", "permission_request"]);
     assert_eq!(live[1]["detail"], "cargo test");
@@ -141,7 +132,7 @@ fn events_have_the_shape_the_clients_read() {
     let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
     let sink = seen.clone();
     let feed = Feed::default();
-    let (_link, _) = feed.subscribe(None, Box::new(move |e| sink.lock().unwrap().push(serde_json::to_value(e).unwrap())));
+    let _link = feed.subscribe(Box::new(move |e| sink.lock().unwrap().push(serde_json::to_value(e).unwrap())));
     feed.agent(&env(AgentEvent::TurnEnd { outcome: Outcome::Failed, next: true }));
     feed.signal("sessions", "p1");
     assert_eq!(

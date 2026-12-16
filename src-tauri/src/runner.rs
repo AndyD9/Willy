@@ -194,6 +194,13 @@ pub fn follow_up(state: &Arc<AppState>, session_id: &str, texts: Vec<String>) {
     }
 }
 
+/// Arrête le tour en cours, à la demande de l'utilisateur.
+pub fn cancel(state: &Arc<AppState>, session_id: &str) {
+    state.cancel(session_id);
+    // Les recadrages en attente visaient le tour arrêté.
+    state.session(session_id, |s| s.steer.clear());
+}
+
 /// Crée une session, isolée dans son propre worktree git si `isolated`.
 pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: bool) -> Result<Session> {
     let session = state.store.create_session(project_id)?;
@@ -212,6 +219,7 @@ pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: b
             }
         }
     }
+    state.signal("sessions", project_id);
     state.store.session(&session.id)
 }
 

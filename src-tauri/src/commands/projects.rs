@@ -12,7 +12,7 @@ pub(crate) fn list_projects(state: S) -> Result<Vec<Project>, String> {
 /// Projet caché des conversations de l'Assistant, créé au premier appel.
 #[tauri::command]
 pub(crate) fn assistant_project(state: S) -> Result<Project, String> {
-    state.store.assistant_project(&state.data_dir.join("assistant")).map_err(e)
+    state.assistant_project().map_err(e)
 }
 
 #[tauri::command]

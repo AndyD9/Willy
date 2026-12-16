@@ -14,6 +14,9 @@ edition = "2024"
 name = "willy_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[workspace]
+members = ["../remote"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -55,7 +58,11 @@ tar = "0.4"
 # Place libre et clonage du disque de la machine (machine.rs, machine/snapshots.rs), arrêt d'un
 # serveur lancé par l'agent avec toute sa descendance (servers/process.rs).
 libc = "0.2"
-
+# Reconnaître un fichier sous un autre nom (tools/fs.rs).
+same-file = "1"
+# Liaison avec un téléphone (remote/), et le QR code qui l'ajoute.
+willy-remote = { path = "../remote" }
+qrcodegen = "1.8"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

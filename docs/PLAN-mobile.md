@@ -1,8 +1,8 @@
 # Willy à distance : l'app mobile (plan)
 
-Plan du 16 décembre 2026. **État** : direction validée par l'utilisateur. L'étape 1
-est faite. L'étape 0 a donné de bons résultats sur un seul Mac ; l'essai entre deux réseaux attend
-l'iPhone. Prochaine étape : la 2, la liaison.
+Plan du 16 décembre 2026. **État** : direction validée par l'utilisateur. Les étapes 1
+et 2 sont faites. L'étape 0 a donné de bons résultats sur un seul Mac ; l'essai entre deux réseaux
+attend l'iPhone. Prochaine étape : la 3, l'app, qui demande Xcode et une maquette validée.
 
 **L'idée.** Willy tourne en continu sur un Mac distant. Le téléphone est sa télécommande : donner un
 objectif, répondre à une demande d'accord, voir ce qui a été fait, arrêter. C'est l'idée du Remote
@@ -139,7 +139,7 @@ les épingles, et fermer une session supprimée depuis un autre écran.
 **À régler sur le Mac distant, hors de Willy** : avec FileVault, un Mac peut attendre son mot de
 passe après une coupure de courant, et Willy ne repart qu'après. Un portable doit rester ouvert.
 
-## Étape 2 : la liaison (M)
+## Étape 2 : la liaison (M), faite le 16 décembre 2026
 
 - **`remote/`**, petite bibliothèque Rust commune au Mac et au téléphone : messages, appairage,
   connexion. L'app mobile ne dépend pas de `src-tauri`, qui embarque terminal, navigateur et index.
@@ -154,6 +154,28 @@ passe après une coupure de courant, et Willy ne repart qu'après. Un portable d
 - **Éteint par défaut** : rien n'écoute tant qu'aucun téléphone n'a été ajouté.
 - **Tests** : clé inconnue, code périmé ou déjà servi, commande hors liste, téléphone retiré en pleine
   liaison. Puis `/security-review` avant toute fusion.
+
+**Ce qui a été fait, et ce qui diffère du plan**
+
+- **Un flux par demande**, pas un seul pour toutes : un diff long à calculer ne retarde pas un accord.
+- **Le contenu d'une session passe par le suivi**, pas par une commande : le Mac envoie la session
+  puis sa suite, dans l'ordre. Deux flux séparés auraient pu montrer deux fois un texte regroupé.
+- **Les messages du Mac sont compressés** au-delà de 1 Ko. La plus longue conversation de ce Mac fait
+  876 Ko : environ 7 secondes par un relais, moins de 2 une fois compressée.
+- **Un message du téléphone n'a pas de pièce jointe** : c'est un chemin du Mac, lu sans demander.
+- **Un nombre à comparer** s'affiche sur les deux écrans pendant la confirmation : le nom, seul, est
+  choisi par celui qui appelle.
+- **Une session créée du téléphone** prend le mode d'autorisation réglé sur le Mac. Jamais Yolo : il
+  reste propre à la session où on l'a choisi.
+- **Relecture de sécurité** : ni l'appairage, ni la liste de commandes, ni le retrait ne se contournent.
+  Corrigé après elle : l'agent ne peut plus lire le fichier de secrets de Willy, qu'il aurait recopié
+  dans la conversation. **À décider avant l'étape 3** : dans un projet, l'agent lit tout fichier du Mac
+  sans demander, même hors du projet. Un téléphone volé et déverrouillé peut donc se faire lire une clé
+  SSH sans que Face ID soit demandé.
+- **Caché dans les versions publiées** tant que l'app mobile n'existe pas (`AVAILABLE`,
+  `src-tauri/src/remote/mod.rs`) : pas de section Téléphone, et rien n'écoute. À ouvrir à l'étape 3.
+- **Essayé** avec un faux téléphone (`remote/examples/phone.rs`) et la vraie app, par Internet, sur le
+  même Mac : relié en 337 ms, tour complet avec accord, retour de veille en 18 ms, clé inconnue refusée.
 
 ## Étape 3 : l'app iPhone (L)
 

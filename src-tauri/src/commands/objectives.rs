@@ -1,12 +1,8 @@
 //! Les objectifs de l'Assistant et sa mémoire (voir `objectives.rs`).
 
 use super::{S, e};
-use crate::clock::now_secs;
-use crate::objectives::{self, DEFAULT_BUDGET_MINUTES, Objective, State};
+use crate::objectives::{self, Objective, State};
 use crate::types::Session;
-
-/// Longueur au plus du titre d'un objectif, tiré de son but.
-const TITLE_MAX: usize = 60;
 
 #[tauri::command]
 pub(crate) fn objectives_list(state: S) -> Vec<Objective> {
@@ -16,50 +12,13 @@ pub(crate) fn objectives_list(state: S) -> Vec<Objective> {
 /// Crée un objectif : une conversation de l'Assistant, dont le premier message est le but.
 #[tauri::command]
 pub(crate) fn objective_create(state: S, goal: String, budget_minutes: Option<u32>) -> Result<Session, String> {
-    let goal = goal.trim().to_string();
-    if goal.is_empty() {
-        return Err("Dis ce que Willy doit poursuivre.".into());
-    }
-    let project = state.store.assistant_project(&state.data_dir.join("assistant")).map_err(e)?;
-    let session = state.store.create_session(&project.id).map_err(e)?;
-    let first_line = goal.lines().next().unwrap_or_default();
-    let title: String = first_line.chars().take(TITLE_MAX).collect();
-    let title = if title.len() < first_line.len() { format!("{}…", title.trim_end()) } else { title };
-    state.store.rename_session(&session.id, &title).map_err(e)?;
-    let now = now_secs();
-    state.objectives.with(&state.data_dir, |l| {
-        l.push(Objective {
-            session_id: session.id.clone(),
-            goal: goal.clone(),
-            state: State::Active,
-            created: now,
-            wake: None,
-            budget_minutes: budget_minutes.unwrap_or(DEFAULT_BUDGET_MINUTES).max(1),
-            used_day: String::new(),
-            used_secs: 0,
-            seen: now,
-            log: vec![],
-        })
-    });
-    state.signal("objectives", "");
-    crate::runner::send(&state, &session.id, format!("Nouvel objectif : {goal}").into()).map_err(e)?;
-    state.store.session(&session.id).map_err(e)
+    objectives::create(&state, &goal, budget_minutes).map_err(e)
 }
 
 /// Pause (plus de réveil), reprise, ou fini.
 #[tauri::command]
 pub(crate) fn objective_set_state(state: S, session_id: String, value: State) -> Result<(), String> {
-    state
-        .objectives
-        .update(&state.data_dir, &session_id, |o| {
-            o.state = value;
-            if value == State::Done {
-                o.wake = None;
-            }
-        })
-        .map_err(e)?;
-    state.signal("objectives", "");
-    Ok(())
+    objectives::set_state(&state, &session_id, value).map_err(e)
 }
 
 #[tauri::command]
@@ -78,9 +37,7 @@ pub(crate) fn objective_wake_now(state: S, session_id: String) -> Result<(), Str
 /// L'utilisateur a vu l'objectif : son journal est lu jusqu'ici.
 #[tauri::command]
 pub(crate) fn objective_seen(state: S, session_id: String) {
-    if state.objectives.update(&state.data_dir, &session_id, |o| o.seen = now_secs()).is_ok() {
-        state.signal("objectives", "");
-    }
+    objectives::seen(&state, &session_id);
 }
 
 /// Arrêt d'urgence : objectifs en pause, tours de l'Assistant arrêtés, machine en pause.

@@ -46,11 +46,6 @@ fn local_origin(headers: &HeaderMap) -> bool {
     matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// Comparaison sans sortie anticipée, pour ne rien laisser deviner du jeton par le temps de réponse.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 fn authorized(state: &AppState, headers: &HeaderMap) -> bool {
     let Ok(token) = super::token(state) else { return false };
     let given = headers
@@ -58,7 +53,7 @@ fn authorized(state: &AppState, headers: &HeaderMap) -> bool {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    same(given.trim().as_bytes(), token.as_bytes())
+    crate::secrets::same(given.trim(), &token)
 }
 
 fn json_response(status: StatusCode, body: Value, session: Option<String>) -> Response {
@@ -141,12 +136,5 @@ mod tests {
         assert!(!with("https://evil.example"));
         assert!(!with("http://localhost.evil.example:80"));
         assert!(!with("null"));
-    }
-
-    #[test]
-    fn token_comparison() {
-        assert!(same(b"abc", b"abc"));
-        assert!(!same(b"abc", b"abd"));
-        assert!(!same(b"abc", b"abcd"));
     }
 }

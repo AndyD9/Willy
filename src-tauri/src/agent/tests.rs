@@ -653,7 +653,7 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     };
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    tx.send(Decision::from_user("allow".into())).unwrap();
+    tx.send(Decision::from_user(Verdict::Allow)).unwrap();
     turn.await.unwrap();
     // Le tour tient dans `total` et l'attente dure au moins 400 ms : sans dépendre de la vitesse
     // de la machine, au plus `total - 400` ms de travail (1 ms d'arrondi).
@@ -949,7 +949,7 @@ async fn real_model_asks_for_internet() {
             if let AgentEvent::PermissionRequest { request_id, tool, detail, .. } = &e.event {
                 seen.lock().unwrap().push(format!("{tool} : {detail}"));
                 if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
-                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                    let _ = tx.send(crate::state::Decision::from_user(Verdict::Allow));
                 }
             }
         }),
@@ -1086,7 +1086,7 @@ async fn real_model_asks_for_a_folder() {
             if let AgentEvent::PermissionRequest { request_id, title, detail, .. } = &e.event {
                 seen.lock().unwrap().push(format!("{title} : {detail}"));
                 if let Some(tx) = st.pending.lock().unwrap().remove(request_id) {
-                    let _ = tx.send(crate::state::Decision::from_user("allow".into()));
+                    let _ = tx.send(crate::state::Decision::from_user(Verdict::Allow));
                 }
             }
         }),
@@ -1132,14 +1132,11 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
     let state = Arc::new(state);
     let signals: Arc<Mutex<Vec<String>>> = Arc::default();
     let sink = signals.clone();
-    let watch = state.feed.subscribe(
-        None,
-        Box::new(move |event| {
-            if let crate::feed::Happening::Signal { name, payload } = &event.what {
-                sink.lock().unwrap().push(format!("{name}:{payload}"));
-            }
-        }),
-    );
+    let watch = state.feed.subscribe(Box::new(move |event| {
+        if let crate::feed::Happening::Signal { name, payload } = &event.what {
+            sink.lock().unwrap().push(format!("{name}:{payload}"));
+        }
+    }));
     // Gardé jusqu'à la fin du test.
     std::mem::forget(watch);
     let ctx = Ctx {
@@ -1258,14 +1255,11 @@ async fn until(what: &str, ready: impl Fn() -> bool) {
 fn watch(state: &AppState) -> (crate::feed::Subscription, Arc<Mutex<Vec<AgentEvent>>>) {
     let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
     let sink = seen.clone();
-    let (sub, _) = state.feed.subscribe(
-        None,
-        Box::new(move |e| {
-            if let crate::feed::Happening::Agent(env) = &e.what {
-                sink.lock().unwrap().push(env.event.clone());
-            }
-        }),
-    );
+    let sub = state.feed.subscribe(Box::new(move |e| {
+        if let crate::feed::Happening::Agent(env) = &e.what {
+            sink.lock().unwrap().push(env.event.clone());
+        }
+    }));
     (sub, seen)
 }
 
@@ -1287,12 +1281,12 @@ async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
 
     // Deux réponses à la même demande : la première compte, la seconde ne trouve plus rien.
     let request = state.feed.asks(&id).remove(0);
-    let answer = |verdict: &str| match state.pending.lock().unwrap().remove(&request) {
-        Some(tx) => tx.send(Decision::from_user(verdict.into())).is_ok(),
+    let answer = |verdict: Verdict| match state.pending.lock().unwrap().remove(&request) {
+        Some(tx) => tx.send(Decision::from_user(verdict)).is_ok(),
         None => false,
     };
-    assert!(answer("allow"));
-    assert!(!answer("deny"));
+    assert!(answer(Verdict::Allow));
+    assert!(!answer(Verdict::Deny));
 
     let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
     until("deux tours", || ends() == 2 && !state.is_running(&id)).await;

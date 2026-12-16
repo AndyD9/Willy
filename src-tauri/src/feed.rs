@@ -1,5 +1,5 @@
-//! Ce qui se passe dans Willy, raconté à tous ceux qui regardent : la fenêtre, et bientôt un
-//! téléphone (docs/PLAN-mobile.md). Chaque événement reçoit un numéro, et les derniers sont
+//! Ce qui se passe dans Willy, raconté à tous ceux qui regardent : la fenêtre, et les
+//! téléphones reliés (`remote/`). Chaque événement reçoit un numéro, et les derniers sont
 //! gardés : un client coupé un moment demande la suite au lieu de tout relire.
 //!
 //! - `Feed` : numérotation, abonnés, reprise ;
@@ -13,6 +13,7 @@ mod tests;
 use crate::types::*;
 use live::Live;
 use serde::Serialize;
+pub use willy_remote::protocol::Position;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -55,22 +56,6 @@ pub struct Numbered {
     pub seq: u64,
     #[serde(flatten)]
     pub what: Happening,
-}
-
-/// Où en est un client : le lancement de Willy qu'il suivait, et le dernier numéro reçu.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Position {
-    pub launch: String,
-    pub seq: u64,
-}
-
-/// Ce qu'un abonné doit faire en arrivant.
-#[derive(Debug, PartialEq)]
-pub enum Resume {
-    /// Il a reçu tout ce qu'il avait manqué.
-    Continued,
-    /// Trop ancien, ou Willy a été relancé : il doit relire les sessions qu'il montre.
-    Reread,
 }
 
 /// Reçoit les événements, dans l'ordre. Appelé sous le verrou du fil : il doit rendre la main
@@ -149,22 +134,27 @@ impl Feed {
         }
     }
 
-    /// Ajoute un client. `from` : où il en était ; il reçoit d'abord ce qu'il a manqué, sans trou
-    /// ni doublon avec la suite.
-    pub fn subscribe(&self, from: Option<&Position>, sink: Sink) -> (Subscription, Resume) {
+    /// Ajoute un client : il reçoit ce qui suit.
+    pub fn subscribe(&self, sink: Sink) -> Subscription {
         let mut inner = self.inner.lock().unwrap();
-        let known = from.filter(|p| p.launch == self.launch && p.seq <= inner.seq).filter(|p| {
-            // Le premier événement qu'il n'a pas est encore là (ou il les a tous).
-            p.seq == inner.seq || inner.recent.front().is_some_and(|e| e.seq <= p.seq + 1)
-        });
-        if let Some(p) = known {
-            inner.recent.iter().filter(|e| e.seq > p.seq).for_each(&sink);
-        }
-        let resume = if known.is_some() { Resume::Continued } else { Resume::Reread };
         let id = inner.next_sink;
         inner.next_sink += 1;
         inner.sinks.push((id, sink));
-        (Subscription { id, inner: self.inner.clone() }, resume)
+        Subscription { id, inner: self.inner.clone() }
+    }
+
+    pub fn position(&self) -> Position {
+        Position { launch: self.launch.clone(), seq: self.inner.lock().unwrap().seq }
+    }
+
+    /// Ce qui s'est passé depuis `at`, sans trou. Rien de sûr à donner (trop ancien, ou Willy a été
+    /// relancé) : `None`, et le client relit les sessions qu'il montre.
+    pub fn since(&self, at: &Position) -> Option<Vec<Numbered>> {
+        let inner = self.inner.lock().unwrap();
+        // Le premier événement qu'il n'a pas est encore là (ou il les a tous).
+        let kept = at.seq == inner.seq || inner.recent.front().is_some_and(|e| e.seq <= at.seq + 1);
+        let known = at.launch == self.launch && at.seq <= inner.seq && kept;
+        known.then(|| inner.recent.iter().skip_while(|e| e.seq <= at.seq).cloned().collect())
     }
 
     pub fn snapshot(&self, session: &str) -> Snapshot {
@@ -176,6 +166,11 @@ impl Feed {
     /// Demandes d'accord encore sans réponse dans la session.
     pub fn asks(&self, session: &str) -> Vec<String> {
         self.inner.lock().unwrap().live.get(session).map(Live::asks).unwrap_or_default()
+    }
+
+    /// Demandes d'accord encore sans réponse, dans toutes les sessions.
+    pub fn all_asks(&self) -> Vec<EventEnvelope> {
+        self.inner.lock().unwrap().live.values().flat_map(Live::waiting).cloned().collect()
     }
 
     /// Dernier outil lancé et pas encore fini, dans ce fil de la session.
@@ -192,10 +187,5 @@ impl Feed {
 
     pub fn forget(&self, session: &str) {
         self.inner.lock().unwrap().live.remove(session);
-    }
-
-    #[cfg(test)]
-    fn position(&self) -> Position {
-        Position { launch: self.launch.clone(), seq: self.inner.lock().unwrap().seq }
     }
 }

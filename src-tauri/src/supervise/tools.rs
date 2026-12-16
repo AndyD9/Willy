@@ -329,19 +329,18 @@ fn wait_report(state: &AppState, id: &str, entries: &[Entry], next: u64, reasoni
 fn permission(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let id = claim(state, client, args)?;
     let request_id = str_arg(args, "request_id")?;
-    let verdict = str_arg(args, "decision")?;
-    if !["allow", "always", "deny"].contains(&verdict) {
-        bail!("unknown decision: {verdict} (allow, always or deny)");
-    }
+    let said = str_arg(args, "decision")?;
+    let Ok(verdict) = serde_json::from_value(said.into()) else {
+        bail!("unknown decision: {said} (allow, always or deny)");
+    };
     if !state.feed.asks(&id).iter().any(|r| r == request_id) {
         bail!("no pending request {request_id} in this session (already answered, or the turn ended)");
     }
-    let Some(tx) = state.pending.lock().unwrap().remove(request_id) else {
-        bail!("request {request_id} was already answered");
-    };
     let reason = args["reason"].as_str().map(str::to_string);
-    let _ = tx.send(Decision { verdict: verdict.to_string(), reason, by: Some(client.to_string()) });
-    Ok(format!("Answered: {verdict}."))
+    if !state.answer(request_id, Decision { verdict, reason, by: Some(client.to_string()) }) {
+        bail!("request {request_id} was already answered");
+    }
+    Ok(format!("Answered: {said}."))
 }
 
 fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
@@ -370,9 +369,7 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
 
 async fn changes(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let id = claim(state, client, args)?;
-    let session = state.store.session(&id)?;
-    let root = state.store.session_root(&id)?;
-    let base = session.base.unwrap_or_else(|| "HEAD".into());
+    let (root, base) = state.compared(&id)?;
     let with_diff = args["diff"].as_bool().unwrap_or(true);
     let max_lines = args["max_lines"].as_u64().unwrap_or(300).clamp(20, 5000) as usize;
     tokio::task::spawn_blocking(move || -> Result<String> {

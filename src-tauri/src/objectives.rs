@@ -24,6 +24,8 @@ const LOG_KEEP: usize = 500;
 const LOG_IN_PROMPT: usize = 12;
 /// Fréquence à laquelle l'app regarde si un réveil est dû.
 const TICK: Duration = Duration::from_secs(20);
+/// Longueur au plus du titre d'un objectif, tiré de son but.
+const TITLE_MAX: usize = 60;
 /// Qui parle quand un réveil lance un tour (affiché dans le fil).
 pub const WAKE_ORIGIN: &str = "réveil";
 
@@ -367,6 +369,56 @@ pub fn tick(state: &Arc<AppState>, late_before: u64) {
         if let Err(e) = start_wake(state, &session_id, &wake_text(&wake, wake.at < late_before), Some(remaining)) {
             state.objectives.update(&state.data_dir, &session_id, |o| o.note("systeme", format!("Réveil impossible : {e:#}"))).ok();
         }
+        state.signal("objectives", "");
+    }
+}
+
+/// Crée un objectif : une conversation de l'Assistant, dont le premier message est le but.
+pub fn create(state: &Arc<AppState>, goal: &str, budget_minutes: Option<u32>) -> Result<crate::types::Session> {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        bail!("Dis ce que Willy doit poursuivre.");
+    }
+    let session = state.store.create_session(&state.assistant_project()?.id)?;
+    let first_line = goal.lines().next().unwrap_or_default();
+    let title: String = first_line.chars().take(TITLE_MAX).collect();
+    let title = if title.len() < first_line.len() { format!("{}…", title.trim_end()) } else { title };
+    state.store.rename_session(&session.id, &title)?;
+    let now = now_secs();
+    state.objectives.with(&state.data_dir, |l| {
+        l.push(Objective {
+            session_id: session.id.clone(),
+            goal: goal.to_string(),
+            state: State::Active,
+            created: now,
+            wake: None,
+            budget_minutes: budget_minutes.unwrap_or(DEFAULT_BUDGET_MINUTES).max(1),
+            used_day: String::new(),
+            used_secs: 0,
+            seen: now,
+            log: vec![],
+        })
+    });
+    state.signal("objectives", "");
+    crate::runner::send(state, &session.id, format!("Nouvel objectif : {goal}").into())?;
+    state.store.session(&session.id)
+}
+
+/// Pause (plus de réveil), reprise, ou fini.
+pub fn set_state(state: &AppState, session_id: &str, value: State) -> Result<()> {
+    state.objectives.update(&state.data_dir, session_id, |o| {
+        o.state = value;
+        if value == State::Done {
+            o.wake = None;
+        }
+    })?;
+    state.signal("objectives", "");
+    Ok(())
+}
+
+/// L'utilisateur a vu l'objectif : son journal est lu jusqu'ici.
+pub fn seen(state: &AppState, session_id: &str) {
+    if state.objectives.update(&state.data_dir, session_id, |o| o.seen = now_secs()).is_ok() {
         state.signal("objectives", "");
     }
 }

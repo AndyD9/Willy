@@ -158,7 +158,7 @@ fn willys_modes_map_to_claude_codes() {
 #[cfg(unix)]
 mod process {
     use super::*;
-    use crate::state::{AppState, Decision};
+    use crate::state::{AppState, Decision, Verdict};
     use crate::store::Store;
     use std::sync::{Arc, Mutex};
     use tokio_util::sync::CancellationToken;
@@ -262,13 +262,13 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
         }
 
         /// Répond à la prochaine demande d'autorisation, comme le ferait l'utilisateur.
-        fn answer(&self, verdict: &'static str) -> tokio::task::JoinHandle<()> {
+        fn answer(&self, verdict: Verdict) -> tokio::task::JoinHandle<()> {
             let state = self.state.clone();
             tokio::spawn(async move {
                 loop {
                     let asked = state.pending.lock().unwrap().drain().next();
                     if let Some((_, tx)) = asked {
-                        let _ = tx.send(Decision::from_user(verdict.into()));
+                        let _ = tx.send(Decision::from_user(verdict));
                         return;
                     }
                     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -462,7 +462,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
     #[tokio::test]
     async fn the_user_answers_the_cli_permission_requests() {
         let f = Fixture::new(WRITES_A_FILE);
-        let answered = f.answer("allow");
+        let answered = f.answer(Verdict::Allow);
         f.turn("Écris la note").await;
         answered.await.unwrap();
         let seen = f.seen();
@@ -477,7 +477,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
 
         // Refus : le CLI reçoit la raison.
         let f = Fixture::new(WRITES_A_FILE);
-        let answered = f.answer("deny");
+        let answered = f.answer(Verdict::Deny);
         f.turn("Écris la note").await;
         answered.await.unwrap();
         assert!(f.seen().contains(&"result refusé true".to_string()), "{:?}", f.seen());
@@ -487,7 +487,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
 
         // « Toujours » : la demande suivante pour le même outil passe sans question.
         let f = Fixture::new(WRITES_A_FILE);
-        let answered = f.answer("always");
+        let answered = f.answer(Verdict::Always);
         f.turn("Écris la note").await;
         answered.await.unwrap();
         f.turn("Encore").await;
@@ -576,7 +576,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
     #[ignore]
     async fn real_claude_code_asks_before_writing() {
         let f = Fixture::real();
-        let answered = f.answer("allow");
+        let answered = f.answer(Verdict::Allow);
         f.turn("Crée le fichier note.txt qui contient seulement : ok. Puis réponds seulement : fait.").await;
         let seen = f.seen();
         println!("{seen:#?}");
