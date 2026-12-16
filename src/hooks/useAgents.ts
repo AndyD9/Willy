@@ -7,6 +7,8 @@ interface Options {
   setUnread: Dispatch<SetStateAction<Set<string>>>;
 }
 
+export type Agents = ReturnType<typeof useAgents>;
+
 /**
  * Agents CLI installés sur cette machine, et statut du CLI de chaque session qui en a un en route.
  * Un CLI qui passe de « travaille » à « attend » dans une session qu'on ne regarde pas la marque

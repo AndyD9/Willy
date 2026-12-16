@@ -16,6 +16,8 @@ interface Options {
   onMerged: () => void;
 }
 
+export type Compare = ReturnType<typeof useCompare>;
+
 /**
  * Une demande, plusieurs moteurs : les moteurs choisis pour la prochaine demande d'une session
  * vide, le lancement du lot, et « Garder » (fusion de la branche d'une session dans le projet).

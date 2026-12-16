@@ -300,7 +300,9 @@ Dans les deux cas, le diff se relit dans la fenêtre des modifications. Concepti
 
 ```
 src/                     Interface React + Tailwind
-  App.tsx                Assemble l'écran : sessions, fil, panneaux, raccourcis
+  App.tsx                Relie les hooks (état et gestes) aux composants ; pas de logique à lui
+  openSession.ts         Ce qu'on déduit de la session ouverte : moteur, mode, comparaison possible, terminal
+  paletteActions.tsx     Actions de la palette (⌘K) selon ce qui est ouvert
   backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
   sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
@@ -310,9 +312,14 @@ src/                     Interface React + Tailwind
   speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
   theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
   lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
-  hooks/                 useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
+  hooks/                 useNavigation (accueil, sessions, réglages, parties), usePanels (panneaux, fenêtres),
+                         useComposer et useSending (saisie, envoi, modification), useEngine (moteur, mode),
+                         useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
+                         useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
                          usePref (liste et panneau affichés, selon la largeur par défaut)
+  components/session/    Écran de la session ouverte : SessionPane (en-tête, terminal de l'agent), Thread (fil),
+                         SessionInput (bandeaux, saisie) ; props.ts en donne les entrées
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
@@ -322,7 +329,8 @@ src/                     Interface React + Tailwind
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
-                         ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
+                         ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie),
+                         AppDialogs (toutes les fenêtres), NoSession (aucune session ouverte)
   components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
                          Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
 src-tauri/src/           Cœur en Rust

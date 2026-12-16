@@ -25,6 +25,8 @@ interface Options {
   onRewind: () => void;
 }
 
+export type ReplayState = ReturnType<typeof useReplay>;
+
 /**
  * « Rejouer » : reprend la conversation à un message de l'utilisateur et le renvoie tel quel. Même
  * retour en arrière que « Modifier », sans passer par la zone de saisie ; le choix (fichiers à

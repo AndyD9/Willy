@@ -4,9 +4,14 @@ import { useEffect, useState } from "react";
 import { follow } from "../../backend";
 import { machineApi, stateDot, stateLabel, usage, type MachineStats, type MachineStatus } from "./machineApi";
 
+export interface Machine {
+  status: MachineStatus | null;
+  stats: MachineStats | null;
+}
+
 /** État de la machine, suivi par le signal « machine » ; mémoire et disque relus toutes les
  *  5 secondes tant qu'elle est allumée. */
-export function useMachine(): { status: MachineStatus | null; stats: MachineStats | null } {
+export function useMachine(): Machine {
   const [status, setStatus] = useState<MachineStatus | null>(null);
   const [stats, setStats] = useState<MachineStats | null>(null);
   useEffect(() => {

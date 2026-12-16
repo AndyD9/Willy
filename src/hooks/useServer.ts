@@ -19,6 +19,8 @@ export interface ServerStatus {
   checking: boolean;
 }
 
+export type Server = ReturnType<typeof useServer>;
+
 /** Réglages, et état du serveur de l'agent principal (modèles, infos, vérifications régulières). */
 export function useServer() {
   const [settings, setSettings] = useState<Settings | null>(null);

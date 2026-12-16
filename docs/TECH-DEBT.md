@@ -30,7 +30,9 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
     (regex constantes, flux d'un processus en `piped`, entrée insérée sous le même verrou) ; les
     chemins de worktree non UTF-8 deviennent une erreur. Les `lock().unwrap()` ne peuvent pas
     échouer avec `panic = "abort"`. Les découpes de texte respectent les caractères.
-  - 9 : `App.tsx` 825 → 481 lignes, logique dans `src/hooks/` (`useSessions`,
+  - 9 : `App.tsx`, remonté à 1 239 lignes, redécoupé le 16 décembre 2026 (465 lignes, sans logique à
+    lui : `useNavigation`, `usePanels`, `useSending`, `useEngine`…, et `components/session/`). Avant :
+    825 → 481 lignes, logique dans `src/hooks/` (`useSessions`,
     `useAgentEvents`, `useServer`…), comparée avant/après sur une page de test qui simule Tauri.
   - 10 : `lib.rs` → `commands/` (535 → 109 lignes), `index/`, `llm/`, `components/transcript/`,
     `components/settings/`. Plus aucun fichier au-dessus de 500 lignes.

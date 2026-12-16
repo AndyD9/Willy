@@ -1,0 +1,54 @@
+import type { ReactNode } from "react";
+import type { Changes, DevServer, Session, Skill } from "../../api";
+import type { Agents } from "../../hooks/useAgents";
+import type { Compare } from "../../hooks/useCompare";
+import type { ComposerState } from "../../hooks/useComposer";
+import type { EngineActions } from "../../hooks/useEngine";
+import type { Files } from "../../hooks/useFiles";
+import type { Navigation } from "../../hooks/useNavigation";
+import type { Panels } from "../../hooks/usePanels";
+import type { ReplayState } from "../../hooks/useReplay";
+import type { Sending } from "../../hooks/useSending";
+import type { Server } from "../../hooks/useServer";
+import type { SessionContext } from "../../hooks/useSessionContext";
+import type { OpenSession } from "../../openSession";
+import type { Speakers } from "../../speaker";
+
+/** Ce dont l'écran d'une session a besoin ; chacune de ses parties en prend ce qui la concerne. */
+export interface SessionProps {
+  open: OpenSession;
+  sessions: Record<string, Session[]>;
+  changes: Changes | null;
+  devServers: DevServer[];
+  skills: Skill[];
+  speakers: Speakers;
+  server: Server;
+  agents: Agents;
+  engine: EngineActions;
+  compare: Compare;
+  composer: ComposerState;
+  sending: Sending;
+  replay: ReplayState;
+  context: SessionContext;
+  files: Files;
+  panels: Panels;
+  nav: Navigation;
+  /** Couleur du dossier de la session. */
+  dot: string;
+  /** Boutons de l'en-tête : la liste à gauche, le terminal à droite. */
+  listToggle: ReactNode;
+  terminalToggle: ReactNode;
+  newSession: (projectId: string, isolated?: boolean) => void;
+  selectSession: (s: Session) => void;
+  refreshSessions: (projectId: string) => void;
+  refreshChanges: (sessionId: string) => void;
+  onRename: (sessionId: string) => void;
+  /** `/compact`, `/plan …` dans cette session. */
+  runCommand: (command: string) => void;
+  /** Renvoie le dernier message de l'utilisateur. */
+  onRetry: () => void;
+  showError: (title: string, e: unknown) => Promise<void>;
+}
+
+/** Colonne de lecture, centrée : le fil, la zone de saisie, l'accueil de session. */
+export const COLUMN = "max-w-3xl mx-auto px-6";
