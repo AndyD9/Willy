@@ -1,6 +1,7 @@
 // En tête d'une conversation qui porte un objectif : son état, son prochain réveil, son budget
 // du jour, et son journal de bord.
 import { useEffect, useState } from "react";
+import { SelectBox } from "../SelectBox";
 import { BUDGETS, STATE_LABEL, objectivesApi, usedToday, wakeLabel, when, type Objective } from "./objectivesApi";
 
 const KIND: Record<string, string> = { agent: "", reveil: "Réveil", systeme: "App", fin: "Fini" };
@@ -27,8 +28,9 @@ export function ObjectiveBar({ objective: o }: { objective: Objective }) {
         <span className="text-muted truncate min-w-0 flex-1">{o.state === "active" ? wakeLabel(o) : ""}</span>
         <label className="flex items-center gap-1 text-muted" title="Temps de travail seul permis par jour (réveils)">
           {usedToday(o)} /
-          <select
-            className="bg-transparent text-fg"
+          <SelectBox
+            compact
+            className="h-8 rounded-sm bg-transparent text-fg hover:bg-hover"
             value={o.budget_minutes}
             onChange={(e) => run(() => objectivesApi.setBudget(o.session_id, Number(e.target.value)))}
             aria-label="Budget par jour"
@@ -38,7 +40,7 @@ export function ObjectiveBar({ objective: o }: { objective: Objective }) {
                 {m} min
               </option>
             ))}
-          </select>
+          </SelectBox>
           par jour
         </label>
         <button className="btn btn-sm" onClick={() => run(() => objectivesApi.wakeNow(o.session_id))} title="Le relancer tout de suite">

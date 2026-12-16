@@ -2,6 +2,7 @@ import type { AgentInfo, ContextUsage, PermissionMode, Settings } from "../api";
 import { formatTokens } from "../appHelpers";
 import { Columns, Terminal } from "./icons";
 import { ModeSelect } from "./ModeSelect";
+import { SelectBox } from "./SelectBox";
 
 /** Valeur du sélecteur de moteur pour un agent CLI (les autres valeurs sont des modèles locaux). */
 const AGENT = "agent:";
@@ -40,10 +41,11 @@ export function ComposerFooter(p: {
   const agents = p.agent ? [{ id: p.agent.id, name: p.agent.name }, ...p.agents.filter((a) => a.id !== p.agent!.id)] : p.agents;
   return (
     <>
-      <select
+      <SelectBox
         title="Moteur de la conversation : un modèle local, ou un agent CLI sur ton abonnement. Il se change entre deux tours."
         aria-label="Moteur de la conversation"
-        className={`ctl min-w-0 shrink max-w-48 truncate ${p.agent ? "" : "font-mono"}`}
+        box="min-w-0 shrink max-w-48"
+        className={`ctl ${p.agent ? "" : "font-mono"}`}
         value={p.agent ? AGENT + p.agent.id : local}
         disabled={(p.running && !!p.agent) || !!p.compare?.names}
         onChange={(e) => {
@@ -67,7 +69,7 @@ export function ComposerFooter(p: {
             ))}
           </optgroup>
         )}
-      </select>
+      </SelectBox>
       {p.compare && (
         <button
           className={`ctl flex items-center gap-2 max-w-64 ${p.compare.names ? "bg-fg text-bg hover:bg-fg" : ""}`}

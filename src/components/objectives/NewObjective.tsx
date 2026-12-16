@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { Session } from "../../api";
 import { Dialog } from "../Dialog";
+import { SelectBox } from "../SelectBox";
 import { BUDGETS, objectivesApi } from "./objectivesApi";
 
 export function NewObjective({ onClose, onCreated }: { onClose: () => void; onCreated: (s: Session) => void }) {
@@ -50,13 +51,13 @@ export function NewObjective({ onClose, onCreated }: { onClose: () => void; onCr
         />
         <label className="flex items-center gap-2 text-xs text-muted">
           Temps de travail seul, au plus, par jour :
-          <select className="field w-auto" value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
+          <SelectBox className="field" value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
             {BUDGETS.map((m) => (
               <option key={m} value={m}>
                 {m} min
               </option>
             ))}
-          </select>
+          </SelectBox>
         </label>
         {failure && <p className="text-xs text-bad selectable">{failure}</p>}
       </div>

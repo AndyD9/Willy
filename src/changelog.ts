@@ -6,6 +6,7 @@
 export const UPCOMING: string[] = [
   "Réglages refaits : les sections dans une colonne à gauche, une ligne par réglage, les explications derrière un ⓘ. Chaque changement s'applique tout de suite ; un serveur se teste avant d'être enregistré.",
   "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
+  "Menus déroulants redessinés : sur l'accueil, l'icône du dossier ne passe plus sous son nom.",
 ];
 
 /**

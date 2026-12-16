@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactM
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type CanvasFrame, type CanvasOverview } from "../../api";
 import { Cross, External, Eye, Frames, Quote } from "../icons";
+import { SelectBox } from "../SelectBox";
 import { fit, toScreen, zoomAt, type Box, type View } from "./geometry";
 import { Inspector } from "./Inspector";
 import { useRetouch } from "./useRetouch";
@@ -216,16 +217,18 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
           <Frames /> Design
         </span>
         {overview && overview.canvases.length > 1 ? (
-          <select
+          <SelectBox
+            compact
+            box="min-w-0 max-w-48"
             aria-label="Canevas"
-            className="cell bg-transparent max-w-48 truncate"
+            className="h-8 rounded-md bg-transparent text-xs text-muted hover:text-fg hover:bg-hover"
             value={canvas?.name}
             onChange={(e) => setChosen(e.target.value)}
           >
             {overview.canvases.map((c) => (
               <option key={c.name}>{c.name}</option>
             ))}
-          </select>
+          </SelectBox>
         ) : (
           canvas && <span className="cell text-muted font-mono">{canvas.name}</span>
         )}
@@ -295,9 +298,10 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             const live = interacting === f.id || retouch.active === f.id;
             return (
               // Sur une page active, le calque laisse passer les clics vers elle ; titre et poignée restent prenables.
-              <div key={f.id} className="absolute pointer-events-none" style={{ left: s.x, top: s.y, width: s.width, height: s.height }}>
+              // Le cadre choisi passe devant : à petit zoom, ses boutons couvrent le titre du voisin.
+              <div key={f.id} className={`absolute pointer-events-none ${isSelected ? "z-10" : ""}`} style={{ left: s.x, top: s.y, width: s.width, height: s.height }}>
                 <div
-                  className="absolute bottom-full left-0 mb-1 flex items-center gap-1 text-xs whitespace-nowrap pointer-events-auto"
+                  className={`absolute bottom-full left-0 mb-1 flex items-center gap-1 text-xs whitespace-nowrap pointer-events-auto ${isSelected ? "bg-bg" : ""}`}
                   style={{ maxWidth: Math.max(s.width, 160) }}
                   onPointerDown={(e) => startFrame(e, f, "move")}
                 >

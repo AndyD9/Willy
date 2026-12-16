@@ -2,6 +2,7 @@
 // à gauche, contrôle de 40px à droite, à 8px des bords de la carte), et les contrôles eux-mêmes.
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Info, Spinner } from "../icons";
+import { SelectBox } from "../SelectBox";
 
 /** Un groupe de réglages : titre et actions au-dessus, lignes dans une carte. */
 export function Group({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
@@ -213,18 +214,16 @@ export function Select({
   children: ReactNode;
 }) {
   return (
-    <span className={`relative block max-w-full ${WIDTH[width]}`}>
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className="appearance-none w-full h-10 pl-3 pr-8 rounded-md bg-raised text-sm truncate hover:bg-hover disabled:opacity-50"
-      >
-        {children}
-      </select>
-      <Chevron open className="absolute right-3 top-3 text-faint pointer-events-none" />
-    </span>
+    <SelectBox
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      box={`max-w-full ${WIDTH[width]}`}
+      className="h-10 rounded-md bg-raised text-sm hover:bg-hover disabled:opacity-50"
+    >
+      {children}
+    </SelectBox>
   );
 }
 
