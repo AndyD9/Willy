@@ -2,7 +2,8 @@
 import type { ReactNode } from "react";
 
 type P = { className?: string };
-const base = "w-4 h-4 shrink-0";
+/** 16 px par défaut (index.css) ; une taille donnée à l'icône (`size-3`) l'emporte toujours. */
+const base = "icon";
 
 function Svg({ className, children }: P & { children: ReactNode }) {
   return (

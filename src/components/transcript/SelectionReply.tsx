@@ -52,7 +52,7 @@ export function SelectionReply({ onQuote, onPin }: { onQuote: (text: string) => 
       onMouseDown={(e) => e.preventDefault()}
     >
       <button className="btn btn-sm text-fg" title="Citer ce passage dans ton prochain message" onClick={run(onQuote)}>
-        <Quote className="w-3 h-3" /> Citer
+        <Quote className="size-3" /> Citer
       </button>
       {onPin && (
         <button
@@ -60,7 +60,7 @@ export function SelectionReply({ onQuote, onPin }: { onQuote: (text: string) => 
           title="Garder ce passage mot pour mot dans chaque résumé du contexte"
           onClick={run(onPin)}
         >
-          <Pin className="w-3 h-3" /> Épingler
+          <Pin className="size-3" /> Épingler
         </button>
       )}
     </div>

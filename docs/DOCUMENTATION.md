@@ -303,6 +303,7 @@ src/                     Interface React + Tailwind
   App.tsx                Relie les hooks (état et gestes) aux composants ; pas de logique à lui
   openSession.ts         Ce qu'on déduit de la session ouverte : moteur, mode, comparaison possible, terminal
   paletteActions.tsx     Actions de la palette (⌘K) selon ce qui est ouvert
+  resize.ts              Panneaux à bord glissant : tailles en rem, sur la grille de 4 px
   backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
   sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
@@ -398,6 +399,14 @@ src-tauri/src/           Cœur en Rust
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
+
+Tailles de l'interface (règles en tête de `src/index.css`, gardées par `src/spacing.test.ts`) :
+
+- Tout est en `rem`, sur la grille de 4 px, dans une échelle courte.
+- Un bloc s'adapte à **sa** place, pas à la fenêtre : `@container` sur lui, `@sm:`, `@md:`, `@xl:` sur
+  son contenu. Seuls les réglages suivent la fenêtre (`lg:`), car ils en ouvrent d'autres par-dessus.
+- La valeur par défaut d'un composant partagé va dans la couche `components` (comme `.icon`). Écrite en
+  utilitaire dans son code, elle pourrait l'emporter au hasard sur celle qu'on lui demande.
 
 Comment une fenêtre suit un tour :
 

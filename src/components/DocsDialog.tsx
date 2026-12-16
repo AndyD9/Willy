@@ -130,7 +130,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             <div className="mt-2 px-2 pb-1 text-xs text-faint">
               {running && progress ? (
                 <span className="flex items-center gap-2">
-                  <Spinner className="w-4 h-4" />
+                  <Spinner className="size-4" />
                   {PHASES[progress.phase] ?? progress.phase}
                   {progress.total > 0 && ` ${progress.done}/${progress.total}`}
                   {progress.current && <span className="font-mono truncate">{progress.current}</span>}

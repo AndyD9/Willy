@@ -72,7 +72,7 @@ function FieldRow({ field, value, onStyle }: { field: Field; value: string; onSt
         <input
           type="color"
           aria-label={`${field.label} (nuancier)`}
-          className="w-8 h-8 shrink-0 rounded-sm bg-transparent border border-line"
+          className="size-8 shrink-0 rounded-sm bg-transparent border border-line"
           value={toHex(value) ?? "#ffffff"}
           onChange={(e) => onStyle(field.key, e.target.value)}
         />
@@ -102,7 +102,7 @@ export function Inspector(p: Props) {
   const { frame, box, picked } = p;
   const flex = picked && /flex|grid/.test(picked.styles.display);
   return (
-    <aside className="w-72 shrink-0 rule-l bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
+    <aside className="max-h-1/2 rule-t @xl:w-72 @xl:max-h-none @xl:rule-l shrink-0 bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
       <Section title="Cadre">
         <div className="text-fg font-medium truncate" title={`${frame.id}.html`}>
           {frame.title || frame.id}

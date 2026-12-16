@@ -28,6 +28,32 @@ describe("grille de 4px", () => {
     expect(find(new RegExp(`${START}(?:[pm][xytrbl]?|gap|h|w|size|min-h|min-w|max-h|max-w|text|leading|rounded)-\\[[\\d.]+px\\]`, "g"))).toEqual([]);
   });
 
+  it("jamais deux valeurs pour la même dimension : l'ordre du CSS trancherait, pas le nôtre", () => {
+    const twice = Object.entries(files).flatMap(([file, text]) =>
+      [...text.matchAll(/"([^"\n]*)"|`([^`\n]*)`/g)].flatMap((m) => {
+        const seen = new Map<string, string>();
+        return (m[1] ?? m[2]).split(/\s+/).flatMap((c) => {
+          const key = c.match(/^((?:[@\w-]+:)*)-?(h|w|size|min-[hw]|max-[hw]|[pm][xytrbl]?|gap(?:-[xy])?|rounded)-[\w./[\]]+$/);
+          if (!key) return [];
+          const before = seen.get(key[1] + key[2]);
+          seen.set(key[1] + key[2], c);
+          return before && before !== c ? [`${file} : ${before} ${c}`] : [];
+        });
+      }),
+    );
+    expect(twice).toEqual([]);
+  });
+
+  it("une icône cède sa taille à celle qu'on lui donne", () => {
+    expect(files["./components/icons.tsx"]).not.toMatch(/[" ](?:h|w|size)-\d/);
+  });
+
+  it("les paliers suivent la place du bloc (@md:), pas la fenêtre", () => {
+    // Les réglages couvrent tout, et leurs fenêtres (`fixed`) empêchent d'en faire un conteneur.
+    const viewport = find(/(?<![\w@:-])(?:max-)?(?:sm|md|lg|xl|2xl):[a-z-]/g).filter((f) => !f.startsWith("./components/SettingsPage.tsx"));
+    expect(viewport).toEqual([]);
+  });
+
   it("une liste se sépare avec `rules`, qui n'ajoute pas de hauteur", () => {
     expect(find(new RegExp(`${START}divide-[xy]${END}`, "g"))).toEqual([]);
   });

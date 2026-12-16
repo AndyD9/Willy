@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toRem } from "../resize";
 import { usePref } from "./usePref";
 
 type DialogName = "changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary";
@@ -11,9 +12,10 @@ export function usePanels() {
   // Le panneau de la session ne s'ouvre qu'à la demande (menu de l'en-tête) : « not all » ne correspond à aucune largeur.
   const [showPanel, togglePanel] = usePref("willy.panel", "not all");
   const [showTerminal, setShowTerminal] = useState(false);
-  const [termHeight, setTermHeight] = useState(260);
+  /** Tailles en rem ; chaque panneau les borne à la place qu'il a. */
+  const [termHeight, setTermHeight] = useState(16);
   const [showCanvas, setShowCanvas] = useState(false);
-  const [canvasWidth, setCanvasWidth] = useState(() => Math.round(window.innerWidth * 0.4));
+  const [canvasWidth, setCanvasWidth] = useState(() => toRem(window.innerWidth * 0.4));
   const [palette, setPalette] = useState(false);
   const [newObjective, setNewObjective] = useState(false);
   const [dialog, setDialog] = useState<DialogName | null>(null);

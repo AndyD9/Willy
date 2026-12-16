@@ -64,7 +64,7 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
         <div className="flex-1 border-t border-dashed border-line" />
         {pending ? (
           <span className="flex items-center gap-2">
-            <Spinner className="w-4 h-4" /> Résumé du contexte en cours…
+            <Spinner className="size-4" /> Résumé du contexte en cours…
           </span>
         ) : (
           <button className="flex items-center gap-1 h-6 hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -110,7 +110,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                     key={p}
                     className="inline-flex items-center gap-1 rounded-sm text-xs font-mono text-fg bg-bg px-2 py-1"
                   >
-                    {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
+                    {p.endsWith("/") ? <Folder className="size-3" /> : <FileIcon className="size-3" />}
                     {p}
                   </span>
                 ))}
@@ -174,7 +174,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           <span className="flex-1 min-w-0 selectable">{block.message}</span>
           {last && actions.onRetry && (
             <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
-              <Refresh className="w-3 h-3" /> Réessayer
+              <Refresh className="size-3" /> Réessayer
             </button>
           )}
         </div>

@@ -4,10 +4,10 @@ import { changeTotals, since } from "../appHelpers";
 import { AgentIcon } from "../speaker";
 import { Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
 
-/** Étiquette en mono de l'en-tête (dossier, branche, moteur). */
+/** Étiquette en mono de l'en-tête (dossier, branche, moteur) ; sans place, elle la laisse au titre. */
 export function Tag({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <span title={title} className="hidden md:inline-flex items-center gap-2 h-6 px-2 rounded-sm border border-line font-mono text-xs uppercase text-muted min-w-0 max-w-64">
+    <span title={title} className="hidden @md:inline-flex items-center gap-2 h-6 px-2 rounded-sm border border-line font-mono text-xs uppercase text-muted min-w-0 max-w-64">
       {children}
     </span>
   );
@@ -91,7 +91,7 @@ export function SessionHeader(p: {
   return (
     <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
       {p.lead}
-      <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center gap-3">
+      <div data-tauri-drag-region className="@container flex-1 min-w-0 flex items-center gap-3">
         <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.engine} · ${since(session.updated_at)}`}>
           {session.title}
         </h1>

@@ -98,7 +98,7 @@ export function ComposerFooter(p: {
       {!p.chat && <ModeSelect mode={mode} onMode={p.onMode} />}
       {usage && (
         <span
-          className={`ml-auto px-1 text-xs font-mono whitespace-nowrap ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
+          className={`hidden @sm:inline ml-auto px-1 text-xs font-mono whitespace-nowrap ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}
           title="Tokens envoyés au modèle lors du dernier appel / taille du contexte"
         >
           {formatTokens(usage.prompt_tokens)} / {formatTokens(usage.context_window)}

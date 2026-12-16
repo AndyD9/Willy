@@ -8,6 +8,8 @@ export const UPCOMING: string[] = [
   "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
   "Menus déroulants redessinés : sur l'accueil, l'icône du dossier ne passe plus sous son nom.",
   "Réglages → Système : garder le Mac éveillé tant que Willy est ouvert, et ouvrir Willy à la connexion.",
+  "Fenêtre étroite ou canevas ouvert : plus rien ne sort de l'écran, le titre garde sa place et la zone de saisie se réorganise.",
+  "Le fil reste en bas quand une image finit de charger.",
   "Une session qui travaille sans que tu l'aies ouverte se voit dans la liste, et te prévient quand elle attend ton accord. Les notifications disent si un tour est terminé, a échoué ou s'est arrêté.",
 ];
 

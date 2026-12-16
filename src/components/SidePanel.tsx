@@ -217,7 +217,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
             {view.pins.map((pin, i) => (
               <div key={pin} className="group flex items-start gap-2 text-xs" title="Gardé mot pour mot dans chaque résumé du contexte">
                 <span className="h-4 flex items-center text-muted">
-                  <Pin className="w-3 h-3" />
+                  <Pin className="size-3" />
                 </span>
                 <span className="flex-1 min-w-0 line-clamp-3 whitespace-pre-wrap break-words text-muted">{pin}</span>
                 <button
@@ -226,7 +226,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
                   aria-label="Ne plus épingler ce passage"
                   onClick={() => onRemovePin(i)}
                 >
-                  <Cross className="w-3 h-3" />
+                  <Cross className="size-3" />
                 </button>
               </div>
             ))}

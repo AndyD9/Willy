@@ -9,6 +9,9 @@
    Un trait de 1px ne prend jamais de place : sur ce qui s'ajuste à son contenu, les classes `frame`,
    `rule-*`, `rules` et `sep` (plus bas) remplacent border et divide, qui décaleraient la suite
    d'1px. `border` reste permis quand la hauteur est fixée (bouton, champ).
+   Paliers : ils suivent la place du bloc, pas la fenêtre (une colonne ou le canevas peuvent en prendre
+   la moitié). `@container` sur le bloc, puis `@sm:` (24rem), `@md:` (28), `@xl:` (36)… sur ce qu'il
+   contient ; pas sur un bloc qui contient du `fixed`.
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
@@ -224,6 +227,12 @@ select {
 }
 
 @layer components {
+  /* Les valeurs par défaut d'un composant partagé se mettent ici, pas en utilitaires dans son code :
+     deux utilitaires de même propriété (`w-4 w-3`) se départagent à l'ordre du CSS, pas à celui des
+     classes, et la valeur demandée ne s'applique qu'une fois sur deux. */
+  .icon {
+    @apply size-4 shrink-0;
+  }
   .btn {
     @apply inline-flex items-center justify-center gap-2 h-10 px-4 rounded-md border border-line-strong bg-bg text-sm font-medium
       text-fg whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
@@ -343,95 +352,97 @@ select {
 }
 
 /* Rendu Markdown des réponses */
-.md {
-  line-height: 1.5rem;
-  overflow-wrap: anywhere;
-}
-.md > * + * {
-  margin-top: 0.5rem;
-}
-.md h1,
-.md h2,
-.md h3 {
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  margin-top: 1rem;
-}
-.md h1 {
-  font-size: 1rem;
-  line-height: 1.5rem;
-}
-.md h2 {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-.md h3 {
-  font-size: 0.875rem;
-  line-height: 1.5rem;
-}
-.md ul {
-  list-style: disc;
-  padding-left: 1.5rem;
-}
-.md ol {
-  list-style: decimal;
-  padding-left: 1.5rem;
-}
-.md li + li {
-  margin-top: 0.25rem;
-}
-.md a {
-  color: var(--color-link);
-  text-decoration: underline;
-  text-underline-offset: 0.25rem;
-}
-.md code {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  background: var(--color-raised);
-  border-radius: var(--radius-sm);
-  padding: 0 0.25rem;
-}
-.md pre {
-  background: var(--color-panel);
-  @apply frame;
-  border-radius: var(--radius-lg);
-  padding: 0.75rem 1rem;
-  overflow-x: auto;
-}
-.md pre code {
-  background: none;
-  border: 0;
-  padding: 0;
-  line-height: 1.25rem;
-}
-.md blockquote {
-  border-left: 0.25rem solid var(--color-line);
-  padding-left: 1rem;
-  color: var(--color-muted);
-}
-.md table {
-  border-collapse: separate;
-  border-spacing: 0;
-  @apply frame;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.md th,
-.md td {
-  @apply rule-b;
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-}
-.md th {
-  background: var(--color-panel);
-  font-weight: 500;
-  color: var(--color-faint);
-}
-.md tr:last-child td {
-  box-shadow: none;
+@layer components {
+  .md {
+    line-height: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+  .md > * + * {
+    margin-top: 0.5rem;
+  }
+  .md h1,
+  .md h2,
+  .md h3 {
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    margin-top: 1rem;
+  }
+  .md h1 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .md h2 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+  .md h3 {
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+  }
+  .md ul {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+  .md ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+  .md li + li {
+    margin-top: 0.25rem;
+  }
+  .md a {
+    color: var(--color-link);
+    text-decoration: underline;
+    text-underline-offset: 0.25rem;
+  }
+  .md code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    background: var(--color-raised);
+    border-radius: var(--radius-sm);
+    padding: 0 0.25rem;
+  }
+  .md pre {
+    background: var(--color-panel);
+    @apply frame;
+    border-radius: var(--radius-lg);
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+  }
+  .md pre code {
+    background: none;
+    border: 0;
+    padding: 0;
+    line-height: 1.25rem;
+  }
+  .md blockquote {
+    border-left: 0.25rem solid var(--color-line);
+    padding-left: 1rem;
+    color: var(--color-muted);
+  }
+  .md table {
+    border-collapse: separate;
+    border-spacing: 0;
+    @apply frame;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .md th,
+  .md td {
+    @apply rule-b;
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+  }
+  .md th {
+    background: var(--color-panel);
+    font-weight: 500;
+    color: var(--color-faint);
+  }
+  .md tr:last-child td {
+    box-shadow: none;
+  }
 }
 
 @keyframes pulse-dot {

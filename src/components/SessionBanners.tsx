@@ -45,10 +45,10 @@ export function SessionBanners(p: {
             <span className="text-bad">Serveur de modèles injoignable.</span> Willy réessaie toutes les 15 s.
           </span>
           <button disabled={p.checking} className="btn btn-sm" onClick={p.onRetryServer}>
-            <Refresh className="w-3 h-3" /> Réessayer
+            <Refresh className="size-3" /> Réessayer
           </button>
           <button className="btn btn-sm btn-ghost" onClick={p.onOpenSettings}>
-            <Gear className="w-3 h-3" /> Réglages
+            <Gear className="size-3" /> Réglages
           </button>
         </Banner>
       )}

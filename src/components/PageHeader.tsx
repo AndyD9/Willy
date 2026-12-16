@@ -24,7 +24,7 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 h-14 pl-6 pr-2 rule-b">
+    <header data-tauri-drag-region className="@container shrink-0 flex items-center gap-4 h-14 pl-6 pr-2 rule-b">
       {lead}
       <div data-tauri-drag-region className="flex-1 min-w-0 flex flex-col">
         {over && (
@@ -39,7 +39,7 @@ export function PageHeader({
       {onSearch && (
         <button
           onClick={onSearch}
-          className="hidden md:flex w-full max-w-sm items-center gap-3 h-10 pl-4 pr-1 rounded-md border border-line-strong text-sm text-faint hover:border-faint"
+          className="hidden @xl:flex w-full max-w-sm items-center gap-3 h-10 pl-4 pr-1 rounded-md border border-line-strong text-sm text-faint hover:border-faint"
         >
           <Search />
           <span className="flex-1 text-left truncate">Chercher sessions, dossiers, fichiers…</span>

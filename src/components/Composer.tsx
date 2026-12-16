@@ -5,6 +5,7 @@ import { api, type Skill } from "../api";
 import { appendQuote } from "../appHelpers";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
 import { useSpeaker } from "../speaker";
+import { rem } from "../resize";
 
 interface Props {
   sessionId: string;
@@ -42,9 +43,6 @@ const COMMANDS = [
 
 /** Proposée avec les commandes, mais envoyée comme un message : c'est le modèle qui fait le travail. */
 const INIT = { name: "/init", hint: "Explorer le projet, puis écrire ou compléter son fichier d'instructions", arg: true };
-
-/** Taille d'un rem en pixels (la hauteur du champ se règle en px). */
-const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
 /** Chemin relatif au projet si possible. */
 function relative(projectPath: string, p: string) {
@@ -106,12 +104,23 @@ export function Composer({
     }
   }, [quote?.nonce]);
 
-  // Hauteur automatique du champ.
+  // Hauteur automatique du champ : elle suit le texte, et la largeur (canevas ouvert, fenêtre réduite).
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 16 * rem()) + "px";
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 16 * rem()) + "px";
+    };
+    let width = el.clientWidth;
+    const resized = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    fit();
+    resized.observe(el);
+    return () => resized.disconnect();
   }, [text]);
 
   // Autocomplétion @ : recherche dans les fichiers du projet.
@@ -293,7 +302,7 @@ export function Composer({
       )}
 
       <div
-        className={`rounded-xl frame p-2 transition-colors ${
+        className={`@container rounded-xl frame p-2 transition-colors ${
           dragging ? "frame-faint bg-hover" : "frame-line-strong bg-bg focus-within:frame-faint"
         }`}
       >
@@ -304,7 +313,7 @@ export function Composer({
                 key={p}
                 className="inline-flex items-center gap-1 h-6 rounded-sm text-xs font-mono text-fg bg-raised pl-2 pr-1"
               >
-                {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
+                {p.endsWith("/") ? <Folder className="size-3" /> : <FileIcon className="size-3" />}
                 <span className="max-w-64 truncate">{p}</span>
                 <button
                   className="size-4 inline-flex items-center justify-center rounded-sm text-faint hover:text-fg hover:bg-hover"
@@ -312,7 +321,7 @@ export function Composer({
                   aria-label={`Retirer ${p}`}
                   onClick={() => setAttachments(attachments.filter((x) => x !== p))}
                 >
-                  <Cross className="w-3 h-3" />
+                  <Cross className="size-3" />
                 </button>
               </span>
             ))}
@@ -337,12 +346,13 @@ export function Composer({
           aria-label={`Message à ${speaker.name}`}
           className="block w-full min-h-14 resize-none bg-transparent outline-none px-2 py-2 text-sm placeholder:text-faint"
         />
-        {/* Pied : joindre, moteur, mode, contexte, puis l'envoi à droite. */}
-        <div className="flex items-center gap-2">
+        {/* Pied : joindre, moteur, mode, contexte, puis l'envoi à droite. Étroit (canevas ouvert), le
+            moteur et le mode passent sur leur propre ligne, au-dessus. */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-10 rounded-md" onClick={attachFiles}>
             <Paperclip />
           </button>
-          <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
+          <div className="order-first basis-full @md:order-none @md:basis-0 grow min-w-0 flex items-center gap-2">{footer}</div>
           {running ? (
             <button title="Interrompre (Échap)" aria-label="Interrompre" className="btn btn-on size-10 px-0" onClick={onStop}>
               <Stop />

@@ -1,5 +1,6 @@
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef } from "react";
 import { api } from "../api";
+import { dragEdge } from "../resize";
 import { bind, dispose, entryFor, mount, stop, type TermEntry } from "../terminals";
 import { Cross, Refresh, Terminal as TermIcon } from "./icons";
 
@@ -29,6 +30,7 @@ export function disposeTerminal(sessionId: string) {
 interface Props {
   sessionId: string;
   cwd: string;
+  /** En rem. */
   height: number;
   onResizeHeight: (h: number) => void;
   onClose: () => void;
@@ -44,22 +46,9 @@ export function TerminalPanel({ sessionId, cwd, height, onResizeHeight, onClose 
     return unmount;
   }, [sessionId]);
 
-  function dragStart(ev: ReactMouseEvent) {
-    ev.preventDefault();
-    const startY = ev.clientY;
-    const startH = height;
-    const move = (m: MouseEvent) => onResizeHeight(Math.min(Math.max(startH + startY - m.clientY, 120), window.innerHeight - 220));
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  }
-
   return (
-    <div className="shrink-0 flex flex-col rule-t bg-bg" style={{ height }}>
-      <div className="h-1 -mt-px cursor-row-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={dragStart} />
+    <div className="shrink-0 flex flex-col rule-t bg-bg" style={{ height: `clamp(8rem, ${height}rem, calc(100vh - 14rem))` }}>
+      <div className="h-1 -mt-px cursor-row-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={(e) => dragEdge(e, "y", onResizeHeight)} />
       <div className="flex items-center gap-2 pl-4 pr-2 h-8 text-xs text-muted rule-b">
         <TermIcon />
         <span>Terminal</span>
