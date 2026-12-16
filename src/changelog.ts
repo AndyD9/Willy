@@ -3,7 +3,10 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "Réglages refaits : les sections dans une colonne à gauche, une ligne par réglage, les explications derrière un ⓘ. Chaque changement s'applique tout de suite ; un serveur se teste avant d'être enregistré.",
+  "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

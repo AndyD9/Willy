@@ -1,133 +1,97 @@
-// Sections sur le travail de l'agent : contexte utile, sous-agents en parallèle, fil de la session.
-import type { Server, Settings } from "../../api";
-import { SectionTitle, field, label } from "./fields";
+// « Agent » : contexte utile, sous-agents, images.
+import type { Settings } from "../../api";
+import { Choice, Group, Row, Select, Stepper, Toggle } from "./fields";
+import { roleServer } from "./logic";
 
-/** « Contexte utile » : taille à laquelle Willy résume l'historique. */
-export function UsefulContextSection({ value, onChange }: { value: number; onChange: (patch: Partial<Settings>) => void }) {
-  return (
-    <section className="space-y-3">
-      <SectionTitle>Contexte utile</SectionTitle>
-      <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
-        <input
-          className={field}
-          type="number"
-          min={0}
-          step={8192}
-          value={value}
-          onChange={(e) => onChange({ useful_context: Math.max(0, Number(e.target.value) || 0) })}
-        />
-        <p className="text-xs text-faint leading-5">
-          Tokens. Willy résume l'historique comme si le contexte faisait au plus cette taille : les modèles
-          locaux se mettent à répéter et à tourner en boucle bien avant la fin d'une grande fenêtre. 0 = toute
-          la fenêtre du serveur.
-        </p>
-      </div>
-    </section>
-  );
-}
+/** Tailles proposées pour le contexte utile ; 0 = toute la fenêtre du serveur. */
+const CONTEXTS = [16384, 32768, 65536, 131072];
+/** Celle de départ (DEFAULT_USEFUL_CONTEXT, types.rs). */
+const ADVISED = 65536;
 
-/** « Sous-agents en parallèle » : leur nombre, le slot réservé, le découpage des grosses tâches. */
-export function ParallelSection({
-  settings: s,
-  subServer,
-  onChange,
-}: {
-  settings: Settings;
-  /** Serveur des sous-agents, pour rappeler son nombre de slots. */
-  subServer: Server | undefined;
-  onChange: (patch: Partial<Settings>) => void;
-}) {
-  return (
-    <section className="space-y-3">
-      <SectionTitle>Sous-agents en parallèle</SectionTitle>
-      <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
-        <input
-          className={field}
-          type="number"
-          min={1}
-          max={16}
-          value={s.parallel_agents}
-          onChange={(e) => onChange({ parallel_agents: Math.max(1, Number(e.target.value) || 1) })}
-        />
-        <p className="text-xs text-faint leading-5">
-          Au plus le nombre de slots du serveur des sous-agents ({subServer?.slots ?? 1}). Au-delà, ils
-          attendraient leur tour.
-        </p>
-      </div>
-      <label className="flex items-start gap-2 text-xs cursor-pointer">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={s.pin_slots}
-          onChange={(e) => onChange({ pin_slots: e.target.checked })}
-        />
-        <span>
-          Réserver un slot à l'agent principal
-          <span className="block text-xs text-faint leading-5 mt-1">
-            llama.cpp : l'agent principal reste sur le slot 0 et les sous-agents prennent les autres, pour qu'ils
-            n'effacent pas son cache. Il faut au moins 2 slots (<span className="font-mono">--parallel 2</span>),
-            et un sous-agent de moins tourne en parallèle.
-          </span>
-        </span>
-      </label>
-      <label className="flex items-start gap-2 text-xs cursor-pointer">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={s.auto_split}
-          onChange={(e) => onChange({ auto_split: e.target.checked })}
-        />
-        <span>
-          Découper les grosses tâches
-          <span className="block text-xs text-faint leading-5 mt-1">
-            Quand le modèle écrit un plan d'au moins 4 étapes, Willy exécute chaque étape avec un sous-agent au
-            contexte neuf, au lieu de tout faire dans une seule conversation qui s'encombre. Tape{" "}
-            <span className="font-mono">/plan</span> devant un message pour le demander quelle que soit la taille.
-          </span>
-        </span>
-      </label>
-    </section>
-  );
-}
+const contextLabel = (n: number) => `${n.toLocaleString("fr-FR")} tokens${n === ADVISED ? " (conseillé)" : ""}`;
 
-/** « Fil de la session » : ce qui s'y affiche en plus du texte. */
-export function TranscriptSection({ settings: s, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+export function AgentSections({ settings: s, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+  const slots = roleServer(s, "subagent")?.slots ?? 1;
+  // Une taille choisie avant que le menu existe reste proposée.
+  const contexts = [...new Set([...CONTEXTS, s.useful_context])].filter(Boolean).sort((a, b) => a - b);
   return (
-    <section className="space-y-3">
-      <SectionTitle>Fil de la session</SectionTitle>
-      <label className="flex items-start gap-2 text-xs cursor-pointer">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={s.show_images}
-          onChange={(e) => onChange({ show_images: e.target.checked })}
-        />
-        <span>
-          Afficher les images dans le fil
-          <span className="block text-xs text-faint leading-5 mt-1">
-            Une image renvoyée par un outil (capture du navigateur, rendu Figma) apparaît sous l'outil dès qu'il a
-            fini, et une image jointe à un message, sous ce message. Décoché, le fil n'en garde que la mention en
-            texte. Un modèle qui lit les images les reçoit dans les deux cas.
-          </span>
-        </span>
-      </label>
-      <div className="space-y-1">
-        <label className={label}>Finesse des images envoyées au modèle</label>
-        <select
-          className={field}
-          value={s.image_detail}
-          onChange={(e) => onChange({ image_detail: e.target.value as Settings["image_detail"] })}
+    <>
+      <Group title="Contexte">
+        <Row
+          label="Taille utile"
+          desc="Au-delà, Willy résume l'historique."
+          more="Les modèles locaux se répètent et tournent en boucle bien avant la fin d'une grande fenêtre. Willy résume donc plus tôt que ne l'impose le serveur."
         >
-          <option value="low">Économe · 1024 px, ≈ 800 tokens</option>
-          <option value="">Normale · 1568 px, ≈ 2 000 tokens</option>
-          <option value="high">Fine · 2576 px, ≈ 4 000 tokens</option>
-        </select>
-        <p className="text-xs text-faint leading-5">
-          Pour un modèle qui lit les images ; les tokens sont ceux d'une capture d'écran. Une image plus grande est réduite
-          à ce côté long avant l'envoi : plus fine,
-          le modèle lit mieux les petits textes, mais elle prend plus de contexte.
-        </p>
-      </div>
-    </section>
+          <Select label="Taille utile du contexte" width="lg" value={String(s.useful_context)} onChange={(v) => onChange({ useful_context: Number(v) })}>
+            {contexts.map((n) => (
+              <option key={n} value={n}>
+                {contextLabel(n)}
+              </option>
+            ))}
+            <option value="0">Toute la fenêtre du serveur</option>
+          </Select>
+        </Row>
+      </Group>
+
+      <Group title="Sous-agents">
+        <Row
+          label="En parallèle"
+          desc={`Au plus le nombre de slots de leur serveur (${slots}).`}
+          more="Au-delà, ils attendraient leur tour."
+        >
+          <Stepper label="Sous-agents en parallèle" value={s.parallel_agents} min={1} max={16} onChange={(parallel_agents) => onChange({ parallel_agents })} />
+        </Row>
+        <Row
+          label="Réserver un slot à l'agent principal"
+          desc="Ses réponses repartent plus vite."
+          more={
+            <>
+              Avec llama.cpp, l'agent principal garde le slot 0 et les sous-agents prennent les autres : ils n'effacent pas son cache. Il faut au moins 2
+              slots (<span className="font-mono">--parallel 2</span>), et un sous-agent de moins tourne en parallèle.
+            </>
+          }
+        >
+          <Toggle label="Réserver un slot à l'agent principal" on={s.pin_slots} onChange={(pin_slots) => onChange({ pin_slots })} />
+        </Row>
+        <Row
+          label="Découper les grosses tâches"
+          desc="Dès 4 étapes, un sous-agent par étape."
+          more={
+            <>
+              Chaque étape part d'un contexte neuf, au lieu de tout faire dans une conversation qui s'encombre. Tape{" "}
+              <span className="font-mono">/plan</span> devant un message pour le demander quelle que soit la taille.
+            </>
+          }
+        >
+          <Toggle label="Découper les grosses tâches" on={s.auto_split} onChange={(auto_split) => onChange({ auto_split })} />
+        </Row>
+      </Group>
+
+      <Group title="Images">
+        <Row
+          label="Afficher les images dans le fil"
+          desc="Captures, rendus et pièces jointes."
+          more="Coupé, le fil n'en garde que la mention en texte. Un modèle qui lit les images les reçoit dans les deux cas."
+        >
+          <Toggle label="Afficher les images dans le fil" on={s.show_images} onChange={(show_images) => onChange({ show_images })} />
+        </Row>
+        <Row
+          label="Finesse envoyée au modèle"
+          desc={{ low: "Environ 800 tokens par capture.", "": "Environ 2 000 tokens par capture.", high: "Environ 4 000 tokens par capture." }[s.image_detail]}
+          more="Une image plus grande est réduite avant l'envoi : à 1024 px de côté (Économe), 1568 (Normale) ou 2576 (Fine). Plus fine, le modèle lit mieux les petits textes, mais elle prend plus de contexte."
+        >
+          <Choice
+            label="Finesse des images envoyées au modèle"
+            options={[
+              { value: "low", label: "Économe" },
+              { value: "", label: "Normale" },
+              { value: "high", label: "Fine" },
+            ]}
+            value={s.image_detail}
+            onChange={(image_detail) => onChange({ image_detail })}
+          />
+        </Row>
+      </Group>
+    </>
   );
 }

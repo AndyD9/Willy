@@ -38,7 +38,7 @@ export function PermissionPrompt({ tool, level }: { tool: ToolBlock; level: Leve
         {speaker.name} demande l'autorisation : <span className="font-mono">{p.title}</span>
       </div>
       {p.detail && (
-        <div className={`max-h-64 overflow-auto ${level.inner} bg-bg border border-line px-3 py-2`}>
+        <div className={`max-h-64 overflow-auto ${level.inner} bg-bg frame px-3 py-2`}>
           {isDiff ? (
             <DiffView text={p.detail.trimEnd()} />
           ) : (

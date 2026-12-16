@@ -43,10 +43,10 @@ export function Dialog({ title, icon, actions, size = "w-160 max-h-[88vh]", foot
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
-        className={`${size} flex flex-col rounded-xl bg-bg border border-edge shadow-2xl overflow-hidden outline-none`}
+        className={`${size} flex flex-col rounded-xl bg-bg ring ring-edge shadow-2xl overflow-hidden outline-none`}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="h-12 shrink-0 flex items-center gap-2 pl-4 pr-2 border-b border-line">
+        <div className="h-12 shrink-0 flex items-center gap-2 pl-4 pr-2 rule-b">
           {icon && <span className="text-muted">{icon}</span>}
           <h2 className="text-sm font-medium tracking-tight min-w-0 truncate">{title}</h2>
           <div className="ml-auto flex items-center gap-1">
@@ -58,7 +58,7 @@ export function Dialog({ title, icon, actions, size = "w-160 max-h-[88vh]", foot
         </div>
         {children}
         {footer && (
-          <div className="shrink-0 flex items-center justify-end gap-2 p-2 border-t border-line">{footer}</div>
+          <div className="shrink-0 flex items-center justify-end gap-2 p-2 rule-t">{footer}</div>
         )}
       </div>
     </div>

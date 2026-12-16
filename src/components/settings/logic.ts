@@ -1,27 +1,12 @@
 // Logique pure des réglages : rôles, serveur de chaque rôle, alertes, retrait d'un serveur.
-import type { ExternalAgent, RoleName, ServerInfo, Settings } from "../../api";
+import type { ExternalAgent, Provider, Role, RoleName, Server, ServerInfo, Settings } from "../../api";
 
 export const ROLES: { name: RoleName; label: string; hint: string; empty: string | null }[] = [
-  { name: "main", label: "Agent principal", hint: "Converse avec toi et pilote le travail.", empty: null },
-  { name: "subagent", label: "Sous-agents", hint: "Recherches et sous-tâches déléguées.", empty: "Même modèle que l'agent principal" },
-  {
-    name: "summary",
-    label: "Résumés du contexte",
-    hint: "Un petit modèle rapide suffit. Réflexion coupée par défaut.",
-    empty: "Même modèle que l'agent principal",
-  },
-  {
-    name: "title",
-    label: "Titres des sessions",
-    hint: "Facultatif. Sans modèle, le titre reprend ton premier message.",
-    empty: "Désactivé",
-  },
-  {
-    name: "embed",
-    label: "Embeddings",
-    hint: "Facultatif. Pour chercher dans les documents par le sens et pas seulement par mots.",
-    empty: "Désactivé",
-  },
+  { name: "main", label: "Agent principal", hint: "Te répond et pilote le travail.", empty: null },
+  { name: "subagent", label: "Sous-agents", hint: "Recherches et tâches déléguées.", empty: "Comme l'agent principal" },
+  { name: "summary", label: "Résumés", hint: "Un petit modèle rapide suffit.", empty: "Comme l'agent principal" },
+  { name: "title", label: "Titres des sessions", hint: "Sinon, ton premier message.", empty: "Aucun" },
+  { name: "embed", label: "Recherche par le sens", hint: "Pour chercher dans les documents.", empty: "Désactivée" },
 ];
 
 /** Rôles qui font tourner un agent ou un résumé : ceux dont le contexte compte. */
@@ -64,20 +49,41 @@ export function detectedContext(info: ServerInfo, current: number): number {
   return info.max_context ? Math.min(window, info.max_context) : window;
 }
 
-/**
- * Reprend de `live` ce que Willy a lu sur les serveurs avant un tour (contexte, slots, contexte
- * par rôle), sans toucher aux réglages en cours de modification.
- */
-export function takeDetected(cur: Settings, live: Settings): Settings {
-  const servers = cur.servers.map((x) => {
-    const from = live.servers.find((l) => l.id === x.id);
-    return from ? { ...x, context_window: from.context_window, slots: from.slots } : x;
-  });
-  const roles = { ...cur.roles };
-  for (const r of AGENT_ROLES) {
-    roles[r] = { ...roles[r], context_window: live.roles[r].context_window ?? null };
-  }
-  return { ...cur, servers, roles };
+/** Logiciels proposés pour un serveur, avec leur adresse par défaut ; « Autre » garde l'adresse saisie. */
+export const SOFTWARE: { label: string; provider: Provider; url: string }[] = [
+  { label: "Ollama", provider: "ollama", url: "http://localhost:11434" },
+  { label: "LM Studio", provider: "openai", url: "http://localhost:1234/v1" },
+  { label: "llama.cpp", provider: "openai", url: "http://localhost:8080/v1" },
+  { label: "vLLM", provider: "openai", url: "http://localhost:8000/v1" },
+  { label: "Autre", provider: "openai", url: "" },
+];
+
+/** Port d'une adresse ("" si elle n'en a pas, ou n'est pas encore une adresse). */
+function portOf(url: string) {
+  return /^https?:\/\/[^/]*:(\d+)/.exec(url)?.[1] ?? "";
+}
+
+/** Logiciel deviné d'après le protocole et le port : rien d'autre ne le dit dans les réglages. */
+export function softwareOf(server: Pick<Server, "provider" | "base_url">): string {
+  if (server.provider === "ollama") return "Ollama";
+  const port = portOf(server.base_url);
+  return SOFTWARE.find((x) => x.provider === "openai" && port && portOf(x.url) === port)?.label ?? "Autre";
+}
+
+/** Le serveur et le modèle d'un rôle, en une seule valeur de menu ("" = pas de modèle à lui). */
+export function roleChoice(s: Settings, r: RoleName): string {
+  return s.roles[r].model && choiceValue(roleServer(s, r).id, s.roles[r].model);
+}
+
+export function choiceValue(serverId: string, model: string) {
+  return JSON.stringify([serverId, model]);
+}
+
+/** L'inverse : ce que le menu change dans le rôle. Sans modèle, le rôle suit l'agent principal. */
+export function fromChoice(value: string): Pick<Role, "server" | "model"> {
+  if (!value) return { server: "", model: "" };
+  const [server, model] = JSON.parse(value) as [string, string];
+  return { server, model };
 }
 
 /** Deux modèles différents sur le même serveur : llama.cpp n'en charge qu'un, Ollama recharge. */
@@ -133,10 +139,10 @@ export function commandLine(command: string, args: string[]) {
   return [command, ...args].join(" ");
 }
 
-/** À l'enregistrement : un agent sans commande ne peut rien lancer ; sans nom, il prend celui de sa commande. */
-export function withoutEmptyAgents(s: Settings): Settings {
-  const agents = s.agents
-    .filter((a) => a.command.trim())
-    .map((a) => (a.name.trim() ? a : { ...a, name: a.command }));
-  return { ...s, agents };
+/** Nombre saisi, ramené entre `min` et `max` ; undefined si ce n'en est pas un. */
+export function numberIn(min: number, max: number) {
+  return (text: string) => {
+    const n = Number(text.replace(",", "."));
+    return text.trim() && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
+  };
 }

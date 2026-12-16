@@ -20,7 +20,7 @@ export function ObjectiveBar({ objective: o }: { objective: Objective }) {
 
   const budgets = BUDGETS.includes(o.budget_minutes) ? BUDGETS : [...BUDGETS, o.budget_minutes].sort((a, b) => a - b);
   return (
-    <div className="shrink-0 border-b border-line bg-panel">
+    <div className="shrink-0 rule-b bg-panel">
       <div className="flex items-center gap-3 px-4 h-10 text-xs">
         <span className="label">Objectif</span>
         <span className={o.state === "active" ? "text-fg" : "text-muted"}>{STATE_LABEL[o.state]}</span>
@@ -59,7 +59,7 @@ export function ObjectiveBar({ objective: o }: { objective: Objective }) {
       </div>
       {failure && <p className="px-4 pb-2 text-xs text-bad selectable">{failure}</p>}
       {open && (
-        <div className="max-h-64 overflow-y-auto border-t border-line px-4 py-2 space-y-1">
+        <div className="max-h-64 overflow-y-auto rule-t px-4 py-2 space-y-1">
           <p className="text-xs text-muted leading-5 selectable">{o.goal}</p>
           {o.log.length === 0 ? (
             <p className="text-xs text-faint">Rien d'écrit pour l'instant.</p>

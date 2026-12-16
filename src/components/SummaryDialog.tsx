@@ -54,7 +54,7 @@ export function SummaryDialog({ sessionId, onSaved, onClose }: { sessionId: stri
           <div className="flex items-center gap-2 text-xs text-muted">{!error && <><Spinner /> Lecture du résumé…</>}</div>
         ) : (
           <textarea
-            className="flex-1 min-h-0 w-full resize-none bg-bg rounded-lg border border-line p-3 text-xs font-mono selectable"
+            className="flex-1 min-h-0 w-full resize-none bg-bg rounded-lg frame p-3 text-xs font-mono selectable"
             aria-label="Texte du résumé"
             value={text}
             onChange={(e) => setText(e.target.value)}

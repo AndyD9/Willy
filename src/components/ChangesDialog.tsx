@@ -127,7 +127,7 @@ export function ChangesDialog({
           <div className="flex-1 flex items-center justify-center text-xs text-muted">Aucune modification.</div>
         ) : (
           <div className="flex-1 min-h-0 flex">
-            <div className="w-64 shrink-0 border-r border-line overflow-y-auto py-1">
+            <div className="w-64 shrink-0 rule-r overflow-y-auto py-1">
               {changes?.files.map((f) => {
                 const st = STATUS[f.status] ?? { label: f.status, cls: "text-muted" };
                 return (

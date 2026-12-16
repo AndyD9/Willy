@@ -34,7 +34,7 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
   const level = useLevel(pending);
 
   return (
-    <div className={`${level.card} border ${pending && depth === 0 ? "border-accent-line bg-accent-soft" : "border-line bg-panel"}`}>
+    <div className={`${level.card} frame ${pending && depth === 0 ? "frame-accent-line bg-accent-soft" : "frame-line bg-panel"}`}>
       <div
         {...pressable(() => setOpen(!expanded))}
         className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"
@@ -85,17 +85,17 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
       {expanded && (
         <div className={`${level.pad} space-y-3`}>
           {tool.name === "edit_file" && !pending && (
-            <div className={`bg-bg ${level.inner} border border-line px-3 py-2 max-h-72 overflow-auto`}>
+            <div className={`bg-bg ${level.inner} frame px-3 py-2 max-h-72 overflow-auto`}>
               <DiffView text={editDiff(a)} />
             </div>
           )}
           {tool.name === "bash" && (
-            <pre className={`selectable font-mono text-xs bg-bg ${level.inner} border border-line px-3 py-2 whitespace-pre-wrap`}>
+            <pre className={`selectable font-mono text-xs bg-bg ${level.inner} frame px-3 py-2 whitespace-pre-wrap`}>
               $ {str(a.command)}
             </pre>
           )}
           {isTask && (
-            <div className="text-xs text-muted whitespace-pre-wrap selectable border-l-2 border-line pl-3">
+            <div className="text-xs text-muted whitespace-pre-wrap selectable border-l-4 border-line pl-2">
               {str(a.prompt)}
             </div>
           )}
@@ -114,7 +114,7 @@ export function ToolCard({ tool, reasoning }: { tool: ToolBlock; reasoning?: str
                 </div>
               ) : (
                 <pre
-                  className={`selectable font-mono text-xs bg-bg ${level.inner} border border-line px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
+                  className={`selectable font-mono text-xs bg-bg ${level.inner} frame px-3 py-2 max-h-80 overflow-auto whitespace-pre-wrap ${
                     tool.isError ? "text-bad" : "text-muted"
                   }`}
                 >
@@ -155,7 +155,7 @@ export function Fold({
   const depth = useContext(Depth);
   const level = useLevel();
   return (
-    <div className={`${level.card} border border-line bg-panel`}>
+    <div className={`${level.card} frame bg-panel`}>
       <div
         {...pressable(() => setOpen(!open))}
         className="w-full flex items-center gap-2 px-3 h-8 text-left hover:bg-hover/50 cursor-default"

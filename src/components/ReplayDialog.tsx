@@ -53,7 +53,7 @@ export function ReplayDialog(p: {
       }
     >
       <div className="px-4 py-4 space-y-3 text-xs leading-5 text-muted">
-        <div className="rounded-lg border border-line bg-raised px-3 py-2 text-fg whitespace-pre-wrap line-clamp-4 selectable">
+        <div className="rounded-lg frame bg-raised px-3 py-2 text-fg whitespace-pre-wrap line-clamp-4 selectable">
           {block.text || block.attachments.join(", ")}
         </div>
         <p>

@@ -30,7 +30,7 @@ import {
 /** Page affichée dans la feuille principale. */
 export type Page = "home" | "sessions" | "settings";
 
-/** Onglets des réglages ouverts directement depuis la section Outils. */
+/** Sections des réglages ouvertes directement depuis la section Outils. */
 export type ToolTab = "skills" | "mcp" | "cli";
 
 const TOOLS: { tab: ToolTab; label: string; icon: ReactNode }[] = [
@@ -41,7 +41,7 @@ const TOOLS: { tab: ToolTab; label: string; icon: ReactNode }[] = [
 
 interface Props {
   page: Page;
-  /** Onglet des réglages affiché, pour marquer l'outil ouvert. */
+  /** Section des réglages affichée, pour marquer l'outil ouvert. */
   settingsTab: string | null;
   /** Partie affichée : les conversations de l'Assistant, ou les projets de Code. */
   space: Space;
@@ -84,7 +84,7 @@ interface Props {
 const COLLAPSED_KEY = "willy.sidebar.collapsed";
 
 /** Carte de la barre latérale (serveur) : tuile arrondie à 8 à 8 px du bord, d'où 16. */
-const CARD = "flex items-center gap-3 w-full p-2 rounded-xl border border-edge bg-bg text-left hover:border-line-strong";
+const CARD = "flex items-center gap-3 w-full p-2 rounded-xl frame frame-edge bg-bg text-left hover:frame-line-strong";
 
 /** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un agent CLI. */
 function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agents: AgentInfo[]; onPick: (isolated: boolean, agent?: string) => void; onClose: () => void }) {
@@ -107,7 +107,7 @@ function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agen
             <div className="text-xs text-faint mt-1 pl-6">Copie séparée sur sa propre branche, sans toucher à ton dossier.</div>
           </button>
         )}
-        {agents.length > 0 && <div className="my-1 border-t border-line" />}
+        {agents.length > 0 && <div className="sep" />}
         {agents.map((a) => (
           <button
             key={a.id}
@@ -207,7 +207,7 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
             >
               <Eye /> Afficher dans le Finder
             </button>
-            <div className="my-1 border-t border-line" />
+            <div className="sep" />
             <button
               role="menuitem"
               className="menu-item text-bad hover:bg-bad/10"
@@ -272,9 +272,9 @@ export function Sidebar(p: Props) {
   const count = (n: number) => !collapsed && n > 0 && <span className="font-mono text-xs text-faint font-normal">{n}</span>;
   const heading = (text: string, action?: ReactNode) =>
     collapsed ? (
-      <div className="my-2 border-t border-line" />
+      <div className="sep my-1" />
     ) : (
-      <div className="flex items-center h-7 mt-4 pl-3 pr-1">
+      <div className="flex items-center h-8 mt-4 pl-3 pr-1">
         <span className="flex-1 text-xs text-faint">{text}</span>
         {action}
       </div>
@@ -287,7 +287,7 @@ export function Sidebar(p: Props) {
         data-tauri-drag-region
         className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? "flex-col pt-10" : `h-12 ${isMac ? "pl-18" : "pl-2"}`}`}
       >
-        <span data-tauri-drag-region className="brand size-7 rounded-md text-sm" aria-hidden="true">
+        <span data-tauri-drag-region className="brand size-8 rounded-md text-sm" aria-hidden="true">
           W
         </span>
         {!collapsed && (
@@ -378,10 +378,10 @@ export function Sidebar(p: Props) {
         {p.model && (
           <button
             onClick={p.onOpenChangelog}
-            className="flex-1 min-w-0 flex items-center gap-3 p-1 rounded-md text-left hover:bg-fg/4"
+            className="flex-1 min-w-0 flex items-center gap-2 p-1 rounded-md text-left hover:bg-fg/4"
             title={p.version ? `Willy ${p.version} : voir les nouveautés` : "Modèle de l'agent principal"}
           >
-            <span className="flex items-center justify-center size-9 shrink-0 rounded-full border border-edge bg-bg text-faint">
+            <span className="flex items-center justify-center size-8 shrink-0 rounded-full border border-edge bg-bg text-faint">
               <Chip />
             </span>
             {!collapsed && (
@@ -395,7 +395,7 @@ export function Sidebar(p: Props) {
           </button>
         )}
         <button
-          className={`btn-icon size-9 rounded-md ${p.page === "settings" && !tool ? "bg-fg/7 text-fg" : ""}`}
+          className={`btn-icon size-10 rounded-md ${p.page === "settings" && !tool ? "bg-fg/7 text-fg" : ""}`}
           aria-current={p.page === "settings" && !tool ? "page" : undefined}
           onClick={p.onOpenSettings}
           aria-label="Réglages"

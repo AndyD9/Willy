@@ -49,7 +49,7 @@ export function ContextCard({
     return () => clearInterval(id);
   }, []);
 
-  const box = "relative flex flex-col gap-2 pl-4 pr-2 pt-2 pb-4 rounded-xl border border-edge bg-bg";
+  const box = "relative flex flex-col gap-2 pl-4 pr-2 pt-2 pb-4 rounded-xl frame frame-edge bg-bg";
   const title = <h2 className="flex-1 text-sm font-semibold">Contexte</h2>;
   if (agent || !usage)
     return (

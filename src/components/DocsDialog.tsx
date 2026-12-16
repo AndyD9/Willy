@@ -101,11 +101,11 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
                 Recherche par mots et par le sens (modèle <span className="font-mono text-fg">{embedModel}</span>).
               </>
             ) : (
-              <>Recherche par mots seulement : ajoute un modèle d'embeddings dans les réglages pour chercher aussi par le sens.</>
+              <>Recherche par mots seulement : choisis un modèle dans Réglages → Modèles → « Recherche par le sens » pour chercher aussi par le sens.</>
             )}
           </p>
 
-          <section className="rounded-xl border border-line bg-panel p-2">
+          <section className="rounded-xl frame bg-panel p-2">
             <div className="flex items-center gap-4 pl-2 text-xs">
               {status && (
                 <>
@@ -195,7 +195,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
               <div className="mt-3 space-y-2">
                 {hits.length === 0 && <div className="px-2 text-xs text-faint">Aucun résultat.</div>}
                 {hits.map((h, i) => (
-                  <div key={i} className="rounded-md border border-line p-3">
+                  <div key={i} className="rounded-md frame p-3">
                     <div className="flex items-center gap-2 text-xs mb-1">
                       <span className="font-mono text-fg truncate">{h.path}</span>
                       <span className="text-faint">extrait {h.chunk + 1}</span>

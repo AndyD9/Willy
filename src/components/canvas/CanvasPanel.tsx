@@ -379,12 +379,12 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
           </div>
         )}
         {interacting && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg border border-line text-muted pointer-events-none">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg frame text-muted pointer-events-none">
             Tu interagis avec la page. Échap ou un clic à côté pour revenir.
           </div>
         )}
         {retouch.active && !interacting && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg border border-line text-muted pointer-events-none">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 text-xs bg-raised rounded-lg frame text-muted pointer-events-none">
             Retouche : clique un élément de la page. Échap pour terminer.
           </div>
         )}

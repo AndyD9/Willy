@@ -5,14 +5,16 @@ import {
   commandLine,
   customAgent,
   detectedContext,
+  fromChoice,
   isCustomAgent,
   mainServerId,
   modelOn,
   modelWarnings,
+  numberIn,
   parseCommandLine,
+  roleChoice,
   roleServer,
-  takeDetected,
-  withoutEmptyAgents,
+  softwareOf,
   withoutServer,
   type Probe,
 } from "./logic";
@@ -134,17 +136,26 @@ describe("ce que le serveur annonce", () => {
   });
 });
 
-describe("valeurs lues pendant que les réglages sont ouverts", () => {
-  it("reprend contexte et slots sans toucher aux modifications en cours", () => {
-    const cur = settings([{ ...server("a"), name: "Renommé", context_window: 8192, slots: 1 }], { main: role("a", "nouveau") });
-    const live = settings([{ ...server("a"), context_window: 32768, slots: 3 }], {
-      main: role("a", "ancien"),
-      subagent: { ...role("a", "petit"), context_window: 4096 },
-    });
-    const s = takeDetected(cur, live);
-    expect(s.servers[0]).toMatchObject({ name: "Renommé", context_window: 32768, slots: 3 });
-    expect(s.roles.main.model).toBe("nouveau");
-    expect(s.roles.subagent.context_window).toBe(4096);
+describe("serveur et modèle d'un rôle, en un seul choix", () => {
+  it("fait l'aller-retour, et suit l'agent principal sans modèle", () => {
+    const s = settings([server("a"), server("b")], { main: role("a", "gros"), title: role("b", "petit:4b"), summary: role("b", "") });
+    expect(fromChoice(roleChoice(s, "title"))).toEqual({ server: "b", model: "petit:4b" });
+    expect(roleChoice(s, "summary")).toBe("");
+    expect(fromChoice("")).toEqual({ server: "", model: "" });
+  });
+
+  it("un rôle sans serveur à lui est sur celui de l'agent principal", () => {
+    const s = settings([server("a"), server("b")], { main: role("b", "gros"), title: role("", "petit") });
+    expect(fromChoice(roleChoice(s, "title"))).toEqual({ server: "b", model: "petit" });
+  });
+});
+
+describe("logiciel d'un serveur", () => {
+  it("se devine au protocole et au port", () => {
+    expect(softwareOf({ provider: "ollama", base_url: "http://nas:9999" })).toBe("Ollama");
+    expect(softwareOf({ provider: "openai", base_url: "http://nas:8080/v1" })).toBe("llama.cpp");
+    expect(softwareOf({ provider: "openai", base_url: "https://api.exemple.com/v1" })).toBe("Autre");
+    expect(softwareOf({ provider: "openai", base_url: "" })).toBe("Autre");
   });
 });
 
@@ -163,11 +174,16 @@ describe("agents CLI ajoutés à la main", () => {
     expect(a.keep_api_keys).toBe(false);
     expect(isCustomAgent({ ...a, id: "claude" })).toBe(false);
   });
+});
 
-  it("n'enregistre pas un agent sans commande, et nomme celui qui n'a pas de nom", () => {
-    const empty = customAgent([]);
-    const unnamed = { ...customAgent([empty.id]), command: "aider" };
-    const kept = withoutEmptyAgents({ ...settings([server("a")], {}), agents: [empty, unnamed] }).agents;
-    expect(kept.map((a) => [a.id, a.name])).toEqual([[unnamed.id, "aider"]]);
+describe("nombre saisi", () => {
+  it("accepte la virgule, reste dans les bornes, et refuse le reste", () => {
+    const parse = numberIn(0, 2);
+    expect(parse("0,7")).toBe(0.7);
+    expect(parse(" 1.5 ")).toBe(1.5);
+    expect(parse("9")).toBe(2);
+    expect(parse("-1")).toBe(0);
+    expect(parse("")).toBeUndefined();
+    expect(parse("chaud")).toBeUndefined();
   });
 });

@@ -24,12 +24,14 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 h-14 pl-6 pr-2 border-b border-line">
+    <header data-tauri-drag-region className="shrink-0 flex items-center gap-4 h-14 pl-6 pr-2 rule-b">
       {lead}
       <div data-tauri-drag-region className="flex-1 min-w-0 flex flex-col">
-        <span data-tauri-drag-region className="h-4 text-xs text-faint truncate">
-          {over}
-        </span>
+        {over && (
+          <span data-tauri-drag-region className="text-xs text-faint truncate">
+            {over}
+          </span>
+        )}
         <h1 data-tauri-drag-region className="text-xl font-semibold tracking-tight truncate">
           {title}
         </h1>

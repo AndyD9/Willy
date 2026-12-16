@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
  *  les textes (span) prennent 4 px de plus. */
 export function Banner({ tone, children }: { tone: "ask" | "bad" | "plain"; children: ReactNode }) {
   const cls =
-    tone === "ask" ? "border-line-strong bg-panel" : tone === "bad" ? "border-bad/40 bg-bad/5" : "border-line bg-panel";
+    tone === "ask" ? "frame-line-strong bg-panel" : tone === "bad" ? "frame-bad/40 bg-bad/5" : "frame-line bg-panel";
   return (
-    <div role={tone === "bad" ? "alert" : "status"} className={`mb-2 rounded-lg border p-2 text-xs flex flex-wrap items-center gap-3 [&>span]:px-1 ${cls}`}>
+    <div role={tone === "bad" ? "alert" : "status"} className={`mb-2 rounded-lg frame p-2 text-xs flex flex-wrap items-center gap-3 [&>span]:px-1 ${cls}`}>
       {children}
     </div>
   );

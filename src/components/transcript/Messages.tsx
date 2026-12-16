@@ -33,7 +33,7 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
   const [thinking, setThinking] = useState(false);
   const { onQuote } = useContext(Actions);
   return (
-    <div className="group/msg">
+    <div className="group/msg relative">
       {thinking && (
         <div className="mb-2">
           <ReasoningText text={reasoning} />
@@ -46,7 +46,8 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
         {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
       </div>
       {!streaming && (
-        <div className="flex gap-1 mt-1 -ml-1 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
+        // Posées sur le coin du texte, au survol : elles ne réservent aucune place sous la réponse.
+        <div className="absolute right-0 bottom-0 flex gap-1 rounded-sm bg-bg opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
           <CopyButton get={() => text} />
           {onQuote && <QuoteButton onClick={() => onQuote(text)} />}
         </div>
@@ -74,7 +75,7 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
         <div className="flex-1 border-t border-dashed border-line" />
       </div>
       {open && (
-        <div className="md selectable mt-3 text-xs text-muted rounded-lg border border-line bg-panel px-3 py-2">
+        <div className="md selectable mt-3 text-xs text-muted rounded-lg frame bg-panel px-3 py-2">
           <Markdown text={text} />
           {onEdit && (
             <button className="btn btn-sm btn-ghost mt-2 -ml-2" title="Le modèle lira ta version à la place" onClick={onEdit}>
@@ -99,7 +100,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           <div
             // Pièces jointes et images arrondies à 4, à 12 px du bord : 16.
             className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
-              block.origin ? "border border-line-strong bg-panel" : "bg-raised text-fg"
+              block.origin ? "frame frame-line-strong bg-panel" : "bg-raised text-fg"
             }`}
           >
             {block.attachments.length > 0 && (
@@ -169,7 +170,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;
     case "error":
       return (
-        <div className="flex items-start gap-3 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
+        <div className="flex items-start gap-3 rounded-lg frame frame-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
           <span className="flex-1 min-w-0 selectable">{block.message}</span>
           {last && actions.onRetry && (
             <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
@@ -179,7 +180,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
         </div>
       );
     case "notice":
-      return <div className="px-3 py-2 rounded-lg border border-line bg-panel text-xs text-muted selectable">{block.message}</div>;
+      return <div className="px-3 py-2 rounded-lg frame bg-panel text-xs text-muted selectable">{block.message}</div>;
   }
 }
 

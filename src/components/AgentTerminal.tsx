@@ -125,7 +125,7 @@ export function AgentTerminal({ session, name, status, onStarted, onBackToChat }
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-bg">
-      <div className="flex items-center gap-2 pl-4 pr-2 h-8 shrink-0 text-xs text-muted border-b border-line">
+      <div className="flex items-center gap-2 pl-4 pr-2 h-8 shrink-0 text-xs text-muted rule-b">
         <TermIcon />
         <span className="text-fg">{name}</span>
         {phase === "running" && status && <span className="text-faint">{STATUS_LABEL[status]}</span>}
@@ -144,7 +144,7 @@ export function AgentTerminal({ session, name, status, onStarted, onBackToChat }
       </div>
       <div ref={box} className="flex-1 min-h-0 px-2 py-1" />
       {phase === "stopped" && (
-        <div className="shrink-0 flex items-center gap-2 px-4 h-12 border-t border-line text-xs">
+        <div className="shrink-0 flex items-center gap-2 px-4 h-12 rule-t text-xs">
           <span className="text-muted">{name} ne tourne pas.</span>
           <div className="ml-auto flex items-center gap-2">
             {back}

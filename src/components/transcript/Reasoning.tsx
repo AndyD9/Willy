@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 import { Chevron, Spark } from "../icons";
 
 export function ReasoningText({ text }: { text: string }) {
-  return <div className="ml-2 pl-3 border-l border-line text-xs text-faint whitespace-pre-wrap selectable">{text}</div>;
+  return <div className="ml-2 pl-3 rule-l text-xs text-faint whitespace-pre-wrap selectable">{text}</div>;
 }
 
 /** Ligne dépliable : la réflexion en cours, ou une réflexion que rien ne suit. */

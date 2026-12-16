@@ -180,7 +180,7 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   seul dossier de ton Mac qu'elle voit d'office.
 - **Dossiers du Mac**, sur demande : l'agent en demande un avec `request_folder` (chemin, raison,
   écriture ou non), tu réponds sur la carte d'autorisation, et il apparaît dans `~/Mac/<nom>`,
-  machine allumée. Lecture seule sauf accord pour écrire. Réglages → Machine → Dossiers du Mac :
+  machine allumée. Lecture seule sauf accord pour écrire. Réglages → Machine → Dossiers partagés :
   la liste, les droits, en donner un toi-même, en retirer. Jamais ton dossier personnel entier,
   `~/Library`, les dossiers cachés, ni rien hors de ton dossier personnel ou de `/Volumes`
   (`machine/folders.rs`). Gardés dans `machine.json`.
@@ -317,8 +317,8 @@ src/                     Interface React + Tailwind
                          Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
-                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages en page
-                         pleine, par sections : settings/, dont SkillsSection et ConnectorsSection), Welcome (accueil de l'Assistant, session vide), UpdateCard,
+                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages : sections à gauche,
+                         lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
                          ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie)
   components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
                          Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
@@ -399,6 +399,13 @@ Points propres aux modèles locaux :
   projet (`WILLY.md`, `AGENTS.md` ou `CLAUDE.md` à la racine du dossier, le premier trouvé). Chaque
   fichier est coupé au-delà de 6 000 caractères.
 
+### Espacements
+
+Grille de 4 px, en rem, avec une échelle courte : écarts de 4, 8, 12, 16, 24 ou 32 px ; contrôles de 24, 32
+ou 40 px ; ligne de réglage de 56 px. Un trait de 1 px ne prend jamais de place : `frame`, `rule-*`, `rules`
+et `sep` (`src/index.css`) remplacent `border` et `divide` sur tout ce qui s'ajuste à son contenu.
+`src/spacing.test.ts` refuse les classes hors échelle.
+
 ## Fonctions
 
 - **Instructions** : le panneau latéral ouvre le fichier d'instructions du projet et celui de tous
@@ -434,7 +441,7 @@ Points propres aux modèles locaux :
 - **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
-  interrogé par l'agent avec `search_docs`. Avec un modèle d'embeddings (réglages), recherche aussi par le sens.
+  interrogé par l'agent avec `search_docs`. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
@@ -485,8 +492,8 @@ Points propres aux modèles locaux :
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
   ouverte, et devient le mode des prochaines sessions.
-- **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et embeddings, chacun avec son
-  serveur, son modèle et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
+- **Un modèle par rôle** : agent principal, sous-agents, résumés, titres et recherche par le sens (embeddings), chacun avec
+  son modèle, pris sur n'importe lequel des serveurs, et ses options (réflexion, température, longueur maximale). Avec plusieurs slots,
   l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.
 - **Plan** : `/plan <tâche>` fait écrire un plan au modèle (outils en lecture seule), puis Willy exécute
   chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
@@ -538,9 +545,9 @@ Points propres aux modèles locaux :
   « vlm » de LM Studio) reçoit les captures du navigateur et des connecteurs, les images que tu joins
   à un message (affichées sous ce message dans le fil), et `read_file` lui ouvre un PNG, un JPEG, un
   GIF ou un WebP : il regarde lui-même un
-  rendu. Willy suit ce que le serveur annonce ; Réglages → **Modèles** → Options → « Images des
-  outils » force oui ou non pour un rôle (un serveur qui n'annonce rien : vLLM et autres). Une image
-  est réduite avant l'envoi : Réglages → **Agent** → « Finesse des images » choisit son côté long
+  rendu. Willy suit ce que le serveur annonce ; Réglages → **Modèles** → options d'un rôle → « Images
+  des outils » force oui ou non pour un rôle (un serveur qui n'annonce rien : vLLM et autres). Une image
+  est réduite avant l'envoi : Réglages → **Agent** → « Finesse envoyée au modèle » choisit son côté long
   (1024, 1568 ou 2576 px, soit environ 800, 2 000 ou 4 000 tokens pour une capture d'écran). Son coût
   est estimé d'après sa taille, puis recalé sur ce que le serveur compte. Le modèle ne garde sous les
   yeux que les images des 5 à 8 derniers messages qui en portent, et les plus anciennes partent

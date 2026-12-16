@@ -10,7 +10,7 @@ import { ArrowRight, Check, Folder, Plus, Refresh, Spinner } from "./icons";
 /** Ligne libellé / valeur d'une carte. */
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 h-7 text-sm">
+    <div className="flex items-center justify-between gap-3 h-8 text-sm">
       <span className="text-muted">{label}</span>
       <span className="truncate">{children}</span>
     </div>
@@ -53,7 +53,7 @@ function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { 
         <p className="mt-1 text-sm text-muted">Choisis un dossier, décris la tâche. Willy travaille sur ta machine, avec ton modèle local.</p>
       </div>
       {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (arrondi 8 dans 16). */}
-      <div className="border-t border-line bg-panel focus-within:border-faint">
+      <div className="rule-t bg-panel">
         <textarea
           rows={3}
           value={text}
@@ -72,7 +72,7 @@ function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { 
               <select
                 value={project.id}
                 onChange={(e) => setPid(e.target.value)}
-                className="ctl pl-9 font-medium"
+                className="ctl pl-8 font-medium"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -139,7 +139,7 @@ export function Home(p: {
               </button>
             </div>
             {p.projects.length === 0 ? (
-              <div className="card p-5 text-sm text-muted">
+              <div className="card p-4 text-sm text-muted">
                 Ajoute un dossier de travail (un dépôt de code, un dossier de documents…) pour commencer.
               </div>
             ) : (
@@ -152,7 +152,7 @@ export function Home(p: {
                       key={proj.id}
                       onClick={() => p.onOpenFolder(proj.id)}
                       title={proj.path}
-                      className="flex flex-col gap-3 p-3 rounded-xl border border-line bg-panel text-left hover:border-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
+                      className="flex flex-col gap-3 p-3 rounded-xl frame bg-panel text-left hover:frame-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className={`tile rounded-sm ${FOLDER_TILES[i % FOLDER_TILES.length]}`}>
@@ -185,16 +185,16 @@ export function Home(p: {
                 <table className="w-full text-sm">
                   <thead className="bg-panel text-xs text-faint">
                     <tr>
-                      <th scope="col" className="px-5 py-3 text-left font-medium">Session</th>
-                      <th scope="col" className="px-5 py-3 text-left font-medium">Dossier</th>
-                      <th scope="col" className="px-5 py-3 text-left font-medium">Travail</th>
-                      <th scope="col" className="px-5 py-3 text-right font-medium">Activité</th>
+                      <th scope="col" className="px-4 py-3 text-left font-medium">Session</th>
+                      <th scope="col" className="px-4 py-3 text-left font-medium">Dossier</th>
+                      <th scope="col" className="px-4 py-3 text-left font-medium">Travail</th>
+                      <th scope="col" className="px-4 py-3 text-right font-medium">Activité</th>
                     </tr>
                   </thead>
                   <tbody>
                     {recent.map((s) => (
-                      <tr key={s.id} className="border-t border-line hover:bg-hover cursor-default" onClick={() => p.onSelectSession(s)}>
-                        <td className="px-5 py-3 max-w-0 w-1/2">
+                      <tr key={s.id} className="[&>td]:rule-t hover:bg-hover cursor-default" onClick={() => p.onSelectSession(s)}>
+                        <td className="px-4 py-3 max-w-0 w-1/2">
                           <span className="flex items-center gap-2 min-w-0">
                             {/* Le titre porte le bouton : la ligne entière reste cliquable à la souris. */}
                             <button className="font-medium truncate text-left" onClick={(e) => (e.stopPropagation(), p.onSelectSession(s))}>
@@ -203,9 +203,9 @@ export function Home(p: {
                             {s.branch && <span className="pill pill-y shrink-0">Branche</span>}
                           </span>
                         </td>
-                        <td className="px-5 py-3 text-muted truncate">{nameOf.get(s.project_id)}</td>
-                        <td className="px-5 py-3">{formatWork(s.work_ms) ? <span className="pill pill-g">{formatWork(s.work_ms)}</span> : <span className="text-faint">—</span>}</td>
-                        <td className="px-5 py-3 text-right text-muted whitespace-nowrap">{since(s.updated_at)}</td>
+                        <td className="px-4 py-3 text-muted truncate">{nameOf.get(s.project_id)}</td>
+                        <td className="px-4 py-3">{formatWork(s.work_ms) ? <span className="pill pill-g">{formatWork(s.work_ms)}</span> : <span className="text-faint">—</span>}</td>
+                        <td className="px-4 py-3 text-right text-muted whitespace-nowrap">{since(s.updated_at)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -217,7 +217,7 @@ export function Home(p: {
 
         <aside className="flex-[1_1_18rem] max-w-sm flex flex-col gap-4">
           {server && (
-            <section className="card p-5 flex flex-col gap-2">
+            <section className="card p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between mb-1">
                 <h2 className="text-base font-semibold">Serveur</h2>
                 <span className={`pill ${server.ok ? "pill-g" : "pill-r"}`}>{server.ok ? "Connecté" : "Injoignable"}</span>
@@ -230,12 +230,12 @@ export function Home(p: {
                 </span>
               </Row>
               <Row label="Slots">{server.slots}</Row>
-              <div className="flex items-baseline justify-between pt-3 mt-1 border-t border-line">
+              <div className="flex items-baseline justify-between pt-3 mt-1 rule-t">
                 <span className="text-sm font-medium">Contexte</span>
                 <span className="text-xl font-semibold tracking-tight">{formatTokens(server.contextWindow)}</span>
               </div>
               {/* À 8 px des bords : arrondi 8 dans la carte à 16. */}
-              <div className="-mx-3 -mb-3 mt-2 flex flex-col gap-2">
+              <div className="-mx-2 -mb-2 mt-2 flex flex-col gap-2">
                 <button className="btn btn-primary" disabled={server.checking} onClick={p.onTestServer}>
                   {server.checking ? <Spinner /> : server.ok ? <Check /> : <Refresh />}
                   Tester la connexion
@@ -246,8 +246,8 @@ export function Home(p: {
               </div>
             </section>
           )}
-          {/* Touches à 12 px du bord droit et du bas : arrondi 4 dans la carte à 16. */}
-          <section className="card pt-5 pl-5 pr-3 pb-2 flex flex-col gap-2">
+          {/* Touches à 12 px du bord droit : arrondi 4 dans la carte à 16. */}
+          <section className="card pt-4 pl-4 pr-3 pb-3 flex flex-col gap-2">
             <h2 className="text-base font-semibold mb-1">Raccourcis</h2>
             {[
               ["Palette de commandes", `${MOD}K`],
@@ -256,7 +256,7 @@ export function Home(p: {
               ["Modifier le dernier message", "↑"],
               ["Afficher le terminal", "Ctrl+`"],
             ].map(([label, key]) => (
-              <div key={label} className="flex items-center justify-between h-7 text-sm">
+              <div key={label} className="flex items-center justify-between h-8 text-sm">
                 <span>{label}</span>
                 <Kbd>{key}</Kbd>
               </div>

@@ -293,8 +293,8 @@ export function Composer({
       )}
 
       <div
-        className={`rounded-xl border p-2 transition-colors ${
-          dragging ? "border-faint bg-hover" : "border-line-strong bg-bg focus-within:border-faint"
+        className={`rounded-xl frame p-2 transition-colors ${
+          dragging ? "frame-faint bg-hover" : "frame-line-strong bg-bg focus-within:frame-faint"
         }`}
       >
         {attachments.length > 0 && (
@@ -339,12 +339,12 @@ export function Composer({
         />
         {/* Pied : joindre, moteur, mode, contexte, puis l'envoi à droite. */}
         <div className="flex items-center gap-2">
-          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-9 rounded-md" onClick={attachFiles}>
+          <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-10 rounded-md" onClick={attachFiles}>
             <Paperclip />
           </button>
           <div className="flex-1 min-w-0 flex items-center gap-2">{footer}</div>
           {running ? (
-            <button title="Interrompre (Échap)" aria-label="Interrompre" className="btn btn-on size-9 px-0" onClick={onStop}>
+            <button title="Interrompre (Échap)" aria-label="Interrompre" className="btn btn-on size-10 px-0" onClick={onStop}>
               <Stop />
             </button>
           ) : (
@@ -352,7 +352,7 @@ export function Composer({
               title="Envoyer (Entrée)"
               aria-label="Envoyer"
               disabled={!canSend}
-              className="btn btn-primary size-9 px-0 disabled:opacity-100 disabled:bg-raised disabled:border-raised disabled:text-faint"
+              className="btn btn-primary size-10 px-0 disabled:opacity-100 disabled:bg-raised disabled:border-raised disabled:text-faint"
               onClick={send}
             >
               <ArrowUp />
