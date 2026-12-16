@@ -49,7 +49,7 @@ function RenameInput({ s, onRename }: { s: Session; onRename: Props["onRename"] 
       autoFocus
       value={value}
       aria-label="Titre de la session"
-      className="field h-7 px-2 flex-1 min-w-0"
+      className="field h-8 px-2 flex-1 min-w-0"
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}
       onClick={(e) => e.stopPropagation()}
@@ -163,7 +163,7 @@ export function SessionsColumn(p: Props) {
   return (
     <section
       aria-label={chat ? "Conversations" : "Liste des sessions"}
-      className="w-68 shrink-0 min-h-0 flex flex-col gap-1 p-2 bg-panel border-r border-line overflow-y-auto"
+      className="w-68 shrink-0 min-h-0 flex flex-col gap-1 p-2 bg-panel rule-r overflow-y-auto"
     >
       <button className="btn h-10 shrink-0" onClick={p.onNew}>
         <Plus /> {p.newLabel}

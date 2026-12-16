@@ -129,11 +129,11 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         role="dialog"
         aria-modal="true"
         aria-label="Palette de commandes"
-        className="w-full max-w-2xl h-fit max-h-[60vh] flex flex-col rounded-xl border border-edge bg-bg shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl h-fit max-h-[60vh] flex flex-col rounded-xl ring ring-edge bg-bg shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Arrondis imbriqués (palette à 16) : touches à 12 px des bords, entrées à 12 avec 4 de marge, icônes à 4 avec 8. */}
-        <div className="flex items-center gap-3 pl-5 pr-3 h-12 shrink-0 border-b border-line">
+        <div className="flex items-center gap-3 pl-4 pr-2 h-12 shrink-0 rule-b">
           <Search className="text-faint size-5" />
           <input
             ref={input}
@@ -184,7 +184,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
             </div>
           ))}
         </div>
-        <div className="h-11 shrink-0 flex items-center gap-6 px-3 border-t border-line bg-panel text-xs text-muted">
+        <div className="h-12 shrink-0 flex items-center gap-6 px-3 rule-t bg-panel text-xs text-muted">
           <span className="flex items-center gap-2">
             <Kbd>↑↓</Kbd> naviguer
           </span>

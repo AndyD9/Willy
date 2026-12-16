@@ -51,7 +51,7 @@ export function ChangesCard({ tools }: { tools: ToolBlock[] }) {
   const added = rows.reduce((n, r) => n + r.added, 0);
   const removed = rows.reduce((n, r) => n + r.removed, 0);
   return (
-    <section aria-label="Fichiers modifiés pendant ce tour" className="rounded-xl border border-line p-2">
+    <section aria-label="Fichiers modifiés pendant ce tour" className="rounded-xl frame p-2">
       <div className="flex items-center gap-2 h-8 px-2">
         <h3 className="label flex-1">
           Modifications · {rows.length} fichier{rows.length > 1 ? "s" : ""}
@@ -66,7 +66,7 @@ export function ChangesCard({ tools }: { tools: ToolBlock[] }) {
           disabled={!onOpenFile}
           onClick={() => onOpenFile?.(r.path)}
           title={`${r.path} : voir le diff`}
-          className="w-full flex items-center gap-3 h-9 px-2 rounded-md text-left hover:bg-hover disabled:hover:bg-transparent"
+          className="w-full flex items-center gap-3 h-10 px-2 rounded-md text-left hover:bg-hover disabled:hover:bg-transparent"
         >
           <span className="flex-1 min-w-0 font-mono text-xs truncate">{r.path}</span>
           <span className="flex gap-1 w-24 shrink-0" aria-hidden="true">

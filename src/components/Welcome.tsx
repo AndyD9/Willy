@@ -124,7 +124,7 @@ export function SessionStart(p: {
           {p.actions.map((a) => (
             <button
               key={a.label}
-              className="h-10 min-w-0 flex items-center justify-center gap-2 px-3 rounded-md border border-line bg-panel text-xs text-muted hover:border-line-strong hover:text-fg"
+              className="h-10 min-w-0 flex items-center justify-center gap-2 px-3 rounded-md frame bg-panel text-xs text-muted hover:frame-line-strong hover:text-fg"
               onClick={a.run}
             >
               {a.icon}
@@ -151,7 +151,7 @@ export function SessionStart(p: {
             {p.recent.map((s) => (
               <button
                 key={s.id}
-                className="h-20 min-w-0 flex flex-col p-3 rounded-lg border border-line bg-panel text-left text-xs hover:border-line-strong"
+                className="h-20 min-w-0 flex flex-col p-3 rounded-lg frame bg-panel text-left text-xs hover:frame-line-strong"
                 title={s.title}
                 onClick={() => p.onSelectSession(s)}
               >

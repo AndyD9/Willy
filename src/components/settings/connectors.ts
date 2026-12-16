@@ -17,13 +17,13 @@ export const CATALOG: CatalogEntry[] = [
   {
     name: "figma",
     label: "Figma",
-    hint: "Lire les maquettes, les variables et les composants. Connexion à ton compte Figma.",
+    hint: "Lire les maquettes, les variables et les composants.",
     server: remote("https://mcp.figma.com/mcp"),
   },
   {
     name: "figma-desktop",
     label: "Figma (app de bureau)",
-    hint: "Passe par l'app Figma ouverte sur ce poste, serveur MCP activé en Dev Mode. Sans connexion.",
+    hint: "Par l'app ouverte sur ce poste, serveur MCP activé en Dev Mode.",
     server: remote("http://127.0.0.1:3845/mcp"),
   },
   { name: "notion", label: "Notion", hint: "Chercher, lire et écrire des pages.", server: remote("https://mcp.notion.com/mcp") },
@@ -32,13 +32,13 @@ export const CATALOG: CatalogEntry[] = [
   {
     name: "context7",
     label: "Context7",
-    hint: "Documentation à jour des bibliothèques. Sans compte.",
+    hint: "Documentation à jour des bibliothèques, sans compte.",
     server: remote("https://mcp.context7.com/mcp"),
   },
   {
     name: "playwright",
     label: "Playwright",
-    hint: "Piloter un navigateur. Tourne sur ce poste avec npx (Node.js requis).",
+    hint: "Piloter un navigateur sur ce poste (Node.js requis).",
     server: { command: "npx", args: ["-y", "@playwright/mcp@latest"] },
   },
 ];

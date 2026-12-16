@@ -3,7 +3,12 @@
 @import "@fontsource-variable/jetbrains-mono";
 
 /* Grille de 4px : 0.25rem = 4px. Espacements, tailles, rayons et hauteurs de ligne restent des
-   multiples de 0.25rem ; seules les bordures de 1px y échappent.
+   multiples de 0.25rem, pris dans une échelle courte :
+   - écarts et marges : 1 (4px), 2 (8), 3 (12), 4 (16), 6 (24), 8 (32) ; ni 5, ni 7, ni 9 ;
+   - contrôles : 6 (24px, dans une ligne), 8 (32, compact), 10 (40, normal) ; ligne de réglage : 14 (56).
+   Un trait de 1px ne prend jamais de place : sur ce qui s'ajuste à son contenu, les classes `frame`,
+   `rule-*`, `rules` et `sep` (plus bas) remplacent border et divide, qui décaleraient la suite
+   d'1px. `border` reste permis quand la hauteur est fixée (bouton, champ).
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
@@ -174,19 +179,57 @@ select {
   }
 }
 
-/* Contrôles partagés. Boutons : trois hauteurs, 7 (compact), 9 (normal), 10 (action principale,
-   en-tête). Les arrondis suivent la taille : sm pour le compact, md pour le reste, full pour les
-   pastilles. */
+/* Contrôles partagés. Boutons : deux hauteurs, 8 (compact) et 10 (normal). Les arrondis suivent la
+   taille : sm pour le compact, md pour le reste, full pour les pastilles. */
+
+/* Cadre d'une surface : un trait de 1px peint sur le bord, par-dessus le contenu. Couleur : frame-line
+   (par défaut), frame-edge, frame-bad/40… ; elle ne passe pas aux cadres imbriqués. */
+@property --frame {
+  syntax: "*";
+  inherits: false;
+}
+@utility frame {
+  outline: 1px solid var(--frame, var(--color-line));
+  outline-offset: -1px;
+  &:focus-visible {
+    --frame: var(--color-accent);
+  }
+}
+@utility frame-* {
+  --frame: --value(--color-*);
+  --frame: color-mix(in oklab, --value(--color-*) calc(--modifier(integer) * 1%), transparent);
+}
+/* Filets d'un côté, et entre les enfants d'une liste. */
+@utility rule-t {
+  box-shadow: inset 0 1px var(--color-line);
+}
+@utility rule-b {
+  box-shadow: inset 0 -1px var(--color-line);
+}
+@utility rule-l {
+  box-shadow: inset 1px 0 var(--color-line);
+}
+@utility rule-r {
+  box-shadow: inset -1px 0 var(--color-line);
+}
+@utility rules {
+  & > * + * {
+    box-shadow: inset 0 1px var(--color-line);
+  }
+}
+/* Séparateur de menu : 8px de haut, trait au milieu. */
+@utility sep {
+  height: 0.5rem;
+  background: linear-gradient(var(--color-line), var(--color-line)) center / 100% 1px no-repeat;
+}
+
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-md border border-line-strong bg-bg text-sm font-medium
+    @apply inline-flex items-center justify-center gap-2 h-10 px-4 rounded-md border border-line-strong bg-bg text-sm font-medium
       text-fg whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
   }
   .btn-sm {
-    @apply h-7 px-3 gap-1 rounded-sm text-xs;
-  }
-  .btn-lg {
-    @apply h-10 px-5;
+    @apply h-8 px-3 gap-1 rounded-sm text-xs;
   }
   /* Action principale : à l'encre (noir en clair, blanc cassé en sombre). Le jaune reste à la marque. */
   .btn-primary {
@@ -216,13 +259,13 @@ select {
   }
   /* Contrôle compact des barres d'outils (pied du compositeur, lanceur de l'accueil). */
   .ctl {
-    @apply h-9 px-3 rounded-md bg-raised text-xs text-fg hover:bg-hover disabled:opacity-50;
+    @apply h-10 px-3 rounded-md bg-raised text-xs text-fg hover:bg-hover disabled:opacity-50;
   }
   .field {
-    @apply w-full h-9 rounded-md bg-bg border border-line-strong px-3 text-sm outline-none focus:border-faint disabled:opacity-60;
+    @apply w-full h-10 rounded-md bg-bg border border-line-strong px-3 text-sm outline-none focus:border-faint disabled:opacity-60;
   }
   .kbd {
-    @apply inline-flex items-center h-5 px-1 rounded-sm bg-raised font-mono text-xs leading-5 text-muted;
+    @apply inline-flex items-center h-6 px-2 rounded-sm bg-raised font-mono text-xs text-muted;
   }
   /* Intertitre de liste : capitales espacées, en mono. */
   .label {
@@ -239,14 +282,14 @@ select {
   }
   /* Menu ou liste flottante. */
   .menu {
-    @apply rounded-md border border-line-strong bg-bg shadow-xl;
+    @apply rounded-md ring ring-line-strong bg-bg shadow-xl;
   }
   .menu-item {
     @apply w-full flex items-center gap-2 h-8 px-3 rounded-sm text-sm text-left hover:bg-hover;
   }
   /* Carte : la surface de base, blanche (ou presque noire) et arrondie. */
   .card {
-    @apply rounded-xl border border-edge bg-bg;
+    @apply rounded-xl frame frame-edge bg-bg;
   }
   /* Pastille d'état, avec son point. Couleur : pill-y (jaune), pill-g (vert), pill-r (rouge). */
   .pill {
@@ -264,7 +307,7 @@ select {
   }
   /* Tuile d'icône carrée, devant un titre. Couleurs : les mêmes que les pastilles. */
   .tile {
-    @apply flex items-center justify-center size-9 shrink-0 rounded-md bg-raised text-muted;
+    @apply flex items-center justify-center size-10 shrink-0 rounded-md bg-raised text-muted;
   }
   .tile-y {
     @apply bg-accent-soft text-accent-ink;
@@ -281,21 +324,21 @@ select {
   }
   /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */
   .nav {
-    @apply flex items-center gap-3 w-full h-9 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
+    @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
   }
   .nav[aria-current="page"] {
     @apply bg-fg/7 font-semibold;
   }
-  /* Onglets en piste : le choisi est plein, à l'encre. */
+  /* Choix en piste : quelques options côte à côte, la choisie en relief. 40px de haut en tout. */
   .seg {
-    @apply flex p-1 rounded-lg bg-raised;
+    @apply inline-flex p-1 rounded-md bg-raised;
   }
   .seg-item {
-    @apply flex-1 flex items-center justify-center gap-2 h-9 px-3 rounded-md text-sm text-muted whitespace-nowrap hover:text-fg;
+    @apply inline-flex items-center justify-center h-8 px-3 rounded-sm text-sm text-muted whitespace-nowrap hover:text-fg
+      disabled:opacity-50;
   }
-  .seg-item[aria-selected="true"],
-  .seg-item[aria-current="page"] {
-    @apply bg-fg text-bg font-medium hover:text-bg;
+  .seg-item[aria-checked="true"] {
+    @apply frame frame-line-strong bg-bg text-fg font-medium;
   }
 }
 
@@ -351,7 +394,7 @@ select {
 }
 .md pre {
   background: var(--color-panel);
-  border: 1px solid var(--color-line);
+  @apply frame;
   border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   overflow-x: auto;
@@ -370,7 +413,7 @@ select {
 .md table {
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--color-line);
+  @apply frame;
   border-radius: var(--radius-md);
   overflow: hidden;
   font-size: 0.75rem;
@@ -378,7 +421,7 @@ select {
 }
 .md th,
 .md td {
-  border-bottom: 1px solid var(--color-line);
+  @apply rule-b;
   padding: 0.5rem 0.75rem;
   text-align: left;
 }
@@ -388,7 +431,7 @@ select {
   color: var(--color-faint);
 }
 .md tr:last-child td {
-  border-bottom: 0;
+  box-shadow: none;
 }
 
 @keyframes pulse-dot {

@@ -71,7 +71,7 @@ function FieldRow({ field, value, onStyle }: { field: Field; value: string; onSt
         <input
           type="color"
           aria-label={`${field.label} (nuancier)`}
-          className="w-7 h-7 shrink-0 rounded-sm bg-transparent border border-line"
+          className="w-8 h-8 shrink-0 rounded-sm bg-transparent border border-line"
           value={toHex(value) ?? "#ffffff"}
           onChange={(e) => onStyle(field.key, e.target.value)}
         />
@@ -90,7 +90,7 @@ function FieldRow({ field, value, onStyle }: { field: Field; value: string; onSt
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="px-3 py-3 border-b border-line flex flex-col gap-2">
+    <section className="px-3 py-3 rule-b flex flex-col gap-2">
       <h3 className="label">{title}</h3>
       {children}
     </section>
@@ -101,7 +101,7 @@ export function Inspector(p: Props) {
   const { frame, box, picked } = p;
   const flex = picked && /flex|grid/.test(picked.styles.display);
   return (
-    <aside className="w-72 shrink-0 border-l border-line bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
+    <aside className="w-72 shrink-0 rule-l bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
       <Section title="Cadre">
         <div className="text-fg font-medium truncate" title={`${frame.id}.html`}>
           {frame.title || frame.id}

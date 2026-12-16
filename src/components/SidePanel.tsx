@@ -35,8 +35,8 @@ function shortPath(p: string) {
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="px-4 py-3 border-b border-line">
-      <div className="flex items-center h-7">
+    <section className="px-4 py-3 rule-b">
+      <div className="flex items-center h-8">
         <h3 className="text-sm font-semibold">{title}</h3>
         {aside && <span className="ml-auto">{aside}</span>}
       </div>
@@ -47,7 +47,7 @@ function Section({ title, children, aside }: { title: string; children: ReactNod
 
 function Row({ icon, children, value, title }: { icon: ReactNode; children: ReactNode; value?: ReactNode; title?: string }) {
   return (
-    <div className="flex items-center gap-2 h-7 text-xs min-w-0" title={title}>
+    <div className="flex items-center gap-2 h-8 text-xs min-w-0" title={title}>
       <span className="text-muted">{icon}</span>
       <span className="truncate min-w-0">{children}</span>
       {value !== undefined && <span className="ml-auto shrink-0 text-xs text-faint">{value}</span>}
@@ -139,7 +139,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (
-    <aside aria-label="Panneau de la session" className="w-64 shrink-0 min-h-0 flex flex-col border-l border-line bg-panel overflow-y-auto">
+    <aside aria-label="Panneau de la session" className="w-64 shrink-0 min-h-0 flex flex-col rule-l bg-panel overflow-y-auto">
       <Section title="Environnement">
         <Row
           icon={<Laptop />}

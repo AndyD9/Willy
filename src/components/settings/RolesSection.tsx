@@ -1,183 +1,157 @@
-import { useState } from "react";
-import type { Role, RoleName, Server } from "../../api";
-import { Chevron } from "../icons";
-import { SectionTitle, field, label } from "./fields";
-import { ROLES } from "./logic";
+import { Fragment, useState } from "react";
+import type { Role, RoleName, Settings } from "../../api";
+import { Sliders } from "../icons";
+import { Choice, CommitInput, Group, Note, Row, Select } from "./fields";
+import { ROLES, choiceValue, fromChoice, modelWarnings, numberIn, roleChoice, type Probe } from "./logic";
 
-/** « Modèle par rôle » : serveur, modèle et options de chaque rôle, puis les alertes. */
+type Info = (typeof ROLES)[number];
+
+/** « Qui fait quoi » : le modèle de chaque rôle, ses options derrière une icône, puis les alertes. */
 export function RolesSection({
-  roles,
-  servers,
-  mainId,
-  modelsFor,
-  warnings,
+  settings: s,
+  probes,
   onChange,
 }: {
-  roles: Record<RoleName, Role>;
-  servers: Server[];
-  mainId: string;
-  /** Modèles proposés par le serveur du rôle. */
-  modelsFor: (r: RoleName) => string[];
-  warnings: string[];
+  settings: Settings;
+  probes: Record<string, Probe>;
   onChange: (name: RoleName, patch: Partial<Role>) => void;
 }) {
+  /** Rôle dont les options sont ouvertes. */
+  const [open, setOpen] = useState<RoleName | null>(null);
   return (
-    <section className="space-y-4">
-      <SectionTitle>Modèle par rôle</SectionTitle>
-      {ROLES.map((r) => (
-        <RoleRow
-          key={r.name}
-          role={r}
-          value={roles[r.name]}
-          servers={servers}
-          mainId={mainId}
-          models={modelsFor(r.name)}
-          onChange={(patch) => onChange(r.name, patch)}
-        />
-      ))}
-      {warnings.map((w) => (
-        <p key={w} className="text-xs text-warn leading-5">
+    <Group title="Qui fait quoi">
+      {ROLES.map((r) => {
+        const value = s.roles[r.name];
+        const tuned = value.thinking !== "" || value.temperature != null || value.max_tokens != null || value.images !== "";
+        return (
+          <Fragment key={r.name}>
+            <Row label={r.label} desc={r.hint}>
+              <ModelSelect role={r} settings={s} probes={probes} onChange={(choice) => onChange(r.name, fromChoice(choice))} />
+              {r.name === "embed" ? (
+                // Pas d'options : la place du bouton reste, pour que les menus s'alignent.
+                <span className="w-10" />
+              ) : (
+                <button
+                  className={`btn-icon size-10 rounded-md ${open === r.name ? "bg-fg/7 text-fg" : tuned ? "text-fg" : ""}`}
+                  aria-expanded={open === r.name}
+                  aria-label={`Options : ${r.label}${tuned ? " (modifiées)" : ""}`}
+                  title="Réflexion, température, longueur maximale, images"
+                  onClick={() => setOpen(open === r.name ? null : r.name)}
+                >
+                  <Sliders />
+                </button>
+              )}
+            </Row>
+            {open === r.name && (
+              <div className="rules bg-panel">
+                <RoleOptions role={r} value={value} onChange={(patch) => onChange(r.name, patch)} />
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+      {modelWarnings(s, probes).map((w) => (
+        <Note key={w} tone="warn">
           {w}
-        </p>
+        </Note>
       ))}
-    </section>
+    </Group>
   );
 }
 
-function RoleRow({
-  role,
-  value,
-  servers,
-  mainId,
-  models,
-  onChange,
-}: {
-  role: (typeof ROLES)[number];
-  value: Role;
-  servers: Server[];
-  mainId: string;
-  models: string[];
-  onChange: (patch: Partial<Role>) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const isMain = role.name === "main";
-  const serverValue = isMain ? value.server || mainId : value.server;
-  const advanced = value.thinking !== "" || value.temperature != null || value.max_tokens != null || value.images !== "";
-  // Seuls les agents reçoivent les images des outils ; résumés et titres n'en lisent que la mention.
-  const agent = isMain || role.name === "subagent";
+/** Les modèles de tous les serveurs, rangés par serveur quand il y en a plusieurs. */
+function ModelSelect({ role, settings: s, probes, onChange }: { role: Info; settings: Settings; probes: Record<string, Probe>; onChange: (choice: string) => void }) {
+  const current = roleChoice(s, role.name);
+  const groups = s.servers.map((server) => ({
+    server,
+    options: (probes[server.id]?.models ?? []).map((model) => ({ model, value: choiceValue(server.id, model) })),
+  }));
+  const listed = groups.some((g) => g.options.some((o) => o.value === current));
+  const options = (g: (typeof groups)[number]) =>
+    g.options.map((o) => (
+      <option key={o.value} value={o.value}>
+        {o.model}
+      </option>
+    ));
   return (
-    <div className="space-y-2">
-      <div className="flex items-baseline gap-2">
-        <span className="text-xs text-fg">{role.label}</span>
-        <span className="text-xs text-faint truncate">{role.hint}</span>
-      </div>
-      <div className="grid grid-cols-[11rem_1fr_auto] gap-2">
-        <select className={field} value={serverValue} onChange={(e) => onChange({ server: e.target.value })}>
-          {!isMain && <option value="">Serveur principal</option>}
-          {servers.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
+    <Select label={`Modèle : ${role.label}`} width="lg" value={current} onChange={onChange}>
+      {role.empty !== null ? <option value="">{role.empty}</option> : !current && <option value="">À choisir</option>}
+      {/* Serveur éteint, ou modèle qu'il n'annonce plus : le choix reste affiché. */}
+      {current && !listed && <option value={current}>{s.roles[role.name].model}</option>}
+      {groups.length === 1
+        ? options(groups[0])
+        : groups.map((g) => (
+            <optgroup key={g.server.id} label={g.server.name}>
+              {options(g)}
+            </optgroup>
           ))}
-        </select>
-        {role.name === "embed" ? (
+    </Select>
+  );
+}
+
+const onOff = (byDefault: string) => [
+  { value: "" as const, label: byDefault },
+  { value: "on" as const, label: "Oui" },
+  { value: "off" as const, label: "Non" },
+];
+
+/** Réflexion, température, longueur, images : ce que Willy demande au serveur pour ce rôle. */
+function RoleOptions({ role, value, onChange }: { role: Info; value: Role; onChange: (patch: Partial<Role>) => void }) {
+  // Résumés et titres : réflexion coupée et température basse par défaut.
+  const helper = role.name === "summary" || role.name === "title";
+  // Seuls les agents reçoivent les images des outils ; résumés et titres n'en lisent que la mention.
+  const agent = role.name === "main" || role.name === "subagent";
+  const optional = (parse: (text: string) => number | undefined) => (text: string) => (text.trim() ? parse(text) : null);
+  return (
+    <>
+      <Row
+        label="Réflexion"
+        desc="Pour les modèles qui la gèrent."
+        more={
           <>
-            <input
-              className={field}
-              list="embed-models"
-              placeholder="Désactivé, ex. qwen3-embedding"
-              value={value.model}
-              onChange={(e) => onChange({ model: e.target.value })}
-            />
-            <datalist id="embed-models">
-              {models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            Elle se coupe avec <span className="font-mono">enable_thinking</span> (llama.cpp avec <span className="font-mono">--jinja</span>, vLLM) ou{" "}
+            <span className="font-mono">think</span> (Ollama), pour Qwen, DeepSeek…
           </>
-        ) : (
-          <select className={field} value={value.model} onChange={(e) => onChange({ model: e.target.value })}>
-            {role.empty !== null && <option value="">{role.empty}</option>}
-            {value.model && !models.includes(value.model) && <option value={value.model}>{value.model}</option>}
-            {models.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        )}
-        {role.name !== "embed" ? (
-          <button
-            className={`btn gap-1 ${advanced ? "text-link" : ""}`}
-            title="Réflexion, température, longueur maximale, images"
-            onClick={() => setOpen(!open)}
-          >
-            Options <Chevron open={open} />
-          </button>
-        ) : (
-          <span />
-        )}
-      </div>
-      {open && role.name !== "embed" && (
-        <div className={`grid items-end gap-2 ${agent ? "grid-cols-4" : "grid-cols-3"}`}>
-          <div>
-            <label className={label}>Réflexion</label>
-            <select
-              className={field}
-              value={value.thinking}
-              onChange={(e) => onChange({ thinking: e.target.value as Role["thinking"] })}
-            >
-              <option value="">{role.name === "summary" || role.name === "title" ? "Par défaut (non)" : "Par défaut"}</option>
-              <option value="on">Oui</option>
-              <option value="off">Non</option>
-            </select>
-          </div>
-          <div>
-            <label className={label}>Température</label>
-            <input
-              className={field}
-              type="number"
-              step={0.1}
-              min={0}
-              max={2}
-              placeholder={role.name === "summary" || role.name === "title" ? "0.2" : "du serveur"}
-              value={value.temperature ?? ""}
-              onChange={(e) => onChange({ temperature: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-          </div>
-          <div>
-            <label className={label}>Tokens max. par réponse</label>
-            <input
-              className={field}
-              type="number"
-              min={16}
-              step={256}
-              placeholder={role.name === "summary" ? "2000" : role.name === "title" ? "40" : "32768"}
-              value={value.max_tokens ?? ""}
-              onChange={(e) => onChange({ max_tokens: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-          </div>
-          {agent && (
-            <div>
-              <label className={label}>Images des outils</label>
-              <select
-                className={field}
-                value={value.images}
-                onChange={(e) => onChange({ images: e.target.value as Role["images"] })}
-              >
-                <option value="">{value.vision == null ? "Par défaut" : `Par défaut (${value.vision ? "oui" : "non"})`}</option>
-                <option value="on">Oui</option>
-                <option value="off">Non</option>
-              </select>
-            </div>
-          )}
-          <p className="col-span-full text-xs text-faint leading-5">
-            La réflexion se coupe avec <span className="font-mono">enable_thinking</span> (llama.cpp avec{" "}
-            <span className="font-mono">--jinja</span>, vLLM) ou <span className="font-mono">think</span> (Ollama), pour
-            les modèles qui la gèrent (Qwen, DeepSeek…).
-            {agent &&
-              " Un modèle qui lit les images reçoit celles des outils (captures, fichiers image ouverts) ; par défaut, Willy suit ce que le serveur annonce."}
-          </p>
-        </div>
+        }
+      >
+        <Choice label={`Réflexion : ${role.label}`} options={onOff(helper ? "Défaut (non)" : "Défaut")} value={value.thinking} onChange={(thinking) => onChange({ thinking })} />
+      </Row>
+      <Row label="Température" desc="Vide : celle par défaut.">
+        <CommitInput
+          aria-label={`Température : ${role.label}`}
+          inputMode="decimal"
+          width="sm"
+          placeholder={helper ? "0,2" : "Du serveur"}
+          value={value.temperature?.toLocaleString("fr-FR") ?? ""}
+          parse={optional(numberIn(0, 2))}
+          onCommit={(temperature) => onChange({ temperature })}
+        />
+      </Row>
+      <Row label="Longueur maximale" desc="En tokens par réponse. Vide : celle par défaut.">
+        <CommitInput
+          aria-label={`Longueur maximale : ${role.label}`}
+          inputMode="numeric"
+          width="sm"
+          placeholder={{ summary: "2000", title: "40" }[role.name as string] ?? "32768"}
+          value={String(value.max_tokens ?? "")}
+          parse={optional(numberIn(16, 1_000_000))}
+          onCommit={(n) => onChange({ max_tokens: n && Math.round(n) })}
+        />
+      </Row>
+      {agent && (
+        <Row
+          label="Images des outils"
+          desc="Captures et fichiers image ouverts."
+          more="Un modèle qui lit les images reçoit celles des outils. Par défaut, Willy suit ce que le serveur annonce."
+        >
+          <Choice
+            label={`Images des outils : ${role.label}`}
+            options={onOff(value.vision == null ? "Défaut" : `Défaut (${value.vision ? "oui" : "non"})`)}
+            value={value.images}
+            onChange={(images) => onChange({ images })}
+          />
+        </Row>
       )}
-    </div>
+    </>
   );
 }

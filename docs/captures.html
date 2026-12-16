@@ -149,9 +149,11 @@
       let settings = {
         servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
-        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 0,
+        permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 65536,
         supervise_enabled: false, supervise_port: 4141, agents: [],
       };
+      const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
+      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("gemini", "Gemini CLI", "gemini", "acp"), cli("opencode", "OpenCode", "opencode")];
       const connector = (name, transport, state, tools, extra = {}) => ({
         name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
         remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
@@ -202,7 +204,7 @@
         ],
         list_sessions: (a) => sessions[a.projectId] ?? [],
         assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
-        list_agents: () => [],
+        list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: a.id !== "opencode", chat: a.chat !== "" })),
         get_session_data: (a) => dataOf(a.id),
         create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
         set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
@@ -339,7 +341,7 @@
         mcp_logout: (a) => { Object.assign(connectors.find((c) => c.name === a.name), { state: "à connecter", signed_in: false, tools: [] }); return connectorsOverview(); },
         skills_list: () => ({ skills, global_dir: "/Users/demo/.willy/skills", project_dir: "/Users/demo/Projets/meteo-cli/.willy/skills" }),
         mcp_config_file: () => "~/.willy/mcp.json",
-        supervise_info: () => ({ enabled: false, port: 4141, running: false, error: null, token: "jeton-de-demo", url: "http://127.0.0.1:4141/mcp", exe: "/Applications/Willy.app/Contents/MacOS/willy" }),
+        supervise_info: () => ({ enabled: settings.supervise_enabled, port: settings.supervise_port, running: settings.supervise_enabled, error: null, token: "jeton-de-demo", url: `http://127.0.0.1:${settings.supervise_port}/mcp`, exe: "/Applications/Willy.app/Contents/MacOS/willy" }),
         // Machine de l'Assistant : allumée, premier démarrage fini (src/components/machine/machineApi.ts).
         machine_status: () => structuredClone(machine),
         machine_set_resources: (a) => { Object.assign(machine.config, { cpus: a.cpus, memory_gb: a.memoryGb }); return machine.config; },

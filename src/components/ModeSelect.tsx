@@ -32,7 +32,7 @@ export function ModeSelect({ mode, onMode, label = "Mode d'autorisation de la se
       <select
         title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
         aria-label={label}
-        className={`h-9 px-3 rounded-md text-xs font-medium ${
+        className={`h-10 px-3 rounded-md text-xs font-medium ${
           mode === "full" ? "bg-warn/10 text-warn" : mode === "yolo" ? "bg-yolo/10 text-yolo" : "bg-raised text-muted hover:text-fg"
         }`}
         value={mode}

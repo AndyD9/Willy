@@ -56,7 +56,7 @@ export function CompareDialog(p: {
           const total = changeTotals(changes[s.id]);
           const working = p.running.has(s.id);
           return (
-            <div key={s.id} className="flex items-center gap-3 px-4 py-3 border-b border-line last:border-b-0">
+            <div key={s.id} className="flex items-center gap-3 px-4 py-3 rule-b last:shadow-none">
               <SpeakerBadge speaker={speaker} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-sm font-medium">

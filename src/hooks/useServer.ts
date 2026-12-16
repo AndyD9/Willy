@@ -26,7 +26,18 @@ export function useServer() {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const settingsRef = useRef(settings);
+  /** Dernière écriture : les suivantes attendent leur tour, pour que la plus récente gagne. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   settingsRef.current = settings;
+
+  /** Applique des réglages tout de suite, puis les écrit, chacun à son tour. */
+  const write = useCallback(async (s: Settings) => {
+    settingsRef.current = s;
+    setSettings(s);
+    const done = saving.current.catch(() => {}).then(() => api.saveSettings(s));
+    saving.current = done;
+    await done;
+  }, []);
 
   /** Interroge le serveur de l'agent principal ; choisit un modèle s'il n'y en a pas encore. */
   const checkServer = useCallback(async (base?: Settings) => {
@@ -38,8 +49,7 @@ export function useServer() {
       setModels(m);
       if (!s.roles.main.model && m.length) {
         s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
-        await api.saveSettings(s);
-        setSettings(s);
+        await write(s);
       }
       api.serverInfo(serverOf(s, "main"), s.roles.main.model).then(setServerInfo, () => setServerInfo(null));
     } catch {
@@ -51,7 +61,11 @@ export function useServer() {
 
   // Willy a repris des valeurs sur le serveur avant un tour (contexte, slots) : on relit les réglages.
   useEffect(() => {
-    const un = listen("settings", () => api.getSettings().then(setSettings));
+    const un = listen("settings", async () => {
+      // Après nos propres écritures : sinon on relirait les réglages d'avant.
+      await saving.current.catch(() => {});
+      setSettings(await api.getSettings());
+    });
     return () => {
       un.then((f) => f());
     };
@@ -83,11 +97,16 @@ export function useServer() {
     await checkServer(s);
   }
 
+  /** Enregistre des réglages ; le serveur principal est revérifié s'il change. */
+  async function saveSettings(s: Settings) {
+    const before = settingsRef.current;
+    await write(s);
+    const main = (x: Settings) => JSON.stringify([serverOf(x, "main"), x.roles.main.model]);
+    if (!before || main(before) !== main(s)) checkServer(s);
+  }
+
   async function updateSettings(patch: Partial<Settings>) {
-    if (!settings) return;
-    const s = { ...settings, ...patch };
-    setSettings(s);
-    await api.saveSettings(s);
+    if (settingsRef.current) await saveSettings({ ...settingsRef.current, ...patch });
   }
 
   const mainServer = settings && serverOf(settings, "main");
@@ -111,6 +130,7 @@ export function useServer() {
     status,
     checkServer,
     loadSettings,
+    saveSettings,
     updateSettings,
   };
 }

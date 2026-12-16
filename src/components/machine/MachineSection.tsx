@@ -1,10 +1,11 @@
 // Réglages → Machine : la machine de l'Assistant, son état et ses commandes. Tout s'applique
-// tout de suite, sans passer par « Enregistrer ».
+// tout de suite.
 import { listen } from "@tauri-apps/api/event";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { useConfirm } from "../Confirm";
-import { SectionTitle, field } from "../settings/fields";
+import { Trash } from "../icons";
+import { Group, Note, Row, Select, Stepper } from "../settings/fields";
 import { CPUS, MEMORY_GB, machineApi, percent, size, snapshotDate, stateDot, stateLabel, type MachineStatus, type Snapshot } from "./machineApi";
 
 export function MachineSection() {
@@ -71,157 +72,140 @@ export function MachineSection() {
   const stopped = s.state === "absent" || s.state === "stopped";
   const error = failure ?? s.error;
 
+  if (!s.supported)
+    return (
+      <Group title="État">
+        <Note tone="bad">Ce Mac ne peut pas faire tourner de machine virtuelle : il faut un Mac Apple Silicon et macOS 14 au moins.</Note>
+      </Group>
+    );
+
+  const changing = busy || s.state === "starting" || s.state === "stopping";
+  const locked = !stopped || busy;
+  const setResources = (cpus: number, memory: number) => run(() => machineApi.setResources(cpus, memory));
   return (
     <>
-      <section className="space-y-3">
-        <SectionTitle hint="Un ordinateur à l'Assistant : Debian 13 avec le bureau Xfce, qui tourne sur ton Mac sans toucher à tes fichiers. Elle ne voit de ton Mac que le dossier d'échange, et les dossiers que tu lui donnes.">
-          La machine
-        </SectionTitle>
-        {!s.supported ? (
-          <p className="text-xs text-bad leading-5">
-            Ce Mac ne peut pas faire tourner de machine virtuelle : il faut un Mac Apple Silicon et macOS 14 au moins.
-          </p>
-        ) : (
-          <div className="rounded-xl border border-line bg-panel p-3 space-y-3">
-            <div className="flex items-center gap-3">
-              <span className={`mark ${stateDot(s)}`} aria-hidden="true" />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm">{stateLabel(s)}</div>
-                {s.step && <div className="text-xs text-muted truncate">{s.step}</div>}
-              </div>
-              <Actions status={s} busy={busy} run={run} />
-            </div>
-            {p !== null && (
-              <div className="space-y-1">
-                <div className="h-1 bg-raised" role="progressbar" aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
+      <Group title="État">
+        <Row
+          label={stateLabel(s)}
+          desc={s.step ?? "Debian 13, bureau Xfce."}
+          dot={{ color: stateDot(s) }}
+          more={
+            s.state === "absent"
+              ? "La préparation télécharge l'image officielle de Debian 13 (300 Mo, vérifiée). Au premier démarrage, la machine installe son bureau et Chromium (environ 1,5 Go, plusieurs minutes). Il faut 10 Go libres."
+              : "Un ordinateur à l'Assistant, qui tourne sur ton Mac sans toucher à tes fichiers. Il ne voit de ton Mac que le dossier d'échange, et les dossiers que tu lui donnes."
+          }
+          below={
+            p !== null && (
+              <div className="flex flex-col gap-2 px-4 pb-4">
+                <div className="h-1 rounded-full overflow-hidden bg-raised" role="progressbar" aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
                   <div className="h-1 bg-accent" style={{ width: `${p}%` }} />
                 </div>
                 <div className="text-xs text-faint font-mono">
                   {s.progress && `${size(s.progress[0])} / ${size(s.progress[1])}`} · {p} %
                 </div>
               </div>
-            )}
-            {s.state === "absent" && (
-              <p className="text-xs text-faint leading-5">
-                La préparation télécharge l'image officielle de Debian 13 (300 Mo, vérifiée). Au premier démarrage, la
-                machine installe son bureau et Chromium (environ 1,5 Go, plusieurs minutes). Il faut 10 Go libres.
-              </p>
-            )}
-          </div>
-        )}
-        {error && <p className="text-xs text-bad leading-5 selectable">{error}</p>}
-      </section>
+            )
+          }
+        >
+          <Actions status={s} busy={busy} run={run} />
+        </Row>
+        {error && <Note tone="bad">{error}</Note>}
+        <Row label="Cœurs" desc={locked ? "Se règle machine éteinte." : "Pris en compte au prochain démarrage."}>
+          <Stepper label="Cœurs" value={s.config.cpus} {...CPUS} disabled={locked} onChange={(n) => setResources(n, s.config.memory_gb)} />
+        </Row>
+        <Row label="Mémoire" desc={locked ? "Se règle machine éteinte." : "Prise sur ton Mac, à côté du serveur de modèles."}>
+          <Stepper label="Mémoire" unit=" Go" value={s.config.memory_gb} {...MEMORY_GB} disabled={locked} onChange={(n) => setResources(s.config.cpus, n)} />
+        </Row>
+      </Group>
 
-      {s.supported && (
-        <>
-          <Resources status={s} disabled={!stopped || busy} onSaved={refresh} />
+      <Group
+        title="Dossiers partagés"
+        actions={
+          <button className="btn" disabled={busy} onClick={addFolder}>
+            Donner un dossier…
+          </button>
+        }
+      >
+        <Row
+          label="Dossier d'échange"
+          desc={<span className="block truncate selectable">{s.exchange}</span>}
+          more="Ce que tu y poses, la machine le voit dans ~/Échange, et inversement. Les dossiers que tu donnes en plus sont sous ~/Mac. Willy te les demande quand il en a besoin, en disant pourquoi. Jamais ton dossier personnel entier, ~/Library ni les dossiers cachés."
+        >
+          <button className="btn" onClick={() => run(machineApi.openExchange)}>
+            Ouvrir
+          </button>
+        </Row>
+        {s.config.folders.map((f) => (
+          <Row key={f.name} label={f.name} desc={<span className="block truncate selectable">{f.path}</span>}>
+            <Select
+              label={`Droits sur ${f.name}`}
+              width="sm"
+              value={f.write ? "write" : "read"}
+              disabled={busy}
+              onChange={(v) => run(() => machineApi.shareFolder(f.path, v === "write"))}
+            >
+              <option value="read">Lecture seule</option>
+              <option value="write">Lecture et écriture</option>
+            </Select>
+            <TrashButton label={`Retirer ${f.name}`} disabled={busy} onClick={() => run(() => machineApi.unshareFolder(f.name))} />
+          </Row>
+        ))}
+      </Group>
 
-          <section className="space-y-3">
-            <SectionTitle hint="Ce que tu y poses, la machine le voit dans ~/Échange, et inversement. Elle ne voit rien d'autre de ton Mac, sauf les dossiers que tu lui donnes ci-dessous.">
-              Dossier d'échange
-            </SectionTitle>
-            <div className="flex items-center gap-2">
-              <span className="selectable flex-1 min-w-0 truncate font-mono text-xs">{s.exchange}</span>
-              <button className="btn btn-sm shrink-0" onClick={() => run(machineApi.openExchange)}>
-                Ouvrir dans le Finder
-              </button>
-            </div>
-          </section>
-
-          <section className="space-y-3">
-            <SectionTitle hint="D'autres dossiers de ton Mac, visibles dans la machine sous ~/Mac. Willy te les demande quand il en a besoin, en disant pourquoi ; tu peux aussi en donner ici. Lecture seule, sauf si tu permets l'écriture. Jamais ton dossier personnel entier, ~/Library ni les dossiers cachés.">
-              Dossiers du Mac
-            </SectionTitle>
-            {s.config.folders.length === 0 ? (
-              <p className="text-xs text-faint">Aucun : la machine ne voit que le dossier d'échange.</p>
-            ) : (
-              <ul className="rounded-xl overflow-hidden border border-line divide-y divide-line">
-                {s.config.folders.map((f) => (
-                  <li key={f.name} className="flex items-center gap-3 px-3 py-2 text-sm">
-                    <div className="flex-1 min-w-0">
-                      <div className="truncate font-mono text-xs">~/Mac/{f.name}</div>
-                      <div className="truncate text-xs text-faint selectable">{f.path}</div>
-                    </div>
-                    <select
-                      className={`${field} w-auto`}
-                      value={f.write ? "write" : "read"}
-                      disabled={busy}
-                      onChange={(e) => run(() => machineApi.shareFolder(f.path, e.target.value === "write"))}
-                      aria-label={`Droits sur ${f.name}`}
-                    >
-                      <option value="read">Lecture seule</option>
-                      <option value="write">Lecture et écriture</option>
-                    </select>
-                    <button className="btn btn-sm" disabled={busy} onClick={() => run(() => machineApi.unshareFolder(f.name))}>
-                      Retirer
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <button className="btn btn-sm" disabled={busy} onClick={addFolder}>
-              Donner un dossier…
+      {s.installed && s.state !== "absent" && (
+        <Group
+          title="Instantanés"
+          actions={
+            <button className="btn" disabled={changing} onClick={() => run(machineApi.snapshot)}>
+              Prendre un instantané
             </button>
-          </section>
-
-          {s.installed && s.state !== "absent" && (
-            <section className="space-y-3">
-              <SectionTitle hint="Copies du disque de la machine, prises en un instant et sans place au départ. Une par jour se prend au démarrage ; les sept dernières sont gardées.">
-                Instantanés
-              </SectionTitle>
-              {s.snapshots.length > 0 && (
-                <ul className="rounded-xl overflow-hidden border border-line divide-y divide-line">
-                  {s.snapshots.map((snap) => (
-                    <li key={snap.id} className="flex items-center gap-2 px-3 py-2">
-                      <span className="flex-1 min-w-0 text-sm">
-                        {snapshotDate(snap)}
-                        <span className="text-xs text-faint"> · {snap.auto ? "automatique" : "à la main"}</span>
-                      </span>
-                      <button className="btn btn-sm" disabled={busy} onClick={() => restore(snap)}>
-                        Revenir…
-                      </button>
-                      <button
-                        className="btn btn-sm"
-                        disabled={busy}
-                        aria-label={`Supprimer l'instantané du ${snapshotDate(snap)}`}
-                        onClick={() => run(() => machineApi.deleteSnapshot(snap.id))}
-                      >
-                        Supprimer
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <button className="btn btn-sm" disabled={busy || s.state === "starting" || s.state === "stopping"} onClick={() => run(machineApi.snapshot)}>
-                Prendre un instantané
+          }
+        >
+          {s.snapshots.length === 0 && <Note>Aucun pour l'instant. Un par jour se prend au démarrage ; les sept derniers sont gardés.</Note>}
+          {s.snapshots.map((snap) => (
+            <Row key={snap.id} label={snapshotDate(snap)} desc={snap.auto ? "Automatique" : "Pris à la main"}>
+              <button className="btn" disabled={busy} onClick={() => restore(snap)}>
+                Revenir…
               </button>
-            </section>
-          )}
+              <TrashButton
+                label={`Supprimer l'instantané du ${snapshotDate(snap)}`}
+                disabled={busy}
+                onClick={() => run(() => machineApi.deleteSnapshot(snap.id))}
+              />
+            </Row>
+          ))}
+        </Group>
+      )}
 
-          {s.state !== "absent" && (
-            <section className="space-y-3">
-              <SectionTitle>Disque</SectionTitle>
-              <p className="text-xs text-muted">
-                {size(s.disk_used)} écrits, sur {s.config.disk_gb} Go au plus.
-              </p>
-              {s.state === "stopped" && (
-                <button className="btn btn-sm border-bad/60 text-bad hover:text-bad hover:bg-bad/10" disabled={busy} onClick={remove}>
-                  Supprimer la machine…
-                </button>
-              )}
-            </section>
-          )}
-        </>
+      {s.state !== "absent" && (
+        <Group title="Disque">
+          <Row
+            label={`${size(s.disk_used)} utilisés sur ${s.config.disk_gb} Go`}
+            desc={s.state === "stopped" ? "Supprimer efface tout, instantanés compris." : "Éteins la machine pour pouvoir la supprimer."}
+          >
+            <button className="btn btn-danger" disabled={busy || s.state !== "stopped"} onClick={remove}>
+              Supprimer la machine…
+            </button>
+          </Row>
+        </Group>
       )}
       {confirmNode}
     </>
   );
 }
 
+function TrashButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button className="btn-icon size-10 rounded-md hover:text-bad" disabled={disabled} aria-label={label} title={label} onClick={onClick}>
+      <Trash />
+    </button>
+  );
+}
+
 /** Les boutons qui conviennent à l'état de la machine. */
 function Actions({ status: s, busy, run }: { status: MachineStatus; busy: boolean; run: (a: () => Promise<unknown>) => void }) {
   const button = (label: string, action: () => Promise<unknown>, primary = false) => (
-    <button key={label} className={`btn btn-sm ${primary ? "btn-primary" : ""}`} disabled={busy} onClick={() => run(action)}>
+    <button className={`btn ${primary ? "btn-primary" : ""}`} disabled={busy} onClick={() => run(action)}>
       {label}
     </button>
   );
@@ -235,72 +219,19 @@ function Actions({ status: s, busy, run }: { status: MachineStatus; busy: boolea
       return button("Démarrer", machineApi.start, true);
     case "running":
       return (
-        <div className="flex gap-2">
+        <>
           {button("Pause", machineApi.pause)}
           {button("Éteindre", machineApi.stop)}
-        </div>
+        </>
       );
     case "paused":
       return (
-        <div className="flex gap-2">
-          {button("Reprendre", machineApi.resume, true)}
+        <>
           {button("Éteindre", machineApi.stop)}
-        </div>
+          {button("Reprendre", machineApi.resume, true)}
+        </>
       );
     default:
       return null;
   }
-}
-
-/** Cœurs et mémoire, modifiables machine éteinte ; pris en compte au démarrage suivant. */
-function Resources({ status: s, disabled, onSaved }: { status: MachineStatus; disabled: boolean; onSaved: () => void }) {
-  const [cpus, setCpus] = useState(String(s.config.cpus));
-  const [memory, setMemory] = useState(String(s.config.memory_gb));
-  useEffect(() => {
-    setCpus(String(s.config.cpus));
-    setMemory(String(s.config.memory_gb));
-  }, [s.config.cpus, s.config.memory_gb]);
-
-  const save = () => {
-    const c = Number(cpus) || s.config.cpus;
-    const m = Number(memory) || s.config.memory_gb;
-    if (c === s.config.cpus && m === s.config.memory_gb) return;
-    machineApi.setResources(c, m).then(onSaved, onSaved);
-  };
-
-  return (
-    <section className="space-y-3">
-      <SectionTitle hint="Prise sur ton Mac, à côté du serveur de modèles. Modifiable machine éteinte, pris en compte au démarrage suivant.">
-        Ressources
-      </SectionTitle>
-      <div className="grid grid-cols-[8rem_1fr] gap-2 items-center">
-        <input
-          className={field}
-          type="number"
-          min={CPUS.min}
-          max={CPUS.max}
-          value={cpus}
-          disabled={disabled}
-          onChange={(e) => setCpus(e.target.value)}
-          onBlur={save}
-          aria-label="Cœurs"
-        />
-        <p className="text-xs text-faint">Cœurs ({CPUS.min} à {CPUS.max})</p>
-        <input
-          className={field}
-          type="number"
-          min={MEMORY_GB.min}
-          max={MEMORY_GB.max}
-          value={memory}
-          disabled={disabled}
-          onChange={(e) => setMemory(e.target.value)}
-          onBlur={save}
-          aria-label="Mémoire en Go"
-        />
-        <p className="text-xs text-faint">
-          Mémoire, en Go ({MEMORY_GB.min} à {MEMORY_GB.max})
-        </p>
-      </div>
-    </section>
-  );
 }

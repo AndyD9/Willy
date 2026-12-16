@@ -4,8 +4,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Skill, type SkillsOverview } from "../../api";
 import { HOME_DIR } from "../../appId";
 import { useConfirm } from "../Confirm";
-import { Chevron, Eye, Folder, Plus, Trash } from "../icons";
-import { field, label, ScopeToggle, SectionTitle } from "./fields";
+import { Buttons, Expand, Group, Input, Note, Row, ScopeChoice, Value, scopeLabel } from "./fields";
 
 /**
  * Skills du projet actif et skills communs : en créer, en importer, les ouvrir pour les écrire,
@@ -75,112 +74,98 @@ export function SkillsSection({ projectId, onChange }: { projectId: string | nul
 
   return (
     <>
-      <section className="space-y-3">
-        <SectionTitle
-          hint={
-            <>
-              Un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une note de
-              version, suivre ta charte). Le modèle ne reçoit que son nom et sa description ; il charge le reste
-              quand la tâche s'y prête. Pour en demander un toi-même, tape{" "}
-              <span className="font-mono">/nom-du-skill</span> au début de ton message.
-            </>
-          }
-        >
-          Skills disponibles
-        </SectionTitle>
-        {error && <p className="text-xs text-bad selectable">{error}</p>}
-        {data && skills.length === 0 && <p className="text-xs text-faint">Aucun skill pour l'instant.</p>}
-        <div className="space-y-1">
-          {skills.map((s) => (
-            <div key={s.dir} className="rounded-lg border border-line">
-              <button
-                className="w-full flex items-center gap-2 h-8 px-3 text-xs text-left hover:bg-hover"
-                aria-expanded={open === s.dir}
-                onClick={() => setOpen(open === s.dir ? null : s.dir)}
-              >
-                <span className="font-mono text-fg shrink-0">/{s.name}</span>
-                <span className="text-faint shrink-0">{s.scope}</span>
-                <span className="text-muted truncate min-w-0">{s.description}</span>
-                <Chevron open={open === s.dir} className="ml-auto shrink-0 text-faint" />
-              </button>
-              {open === s.dir && (
-                <div className="px-3 pb-2 space-y-2 text-xs">
-                  <p className="text-muted leading-5 selectable">{s.description}</p>
-                  <div className="text-faint font-mono truncate" title={s.dir}>
-                    {s.dir}
-                  </div>
-                  <div className="flex gap-2">
-                    <button className="btn btn-sm" onClick={() => revealItemInDir(s.dir).catch((e) => setError(String(e)))}>
-                      <Eye className="w-3 h-3" /> Afficher le dossier
-                    </button>
-                    <button className="btn btn-sm" onClick={() => remove(s)}>
-                      <Trash className="w-3 h-3" /> Supprimer
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <SectionTitle
-          hint={
-            <>
-              Même format que les skills de Claude : un dossier, un <span className="font-mono">SKILL.md</span> qui
-              commence par <span className="font-mono">name</span> et <span className="font-mono">description</span>,
-              et à côté les fichiers dont il parle. Les skills d'un projet vivent dans{" "}
-              <span className="font-mono">.willy/skills</span> (et <span className="font-mono">.claude/skills</span>,
-              lu aussi) ; les autres dans <span className="font-mono">{HOME_DIR}/skills</span>.
-            </>
-          }
-        >
-          Ajouter un skill
-        </SectionTitle>
-        {projectId && <ScopeToggle global={global} onChange={setGlobal} />}
-        {draft ? (
-          <div className="rounded-2xl border border-line p-3 space-y-3">
-            <label className="block">
-              <span className={label}>Nom</span>
-              <input
-                className={`${field} font-mono`}
+      <Group
+        title="Tes skills"
+        actions={
+          <>
+            {projectId && <ScopeChoice global={global} onChange={setGlobal} />}
+            <button className="btn" onClick={importFolder}>
+              Importer…
+            </button>
+            <button className="btn btn-primary" disabled={!!draft} onClick={() => setDraft({ name: "", description: "" })}>
+              Nouveau skill
+            </button>
+          </>
+        }
+      >
+        {error && <Note tone="bad">{error}</Note>}
+        {draft && (
+          <div className="rules bg-panel">
+            <Row label="Nom" desc="Ce que tu tapes après « / ».">
+              <Input
+                aria-label="Nom du skill"
+                className="font-mono"
                 value={draft.name}
                 placeholder="revue-de-pr"
                 autoFocus
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
-            </label>
-            <label className="block">
-              <span className={label}>Quand l'utiliser (c'est ce que le modèle lit pour décider de le charger)</span>
-              <input
-                className={field}
+            </Row>
+            <Row label="Quand l'utiliser" desc="Ce que le modèle lit pour décider de le charger.">
+              <Input
+                aria-label="Quand l'utiliser"
                 value={draft.description}
-                placeholder="Relire une pull request : sécurité, tests manquants, lisibilité"
+                placeholder="Relire une pull request"
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 onKeyDown={(e) => e.key === "Enter" && create()}
               />
-            </label>
-            <div className="flex gap-2">
-              <button className="btn btn-primary" disabled={!draft.name.trim() || !draft.description.trim()} onClick={create}>
-                Créer et ouvrir le dossier
-              </button>
+            </Row>
+            <Buttons>
               <button className="btn" onClick={() => setDraft(null)}>
                 Annuler
               </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            <button className="btn" onClick={() => setDraft({ name: "", description: "" })}>
-              <Plus /> Nouveau skill
-            </button>
-            <button className="btn" onClick={importFolder}>
-              <Folder /> Importer un dossier…
-            </button>
+              <button className="btn btn-primary" disabled={!draft.name.trim() || !draft.description.trim()} onClick={create}>
+                Créer et ouvrir le dossier
+              </button>
+            </Buttons>
           </div>
         )}
-      </section>
+        {data && skills.length === 0 && !draft && <Note>Aucun skill pour l'instant.</Note>}
+        {skills.map((s) => (
+          <Row
+            key={s.dir}
+            mono
+            label={`/${s.name}`}
+            desc={<span className="block truncate">{s.description}</span>}
+            below={
+              open === s.dir && (
+                <div className="rule-t bg-panel">
+                  <div className="flex flex-col gap-2 px-4 pt-3 pb-2 text-xs leading-5">
+                    <p className="text-muted selectable">{s.description}</p>
+                    <p className="text-faint font-mono break-all selectable">{s.dir}</p>
+                  </div>
+                  <Buttons>
+                    <button className="btn btn-danger" onClick={() => remove(s)}>
+                      Supprimer…
+                    </button>
+                    <button className="btn" onClick={() => revealItemInDir(s.dir).catch((e) => setError(String(e)))}>
+                      Afficher le dossier
+                    </button>
+                  </Buttons>
+                </div>
+              )
+            }
+          >
+            <Value>{scopeLabel(s.scope)}</Value>
+            <Expand label={`Détails de /${s.name}`} open={open === s.dir} onClick={() => setOpen(open === s.dir ? null : s.dir)} />
+          </Row>
+        ))}
+      </Group>
+      <Group title="Comment ça marche">
+        <Row
+          label="Un skill, c'est un dossier d'instructions"
+          desc="Le modèle le charge quand la tâche s'y prête."
+          more={
+            <>
+              Au départ, il n'en reçoit que le nom et la description. Pour en demander un toi-même, tape <span className="font-mono">/nom-du-skill</span> au
+              début de ton message. Même format que les skills de Claude : un <span className="font-mono">SKILL.md</span> qui commence par{" "}
+              <span className="font-mono">name</span> et <span className="font-mono">description</span>, et à côté les fichiers dont il parle. Ceux d'un
+              projet vivent dans <span className="font-mono">.willy/skills</span> (<span className="font-mono">.claude/skills</span> est lu aussi), les
+              autres dans <span className="font-mono">{HOME_DIR}/skills</span>.
+            </>
+          }
+        />
+      </Group>
       {confirmNode}
     </>
   );

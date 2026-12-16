@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, ASSISTANT_PROJECT, type Space, type Session, type Instructions, type OpenedFile, type PermissionMode, type Settings, type Skill } from "./api";
+import { api, ASSISTANT_PROJECT, type Space, type Session, type Instructions, type OpenedFile, type PermissionMode, type Skill } from "./api";
 import { hasPendingPermission, lastUserBlock, pendingPermission, userBlocksAfter, type UserBlock } from "./blocks";
 import { BlockList } from "./components/Transcript";
 import { TranscriptActionsProvider } from "./components/transcript/actions";
@@ -108,7 +108,6 @@ export default function App() {
   const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "assistant" ? "assistant" : "code"));
   /** Dernière session ouverte dans chaque partie, rouverte en y revenant. */
   const lastIn = useRef<Record<Space, string | null>>({ assistant: null, code: null });
-  const [settingsDirty, setSettingsDirty] = useState(false);
   const [dialog, setDialog] = useState<"changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary" | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [showCanvas, setShowCanvas] = useState(false);
@@ -153,6 +152,7 @@ export default function App() {
     status: server,
     checkServer,
     loadSettings,
+    saveSettings,
     updateSettings,
   } = useServer();
   const {
@@ -216,29 +216,6 @@ export default function App() {
     })();
   }, []);
 
-  async function saveSettings(s: Settings) {
-    await api.saveSettings(s);
-    setSettings(s);
-    checkServer(s);
-    loadAgents();
-  }
-
-  /** Quitte la page des réglages, après accord s'il reste des modifications non enregistrées. */
-  async function leaveSettings() {
-    if (!showSettings) return true;
-    if (
-      settingsDirty &&
-      !(await ask({
-        title: "Quitter les réglages ?",
-        message: "Tes modifications ne sont pas enregistrées : elles seront perdues.",
-        confirmLabel: "Quitter sans enregistrer",
-        danger: true,
-      }))
-    )
-      return false;
-    setShowSettings(false);
-    return true;
-  }
 
   function runCommand(command: string) {
     if (!active) return;
@@ -506,8 +483,9 @@ export default function App() {
   }
 
   /** Passe dans l'autre partie, sur la dernière session qu'on y avait ouverte. */
-  async function switchSpace(next: Space) {
-    if (next === space || !(await leaveSettings())) return;
+  function switchSpace(next: Space) {
+    if (next === space) return;
+    setShowSettings(false);
     setSpace(next);
     const id = lastIn.current[next];
     const back = id ? Object.values(sessions).flat().find((s) => s.id === id) : undefined;
@@ -528,15 +506,15 @@ export default function App() {
 
   /** Ouvre une session depuis une liste, en quittant l'accueil (même si c'est déjà la session ouverte). */
   async function openSession(s: Session) {
-    if (!(await leaveSettings())) return;
+    setShowSettings(false);
     await selectSession(s);
     setHome(false);
   }
 
   /** Page Sessions, dans la partie donnée, filtrée sur un dossier ou non. */
-  async function showSessions(next: Space, onFolder: string | null = null) {
-    if (next !== space) await switchSpace(next);
-    else if (!(await leaveSettings())) return;
+  function showSessions(next: Space, onFolder: string | null = null) {
+    setShowSettings(false);
+    if (next !== space) switchSpace(next);
     if (next === "code") {
       if (onFolder) setFolder(onFolder);
       setFilter(onFolder ? "folder" : "all");
@@ -777,8 +755,9 @@ export default function App() {
         sessions={sessions}
         attention={attention}
         agents={installed}
-        onHome={async () => {
-          if (await leaveSettings()) setHome(true);
+        onHome={() => {
+          setShowSettings(false);
+          setHome(true);
         }}
         onSessions={() => showSessions("code")}
         onAssistant={() => showSessions("assistant")}
@@ -786,8 +765,9 @@ export default function App() {
         onAddProject={addProject}
         onRemoveProject={removeProject}
         onRevealProject={(p) => reveal(p.path)}
-        onNewSession={async (...args) => {
-          if (await leaveSettings()) newSession(...args);
+        onNewSession={(...args) => {
+          setShowSettings(false);
+          newSession(...args);
         }}
         onTool={openSettingsAt}
         onOpenSettings={() => {
@@ -818,7 +798,7 @@ export default function App() {
 
       {/* Le panneau blanc, à 12 px du bord de la fenêtre : liste des sessions, session ouverte, puis
           canevas ou panneau de la session. L'accueil et les réglages se posent dessus. */}
-      <main className="relative flex-1 min-w-0 flex flex-col rounded-xl border border-edge bg-bg overflow-hidden">
+      <main className="relative flex-1 min-w-0 flex flex-col rounded-xl ring ring-edge bg-bg overflow-hidden">
         <SpeakerProvider value={speakers}>
         {chat && machine.status?.control && <HandBack />}
         {objective && <ObjectiveBar objective={objective} />}
@@ -857,7 +837,7 @@ export default function App() {
                 <PaneHeader lead={listToggle} title={active.title} />
                 {/* La machine sur sa ligne : le titre garde sa place. */}
                 {machine.status && (
-                  <div className="shrink-0 flex items-center px-4 py-2 border-b border-line">
+                  <div className="shrink-0 flex items-center px-4 py-2 rule-b">
                     <MachineBar status={machine.status} stats={machine.stats} onOpenSettings={() => setShowSettings(true)} />
                   </div>
                 )}
@@ -1140,9 +1120,12 @@ export default function App() {
             projectId={(chat ? null : active?.project_id) ?? projects[0]?.id ?? null}
             onSkillsChange={loadSkills}
             assistant={assistantOk}
-            onSave={saveSettings}
-            onDirty={setSettingsDirty}
-            onClose={leaveSettings}
+            onSave={async (s) => {
+              const agents = settings.agents;
+              await saveSettings(s);
+              if (s.agents !== agents) loadAgents();
+            }}
+            onClose={() => setShowSettings(false)}
             tab={settingsTab}
             onTab={setSettingsTab}
           />

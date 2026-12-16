@@ -38,13 +38,13 @@ export function RestoreDialog({ sessionId, expected, back, onClose }: { sessionI
           <div className="p-4 text-xs text-muted">Les fichiers sont déjà dans leur état d'avant.</div>
         ) : (
           <>
-            <p className="px-3 py-2 text-xs text-muted border-b border-line">
+            <p className="px-3 py-2 text-xs text-muted rule-b">
               En rouge, ce qui disparaît ; en vert, ce qui revient. Tout ce qui a changé depuis est compté, tes propres retouches
               comprises.
             </p>
             {parsed.map((f) => (
               <section key={f.path}>
-                <h3 className="sticky top-0 flex items-center gap-2 px-3 h-8 text-xs font-mono text-fg bg-panel border-b border-line">
+                <h3 className="sticky top-0 flex items-center gap-2 px-3 h-8 text-xs font-mono text-fg bg-panel rule-b">
                   <FileIcon /> {f.path}
                 </h3>
                 <DiffLines lines={f.lines} />

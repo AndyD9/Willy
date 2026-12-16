@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type McpOverview, type McpSecrets, type McpServerConfig, type McpServerStatus } from "../../api";
 import { useConfirm } from "../Confirm";
-import { Chevron, Plus, Refresh, Spinner, Trash } from "../icons";
+import { Spinner } from "../icons";
 import { CATALOG, customServer, isUrl, type CustomForm } from "./connectors";
-import { field, label, ScopeToggle, SectionTitle } from "./fields";
+import { Buttons, Expand, Group, Input, Note, Row, ScopeChoice, scopeLabel } from "./fields";
 
 const STATE_STYLE: Record<McpServerStatus["state"], string> = {
   prêt: "bg-ok",
@@ -31,8 +31,6 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
   const [custom, setCustom] = useState<CustomForm | null>(null);
   /** Connecteur dont la connexion attend le retour du navigateur. */
   const [login, setLogin] = useState<string | null>(null);
-  /** Secrets en cours de saisie, par identifiant. */
-  const [typed, setTyped] = useState<Record<string, string>>({});
   const [confirm, confirmNode] = useConfirm();
 
   /** Lance une action qui rend l'état des connecteurs ; dit si elle a réussi. */
@@ -113,9 +111,12 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
     if (ok) run(() => api.mcpProtect(projectId, s.name));
   }
 
-  if (!projectId) {
-    return <p className="text-xs text-faint">Ouvre un projet pour voir et ajouter ses connecteurs.</p>;
-  }
+  if (!projectId)
+    return (
+      <Group title="Tes connecteurs">
+        <Note>Ouvre un projet pour voir et ajouter ses connecteurs.</Note>
+      </Group>
+    );
 
   const servers = data?.servers ?? [];
   const suggestions = CATALOG.filter((c) => !servers.some((s) => s.name === c.name));
@@ -123,257 +124,279 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
 
   return (
     <>
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <h3 className="label">Connecteurs du projet</h3>
-          {busy && <Spinner className="text-muted" />}
-          {servers.length > 0 && (
-            <button
-              className="ml-auto btn"
-              disabled={busy}
-              onClick={() => run(() => (started ? api.mcpRestart(projectId) : api.mcpStatus(projectId, true)))}
-            >
-              <Refresh /> {started ? "Relancer" : "Démarrer"}
-            </button>
-          )}
-        </div>
-        <p className="text-xs text-faint leading-5">
-          Un connecteur donne au modèle les outils d'un service (Figma, Notion, un navigateur…) par le protocole MCP.
-          Ses outils demandent ton autorisation, sauf ceux qui se déclarent en lecture seule. Au-delà de 10 outils, le
-          modèle les cherche avec <span className="font-mono">tool_search</span> au lieu de tous les recevoir.
-        </p>
-        {error && <p className="text-xs text-bad selectable">{error}</p>}
-        {data?.errors.map((e) => (
-          <p key={e} className="text-xs text-bad selectable">
-            {e}
-          </p>
-        ))}
-        {data && servers.length === 0 && <p className="text-xs text-faint">Aucun connecteur pour ce projet.</p>}
-        <div className="space-y-1">
-          {servers.map((s) => (
-            <div key={s.name} className="rounded-lg border border-line">
-              <div className="flex items-stretch">
-                <button
-                  className="flex-1 min-w-0 flex items-center gap-2 h-8 px-3 text-xs hover:bg-hover"
-                  aria-expanded={open === s.name}
-                  onClick={() => setOpen(open === s.name ? null : s.name)}
-                >
-                  <span className={`mark ${STATE_STYLE[s.state] ?? "bg-faint"}`} title={s.state} />
-                  <span className="text-fg">{s.name}</span>
-                  <span className="text-faint">{s.scope}</span>
-                  <span className="text-faint font-mono truncate min-w-0">{s.transport}</span>
-                  <span className="ml-auto shrink-0 text-faint">
-                    {s.state === "prêt" ? `${s.tools.length} outil${s.tools.length > 1 ? "s" : ""}` : s.state}
-                  </span>
-                  <Chevron open={open === s.name} className="text-faint" />
-                </button>
-                {s.state === "à connecter" && login !== s.name && (
-                  <button className="btn btn-primary h-8 border-0" disabled={busy} onClick={() => connect(s.name)}>
-                    Se connecter
-                  </button>
-                )}
-              </div>
-              {login === s.name && (
-                <div className="flex items-center gap-2 px-3 pb-2 text-xs text-muted" role="status">
-                  <Spinner /> Termine la connexion dans ton navigateur.
-                  <button className="ml-auto btn btn-sm" onClick={() => api.mcpLoginCancel()}>
-                    Annuler
-                  </button>
-                </div>
-              )}
-              {s.missing_secrets.map((m) => (
-                <form
-                  key={m.id}
-                  className="px-3 pb-2 space-y-1"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    run(() => api.mcpSetSecret(projectId, s.name, m.id, typed[m.id] ?? "")).then(
-                      (ok) => ok && setTyped(({ [m.id]: _saved, ...rest }) => rest),
-                    );
-                  }}
-                >
-                  <label className="block">
-                    <span className={label}>
-                      Ce poste n'a pas le {m.label} de ce connecteur (il a été saisi ailleurs). Saisis-le ici :
-                    </span>
-                    <span className="flex gap-2">
-                      <input
-                        className={`${field} font-mono`}
-                        type="password"
-                        value={typed[m.id] ?? ""}
-                        onChange={(e) => setTyped({ ...typed, [m.id]: e.target.value })}
-                      />
-                      <button className="btn btn-primary shrink-0" disabled={busy || !(typed[m.id] ?? "").trim()}>
-                        Enregistrer
-                      </button>
-                    </span>
-                  </label>
-                </form>
-              ))}
-              {s.clear_secrets > 0 && (
-                <div className="flex items-center gap-3 px-3 pb-2 text-xs text-warn">
-                  <span className="flex-1 min-w-0 leading-5">
-                    {s.clear_secrets > 1 ? `${s.clear_secrets} secrets sont écrits` : "Un secret est écrit"} en clair dans
-                    le fichier de configuration.
-                  </span>
-                  <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => protect(s)}>
-                    Mettre dans le trousseau
-                  </button>
-                </div>
-              )}
-              {open === s.name && (
-                <div className="px-3 pb-2 space-y-2 text-xs">
-                  {s.error && s.state === "erreur" && <div className="text-bad selectable">{s.error}</div>}
-                  {s.tools.length > 0 && <div className="text-muted font-mono selectable">{s.tools.join(", ")}</div>}
-                  <div className="text-faint font-mono truncate" title={s.source}>
-                    {s.source}
-                  </div>
-                  {s.log.length > 0 && (
-                    <pre className="max-h-40 overflow-auto bg-panel rounded-lg border border-line p-2 font-mono text-xs text-faint whitespace-pre-wrap selectable">
-                      {s.log.slice(-50).join("\n")}
-                    </pre>
-                  )}
-                  <div className="flex gap-2">
-                    {s.signed_in && (
-                      <button className="btn btn-sm" disabled={busy} onClick={() => run(() => api.mcpLogout(projectId, s.name))}>
-                        Se déconnecter
-                      </button>
-                    )}
-                    <button className="btn btn-sm" disabled={busy} onClick={() => remove(s)}>
-                      <Trash className="w-3 h-3" /> Retirer
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <SectionTitle hint="Les services distants ouvrent ton navigateur pour la connexion ; Willy garde le jeton dans le trousseau de ce poste.">
-          Ajouter un connecteur
-        </SectionTitle>
-        <ScopeToggle global={global} onChange={setGlobal} />
-        <div className="rounded-lg overflow-hidden border border-line divide-y divide-line">
-          {suggestions.map((c) => (
-            <div key={c.name} className="flex items-center gap-3 px-3 py-2">
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-fg">{c.label}</div>
-                <div className="text-xs text-faint leading-5">{c.hint}</div>
-              </div>
-              <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => add(c.name, c.server)}>
-                <Plus className="w-3 h-3" /> Ajouter
+      <Group
+        title="Tes connecteurs"
+        actions={
+          <>
+            {busy && <Spinner className="text-muted" />}
+            {servers.length > 0 && (
+              <button className="btn" disabled={busy} onClick={() => run(() => (started ? api.mcpRestart(projectId) : api.mcpStatus(projectId, true)))}>
+                {started ? "Relancer" : "Démarrer"}
               </button>
-            </div>
-          ))}
-          {custom ? (
-            <div className="px-3 py-3 space-y-3">
-              <div className="grid grid-cols-3 gap-3">
-                <label>
-                  <span className={label}>Nom</span>
-                  <input
-                    className={`${field} font-mono`}
-                    value={custom.name}
-                    placeholder="mon-service"
-                    autoFocus
-                    onChange={(e) => setCustom({ ...custom, name: e.target.value })}
-                  />
-                </label>
-                <label className="col-span-2">
-                  <span className={label}>Adresse du serveur, ou commande qui le lance</span>
-                  <input
-                    className={`${field} font-mono`}
-                    value={custom.target}
-                    placeholder="https://exemple.com/mcp  ·  npx -y mon-serveur-mcp"
-                    onChange={(e) => setCustom({ ...custom, target: e.target.value })}
-                    onKeyDown={(e) => e.key === "Enter" && addCustom()}
-                  />
-                </label>
-              </div>
-              {isUrl(custom.target) && (
-                <label className="block">
-                  <span className={label}>Jeton d'accès (seulement si le service n'a pas de connexion dans le navigateur)</span>
-                  <input
-                    className={`${field} font-mono`}
-                    type="password"
-                    value={custom.token}
-                    onChange={(e) => setCustom({ ...custom, token: e.target.value })}
-                  />
-                  <span className="block mt-1 text-xs text-faint leading-5">
-                    Envoyé dans l'en-tête Authorization. Gardé dans le trousseau de ce poste : le fichier de
-                    configuration n'en contient qu'une référence.
-                  </span>
-                </label>
-              )}
-              {isUrl(custom.target) && (
-                <div className="space-y-1">
-                  <div className="grid grid-cols-2 gap-3">
-                    <label>
-                      <span className={label}>Identifiant de client OAuth</span>
-                      <input
-                        className={`${field} font-mono`}
-                        value={custom.clientId}
-                        onChange={(e) => setCustom({ ...custom, clientId: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      <span className={label}>Secret du client (s'il en a un)</span>
-                      <input
-                        className={`${field} font-mono`}
-                        type="password"
-                        value={custom.clientSecret}
-                        onChange={(e) => setCustom({ ...custom, clientSecret: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <p className="text-xs text-faint leading-5">
-                    Seulement si le service te fait créer une application OAuth toi-même : déclare-lui l'adresse de
-                    retour <span className="font-mono selectable">{data?.oauth_callback}</span>. Le secret va dans le
-                    trousseau de ce poste, pas dans le fichier de configuration.
-                  </p>
-                </div>
-              )}
-              <div className="flex gap-2">
-                <button className="btn btn-primary" disabled={busy} onClick={addCustom}>
-                  Ajouter
-                </button>
-                <button className="btn" onClick={() => setCustom(null)}>
-                  Annuler
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button className="w-full flex items-center gap-2 h-8 px-3 text-xs text-muted hover:text-fg hover:bg-hover" onClick={() => setCustom(EMPTY)}>
-              <Plus className="w-3 h-3" /> Autre serveur MCP…
-            </button>
-          )}
-        </div>
-      </section>
+            )}
+          </>
+        }
+      >
+        {[error, ...(data?.errors ?? [])].filter(Boolean).map((e) => (
+          <Note key={e} tone="bad">
+            {e}
+          </Note>
+        ))}
+        {data && servers.length === 0 && <Note>Aucun pour l'instant. Un connecteur donne au modèle les outils d'un service : Figma, Notion, un navigateur…</Note>}
+        {servers.map((s) => (
+          <Connector
+            key={s.name}
+            server={s}
+            busy={busy}
+            open={open === s.name}
+            waiting={login === s.name}
+            onOpen={() => setOpen(open === s.name ? null : s.name)}
+            onConnect={() => connect(s.name)}
+            onSecret={(id, value) => run(() => api.mcpSetSecret(projectId, s.name, id, value))}
+            onProtect={() => protect(s)}
+            onLogout={() => run(() => api.mcpLogout(projectId, s.name))}
+            onRemove={() => remove(s)}
+          />
+        ))}
+      </Group>
 
-      <section className="space-y-3">
-        <SectionTitle
-          hint={
+      <Group title="Ajouter" actions={<ScopeChoice global={global} onChange={setGlobal} />}>
+        {suggestions.map((c) => (
+          <Row key={c.name} label={c.label} desc={c.hint}>
+            <button className="btn" disabled={busy} aria-label={`Ajouter ${c.label}`} onClick={() => add(c.name, c.server)}>
+              Ajouter
+            </button>
+          </Row>
+        ))}
+        <Row
+          label="Autre serveur MCP"
+          desc="Par son adresse ou sa commande."
+          below={custom && <CustomServer form={custom} busy={busy} callback={data?.oauth_callback} onChange={setCustom} onAdd={addCustom} />}
+        >
+          <button className="btn" aria-expanded={!!custom} onClick={() => setCustom(custom ? null : EMPTY)}>
+            {custom ? "Annuler" : "Configurer…"}
+          </button>
+        </Row>
+      </Group>
+
+      <Group title="Avancé">
+        <Row
+          label="Fichiers de configuration"
+          desc="Variables, en-têtes et arguments."
+          more={
             <>
-              Même format que Claude Code (<span className="font-mono">mcpServers</span>) : variables d'environnement,
-              en-têtes et arguments se règlent dans le fichier. <span className="font-mono">{"${VAR}"}</span> y est
-              remplacé par la variable d'environnement, et <span className="font-mono">{"${secret:…}"}</span> par
-              un secret gardé dans le trousseau.
+              Même format que Claude Code (<span className="font-mono">mcpServers</span>). <span className="font-mono">{"${VAR}"}</span> y est remplacé par la
+              variable d'environnement, et <span className="font-mono">{"${secret:…}"}</span> par un secret gardé dans le trousseau.
             </>
           }
         >
-          Fichiers de configuration
-        </SectionTitle>
-        <div className="flex gap-2">
           <button className="btn" onClick={() => reveal(false)}>
-            Fichier global
+            Global
           </button>
           <button className="btn" onClick={() => reveal(true)}>
-            .mcp.json du projet
+            Ce projet
           </button>
-        </div>
-      </section>
+        </Row>
+        <Row
+          label="Autorisations"
+          desc="Leurs outils demandent ton accord."
+          more={
+            <>
+              Sauf ceux qui se déclarent en lecture seule. Au-delà de 10 outils, le modèle les cherche avec <span className="font-mono">tool_search</span> au
+              lieu de tous les recevoir.
+            </>
+          }
+        />
+      </Group>
       {confirmNode}
     </>
+  );
+}
+
+/** Nom affiché d'un connecteur : celui du catalogue, sinon celui de la configuration. */
+const labelOf = (name: string) => CATALOG.find((c) => c.name === name)?.label ?? name;
+
+/** Un connecteur : son état, ce qu'il attend de toi, et ses détails une fois ouvert. */
+function Connector({
+  server: s,
+  busy,
+  open,
+  waiting,
+  onOpen,
+  onConnect,
+  onSecret,
+  onProtect,
+  onLogout,
+  onRemove,
+}: {
+  server: McpServerStatus;
+  busy: boolean;
+  open: boolean;
+  /** La connexion attend le retour du navigateur. */
+  waiting: boolean;
+  onOpen: () => void;
+  onConnect: () => void;
+  onSecret: (id: string, value: string) => void;
+  onProtect: () => void;
+  onLogout: () => void;
+  onRemove: () => void;
+}) {
+  const label = labelOf(s.name);
+  const state = s.state === "prêt" ? `${s.tools.length} outil${s.tools.length > 1 ? "s" : ""}` : s.state === "à connecter" ? "attend ta connexion" : s.state;
+  return (
+    <Row
+      label={label}
+      dot={{ color: STATE_STYLE[s.state] ?? "bg-faint", title: s.state }}
+      desc={`${scopeLabel(s.scope)} · ${waiting ? "termine la connexion dans ton navigateur" : state}`}
+      below={
+        <>
+          {s.missing_secrets.map((m) => (
+            <MissingSecret key={m.id} label={m.label} busy={busy} onSave={(value) => onSecret(m.id, value)} />
+          ))}
+          {s.clear_secrets > 0 && (
+            <div className="rule-t">
+              <Row
+                label={s.clear_secrets > 1 ? `${s.clear_secrets} secrets en clair` : "Un secret en clair"}
+                desc="Dans le fichier de configuration."
+                dot={{ color: "bg-warn" }}
+              >
+                <button className="btn" disabled={busy} onClick={onProtect}>
+                  Mettre dans le trousseau
+                </button>
+              </Row>
+            </div>
+          )}
+          {open && (
+            <div className="rule-t bg-panel">
+              <div className="flex flex-col gap-2 px-4 pt-3 pb-2 text-xs leading-5">
+                {s.error && s.state === "erreur" && <p className="text-bad selectable">{s.error}</p>}
+                {s.tools.length > 0 && <p className="text-muted font-mono selectable">{s.tools.join(", ")}</p>}
+                <p className="text-faint font-mono break-all selectable">
+                  {s.transport} · {s.source}
+                </p>
+                {s.log.length > 0 && (
+                  <pre className="max-h-40 overflow-auto -mx-2 px-3 py-2 rounded-md bg-raised font-mono whitespace-pre-wrap selectable">{s.log.slice(-50).join("\n")}</pre>
+                )}
+              </div>
+              <Buttons>
+                <button className="btn btn-danger" disabled={busy} onClick={onRemove}>
+                  Retirer…
+                </button>
+                {s.signed_in && (
+                  <button className="btn" disabled={busy} onClick={onLogout}>
+                    Se déconnecter
+                  </button>
+                )}
+              </Buttons>
+            </div>
+          )}
+        </>
+      }
+    >
+      {waiting ? (
+        <>
+          <Spinner className="text-muted" />
+          <button className="btn" onClick={() => api.mcpLoginCancel()}>
+            Annuler
+          </button>
+        </>
+      ) : (
+        s.state === "à connecter" && (
+          <button className="btn btn-primary" disabled={busy} aria-label={`Se connecter à ${label}`} onClick={onConnect}>
+            Se connecter
+          </button>
+        )
+      )}
+      <Expand label={`Détails de ${label}`} open={open} onClick={onOpen} />
+    </Row>
+  );
+}
+
+/** Un secret que la configuration désigne et que ce poste n'a pas (il a été saisi ailleurs). */
+function MissingSecret({ label, busy, onSave }: { label: string; busy: boolean; onSave: (value: string) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <form
+      className="rule-t"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(value);
+      }}
+    >
+      <Row label={`Il manque : ${label}`} desc="Saisi sur un autre poste, à redonner ici." dot={{ color: "bg-warn" }}>
+        <Input aria-label={label} type="password" width="md" className="font-mono" value={value} onChange={(e) => setValue(e.target.value)} />
+        <button className="btn btn-primary" disabled={busy || !value.trim()}>
+          Enregistrer
+        </button>
+      </Row>
+    </form>
+  );
+}
+
+/** Un connecteur saisi à la main : une adresse (avec sa connexion), ou une commande. */
+function CustomServer({
+  form,
+  busy,
+  callback,
+  onChange,
+  onAdd,
+}: {
+  form: CustomForm;
+  busy: boolean;
+  /** Adresse de retour à déclarer pour un client OAuth. */
+  callback: string | undefined;
+  onChange: (form: CustomForm) => void;
+  onAdd: () => void;
+}) {
+  const input = (key: keyof CustomForm, label: string, props: { placeholder?: string; type?: string; autoFocus?: boolean } = {}) => (
+    <Input
+      aria-label={label}
+      className="font-mono"
+      value={form[key]}
+      onChange={(e) => onChange({ ...form, [key]: e.target.value })}
+      onKeyDown={(e) => e.key === "Enter" && onAdd()}
+      {...props}
+    />
+  );
+  return (
+    <div className="rules rule-t bg-panel">
+      <Row label="Nom" desc="Lettres, chiffres et tirets.">
+        {input("name", "Nom du connecteur", { placeholder: "mon-service", autoFocus: true })}
+      </Row>
+      <Row label="Adresse ou commande" desc="https://exemple.com/mcp, ou npx -y mon-serveur.">
+        {input("target", "Adresse du serveur, ou commande qui le lance")}
+      </Row>
+      {isUrl(form.target) && (
+        <>
+          <Row
+            label="Jeton d'accès"
+            desc="Si le service n'a pas de connexion dans le navigateur."
+            more="Envoyé dans l'en-tête Authorization. Gardé dans le trousseau de ce poste : le fichier de configuration n'en contient qu'une référence."
+          >
+            {input("token", "Jeton d'accès", { type: "password" })}
+          </Row>
+          <Row
+            label="Client OAuth"
+            desc="Si le service te fait créer une application."
+            more={
+              <>
+                Déclare-lui l'adresse de retour <span className="font-mono selectable">{callback}</span>. Le secret va dans le trousseau de ce poste, pas dans
+                le fichier de configuration.
+              </>
+            }
+          >
+            {input("clientId", "Identifiant de client OAuth", { placeholder: "Identifiant" })}
+          </Row>
+          <Row label="Secret du client" desc="S'il en a un.">
+            {input("clientSecret", "Secret du client OAuth", { type: "password" })}
+          </Row>
+        </>
+      )}
+      <Buttons>
+        <button className="btn btn-primary" disabled={busy} onClick={onAdd}>
+          Ajouter
+        </button>
+      </Buttons>
+    </div>
   );
 }

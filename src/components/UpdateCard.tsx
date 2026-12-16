@@ -5,7 +5,7 @@ import { Cross, Spinner } from "./icons";
 export function UpdateCard({ state: up, onDismiss, onInstall }: { state: UpdateState; onDismiss: () => void; onInstall: () => void }) {
   if (!(up.kind === "available" || up.kind === "installing" || (up.kind === "error" && up.update))) return null;
   return (
-    <div className="border-b border-line bg-raised p-3 space-y-2 text-xs">
+    <div className="rule-b bg-raised p-3 space-y-2 text-xs">
       {up.kind === "installing" ? (
         <>
           <div className="flex items-center gap-2">

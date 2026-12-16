@@ -2,7 +2,6 @@
 import { useState } from "react";
 import type { Session } from "../../api";
 import { Dialog } from "../Dialog";
-import { field } from "../settings/fields";
 import { BUDGETS, objectivesApi } from "./objectivesApi";
 
 export function NewObjective({ onClose, onCreated }: { onClose: () => void; onCreated: (s: Session) => void }) {
@@ -41,7 +40,7 @@ export function NewObjective({ onClose, onCreated }: { onClose: () => void; onCr
         </p>
         <textarea
           autoFocus
-          className={`${field} h-24 py-2 resize-none`}
+          className="field h-24 py-2 resize-none"
           placeholder="Ex. : surveille les annonces de vélos cargo d'occasion près de Lyon et fais-m'en un résumé chaque lundi."
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
@@ -51,7 +50,7 @@ export function NewObjective({ onClose, onCreated }: { onClose: () => void; onCr
         />
         <label className="flex items-center gap-2 text-xs text-muted">
           Temps de travail seul, au plus, par jour :
-          <select className={`${field} w-auto`} value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
+          <select className="field w-auto" value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
             {BUDGETS.map((m) => (
               <option key={m} value={m}>
                 {m} min

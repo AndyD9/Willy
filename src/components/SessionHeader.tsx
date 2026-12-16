@@ -19,7 +19,7 @@ export function Tag({ children, title }: { children: ReactNode; title?: string }
  */
 export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 border-b border-line">
+    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
       {lead}
       <h1 data-tauri-drag-region className={`flex-1 min-w-0 text-base font-semibold truncate ${lead ? "" : "pl-4"}`}>
         {title}
@@ -89,7 +89,7 @@ export function SessionHeader(p: {
   );
 
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 border-b border-line">
+    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
       {p.lead}
       <div data-tauri-drag-region className="flex-1 min-w-0 flex items-center gap-3">
         <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.engine} · ${since(session.updated_at)}`}>
@@ -144,7 +144,7 @@ export function SessionHeader(p: {
               {item(<Book />, "Index des documents", p.onOpenDocs)}
               {item(<Frames />, "Canevas de design", p.onToggleCanvas, p.showCanvas)}
               {item(<PanelLeft className="-scale-x-100" />, "Panneau de la session", p.onTogglePanel, p.showPanel)}
-              <div className="my-1 border-t border-line" />
+              <div className="sep" />
               {item(<Pencil />, "Renommer la session", p.onRename)}
             </div>
           </>

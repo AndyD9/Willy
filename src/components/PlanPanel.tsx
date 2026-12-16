@@ -71,7 +71,7 @@ export function PlanPanel({ items }: Props) {
   if (items.length === 0) return null;
   const current = items.find((i) => i.status === "in_progress");
   return (
-    <div className="rounded-lg border border-line bg-panel mb-2">
+    <div className="rounded-lg frame bg-panel mb-2">
       <button className="w-full flex items-center gap-2 px-3 h-8 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ListCheck className="text-muted" />
         <span className="font-medium">Plan</span>

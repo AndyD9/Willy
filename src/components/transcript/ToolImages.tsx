@@ -31,10 +31,10 @@ function ToolImage({ name, load, rounded }: { name: string; load: (name: string)
   const url = useImage(name, load);
   const [zoom, setZoom] = useState(false);
   if (url === false) return <div className="text-xs text-faint">Image introuvable.</div>;
-  if (!url) return <div className={`h-40 w-64 max-w-full ${rounded} border border-line bg-bg`} aria-label="Image en cours de lecture" />;
+  if (!url) return <div className={`h-40 w-64 max-w-full ${rounded} frame bg-bg`} aria-label="Image en cours de lecture" />;
   return (
     <>
-      <button className={`block max-w-full ${rounded} border border-line bg-bg hover:border-line-strong`} title="Agrandir" onClick={() => setZoom(true)}>
+      <button className={`block max-w-full ${rounded} frame bg-bg hover:frame-line-strong`} title="Agrandir" onClick={() => setZoom(true)}>
         <img src={url} alt="Image de la session" className="block max-w-full max-h-80" />
       </button>
       {zoom && (
