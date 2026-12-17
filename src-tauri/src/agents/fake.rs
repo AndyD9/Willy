@@ -1,7 +1,7 @@
 //! Faux agents CLI pour les tests des routes qui tiennent une connexion (`acp.rs`, `codex.rs`) : un
-//! script shell qui parle leur protocole, une session qu'il mène, et ce que le fil en montre.
+//! script shell qui parle leur protocole, et une session qu'il mène.
 
-use super::reply::Step;
+use super::shown::kind;
 use crate::agent::Ctx;
 use crate::state::{AppState, Verdict};
 use crate::store::Store;
@@ -11,35 +11,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
-
-pub fn kind(event: &AgentEvent) -> String {
-    match event {
-        AgentEvent::TextDelta { text } => format!("text {text}"),
-        AgentEvent::ReasoningDelta { text } => format!("reasoning {text}"),
-        AgentEvent::AssistantEnd => "end".into(),
-        AgentEvent::ToolCall { name, arguments, .. } => format!("call {name} {arguments}"),
-        AgentEvent::ToolResult { content, is_error, .. } => format!("result {is_error} {content}"),
-        AgentEvent::Notice { message } => format!("notice {message}"),
-        AgentEvent::Error { message } => format!("Error {message}"),
-        AgentEvent::UserMessage { text, .. } => format!("user {text}"),
-        other => format!("{other:?}"),
-    }
-}
-
-pub fn shown(steps: &[Step]) -> Vec<String> {
-    steps
-        .iter()
-        .flat_map(|s| match s {
-            Step::Keep(pictures) => vec![format!("keep {}", pictures.len())],
-            Step::Emit(event) => vec![kind(event)],
-            Step::Store(m, event) => {
-                let calls: String = m.tool_calls.iter().map(|c| format!("[{}]", c.name)).collect();
-                vec![format!("store {} {}{calls}", m.role, m.content), kind(event)]
-            }
-            Step::Plan(items) => vec![format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(","))],
-        })
-        .collect()
-}
 
 pub struct Fixture {
     pub dir: PathBuf,

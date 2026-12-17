@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::agents::fake::shown;
+use crate::agents::shown::shown;
 
 /// La réponse arrive par morceaux ; elle est enregistrée entière quand un outil ou la fin du
 /// tour la ferme.

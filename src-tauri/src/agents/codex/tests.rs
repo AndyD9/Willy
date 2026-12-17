@@ -105,7 +105,8 @@ fn a_failed_turn_says_what_to_do() {
 #[cfg(unix)]
 mod process {
     use super::*;
-    use crate::agents::fake::{shown, Fixture};
+    use crate::agents::fake::Fixture;
+    use crate::agents::shown::shown;
     use crate::state::Verdict;
     use std::time::Duration;
 

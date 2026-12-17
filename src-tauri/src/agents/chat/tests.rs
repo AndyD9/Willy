@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::shown::kind;
 
 // ---------- traduction ----------
 
@@ -25,20 +26,6 @@ fn events(steps: &[Step]) -> Vec<String> {
 /// L'événement, précédé du fil du sous-agent s'il y est.
 fn placed(parent: &Option<String>, e: &AgentEvent) -> String {
     format!("{}{}", parent.as_deref().map(|p| format!("[{p}] ")).unwrap_or_default(), kind(e))
-}
-
-fn kind(e: &AgentEvent) -> String {
-    match e {
-        AgentEvent::TextDelta { text } => format!("text {text}"),
-        AgentEvent::ReasoningDelta { text } => format!("reasoning {text}"),
-        AgentEvent::AssistantEnd => "end".into(),
-        AgentEvent::ToolCall { name, arguments, .. } => format!("call {name} {arguments}"),
-        AgentEvent::ToolResult { content, is_error, .. } => format!("result {content} {is_error}"),
-        AgentEvent::Notice { message } => format!("notice {message}"),
-        AgentEvent::UserMessage { text, .. } => format!("user {text}"),
-        AgentEvent::TurnEnd { outcome, next } => format!("TurnEnd {outcome:?} {next}"),
-        other => format!("{other:?}"),
-    }
 }
 
 /// Sans connexion au compte, Claude Code répond « Not logged in » dans un faux message du modèle
@@ -107,7 +94,7 @@ fn claude_code_tools_use_willys_vocabulary() {
     // Le résultat porte le nom de l'outil de Willy.
     let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"ok"}],"is_error":false}]},"parent_tool_use_id":null});
     let steps = t.read(&result);
-    assert_eq!(events(&steps), ["store tool", "result ok false"]);
+    assert_eq!(events(&steps), ["store tool", "result false ok"]);
     match &steps[0] {
         Step::Store(None, m, _) => assert_eq!((m.name.as_deref(), m.tool_call_id.as_deref()), (Some("bash"), Some("t2"))),
         other => panic!("{other:?}"),
@@ -312,7 +299,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
                 "end",
                 "end",
                 r#"call read_file {"path":"notes.txt"}"#,
-                "result 1: pamplemousse false",
+                "result false 1: pamplemousse",
                 "text Le mot est pamplemousse.",
                 "end",
                 "TurnEnd Done false",
@@ -454,7 +441,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         assert!(args.contains("--permission-mode default") && !args.contains("bypassPermissions"), "{args}");
         let seen = f.seen();
         assert!(!seen.iter().any(|e| e.contains("PermissionRequest")), "{seen:?}");
-        assert!(seen.contains(&"result refusé true".to_string()), "{seen:?}");
+        assert!(seen.contains(&"result true refusé".to_string()), "{seen:?}");
         let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
         let heard = heard["message"]["content"].as_str().unwrap();
         assert!(heard.contains("User: Écris le lexer") && heard.contains("Zabrico holds the keyboard"), "{heard}");
@@ -522,7 +509,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let seen = f.seen();
         assert!(seen.iter().any(|e| e.contains("Écrire note.txt\"") && e.contains("ordinary: true")), "{seen:?}");
         assert!(seen.iter().any(|e| e.contains("PermissionResolved") && e.contains("allowed: true")), "{seen:?}");
-        assert!(seen.contains(&"result écrit false".to_string()), "{seen:?}");
+        assert!(seen.contains(&"result false écrit".to_string()), "{seen:?}");
         let reply = f.log("input.log").lines().last().unwrap().to_string();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["type"], "control_response");
@@ -534,7 +521,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let answered = f.answer(Verdict::Deny);
         f.turn("Écris la note").await;
         answered.await.unwrap();
-        assert!(f.seen().contains(&"result refusé true".to_string()), "{:?}", f.seen());
+        assert!(f.seen().contains(&"result true refusé".to_string()), "{:?}", f.seen());
         let reply: Value = serde_json::from_str(f.log("input.log").lines().last().unwrap()).unwrap();
         assert_eq!(reply["response"]["response"]["behavior"], "deny");
         assert!(reply["response"]["response"]["message"].as_str().unwrap().contains("refusé"), "{reply}");
@@ -547,7 +534,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.turn("Encore").await;
         let asked = f.seen().iter().filter(|e| e.contains("PermissionRequest")).count();
         assert_eq!(asked, 1, "{:?}", f.seen());
-        assert_eq!(f.seen().iter().filter(|e| *e == "result écrit false").count(), 2);
+        assert_eq!(f.seen().iter().filter(|e| *e == "result false écrit").count(), 2);
 
         // Hors du projet, Claude Code écrirait sans que Willy l'en empêche : la question le dit, et
         // « toujours » n'y suffit pas.
@@ -672,7 +659,7 @@ fn a_picture_in_a_tool_result_is_kept_for_the_transcript() {
     let source = json!({"type": "base64", "media_type": "image/png", "data": crate::images::PIXEL});
     let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"vu"},{"type":"image","source":source}]}]},"parent_tool_use_id":null});
     let steps = t.read(&result);
-    assert_eq!(events(&steps), ["keep 1", "store tool", "result vu\n[image] false"]);
+    assert_eq!(events(&steps), ["keep 1", "store tool", "result false vu\n[image]"]);
     let Step::Keep(pictures) = &steps[0] else { panic!() };
     let Step::Store(_, stored, AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
     assert_eq!(images, &[pictures[0].name.clone()]);
