@@ -1,0 +1,386 @@
+use super::*;
+use crate::bots::ZABRICO;
+use crate::mock_llm::{MockLlm, Reply};
+use crate::store::Store;
+use crate::worktree::git;
+use std::time::Duration;
+
+const ZANDOLI: &str = "zandoli";
+const PELIKAN: &str = "pelikan";
+
+/// Un projet sous git, et deux bots à modèle : Zabrico, qui écrit, et Zandoli.
+struct Fixture {
+    tmp: PathBuf,
+    state: Arc<AppState>,
+    project: String,
+}
+
+impl Fixture {
+    fn new(url: &str) -> Self {
+        Self::with(Settings::single("openai", url, "mock", 32768))
+    }
+
+    fn with(mut settings: Settings) -> Self {
+        let tmp = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"],
+            &["config", "user.name", "Test"],
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        ] {
+            git(&repo, args).unwrap();
+        }
+        settings.permission_mode = "full".into();
+        // Les bots en CLI dépendent de ce qui est installé sur le poste.
+        settings.bots.iter_mut().for_each(|b| b.retired = b.cli().is_some());
+        let store = Store::open(&tmp.join("t.db")).unwrap();
+        store.save_settings(&settings).unwrap();
+        let project = store.add_project(repo.to_str().unwrap()).unwrap().id;
+        Fixture { state: Arc::new(AppState::new(store, tmp.clone())), tmp, project }
+    }
+
+    /// Attend que ceci soit vrai : les tours et les nouvelles se suivent sans qu'on les appelle.
+    async fn until(&self, what: &str, done: impl Fn(&AppState) -> bool) {
+        for _ in 0..1000 {
+            if done(&self.state) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what} : toujours pas");
+    }
+
+    async fn idle(&self, session: &str) {
+        self.until("la fin du tour", |s| s.session(session, |s| s.running.is_none() && s.round.queue.is_empty())).await
+    }
+
+    fn said(&self, session: &str) -> Vec<Message> {
+        self.state.store.all_messages(session).unwrap().into_iter().map(|m| m.message).collect()
+    }
+
+    fn offer(&self, room: &str, args: Value) -> Result<Proposal> {
+        let text = propose(&self.state, room, ZABRICO, &args)?;
+        let id = text.strip_prefix("[proposal ").and_then(|t| t.split(']').next()).expect(&text);
+        self.state.store.proposal(id)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.tmp).ok();
+    }
+}
+
+/// Dans le salon, le modèle propose ; dans la session, qui a de quoi écrire écrit, l'autre relit.
+fn plays(req: &Value, _: usize) -> Reply {
+    let has = |name: &str| req["tools"].as_array().into_iter().flatten().any(|t| t["function"]["name"] == name);
+    let answered = req["messages"].as_array().unwrap().last().unwrap()["role"] == "tool";
+    match (has(PROPOSE), has("write_file")) {
+        (true, true) => panic!("un salon où l'on écrit"),
+        (true, _) if !answered => Reply::call(
+            PROPOSE,
+            json!({"title": "Lire le CSV par morceaux", "task": "Écris lecture.py.", "keyboard": "zabrico", "reviewers": ["@Zandoli"]}),
+        ),
+        (true, _) => Reply::text("C'est proposé."),
+        (_, true) if !answered => Reply::call("write_file", json!({"path": "lecture.py", "content": "pass\n"})),
+        (_, true) => Reply::text("Écrit."),
+        _ => Reply::text("Rien à redire."),
+    }
+}
+
+/// Du salon à la session, et retour : un bot propose, rien ne part sans l'utilisateur, la session qu'il
+/// lance écrit sur sa branche, l'autre bot relit, et le salon en reçoit des nouvelles.
+#[tokio::test]
+async fn a_session_is_offered_launched_and_reported() {
+    let mock = MockLlm::start(plays).await;
+    let f = Fixture::new(&mock.url);
+    let store = &f.state.store;
+    let room = open(&f.state, &f.project).unwrap();
+    assert!(room.room && room.lead.as_deref() == Some(ZABRICO) && room.bots.contains(&ZANDOLI.to_string()), "{room:?}");
+    assert_eq!(open(&f.state, &f.project).unwrap().id, room.id, "un seul salon par projet");
+
+    runner::send(&f.state, &room.id, "Le fichier est trop gros, on fait quoi ?".into()).unwrap();
+    f.idle(&room.id).await;
+    let [offered] = &store.proposals(&room.id).unwrap()[..] else { panic!("pas de proposition") };
+    let result = f.said(&room.id).into_iter().find(|m| m.role == "tool").unwrap();
+    assert!(result.content.starts_with(&format!("[proposal {}]", offered.id)), "{}", result.content);
+    assert_eq!((offered.state, offered.plan.lead.as_str(), &offered.plan.reviewers[..]), (Choice::Open, ZABRICO, &[ZANDOLI.to_string()][..]));
+    assert_eq!(store.sessions(&f.project).unwrap().len(), 1, "rien ne part tout seul");
+
+    let plan = Plan { title: "Lecture par morceaux".into(), ..offered.plan.clone() };
+    let session = launch(&f.state, &offered.id, Some(plan)).await.unwrap();
+    assert!(launch(&f.state, &offered.id, None).await.is_err(), "une seule fois");
+    assert!(session.branch.is_some() && session.title == "Lecture par morceaux" && !session.room);
+    assert_eq!((session.lead.as_deref(), session.bots.join(" ")), (Some(ZABRICO), "zabrico zandoli".to_string()));
+    f.until("des nouvelles", |s| s.store.all_messages(&room.id).unwrap().last().unwrap().message.report.is_some()).await;
+
+    let said = f.said(&session.id);
+    assert_eq!(said[0].content, "@Zabrico écrit, puis @Zandoli relit.\n\nÉcris lecture.py.");
+    assert_eq!(said.iter().filter(|m| m.role == "assistant" && !m.content.is_empty()).map(|m| m.content.as_str()).collect::<Vec<_>>(), ["Écrit.", "Rien à redire."]);
+    let news = f.said(&room.id).pop().unwrap();
+    assert_eq!(news.report.as_ref(), Some(&offered.id));
+    assert_eq!(
+        news.content,
+        "Lecture par morceaux\nTerminée par Zabrico, relue par Zandoli · 1 fichier modifié\n\nZabrico : Écrit.\n\nZandoli : Rien à redire."
+    );
+    let ended = store.proposal(&offered.id).unwrap();
+    assert_eq!((ended.session.as_ref(), ended.outcome, ended.files), (Some(&session.id), Some(Outcome::Done), Some(1)));
+
+    // L'utilisateur continue dans la session : le salon n'en répète pas la fin.
+    runner::send(&f.state, &session.id, "Et les tests ?".into()).unwrap();
+    f.idle(&session.id).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(f.said(&room.id).iter().filter(|m| m.report.is_some()).count(), 1);
+}
+
+/// Des nouvelles arrivées pendant qu'un bot parle attendent la fin de son tour.
+#[tokio::test]
+async fn news_wait_until_nobody_speaks() {
+    let f = Fixture::new("http://127.0.0.1:9");
+    let room = open(&f.state, &f.project).unwrap().id;
+    let p = f.offer(&room, json!({"title": "A", "task": "Fais."})).unwrap();
+    f.state.session(&room, |s| s.running = Some(Default::default()));
+    f.state.store.end_proposal(&p.id, Outcome::Failed, None, Some("A\nArrêtée sur une erreur")).unwrap();
+    deliver(&f.state, &room).unwrap();
+    assert!(f.said(&room).is_empty());
+    f.state.session(&room, |s| s.running = None);
+    settled(&f.state, &room, Outcome::Done);
+    let [news] = &f.said(&room)[..] else { panic!() };
+    assert_eq!(news.wire_content(), format!("{REPORT_TAG}\nA\nArrêtée sur une erreur"));
+    // Willy quitté avant la fin de ce tour : elles entrent à l'ouverture du salon.
+    f.state.store.end_proposal(&p.id, Outcome::Done, None, Some("A\nTerminée")).unwrap();
+    open(&f.state, &f.project).unwrap();
+    assert_eq!(f.said(&room).len(), 2);
+}
+
+#[tokio::test]
+async fn an_offer_names_bots_that_can_do_the_work() {
+    let f = Fixture::new("http://127.0.0.1:9");
+    let room = open(&f.state, &f.project).unwrap().id;
+    let refused = |args: Value| format!("{:#}", f.offer(&room, args).unwrap_err());
+    let offer = |keyboard: &str, reviewers: &[&str]| json!({"title": "A", "task": "Fais.", "keyboard": keyboard, "reviewers": reviewers});
+    assert!(refused(json!({"title": "A"})).contains("task"));
+    assert!(refused(offer("Léza", &[])).contains("Available: Zabrico, Zandoli"), "retirée des réglages");
+    assert!(refused(offer("", &["Zabrico"])).contains("qu'une fois"));
+    let mut settings = f.state.store.settings().unwrap();
+    settings.bots.iter_mut().find(|b| b.id == ZANDOLI).unwrap().engine =
+        crate::bots::Engine::Model(Role { model: "muet".into(), tools: Some(false), ..Default::default() });
+    f.state.store.save_settings(&settings).unwrap();
+    assert!(refused(offer("Zandoli", &[])).contains("ne sait pas appeler d'outils"));
+    assert!(f.offer(&room, offer("", &["Zandoli"])).is_ok(), "il peut relire ce qu'on lui montre");
+
+    // Ignorée, elle ne compte plus parmi celles qui attendent.
+    for _ in 1..MOST_OPEN {
+        f.offer(&room, offer("", &[])).unwrap();
+    }
+    assert!(refused(offer("", &[])).contains("already wait"));
+    let first = f.state.store.proposals(&room).unwrap().remove(0);
+    assert_eq!(ignore(&f.state, &first.id).unwrap().state, Choice::Ignored);
+    assert!(launch(&f.state, &first.id, None).await.is_err());
+    assert!(f.offer(&room, offer("", &[])).is_ok());
+    // Le fil ne parle d'aucune : un retour en arrière les oublie, sauf celle qui a sa réponse.
+    f.state.rewound(&room);
+    assert_eq!(f.state.store.proposals(&room).unwrap().iter().map(|p| &p.id).collect::<Vec<_>>(), [&first.id]);
+}
+
+/// Ce qui n'a de sens que dans une session est refusé, et chaque bot sait où il est.
+#[tokio::test]
+async fn a_room_is_for_talking() {
+    let f = Fixture::new("http://127.0.0.1:9");
+    let store = &f.state.store;
+    let room = open(&f.state, &f.project).unwrap();
+    assert!(refuse(&f.state, &room.id).is_err());
+    let session = store.create_session(&f.project).unwrap();
+    assert!(refuse(&f.state, &session.id).is_ok());
+    assert!(open(&f.state, ASSISTANT_PROJECT).is_err());
+    let settings = store.settings().unwrap();
+    let told = crate::rounds::situation(&settings, &room, ZABRICO, false).unwrap();
+    assert!(told.contains(PROPOSE) && told.contains("Zandoli") && !told.contains("keyboard"), "{told}");
+    store.dismiss(&room.id, ZANDOLI).unwrap();
+    let alone = crate::rounds::situation(&settings, &store.session(&room.id).unwrap(), ZABRICO, false).unwrap();
+    assert!(alone.contains(PROPOSE) && !alone.contains("Zandoli"), "{alone}");
+}
+
+/// Un bot en CLI propose par le serveur du salon : l'adresse dans ses arguments, le jeton dans son
+/// environnement seulement. Le faux CLI appelle le serveur avec curl, comme le ferait le vrai.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cli_bot_offers_through_its_own_desk() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("http://127.0.0.1:9");
+    let cli = f.tmp.join("faux-cli");
+    let script = r#"#!/bin/sh
+here="$(dirname "$0")"
+IFS= read -r heard
+printf '%s\n' "$@" > "$here/args.log"
+printf '%s' "$WILLY_ROOM_TOKEN" > "$here/token.log"
+url="$(printf '%s\n' "$@" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
+echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
+echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__salon__propose_session","input":{"title":"Tests"}}]},"parent_tool_use_id":null}'
+curl -s -H "Authorization: Bearer $WILLY_ROOM_TOKEN" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propose_session","arguments":{"title":"Tests","task":"Écris les tests."}}}' "$url" > "$here/answer.log"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
+"#;
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let agent = ExternalAgent {
+        id: "faux".into(),
+        name: "Faux CLI".into(),
+        command: cli.to_string_lossy().into(),
+        chat: crate::agents::chat::CLAUDE.into(),
+        ..Default::default()
+    };
+    let mut settings = f.state.store.settings().unwrap();
+    settings.bots.push(Bot::for_agent(&agent));
+    settings.agents.push(agent);
+    f.state.store.save_settings(&settings).unwrap();
+    let room = open(&f.state, &f.project).unwrap();
+    assert!(room.bots.contains(&"faux".to_string()), "installé, donc prêt : {:?}", room.bots);
+    f.state.store.set_lead(&room.id, "faux").unwrap();
+    runner::send(&f.state, &room.id, "Il manque des tests.".into()).unwrap();
+    f.idle(&room.id).await;
+
+    let read = |name: &str| std::fs::read_to_string(f.tmp.join(name)).unwrap();
+    let (args, token) = (read("args.log"), read("token.log"));
+    assert!(!token.is_empty() && !args.contains(&token) && args.contains("Bearer ${WILLY_ROOM_TOKEN}"), "{args}");
+    let [p] = &f.state.store.proposals(&room.id).unwrap()[..] else { panic!("{}", read("answer.log")) };
+    assert_eq!((p.bot.as_str(), p.plan.task.as_str()), ("faux", "Écris les tests."));
+    let call = f.said(&room.id).into_iter().find_map(|m| m.tool_calls.first().cloned()).unwrap();
+    assert_eq!(call.name, PROPOSE, "le même nom que pour un bot à modèle");
+
+    // Hors de son tour, avec un faux jeton ou une fois le salon supprimé : rien.
+    let url = args.split("\"url\":\"").nth(1).unwrap().split('"').next().unwrap();
+    let asks = async |token: &str| {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": PROPOSE, "arguments": {"title": "x", "task": "y"}}});
+        reqwest::Client::new().post(url).bearer_auth(token).json(&body).send().await.unwrap()
+    };
+    let late: Value = asks(&token).await.json().await.unwrap();
+    assert!(late["result"]["isError"] == true && late.to_string().contains("not your turn"), "{late}");
+    assert_eq!(asks("autre").await.status(), 401);
+    f.state.forget(&room.id);
+    assert_eq!(asks(&token).await.status(), 401);
+}
+
+/// Pour les essais avec de vrais modèles : un fichier qui a un bug, et des tours qui durent.
+impl Fixture {
+    fn with_a_bug(settings: Settings) -> Self {
+        let f = Self::with(settings);
+        std::fs::write(f.repo().join("calc.py"), "def moyenne(valeurs):\n    return sum(valeurs) / (len(valeurs) - 1)\n").unwrap();
+        git(&f.repo(), &["add", "."]).unwrap();
+        git(&f.repo(), &["commit", "-q", "-m", "calc"]).unwrap();
+        f
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.tmp.join("repo")
+    }
+
+    /// Attend que plus personne ne parle dans cette session, et montre ce qui s'y est dit depuis `from`.
+    async fn settle(&self, session: &str, from: usize) {
+        for _ in 0..1200 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if self.state.session(session, |s| s.running.is_none() && s.round.queue.is_empty()) {
+                for m in &self.said(session)[from..] {
+                    let calls: Vec<String> = m.tool_calls.iter().map(|c| format!("{} {}", c.name, c.arguments)).collect();
+                    println!("[{} {}] {} {}", m.role, m.bot.as_deref().unwrap_or_default(), clip(&m.content, 600), calls.join(" | "));
+                }
+                return;
+            }
+        }
+        panic!("le tour ne finit pas");
+    }
+
+    /// Un message dans cette session, jusqu'à la dernière réponse.
+    async fn ask(&self, session: &str, text: &str) {
+        println!("\n>>> {text}");
+        let from = self.said(session).len();
+        runner::send(&self.state, session, text.into()).unwrap();
+        self.settle(session, from).await;
+    }
+
+    /// Lance la session proposée, et attend que le salon en ait des nouvelles.
+    async fn play(&self, offered: &Proposal) -> Proposal {
+        println!("\n{offered:?}\n");
+        let session = launch(&self.state, &offered.id, None).await.unwrap();
+        self.settle(&session.id, 0).await;
+        self.until("des nouvelles", |s| s.store.all_messages(&offered.room).unwrap().last().unwrap().message.report.is_some()).await;
+        println!("\n{}", self.said(&offered.room).pop().unwrap().content);
+        self.state.store.proposal(&offered.id).unwrap()
+    }
+}
+
+/// Le même parcours avec le vrai modèle local (voir `test_settings`) : d'une plainte sur un fichier, il
+/// doit tirer une session que des bots qui n'ont pas lu le salon savent faire.
+/// `cargo test real_room -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle"]
+async fn real_room() {
+    let f = Fixture::with_a_bug(test_settings());
+    let store = &f.state.store;
+    let room = open(&f.state, &f.project).unwrap().id;
+    f.ask(&room, "moyenne([2, 4]) dans calc.py donne 6. Regarde pourquoi, et fais-le corriger ; Zandoli relira.").await;
+    let offered = store.proposals(&room).unwrap().pop().expect("pas de proposition");
+    assert!(git(&f.repo(), &["status", "--porcelain"]).unwrap().trim().is_empty(), "rien ne change depuis le salon");
+    assert_eq!(f.play(&offered).await.files, Some(1));
+    // Le salon sait ce qui s'est fait.
+    f.ask(&room, "C'est corrigé ? Réponds en une phrase.").await;
+    assert_eq!(store.proposals(&room).unwrap().len(), 1, "il ne repropose pas un travail fait");
+}
+
+/// Le salon avec les bots en CLI, Léza sur Claude Code (petit modèle) et Pélikan sur Codex : chacun
+/// propose une session par le serveur MCP, puis ils font celle de Léza. Sept messages courts environ, sur
+/// les abonnements de l'utilisateur.
+/// `cargo test real_bots_use_the_room -- --ignored --nocapture`
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrais Claude Code et Codex"]
+async fn real_bots_use_the_room() {
+    use crate::bots::{Engine, LEZA};
+    use crate::feed::Happening;
+    use crate::state::{Decision, Verdict};
+
+    let f = Fixture::with_a_bug(test_settings());
+    let store = &f.state.store;
+    let mut settings = store.settings().unwrap();
+    settings.permission_mode = "auto".into();
+    settings.bots.iter_mut().for_each(|b| b.retired = b.cli().is_none());
+    settings.bots.iter_mut().find(|b| b.id == LEZA).unwrap().engine =
+        Engine::Cli { agent: "claude".into(), model: std::env::var("WILLY_TEST_CLAUDE").unwrap_or_else(|_| "haiku".into()) };
+    store.save_settings(&settings).unwrap();
+    // Seuls passent Python et la lecture.
+    let weak = Arc::downgrade(&f.state);
+    let _watching = f.state.feed.subscribe(Box::new(move |e| {
+        let Happening::Agent(env) = &e.what else { return };
+        match &env.event {
+            AgentEvent::Error { message } | AgentEvent::Notice { message } => println!("  [{:?}] ! {message}", env.bot),
+            AgentEvent::PermissionRequest { request_id, detail, .. } => {
+                let safe = ["python", "git diff", "git status", "git log", "cat ", "ls", "sed -n", "rg "];
+                let allowed = safe.iter().any(|s| detail.trim().starts_with(s));
+                println!("  [{:?}] demande : {detail} -> {allowed}", env.bot);
+                let (state, id) = (weak.clone(), request_id.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(200));
+                    if let Some(state) = state.upgrade() {
+                        state.answer(&id, Decision::from_user(if allowed { Verdict::Allow } else { Verdict::Deny }));
+                    }
+                });
+            }
+            _ => {}
+        }
+    }));
+    let room = open(&f.state, &f.project).unwrap().id;
+
+    f.ask(&room, "@Léza moyenne([2, 4]) dans calc.py donne 6. Regarde pourquoi, et propose une session où tu corriges et où Pélikan relit.").await;
+    let first = store.proposals(&room).unwrap().pop().expect("Léza n'a rien proposé");
+    assert_eq!((first.bot.as_str(), first.plan.lead.as_str(), &first.plan.reviewers[..]), (LEZA, LEZA, &[PELIKAN.to_string()][..]));
+    f.ask(&room, "@Pélikan il manque aussi une fonction mediane(valeurs) dans calc.py. Propose une session où tu l'écris seul.").await;
+    let second = store.proposals(&room).unwrap().pop().unwrap();
+    assert_eq!((second.bot.as_str(), second.plan.lead.as_str()), (PELIKAN, PELIKAN), "Pélikan n'a rien proposé");
+    assert!(git(&f.repo(), &["status", "--porcelain"]).unwrap().trim().is_empty(), "rien ne change depuis le salon");
+
+    let done = f.play(&first).await;
+    assert_eq!((done.outcome, done.files), (Some(Outcome::Done), Some(1)));
+    f.ask(&room, "@Pélikan sans lire de fichier : la moyenne est-elle corrigée ? Une phrase.").await;
+    assert_eq!(store.proposals(&room).unwrap().len(), 2);
+}

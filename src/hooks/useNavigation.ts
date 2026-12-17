@@ -15,6 +15,7 @@ interface Options {
   setActive: (s: Session | null) => void;
   selectSession: (s: Session) => Promise<void>;
   newSession: (projectId: string) => Promise<Session | undefined>;
+  roomOf: (projectId: string) => Promise<Session | undefined>;
   addProject: () => Promise<void>;
   /** La machine de l'Assistant peut tourner ici ; inconnu tant que le cœur n'a pas répondu. */
   assistantSupported: boolean | undefined;
@@ -23,7 +24,7 @@ interface Options {
 export type Navigation = ReturnType<typeof useNavigation>;
 
 /** Où l'on est : accueil, sessions ou réglages, dans la partie Code ou Assistant, sur quel dossier. */
-export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, addProject, assistantSupported }: Options) {
+export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, roomOf, addProject, assistantSupported }: Options) {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
@@ -71,6 +72,11 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
     setShowSettings(false);
     await selectSession(s);
     setHome(false);
+  }
+
+  async function openRoom(projectId: string) {
+    const room = await roomOf(projectId);
+    if (room) await openSession(room);
   }
 
   /** Ouvre la conversation d'un objectif de l'Assistant. */
@@ -133,6 +139,7 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
     newChat,
     openNewSession,
     openSession,
+    openRoom,
     openObjective,
   };
 }

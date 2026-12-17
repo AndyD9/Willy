@@ -253,6 +253,31 @@ export interface Session {
   batch: string | null;
   /** Session dont celle-ci est la suite. */
   continued_from: string | null;
+  /** C'est le salon du projet : on y discute avec ses bots, personne n'y modifie de fichier. */
+  room: boolean;
+}
+
+/** Une session à lancer : ce qu'il faut faire, le bot qui écrit, ceux qui relisent ensuite. */
+export interface SessionPlan {
+  title: string;
+  task: string;
+  lead: string;
+  reviewers: string[];
+}
+
+/** Une session qu'un bot propose dans le salon. */
+export interface Proposal extends SessionPlan {
+  id: string;
+  room: string;
+  /** Le bot qui la propose. */
+  bot: string;
+  state: "open" | "launched" | "ignored";
+  /** La session lancée ; null avant, et une fois supprimée. */
+  session: string | null;
+  /** Comment elle a fini la dernière fois ; null tant qu'elle n'a pas fini. */
+  outcome: Outcome | null;
+  /** Fichiers modifiés à ce moment-là, si le projet est sous git. */
+  files: number | null;
 }
 
 /** Fichier ouvert dans l'éditeur. */
@@ -296,6 +321,8 @@ export interface Message {
   origin?: string;
   /** Bot qui l'a écrit ; absent pour l'utilisateur. */
   bot?: string;
+  /** Dans le salon, des nouvelles de la session lancée depuis cette proposition (voir `Block`, « report »). */
+  report?: string;
 }
 
 export interface StoredMessage {
@@ -390,6 +417,8 @@ export interface SessionData {
   /** Tokens consommés, bot par bot. */
   spent: Spent[];
   supervision: Supervision | null;
+  /** Les sessions proposées, dans le salon. */
+  proposals: Proposal[];
 }
 
 /** Agent CLI qui pilote une session ; `active` = false quand l'utilisateur a repris la main. */
@@ -441,6 +470,10 @@ export type AgentEvent =
   | { type: "user_message"; text: string; attachments?: string[]; images?: string[]; origin?: string; sent_id?: string }
   | { type: "queued"; message: Draft | null }
   | { type: "supervision"; by: string; active: boolean }
+  /** Une session proposée dans le salon est nouvelle, ou a changé. */
+  | { type: "proposal"; proposal: Proposal }
+  /** Des nouvelles de la session lancée depuis cette proposition. */
+  | { type: "report"; proposal: string; text: string }
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
   | { type: "stats"; stats: Stats }
@@ -554,6 +587,11 @@ export const api = {
   /** `bot` : la session est menée par ce bot au lieu du bot par défaut. */
   createSession: (projectId: string, isolated: boolean, bot: string | null = null) =>
     call<Session>("create_session", { projectId, isolated, bot }),
+  /** Le salon du projet, créé à sa première ouverture avec tous les bots prêts à répondre. */
+  openRoom: (projectId: string) => call<Session>("open_room", { projectId }),
+  /** Lance la session proposée ; `plan` : telle qu'on l'a retouchée. */
+  launchProposal: (id: string, plan: SessionPlan | null) => call<Session>("launch_proposal", { id, plan }),
+  ignoreProposal: (id: string) => call<Proposal>("ignore_proposal", { id }),
   listAgents: () => call<AgentInfo[]>("list_agents"),
   /** Ce bot mène désormais la session, entre deux tours ; il y entre s'il n'y était pas. */
   setSessionLead: (id: string, bot: string) => call<Session>("set_session_lead", { id, bot }),

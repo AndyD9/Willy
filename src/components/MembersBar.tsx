@@ -9,6 +9,8 @@ import { Cross, Keyboard, Plus, Terminal } from "./icons";
 import { SelectBox } from "./SelectBox";
 
 export interface Members {
+  /** Dans le salon, personne n'a le clavier : `lead` ne fait que répondre quand personne n'est cité. */
+  room: boolean;
   /** Celui qui répond quand personne n'est cité, et le seul à modifier les fichiers. */
   lead: Bot | null;
   present: Bot[];
@@ -52,8 +54,8 @@ export function MembersBar({ members: m, running, disabled }: { members: Members
         className="group flex items-center gap-1 max-w-full rounded-md disabled:opacity-50"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Bots de la conversation : ${m.present.map((b) => (b.id === m.lead?.id ? `${b.name} (a le clavier)` : b.name)).join(", ")}`}
-        title="Les bots de la conversation : inviter, retirer, passer le clavier"
+        aria-label={`Bots de la conversation : ${m.present.map((b) => (b.id === m.lead?.id ? `${b.name} (${m.room ? "répond par défaut" : "a le clavier"})` : b.name)).join(", ")}`}
+        title={`Les bots de la conversation : inviter, retirer, ${m.room ? "choisir qui répond par défaut" : "passer le clavier"}`}
         disabled={disabled}
         onClick={() => setOpen(!open)}
       >
@@ -66,7 +68,7 @@ export function MembersBar({ members: m, running, disabled }: { members: Members
             >
               <BotTile face={b} size="sm" />
               <span className={`truncate ${lead ? "" : "hidden @xl:inline"}`}>{b.name}</span>
-              {lead && m.present.length > 1 && <Keyboard className="text-muted" />}
+              {lead && !m.room && m.present.length > 1 && <Keyboard className="text-muted" />}
             </span>
           );
         })}
@@ -85,7 +87,15 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
     onClose();
     run();
   };
-  const give = (b: Bot) => (
+  const does = (b: Bot, lead: boolean) => {
+    if (m.room) return lead ? "Répond si tu ne cites personne" : "Répond quand il est cité";
+    return m.onlyTalks(b) ? "Discute seulement" : lead ? "Modifie les fichiers" : "Lit et conseille";
+  };
+  const give = (b: Bot) => m.room ? (
+    <button className="btn btn-sm" disabled={running} title={wait ?? `${b.name} répondra quand tu ne cites personne`} onClick={() => m.onLead({ bot: b.id })}>
+      Par défaut
+    </button>
+  ) : (
     <button className="btn btn-sm" disabled={running} title={wait ?? `${b.name} répondra par défaut et pourra modifier les fichiers`} onClick={() => m.onLead({ bot: b.id })}>
       <Keyboard />
       <span className="hidden @md:inline">Donner le clavier</span>
@@ -99,7 +109,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
       {m.present.map((b) => {
         const lead = b.id === m.lead?.id;
         return (
-          <MemberRow key={b.id} bot={b} note={<>{m.onlyTalks(b) ? "Discute seulement" : lead ? "Modifie les fichiers" : "Lit et conseille"} · <Ai bot={b} members={m} running={running} /></>}>
+          <MemberRow key={b.id} bot={b} note={<>{does(b, lead)} · <Ai bot={b} members={m} running={running} /></>}>
             {lead ? (
               <>
                 {m.onTerminal && (
@@ -107,9 +117,11 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
                     <Terminal /> <span className="hidden @md:inline">Terminal</span>
                   </button>
                 )}
-                <span className="inline-flex items-center gap-1 h-8 px-3 text-xs text-muted whitespace-nowrap">
-                  <Keyboard /> <span className="hidden @md:inline">A le</span> clavier
-                </span>
+                {!m.room && (
+                  <span className="inline-flex items-center gap-1 h-8 px-3 text-xs text-muted whitespace-nowrap">
+                    <Keyboard /> <span className="hidden @md:inline">A le</span> clavier
+                  </span>
+                )}
               </>
             ) : (
               <>
@@ -128,7 +140,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
           <h2 className="label px-3 pt-1 pb-1">Inviter</h2>
           {m.others.map((b) => (
             <MemberRow key={b.id} bot={b} note={<Passes by={[m.onlyTalks(b) ? "discute seulement" : "", m.whereOf(b), m.aiOf(b)]} />}>
-              {give(b)}
+              {!m.room && give(b)}
               <button className="btn btn-sm" title={`${b.name} répondra quand il est cité, sans modifier les fichiers`} onClick={() => m.onInvite(b.id)}>
                 <Plus /> Inviter
               </button>

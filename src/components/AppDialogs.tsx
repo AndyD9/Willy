@@ -5,9 +5,10 @@ import type { Compare } from "../hooks/useCompare";
 import type { ComposerState } from "../hooks/useComposer";
 import type { Files } from "../hooks/useFiles";
 import type { Panels } from "../hooks/usePanels";
+import type { Room } from "../hooks/useRoom";
 import type { ReplayState } from "../hooks/useReplay";
 import { lazyNamed } from "../lazy";
-import { aiOf, readyBots, whereOf } from "../bots";
+import { aiOf, onlyTalks, readyBots, whereOf } from "../bots";
 import type { OpenSession } from "../openSession";
 import type { Speakers } from "../speaker";
 
@@ -21,12 +22,14 @@ const DocsDialog = lazyNamed(() => import("./DocsDialog").then((m) => m.DocsDial
 const ChangelogDialog = lazyNamed(() => import("./ChangelogDialog").then((m) => m.ChangelogDialog));
 const CompareDialog = lazyNamed(() => import("./CompareDialog").then((m) => m.CompareDialog));
 const BotsDialog = lazyNamed(() => import("./BotsDialog").then((m) => m.BotsDialog));
+const ProposalDialog = lazyNamed(() => import("./room/ProposalDialog").then((m) => m.ProposalDialog));
 const NewObjective = lazyNamed(() => import("./objectives/NewObjective").then((m) => m.NewObjective));
 
 interface Props {
   open: OpenSession | null;
   settings: Settings | null;
   panels: Panels;
+  room: Room;
   agents: Agents;
   speakers: Speakers;
   compare: Compare;
@@ -43,7 +46,7 @@ interface Props {
 
 /** Les fenêtres posées par-dessus l'app : modifications, éditeur, comparaison, nouvel objectif… */
 export function AppDialogs(p: Props) {
-  const { open, settings, panels, compare, composer, replay, files, selectSession, refreshChanges } = p;
+  const { open, settings, panels, room, compare, composer, replay, files, selectSession, refreshChanges } = p;
   const { dialog, closeDialog } = panels;
   return (
     <>
@@ -100,6 +103,17 @@ export function AppDialogs(p: Props) {
             closeDialog();
           }}
           onClose={closeDialog}
+        />
+      )}
+      {room.edited && (
+        <ProposalDialog
+          key={room.edited.id}
+          proposal={room.edited}
+          bots={readyBots(settings, p.agents.agents)}
+          canWrite={(bot) => !onlyTalks(bot, settings)}
+          launching={room.launching !== null}
+          onLaunch={(plan) => room.edited && room.launch(room.edited, plan)}
+          onClose={() => room.edit(null)}
         />
       )}
       {dialog === "compare" && open && open.batch.length > 1 && (

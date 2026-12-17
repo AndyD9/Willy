@@ -5,6 +5,7 @@
 //! l'autre (`Connections`, un par bot et par session).
 
 use crate::agent::Ctx;
+use crate::room::desk::Seat;
 use crate::types::ExternalAgent;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -92,12 +93,13 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Lance l'agent dans le dossier de la session. Sa conversation reste à ouvrir.
-    pub async fn start(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
+    /// Lance l'agent dans le dossier de la session. Sa conversation reste à ouvrir. `seat` : voir
+    /// `room/desk.rs`.
+    pub async fn start(ctx: &Ctx, agent: &ExternalAgent, seat: Option<&Seat>) -> Result<Connection> {
         let found = agent.clone();
         // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
         let program = tokio::task::spawn_blocking(move || super::chat_program(&found)).await??;
-        let mut child = super::command(&program, &ctx.root).spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
+        let mut child = super::command(&program, &ctx.root, seat).spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("entrée du CLI indisponible"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie du CLI indisponible"))?;
         let (errors, _) = super::collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);

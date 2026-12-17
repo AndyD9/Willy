@@ -38,6 +38,11 @@ describe("session ouverte", () => {
     expect(describeSession(session(), { ...around, inTerminal: new Set(["s"]) })?.inTerminal).toBe(false);
   });
 
+  it("ne se compare pas et n'a pas de terminal dans le salon", () => {
+    const room = describeSession(session({ room: true, lead: "leza" }), around);
+    expect(room).toMatchObject({ room: true, canCompare: false, inTerminal: false });
+  });
+
   it("dit qui la mène et avec quelle IA", () => {
     expect(describeSession(session(), around)).toMatchObject({ lead: { name: "Zabrico" }, ai: "qwen", agent: null });
     expect(describeSession(session({ lead: "leza" }), around)).toMatchObject({ lead: { name: "Léza" }, ai: "Claude Code", agent: { name: "Léza" } });
@@ -71,13 +76,19 @@ describe("plusieurs bots", () => {
 describe("actions de la palette", () => {
   const run = new Proxy({}, { get: () => () => {} }) as Parameters<typeof paletteActions>[0]["run"];
   const ids = (open: ReturnType<typeof describeSession>, over = {}) =>
-    paletteActions({ open, projects: [project], space: "code", assistant: true, objectiveActive: false, leads: [], showTerminal: false, showCanvas: false, version: "", run, ...over }).map((a) => a.id);
+    paletteActions({ open, projects: [project], rooms: {}, space: "code", assistant: true, objectiveActive: false, leads: [], showTerminal: false, showCanvas: false, version: "", run, ...over }).map((a) => a.id);
 
   it("propose les outils de code dans une session de code seulement", () => {
     expect(ids(describeSession(session(), around))).toEqual(expect.arrayContaining(["term", "canvas", "changes", "docs", "compact"]));
     const chat = ids(describeSession(session({ project_id: ASSISTANT_PROJECT }), around));
     expect(chat).not.toContain("term");
     expect(chat).toContain("new");
+  });
+
+  it("ouvre le salon d'un projet qui n'en a pas encore, et n'y propose pas d'outils de code", () => {
+    expect(ids(null)).toContain("room-p");
+    expect(ids(null, { rooms: { p: session({ room: true }) } })).not.toContain("room-p");
+    expect(ids(describeSession(session({ room: true }), around))).not.toContain("term");
   });
 
   it("ne résume pas le contexte d'un agent CLI, ni pendant un tour", () => {

@@ -121,6 +121,18 @@ function findSession(sessions: Record<string, Session[]>, sessionId: string) {
     .find((s) => s.id === sessionId);
 }
 
+/** Les sessions où l'on travaille, par projet, et le salon de chacun, qui a sa place à lui dans la barre latérale. */
+export function splitRooms(sessions: Record<string, Session[]>) {
+  const work: Record<string, Session[]> = {};
+  const rooms: Record<string, Session> = {};
+  for (const [project, list] of Object.entries(sessions)) {
+    work[project] = list.filter((s) => !s.room);
+    const room = list.find((s) => s.room);
+    if (room) rooms[project] = room;
+  }
+  return { work, rooms };
+}
+
 /** Titre d'une session, pour les notifications. */
 export function sessionTitle(sessions: Record<string, Session[]>, sessionId: string) {
   return findSession(sessions, sessionId)?.title ?? "Willy";

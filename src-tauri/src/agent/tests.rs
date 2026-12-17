@@ -379,6 +379,7 @@ async fn unparsable_model_output_is_retried_once() {
         assert!(evs.iter().any(|e| matches!(e.event, AgentEvent::ClearText)));
         assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
     }
+    std::fs::remove_dir_all(&run.dir).ok();
     // Une seconde erreur du même genre n'est pas retentée sans fin.
     let mock = MockLlm::start(move |_req, _| Reply::stream_error("", bad)).await;
     let run = run_against(&mock, 32768, "Bonjour").await;
@@ -1556,6 +1557,6 @@ async fn stopping_a_turn_silences_the_waiting_bots() {
     assert!(!state.is_running(&id));
     let seen = seen.lock().unwrap();
     assert!(matches!(seen.last(), Some(AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false })), "{seen:#?}");
-    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Notice { message } if message.starts_with("Léza n'est pas dans cette session"))), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Notice { message } if message.starts_with("Léza n'est pas là"))), "{seen:#?}");
     std::fs::remove_dir_all(&dir).ok();
 }

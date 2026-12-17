@@ -19,9 +19,11 @@ mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
+mod mcp_http;
 mod objectives;
 mod orchestrator;
 mod remote;
+mod room;
 mod rounds;
 mod runner;
 mod secrets;
@@ -203,6 +205,9 @@ pub fn run() {
             commands::bots::set_session_lead,
             commands::bots::invite_bot,
             commands::bots::dismiss_bot,
+            commands::room::open_room,
+            commands::room::launch_proposal,
+            commands::room::ignore_proposal,
             commands::agents::agent_attach,
             commands::agents::agent_open,
             commands::canvas::canvas_list,

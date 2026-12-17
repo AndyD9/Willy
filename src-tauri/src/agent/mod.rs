@@ -63,6 +63,11 @@ impl Ctx {
         });
     }
 
+    /// Le tour a lieu dans le salon du projet (voir `room.rs`).
+    pub(crate) fn in_room(&self) -> bool {
+        self.state.store.session(&self.session_id).is_ok_and(|s| s.room)
+    }
+
     /// Compte les tokens d'un appel au modèle, et annonce le total de la session.
     pub(crate) fn spend(&self, ep: &Endpoint, stats: &Stats) {
         let store = &self.state.store;
@@ -121,7 +126,11 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
     if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
         ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
     }
-    ctx.emit(None, AgentEvent::TurnEnd { outcome, next: queued.is_some() || !leftover.is_empty() || call.is_some() });
+    let next = queued.is_some() || !leftover.is_empty() || call.is_some();
+    ctx.emit(None, AgentEvent::TurnEnd { outcome, next });
+    if !next {
+        crate::room::settled(&ctx.state, &ctx.session_id, outcome);
+    }
     // Le message de l'utilisateur d'abord : ceux du superviseur se glissent dans son tour.
     crate::runner::send_queued(&ctx.state, &ctx.session_id, queued);
     crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
@@ -400,9 +409,14 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
     specs
 }
 
-/// Les outils d'un bot sans clavier : ceux qui ne font que lire.
+/// Les outils d'un bot sans clavier : ceux qui ne font que lire, et dans un salon de quoi proposer une
+/// session.
 fn reader_specs(ctx: &Ctx) -> Vec<Value> {
-    with_extensions(ctx, tools::read_only_specs(), true)
+    let mut specs = with_extensions(ctx, tools::read_only_specs(), true);
+    if ctx.in_room() {
+        specs.push(crate::room::spec());
+    }
+    specs
 }
 
 /// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.

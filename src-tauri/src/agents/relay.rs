@@ -11,7 +11,7 @@
 //! ont le dossier sous la main pour le détail. Pas de résumé à attendre, et la bascule marche même
 //! quand le serveur du modèle local est arrêté.
 
-use crate::types::{Message, Settings};
+use crate::types::{Message, Settings, REPORT_TAG};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
@@ -46,6 +46,10 @@ impl Account {
     fn add(&mut self, settings: &Settings, m: &Message, failed: &HashSet<&str>, user_chars: usize) {
         match m.role.as_str() {
             "user" => {
+                if m.report.is_some() {
+                    self.entries.push(format!("{REPORT_TAG}\n{}", m.content));
+                    return;
+                }
                 let who = m.origin.as_deref().unwrap_or("User");
                 let files = if m.attachments.is_empty() { String::new() } else { format!("\n(attached: {})", m.attachments.join(", ")) };
                 self.entries.push(format!("{who}: {}{files}", crate::tools::clip(&m.content, user_chars)));
@@ -95,7 +99,7 @@ pub fn relay(settings: &Settings, history: &[Message], seen: Option<i64>) -> Opt
     }
     let failed = failed_calls(missed.iter().copied());
     // La dernière demande est celle à laquelle on répond : elle passe en entier.
-    let latest = missed.iter().rposition(|m| m.role == "user");
+    let latest = missed.iter().rposition(|m| m.is_from_user());
     let mut summary = None;
     let mut account = Account::default();
     for (i, m) in missed.iter().enumerate() {

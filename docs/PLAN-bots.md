@@ -5,7 +5,9 @@ l'utilisateur, étapes 1 (socle) et 2 (plusieurs bots dans une session) codées 
 avec le vrai Claude Code et Qwen4 (`real_bots_work_together`), puis dans une vraie fenêtre. L'app iPhone (`plusieurs-ecrans`) est fusionnée dans cette branche et nomme
 les bots. Étape 3 (Codex) codée et essayée avec le vrai Codex 0.177 sur un abonnement ChatGPT Go
 (`real_codex_reads_then_writes`). Étape 4 (fournisseurs en ligne)
-codée, vérifiée avec les listes publiques de Venice et d'OpenRouter, pas encore avec une vraie clé. Étape 5 à faire. Écart avec le plan :
+codée, vérifiée avec les listes publiques de Venice et d'OpenRouter, pas encore avec une vraie clé. Étape 5 (salon)
+codée, essayée de bout en bout avec Qwen4 (`real_room`), puis avec les vrais Claude Code et Codex
+(`real_bots_use_the_room`), pas encore dans la fenêtre. Étape 6 à faire. Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée

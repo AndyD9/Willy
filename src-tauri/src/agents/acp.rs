@@ -223,7 +223,7 @@ fn option_for(options: &Value, allow: bool) -> Option<String> {
 /// Lance l'agent et ouvre sa conversation : celle qu'il tenait pour cette session, ou une neuve
 /// (dont il ne sait alors rien, voir `Store::set_conversation`).
 async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
-    let mut conn = Connection::start(ctx, agent).await?;
+    let mut conn = Connection::start(ctx, agent, None).await?;
     let name = &agent.name;
     let capabilities = json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false });
     let client = json!({ "name": "willy", "version": env!("CARGO_PKG_VERSION") });

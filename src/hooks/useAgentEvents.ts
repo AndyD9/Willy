@@ -76,6 +76,10 @@ export function useAgentEvents({
       follow<EventEnvelope>("agent", (env) => {
         const { session_id: id, event: ev } = env;
         const projects = () => projectsOf(sessionsRef.current, id);
+        /** Ce qui vient d'arriver n'est pas sous les yeux de l'utilisateur. */
+        const markUnread = () => {
+          if (!document.hasFocus() || activeRef.current?.id !== id) setUnread((u) => new Set(u).add(id));
+        };
         threads.receive(env, (view) => {
           const title = () => sessionTitle(sessionsRef.current, id);
           const who = () => nameOf.current(id, env.bot);
@@ -84,9 +88,11 @@ export function useAgentEvents({
           }
           if (ev.type === "turn_end" && !ev.next && !view.quiet) {
             if (!document.hasFocus()) notify(`${turnEnded(who(), ev.outcome)} · ${title()}`, turnSummary(view.blocks));
-            if (!document.hasFocus() || activeRef.current?.id !== id) setUnread((u) => new Set(u).add(id));
+            markUnread();
           }
         });
+        // Des nouvelles d'une session, dans le salon : la session a déjà prévenu de sa fin.
+        if (ev.type === "report") markUnread();
         if (ev.type === "turn_end" && id === activeRef.current?.id) refreshChanges(id);
         if (ev.type === "title" || ev.type === "turn_end") for (const pid of projects()) refreshSessions(pid);
       }),

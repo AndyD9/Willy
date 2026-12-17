@@ -76,6 +76,7 @@ pub(crate) fn restore_preview(state: S, session_id: String, expected: String, ba
 /// remettre dans la zone de saisie.
 #[tauri::command]
 pub(crate) fn fork_session(state: S, session_id: String, expected: String, back: usize) -> Result<Forked, String> {
+    crate::room::refuse(&state, &session_id).map_err(e)?;
     let store = &state.store;
     let old = store.session(&session_id).map_err(e)?;
     if old.worktree.is_some() {
@@ -149,6 +150,7 @@ pub(crate) fn compact_session(state: S, session_id: String) -> Result<(), String
 
 #[tauri::command]
 pub(crate) fn plan_task(state: S, session_id: String, message: Draft) -> Result<(), String> {
+    crate::room::refuse(&state, &session_id).map_err(e)?;
     let ctx = runner::start(&state, &session_id).map_err(e)?;
     runner::spawn(ctx, |ctx| agent::run_plan(ctx, message));
     Ok(())
@@ -159,6 +161,7 @@ pub(crate) fn plan_task(state: S, session_id: String, message: Draft) -> Result<
 /// alors dans le fil).
 #[tauri::command]
 pub(crate) async fn continue_session(state: S<'_>, session_id: String) -> Result<Option<crate::types::Session>, String> {
+    crate::room::refuse(&state, &session_id).map_err(e)?;
     let ctx = runner::start(&state, &session_id).map_err(e)?;
     let (ctx, changed) = agent::with_live_servers(ctx).await;
     if changed {

@@ -105,6 +105,31 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     return s;
   }
 
+  /** Le salon du projet, créé s'il n'a jamais été ouvert. */
+  async function roomOf(projectId: string) {
+    try {
+      const room = await api.openRoom(projectId);
+      await refreshSessions(projectId);
+      return room;
+    } catch (e) {
+      showError("Impossible d'ouvrir le salon", e);
+    }
+  }
+
+  /** Efface le salon et en ouvre un neuf. */
+  async function resetRoom(room: Session) {
+    const ok = await ask({
+      title: "Repartir d'un salon vide ?",
+      message: "La conversation et les sessions proposées sont effacées. Celles que tu as lancées restent.",
+      confirmLabel: "Vider le salon",
+      danger: true,
+    });
+    if (!ok) return;
+    await dropSession(room);
+    const fresh = await roomOf(room.project_id);
+    if (fresh) await selectSession(fresh);
+  }
+
   async function deleteSession(s: Session) {
     const ok = await ask({
       title: `Supprimer « ${s.title} » ?`,
@@ -177,6 +202,8 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     addProject,
     removeProject,
     newSession,
+    roomOf,
+    resetRoom,
     deleteSession,
     dropSession,
     adoptBatch,

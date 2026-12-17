@@ -206,6 +206,9 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 fn claim(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let id = str_arg(args, "session")?.to_string();
     let session = state.store.session(&id).map_err(|_| anyhow!("unknown session: {id}"))?;
+    if session.room {
+        bail!("this is the project's room, where the user talks with their bots: start a session with willy_start");
+    }
     if session.supervision_off {
         bail!("the user took this session back in the app: you can no longer act on it");
     }
@@ -247,7 +250,8 @@ fn projects(state: &AppState) -> Result<String> {
 
 fn sessions(state: &AppState, args: &Value) -> Result<String> {
     let project = find_project(state, str_arg(args, "project")?)?;
-    let sessions = state.store.sessions(&project.id)?;
+    // Le salon se tient entre l'utilisateur et ses bots.
+    let sessions: Vec<_> = state.store.sessions(&project.id)?.into_iter().filter(|s| !s.room).collect();
     if sessions.is_empty() {
         return Ok("No session in this project.".into());
     }

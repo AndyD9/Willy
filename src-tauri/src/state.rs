@@ -93,6 +93,8 @@ pub struct AppState {
     pub journal: crate::supervise::Journal,
     /// Serveur MCP du superviseur.
     pub supervise: crate::supervise::Service,
+    /// Celui des bots en CLI dans les salons.
+    pub desks: crate::room::desk::Desks,
     /// Navigateurs sans fenêtre des outils `browser_*`, un par session.
     pub browsers: crate::browser::Browsers,
     /// Serveur local des cadres des canevas de design.
@@ -127,6 +129,7 @@ impl AppState {
             awake: Default::default(),
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
+            desks: Default::default(),
             browsers: Default::default(),
             designs: Default::default(),
             servers: Default::default(),
@@ -215,9 +218,11 @@ impl AppState {
     }
 
     /// Des messages viennent d'être retirés du fil : leurs images partent avec eux, l'erreur du
-    /// dernier tour aussi, et les clients relisent le fil.
+    /// dernier tour aussi, et les clients relisent le fil. Dans un salon, les sessions qui y étaient
+    /// proposées ne sont plus à choisir.
     pub fn rewound(&self, id: &str) {
         self.prune_images(id);
+        let _ = self.store.prune_proposals(id);
         self.feed.clear_error(id);
         self.signal("session-reload", id);
     }
@@ -241,6 +246,7 @@ impl AppState {
         crate::images::forget(&self.data_dir, id);
         self.browsers.forget(&self.data_dir, id);
         self.servers.forget(id);
+        self.desks.forget(id);
         crate::checkpoint::forget(&self.data_dir, id);
     }
 }

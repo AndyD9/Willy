@@ -64,10 +64,10 @@ async fn relay(http: &reqwest::Client, url: &str, token: &str, line: &str, sessi
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(line.to_string());
     if let Some(s) = session.as_deref() {
-        req = req.header(super::server::SESSION_HEADER, s);
+        req = req.header(crate::mcp_http::SESSION_HEADER, s);
     }
     let res = req.send().await.map_err(|_| anyhow!("Willy ne répond pas ({url}) : ouvre l'app"))?;
-    if let Some(s) = res.headers().get(super::server::SESSION_HEADER).and_then(|v| v.to_str().ok()) {
+    if let Some(s) = res.headers().get(crate::mcp_http::SESSION_HEADER).and_then(|v| v.to_str().ok()) {
         *session = Some(s.to_string());
     }
     let status = res.status();
@@ -110,7 +110,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let stop = CancellationToken::new();
-        tokio::spawn(super::super::server::serve(listener, state.clone(), stop.clone()));
+        tokio::spawn(super::super::serve(listener, state.clone(), stop.clone()));
         let token = super::super::token(&state).unwrap();
         let http = reqwest::Client::new();
         let mut session = None;

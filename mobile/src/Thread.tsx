@@ -1,7 +1,7 @@
 // Le fil : tes messages, les réponses, et les étapes repliées sur une ligne.
 import { useState, type ReactNode } from "react";
-import type { Bot } from "../../src/api";
-import { groupBlocks, type Activity, type Block, type SessionView, type ToolBlock } from "../../src/blocks";
+import type { Bot, Proposal } from "../../src/api";
+import { groupBlocks, proposedBy, readReport, type Activity, type Block, type SessionView, type ToolBlock } from "../../src/blocks";
 import { Chevron, Clock } from "../../src/components/icons";
 import { Markdown } from "../../src/components/transcript/Markdown";
 import { splitBrief, splitTurn, toolsLabel } from "../../src/components/transcript/steps";
@@ -14,8 +14,8 @@ import { Dot, type Tone } from "./ui";
 import { doingLine } from "./words";
 
 type Item = { block: Block; key: string | number };
-/** Des étapes qui se suivent, ou un bloc à lire. */
-type Part = { key: string | number; steps: Block[] } | { key: string | number; block: Exclude<Block, ToolBlock> };
+/** Des étapes qui se suivent, une session proposée dans le salon, ou un bloc à lire. */
+type Part = { key: string | number; steps: Block[] } | { key: string | number; offer: ToolBlock } | { key: string | number; block: Exclude<Block, ToolBlock> };
 
 const isStep = (b: Block) => b.kind === "tool" || (b.kind === "assistant" && !b.text.trim());
 
@@ -28,7 +28,8 @@ export function partsOf(items: Item[], live: boolean): Part[] {
   const parts: Part[] = steps.length ? [{ key: steps[0].key, steps: steps.map((i) => i.block) }] : [];
   for (const { block, key } of shown) {
     const last = parts.at(-1);
-    if (!isStep(block)) parts.push({ key, block: block as Exclude<Block, ToolBlock> });
+    if (block.kind === "tool" && proposedBy(block)) parts.push({ key, offer: block });
+    else if (!isStep(block)) parts.push({ key, block: block as Exclude<Block, ToolBlock> });
     else if (last && "steps" in last) last.steps.push(block);
     else parts.push({ key, steps: [block] });
   }
@@ -51,10 +52,17 @@ export function Thread({ phone, view, session, unsent }: { phone: Phone; view: S
         const [{ block, key }] = g.items;
         if (block.kind === "user") return <Mine key={key} text={block.text} from={block.origin} images={block.images} load={image} />;
         if (block.kind === "summary") return <Fold key={key} label={block.pending ? "Résumé de la conversation en cours" : "Début de la conversation résumé"} tone={block.pending && live ? "live" : "quiet"} text={block.text} />;
+        if (block.kind === "report") return <News key={key} text={block.text} />;
         const running = view.running && i === groups.length - 1;
         const bot = several && phone.known.mac?.bots?.find((b) => b.id === g.bot);
         const parts = partsOf(g.items, running).map((p, n, all) =>
-          "steps" in p ? <Steps key={p.key} blocks={p.steps} live={live && running && n === all.length - 1} load={image} /> : <Words key={p.key} block={p.block} />,
+          "steps" in p ? (
+            <Steps key={p.key} blocks={p.steps} live={live && running && n === all.length - 1} load={image} />
+          ) : "offer" in p ? (
+            <Offer key={p.key} tool={p.offer} proposals={view.proposals} mac={phone.macName} />
+          ) : (
+            <Words key={p.key} block={p.block} />
+          ),
         );
         return bot ? [<Who key={`qui ${key}`} bot={bot} />, ...parts] : parts;
       })}
@@ -126,6 +134,32 @@ function Words({ block }: { block: Exclude<Block, ToolBlock> }) {
       {brief.detail && <Markdown text={brief.detail} />}
       {brief.rest && <Markdown text={brief.rest} />}
     </div>
+  );
+}
+
+/** Une session proposée dans le salon. Elle se lance du Mac, où la demande se relit en entier. */
+function Offer({ tool, proposals, mac }: { tool: ToolBlock; proposals: Proposal[]; mac: string }) {
+  const p = proposals.find((x) => x.id === proposedBy(tool));
+  const title = p?.title ?? str(parseArgs(tool.args).title);
+  if (p?.state !== "open") return <p className="px-1 text-sm text-muted">{p?.state === "ignored" ? "Session ignorée" : "Session lancée"} : {title}</p>;
+  return (
+    <div className="flex flex-col gap-1 rounded-lg frame bg-panel px-4 py-3">
+      <span className="text-xs text-muted">Session proposée</span>
+      <span className="font-semibold">{title}</span>
+      <p className="text-sm text-muted whitespace-pre-wrap wrap-anywhere selectable">{p.task}</p>
+      <span className="pt-1 text-sm">À lancer depuis {mac}.</span>
+    </div>
+  );
+}
+
+/** Dans le salon, des nouvelles d'une session : son titre, et comment elle a fini. */
+function News({ text }: { text: string }) {
+  const { title, ending } = readReport(text);
+  return (
+    <p className="flex flex-col rounded-lg frame bg-panel px-4 py-3">
+      <span className="font-medium">{title}</span>
+      <span className="text-sm text-muted">{ending}</span>
+    </p>
   );
 }
 

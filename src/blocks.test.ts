@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, SessionData } from "./api";
-import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, startTurn, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
+import type { AgentEvent, Proposal, SessionData } from "./api";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, proposedBy, startTurn, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
 
 /** Fin ordinaire d'un tour. */
 const END: AgentEvent = { type: "turn_end", outcome: "done", next: false };
@@ -14,7 +14,7 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, spent: [], supervision: null };
+  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, spent: [], supervision: null, proposals: [] };
 }
 
 describe("auteur des réponses", () => {
@@ -329,5 +329,37 @@ describe("userBlocksAfter", () => {
 
   it("ne connaît pas un bloc qui n'est plus dans le fil", () => {
     expect(userBlocksAfter([user("a")], user("a"))).toBeNull();
+  });
+});
+
+describe("le salon", () => {
+  const proposal: Proposal = { ...{ id: "p1", room: "s", bot: "leza", title: "Export", task: "Écris par morceaux." }, ...{ lead: "leza", reviewers: [], state: "open", session: null, outcome: null, files: null } };
+  const text = "Export\nTerminée par Léza\n\nLéza : c'est fait.";
+  const offer = { id: "t1", name: "propose_session", arguments: "{}" };
+  const result = "[proposal p1] The user now sees this offer.";
+
+  it("relie l'appel d'un bot à la session qu'il propose", () => {
+    const view = fromStored({
+      ...stored([
+        { parent: null, message: { role: "assistant", content: "", bot: "leza", tool_calls: [offer, { ...offer, id: "t2" }, { ...offer, id: "t3", name: "bash" }] } },
+        { parent: null, message: { role: "tool", tool_call_id: "t1", content: result } },
+        { parent: null, message: { role: "tool", tool_call_id: "t2", content: "unknown bot: Zed", is_error: true } },
+        { parent: null, message: { role: "tool", tool_call_id: "t3", content: result } },
+      ]),
+      proposals: [proposal],
+    });
+    expect(view.blocks.map(proposedBy)).toEqual(["p1", null, null]);
+    play(view, [{ type: "proposal", proposal: { ...proposal, state: "launched" } }, { type: "proposal", proposal: { ...proposal, id: "p2" } }]);
+    expect(view.proposals.map((p) => [p.id, p.state])).toEqual([["p1", "launched"], ["p2", "open"]]);
+  });
+
+  it("montre des nouvelles d'une session, en direct et à la relecture, sans les prendre pour un message", () => {
+    const asked: UserBlock = { kind: "user", text: "Alors ?", attachments: [] };
+    const live = play({ ...emptyView(), blocks: [asked] }, [{ type: "report", proposal: "p1", text }]);
+    const reread = fromStored(stored([{ parent: null, message: { role: "user", content: text, report: "p1" } }]));
+    expect(live.blocks[1]).toEqual({ kind: "report", proposal: "p1", text });
+    expect(reread.blocks).toEqual(live.blocks.slice(1));
+    expect(userBlocksAfter(live.blocks, asked)).toBe(0);
+    expect(groupBlocks(live.blocks).map((g) => g.kind)).toEqual(["user", "plain"]);
   });
 });

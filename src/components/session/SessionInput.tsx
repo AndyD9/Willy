@@ -18,7 +18,7 @@ type Props = Pick<
 /** Le bas de la session : plan, serveurs lancés, bandeaux, puis la zone de saisie et son pied. */
 export function SessionInput(p: Props) {
   const { open, server, engine, compare, composer, sending, panels, nav, showError } = p;
-  const { session, view, project, chat, lead, agent, members } = open;
+  const { session, view, project, chat, room, lead, agent, members } = open;
   const { settings } = server;
   const { editing } = composer;
   const noModel = settings && !open.ai ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
@@ -32,9 +32,9 @@ export function SessionInput(p: Props) {
   const conversation: Members | null = chat
     ? null
     : {
-        ...{ lead, others, present: members, missing: absent.filter((b) => !others.includes(b)) },
+        ...{ room, lead, others, present: members, missing: absent.filter((b) => !others.includes(b)) },
         // Un agent en terminal ne peut prendre qu'une conversation encore vide.
-        terminals: open.empty ? terminalAgents(p.agents.agents) : [],
+        terminals: open.empty && !room ? terminalAgents(p.agents.agents) : [],
         aiOf: (bot) => aiOf(bot, settings, p.agents.agents),
         whyMissing: (bot) => whyMissing(bot, settings, p.agents.agents),
         whereOf: (bot) => whereOf(bot, settings),
@@ -45,7 +45,7 @@ export function SessionInput(p: Props) {
         onInvite: engine.invite,
         onDismiss: engine.dismiss,
         onLead: engine.setLead,
-        onTerminal: agent ? () => engine.setInTerminal(session.id, true) : undefined,
+        onTerminal: agent && !room ? () => engine.setInTerminal(session.id, true) : undefined,
       };
   return (
     <div className="shrink-0">
@@ -72,7 +72,7 @@ export function SessionInput(p: Props) {
             restore={composer.restore}
             onRestore={composer.setRestore}
             onPreviewRestore={() => panels.openDialog("restore")}
-            onFork={session.worktree ? undefined : sending.fork}
+            onFork={session.worktree || room ? undefined : sending.fork}
           />
           {open.speaking && view.round && <RoundLine speaking={open.speaking} round={view.round} botOf={(id) => botOf(bots, id)} />}
         </div>
@@ -86,9 +86,10 @@ export function SessionInput(p: Props) {
         onSend={sending.send}
         onStop={() => api.cancelTurn(session.id)}
         onCommand={p.runCommand}
-        localCommands={!agent}
+        localCommands={!agent && !room}
         skills={chat ? [] : p.skills}
         chat={chat}
+        room={room ? project.name : undefined}
         members={members}
         others={others}
         onInvite={engine.invite}

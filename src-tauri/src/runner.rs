@@ -122,6 +122,7 @@ pub fn send_queued(state: &Arc<AppState>, session_id: &str, message: Option<Draf
 pub fn not_started(state: &Arc<AppState>, session_id: &str, message: String) {
     tell(state, session_id, AgentEvent::Error { message });
     tell(state, session_id, AgentEvent::TurnEnd { outcome: Outcome::Failed, next: false });
+    crate::room::settled(state, session_id, Outcome::Failed);
 }
 
 /// Un événement de la session hors de tout tour.
@@ -165,7 +166,10 @@ pub fn next_bot(state: &Arc<AppState>, session_id: &str, call: Option<Call>) {
         match (busy, waiting) {
             (true, _) => {}
             // Arrêté avant d'avoir commencé : les clients l'attendaient.
-            (false, false) => tell(state, session_id, AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false }),
+            (false, false) => {
+                tell(state, session_id, AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false });
+                crate::room::settled(state, session_id, Outcome::Stopped);
+            }
             (false, true) => not_started(state, session_id, format!("{e:#}")),
         }
     }
@@ -200,7 +204,9 @@ fn chat_agent<'a>(settings: &'a Settings, id: &str) -> Result<&'a ExternalAgent>
 /// Le contexte d'un tour de ce bot, la session marquée comme occupée.
 fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, opening: Opening) -> Result<agent::Ctx> {
     let root = state.store.session_root(session_id)?;
-    let writes = state.store.session(session_id)?.lead.as_deref() == Some(&bot.id);
+    let session = state.store.session(session_id)?;
+    // Dans un salon, personne n'a le clavier.
+    let writes = !session.room && session.lead.as_deref() == Some(&bot.id);
     let cancel = CancellationToken::new();
     // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
     let busy = state.session(session_id, |s| {

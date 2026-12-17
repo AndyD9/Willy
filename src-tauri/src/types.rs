@@ -464,6 +464,10 @@ pub struct Message {
     /// Le bot qui a écrit cette réponse (ou lancé cet outil). Absent des messages de l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
+    /// Dans un salon, ce message donne des nouvelles de la session lancée par cette proposition (voir
+    /// `room.rs`) : Willy l'a écrit, pas l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -490,9 +494,14 @@ impl Message {
     pub fn supervisor(content: String, origin: &str) -> Self {
         Self { role: "user".into(), content, origin: Some(origin.into()), ..Default::default() }
     }
+    /// Écrit par l'utilisateur, ou par un superviseur à sa place.
+    pub fn is_from_user(&self) -> bool {
+        self.role == "user" && self.is_summary != Some(true) && self.report.is_none()
+    }
     /// Texte réellement envoyé au modèle.
     pub fn wire_content(&self) -> String {
         let content = match &self.origin {
+            _ if self.report.is_some() => format!("{REPORT_TAG}\n{}", self.content),
             Some(_) => format!("{SUPERVISOR_TAG} {}", self.content),
             None => self.content.clone(),
         };
@@ -502,6 +511,9 @@ impl Message {
         }
     }
 }
+
+/// En tête des nouvelles d'une session, dans le salon qui l'a lancée.
+pub const REPORT_TAG: &str = "[Willy] News of a session started from this room:";
 
 /// Marque des messages du superviseur dans ce que lit le modèle local.
 pub const SUPERVISOR_TAG: &str = "[Supervisor]";
@@ -570,6 +582,8 @@ pub struct Session {
     pub batch: Option<String>,
     /// Session dont celle-ci est la suite (« Continuer dans une nouvelle session »).
     pub continued_from: Option<String>,
+    /// Le salon du projet : on y discute, personne n'y modifie de fichier (voir `room.rs`).
+    pub room: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -610,7 +624,7 @@ impl<T: Into<String>> From<T> for Draft {
 }
 
 /// Comment un tour s'est terminé. À chaque client de choisir comment le dire.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Done,
@@ -683,6 +697,10 @@ pub enum AgentEvent {
     Error { message: String },
     /// Information non bloquante (gestion du contexte, etc.).
     Notice { message: String },
+    /// Une session proposée dans ce salon, nouvelle ou qui a changé.
+    Proposal { proposal: Box<crate::store::Proposal> },
+    /// Des nouvelles, enregistrées dans le salon, de la session lancée par cette proposition.
+    Report { proposal: String, text: String },
     /// Plusieurs bots répondent : ceux qui parleront après celui-ci, et les réponses qu'ils se sont
     /// demandées entre eux (`used`) sur ce qui leur est permis (`max`).
     Round { queue: Vec<String>, used: u32, max: u32 },

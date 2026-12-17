@@ -23,7 +23,8 @@ partent nulle part.
 - **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic.
 - **Réunir plusieurs IA.** Tes bots, chacun avec l'IA que tu lui choisis (modèle local, serveur en
   ligne, ou Claude sur ton abonnement), parlent dans la même session : tu les cites avec `@`, ils se
-  relisent, et un seul modifie les fichiers à la fois. Tu peux aussi donner la même tâche à
+  relisent, et un seul modifie les fichiers à la fois. Dans le salon d'un projet, ils en discutent avec
+  toi et te proposent le travail à lancer. Tu peux aussi donner la même tâche à
   plusieurs et garder le meilleur travail.
 
 ### L'Assistant (Mac Apple Silicon, macOS 14 et plus)

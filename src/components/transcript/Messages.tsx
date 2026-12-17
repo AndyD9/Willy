@@ -1,7 +1,8 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState, type ReactNode } from "react";
-import type { Block } from "../../blocks";
+import { proposedBy, type Block } from "../../blocks";
 import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner } from "../icons";
+import { ProposalCard, ReportRow } from "../room/Proposals";
 import { ReasoningLine, ReasoningText } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
@@ -183,7 +184,10 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
       );
     case "tool":
       // Les autres outils sont réunis en une ligne (voir `clusterActions`).
-      return block.name === "task" ? <SubAgent tool={block} reasoning={reasoning} /> : <PermissionCard tool={block} />;
+      if (block.name === "task") return <SubAgent tool={block} reasoning={reasoning} />;
+      return proposedBy(block) ? <ProposalCard tool={block} /> : <PermissionCard tool={block} />;
+    case "report":
+      return <ReportRow proposal={block.proposal} text={block.text} />;
     case "summary":
       // Seul le dernier résumé est lu par le modèle : c'est le seul qui se corrige.
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;

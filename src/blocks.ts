@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, SessionData, Spent, Stats, Supervision, TodoItem } from "./api";
+import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, Proposal, SessionData, Spent, Stats, Supervision, TodoItem } from "./api";
 import { visible } from "./visible";
 
 export interface PermissionAsk {
@@ -42,7 +42,9 @@ export type Block =
     } & Authored)
   | ({ kind: "error"; message: string } & Authored)
   | ({ kind: "notice"; message: string } & Authored)
-  | { kind: "summary"; text: string; covered: number; pending: boolean };
+  | { kind: "summary"; text: string; covered: number; pending: boolean }
+  /** Des nouvelles d'une session, dans le salon qui l'a lancée : son titre, comment elle a fini, puis les réponses (`room::news`). */
+  | { kind: "report"; proposal: string; text: string };
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
 export type UserBlock = Extract<Block, { kind: "user" }>;
@@ -92,6 +94,8 @@ export interface SessionView {
   activity: Activity | null;
   /** Agent CLI qui pilote la session, s'il y en a un. */
   supervision: Supervision | null;
+  /** Les sessions proposées dans ce salon. */
+  proposals: Proposal[];
   /** Message qui partira à la fin du tour. */
   queued: Draft | null;
   /** Dernier événement du cœur compris dans ce fil. */
@@ -103,6 +107,23 @@ export interface SessionView {
 /** Le bot auteur d'un bloc (null : un bloc qui n'en a pas). */
 export function authorOf(block: Block): string | null {
   return "bot" in block ? (block.bot ?? null) : null;
+}
+
+/** Un bloc qui n'est de personne : il a sa place à lui dans le fil. */
+function isPlain(block: Block) {
+  return block.kind === "summary" || block.kind === "report";
+}
+
+/** La session que cet appel d'outil propose : son id est en tête du résultat (`room::propose`). Null sinon. */
+export function proposedBy(block: Block): string | null {
+  if (block.kind !== "tool" || block.name !== "propose_session") return null;
+  return /\[proposal ([\w-]+)\]/.exec(block.result ?? "")?.[1] ?? null;
+}
+
+/** Ce que disent les nouvelles d'une session (`room::news`) : son titre, comment elle a fini, et si elle est allée au bout. */
+export function readReport(text: string) {
+  const [title, ending = ""] = text.split("\n");
+  return { title, ending, done: ending.startsWith("Terminée") };
 }
 
 export function emptyView(): SessionView {
@@ -121,6 +142,7 @@ export function emptyView(): SessionView {
     lastCompaction: null,
     activity: null,
     supervision: null,
+    proposals: [],
     queued: null,
     seq: 0,
     quiet: false,
@@ -152,16 +174,18 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, bot, usage, spent, instructions, supervision, queued, seq } = data;
+  const { messages, plan, pins, running, bot, usage, spent, instructions, supervision, proposals, queued, seq } = data;
   const view: SessionView = {
     ...emptyView(),
-    ...{ plan, pins, running, bot, usage, spent, instructions, supervision, queued, seq },
+    ...{ plan, pins, running, bot, usage, spent, instructions, supervision, proposals, queued, seq },
     carriedFiles: data.carried_files,
   };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
       list.push({ kind: "summary", text: m.content.replace(/^\[[^\]]*\]\s*/, ""), covered: 0, pending: false });
+    } else if (m.report) {
+      list.push({ kind: "report", proposal: m.report, text: m.content });
     } else if (m.role === "user") {
       if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin, images: m.images });
     } else if (m.role === "assistant") {
@@ -255,7 +279,7 @@ function play(view: SessionView, env: AgentEnvelope) {
   const before = view.blocks.length;
   applyTo(view, list, env);
   if (!env.bot) return;
-  for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.bot = env.bot;
+  for (const b of view.blocks.slice(before)) if (!isPlain(b) && b.kind !== "user") b.bot = env.bot;
 }
 
 function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
@@ -336,6 +360,15 @@ function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
       break;
     case "supervision":
       view.supervision = { by: ev.by, active: ev.active };
+      break;
+    case "proposal": {
+      const at = view.proposals.findIndex((p) => p.id === ev.proposal.id);
+      if (at < 0) view.proposals.push(ev.proposal);
+      else view.proposals[at] = ev.proposal;
+      break;
+    }
+    case "report":
+      view.blocks.push({ kind: "report", proposal: ev.proposal, text: ev.text });
       break;
     case "plan":
       view.plan = ev.items;
@@ -436,7 +469,7 @@ export type BlockGroup = { kind: "user" | "bot" | "plain"; bot: string | null; i
 export function groupBlocks(blocks: Block[]): BlockGroup[] {
   const groups: BlockGroup[] = [];
   blocks.forEach((block, i) => {
-    const kind = block.kind === "user" ? "user" : block.kind === "summary" ? "plain" : "bot";
+    const kind = block.kind === "user" ? "user" : isPlain(block) ? "plain" : "bot";
     const key = block.kind === "tool" ? block.id : i;
     const bot = authorOf(block);
     const last = groups[groups.length - 1];

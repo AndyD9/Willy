@@ -3,6 +3,7 @@ import { authorOf } from "../../blocks";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
 import { lazyNamed } from "../../lazy";
 import { Branch, Columns, ListCheck, Search } from "../icons";
+import { RoomHeader } from "../room/RoomHeader";
 import { MachineBar, type Machine } from "../machine/MachineBar";
 import { PaneHeader, SessionHeader } from "../SessionHeader";
 import { SessionStart, type StartAction } from "../Welcome";
@@ -46,7 +47,7 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
                 <div className={`${COLUMN} min-h-full pb-4 flex flex-col`}>
                   <SessionStart
                     actions={startActions(p)}
-                    recent={(p.sessions[session.project_id] ?? [])
+                    recent={(open.room ? [] : (p.sessions[session.project_id] ?? []))
                       .filter((s) => s.id !== session.id)
                       .sort((a, b) => b.updated_at - a.updated_at)
                       .slice(0, RECENT)}
@@ -64,7 +65,7 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
   );
 }
 
-function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, terminalToggle, onRename }: SessionProps & { machine: Machine }) {
+function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, terminalToggle, onRename, onResetRoom }: SessionProps & { machine: Machine }) {
   const { session, project } = open;
   if (open.chat)
     return (
@@ -78,6 +79,7 @@ function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, te
         )}
       </>
     );
+  if (open.room) return <RoomHeader before={listToggle} project={project} dot={dot} onReset={onResetRoom} />;
   return (
     <SessionHeader
       before={listToggle}
@@ -104,7 +106,7 @@ function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, te
 /** Raccourcis d'une session de code encore vide. */
 function startActions({ open, composer, panels, newSession }: SessionProps): StartAction[] {
   const { project } = open;
-  if (open.chat) return [];
+  if (open.chat || open.room) return [];
   const actions: StartAction[] = [];
   if (!open.agent) actions.push({ label: "/plan", icon: <ListCheck />, mono: true, run: () => composer.fill("/plan ") });
   if (open.canCompare) actions.push({ label: "Comparer des bots", icon: <Columns />, run: () => panels.openDialog("bots") });

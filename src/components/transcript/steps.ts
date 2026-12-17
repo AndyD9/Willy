@@ -1,6 +1,6 @@
 // Les étapes d'un tour fini (réflexions, phrases intermédiaires, outils) se replient en une ligne :
 // ce qui reste visible, et ce que dit cette ligne.
-import type { Block, ToolBlock } from "../../blocks";
+import { proposedBy, type Block, type ToolBlock } from "../../blocks";
 
 const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n > 1 ? many : one}`);
 
@@ -37,13 +37,20 @@ export function toolsLabel(tools: ToolBlock[]) {
 
 /**
  * Sépare un tour fini en étapes (repliées) et en ce qui reste affiché : la réponse finale, et les
- * erreurs ou avis qui la suivent. Rien n'est replié s'il y a moins de deux outils : la ligne ne ferait rien gagner.
+ * erreurs ou avis qui la suivent ; si le bot a proposé une session, aussi la phrase qui l'amène et tout
+ * ce qui vient après. Rien n'est replié s'il y a moins de deux outils : la ligne ne ferait rien gagner.
  */
 export function splitTurn<T extends { block: Block }>(items: T[]): { steps: T[]; shown: T[] } {
   let cut = items.length;
   while (cut > 0 && ["error", "notice"].includes(items[cut - 1].block.kind)) cut--;
   const answer = items[cut - 1]?.block;
   if (answer?.kind === "assistant" && answer.text.trim()) cut--;
+  const offer = items.slice(0, cut).findIndex((i) => proposedBy(i.block) !== null);
+  if (offer >= 0) {
+    cut = offer;
+    const before = items[offer - 1]?.block;
+    if (before?.kind === "assistant" && before.text.trim()) cut--;
+  }
   const steps = items.slice(0, cut);
   if (steps.filter((i) => i.block.kind === "tool").length < 2) return { steps: [], shown: items };
   return { steps, shown: items.slice(cut) };
@@ -56,7 +63,7 @@ export type Row<T> = { kind: "actions"; key: string; items: ActionItem<T>[]; thi
 /**
  * Réunit les actions qui se suivent : tout outil entre deux phrases, avec les réflexions qui les
  * accompagnent (`thinking` : la dernière, que rien ne suit). Restent à part un sous-agent, qui a sa
- * ligne, et une demande d'autorisation, qui a sa carte.
+ * ligne, et ce qui attend une réponse dans sa carte : une demande d'autorisation, une session proposée.
  */
 export function clusterActions<T extends { block: Block; key: string | number }>(items: T[]): Row<T>[] {
   const rows: Row<T>[] = [];
@@ -77,7 +84,7 @@ export function clusterActions<T extends { block: Block; key: string | number }>
     const b = item.block;
     if (b.kind === "assistant" && !b.text.trim()) {
       if (b.reasoning.trim()) thoughts.push(item);
-    } else if (b.kind === "tool" && b.name !== "task" && b.permission?.resolved !== null) {
+    } else if (b.kind === "tool" && b.name !== "task" && b.permission?.resolved !== null && proposedBy(b) === null) {
       const reasoning = take();
       actions.push({ ...item, block: b, ...(reasoning && { reasoning }) });
     } else if (b.kind === "tool") {

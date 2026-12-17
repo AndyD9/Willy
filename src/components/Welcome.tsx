@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { Session } from "../api";
+import type { Bot, Session } from "../api";
+import { listOf } from "../appHelpers";
 import { ago } from "../time";
 import { Chat, Clock } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
@@ -69,6 +70,20 @@ export function EmptyChat() {
       <h1 className="text-2xl font-medium tracking-tight mb-2">Qu'est-ce qu'on fait aujourd'hui ?</h1>
       <div className="text-sm text-muted">
         Il travaille dans son propre ordinateur, avec le web. Pour lui passer des fichiers : ~/{APP_NAME}/Échange.
+      </div>
+    </div>
+  );
+}
+
+/** Salon encore vide. `online` : les bots à qui part ce qui s'y dit. */
+export function EmptyRoom({ projectName, online }: { projectName: string; online: Bot[] }) {
+  return (
+    <div className="pt-[12vh] pb-4 text-center">
+      <div className="label mb-3">Salon · {projectName}</div>
+      <h1 className="text-2xl font-medium tracking-tight mb-2">De quoi parle-t-on ?</h1>
+      <div className="max-w-lg mx-auto text-sm text-muted">
+        Ici, tes bots lisent le projet et en discutent, sans rien modifier. Quand il y a un travail à faire, ils te proposent une session.
+        {online.length > 0 && ` ${listOf(online.map((b) => b.name))} ${online.length > 1 ? "répondent" : "répond"} en ligne : ce qui se dit ici sort de ta machine.`}
       </div>
     </div>
   );

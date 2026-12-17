@@ -3,7 +3,7 @@
 //! de répondre aux demandes d'autorisation. Voir docs/PLAN-superviseur.md.
 //!
 //! - `journal.rs` : événements de chaque session, condensés pour le superviseur ;
-//! - `server.rs` : HTTP sur 127.0.0.1, jeton, JSON-RPC ;
+//! - `server.rs` : le jeton et les clients, sur le serveur de `mcp_http.rs` ;
 //! - `tools.rs` : les outils `willy_*` ;
 //! - `bridge.rs` : `willy mcp`, le même serveur en stdio pour les apps qui lancent leurs serveurs.
 
@@ -82,9 +82,13 @@ pub fn token(state: &AppState) -> Result<String> {
 }
 
 pub fn new_token(state: &AppState) -> Result<String> {
-    let t = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let t = crate::secrets::token();
     state.store.kv_set(TOKEN_KEY, &t)?;
     Ok(t)
+}
+
+async fn serve(listener: tokio::net::TcpListener, state: Arc<AppState>, stop: CancellationToken) {
+    crate::mcp_http::serve::<server::Supervisor>(listener, state, stop).await
 }
 
 /// Démarre, redémarre ou arrête le serveur selon les réglages.
@@ -104,7 +108,7 @@ pub async fn apply(state: &Arc<AppState>) {
         Ok(listener) => {
             let stop = CancellationToken::new();
             *state.supervise.running.lock().unwrap() = Some(Running { port, stop: stop.clone() });
-            tokio::spawn(server::serve(listener, state.clone(), stop));
+            tokio::spawn(serve(listener, state.clone(), stop));
         }
         Err(e) => {
             *state.supervise.error.lock().unwrap() = Some(format!("port {port} indisponible : {e}"));

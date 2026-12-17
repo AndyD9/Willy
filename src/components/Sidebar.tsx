@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { Lead, LeadChoice } from "../bots";
@@ -22,6 +22,7 @@ import {
   Plug,
   Plus,
   Refresh,
+  Room,
   Search,
   Server,
   Sliders,
@@ -55,7 +56,11 @@ interface Props {
   /** Dossier choisi dans la liste des sessions (la liste ne montre alors que lui). */
   folder: string | null;
   projects: Project[];
+  /** Sans les salons, qui ont leur ligne. */
   sessions: Record<string, Session[]>;
+  /** Le salon de chaque projet, s'il a déjà été ouvert. */
+  rooms: Record<string, Session>;
+  activeSession: string | null;
   /** Sessions où l'on demande un accord ou une réponse. */
   waiting: Set<string>;
   /** Sessions qui ont fini un tour pas encore vu. */
@@ -68,6 +73,7 @@ interface Props {
   onSessions: () => void;
   onAssistant: () => void;
   onFolder: (projectId: string) => void;
+  onRoom: (projectId: string) => void;
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
   onRevealProject: (p: Project) => void;
@@ -175,11 +181,27 @@ function Activity({ list, p, className = "" }: { list: Session[]; p: Props; clas
   );
 }
 
+/** Le salon d'un projet, sous son dossier. */
+function RoomRow({ proj, p }: { proj: Project; p: Props }) {
+  const room = p.rooms[proj.id];
+  return (
+    <button className="nav pl-10" aria-current={inRoom(p, proj.id) ? "page" : undefined} title={`Salon de ${proj.name} : discuter du projet avec tes bots`} onClick={() => p.onRoom(proj.id)}>
+      <Room className="text-faint" />
+      <span className="flex-1 truncate">Salon</span>
+      {room && <Activity list={[room]} p={p} />}
+    </button>
+  );
+}
+
+const inRoom = (p: Props, projectId: string) => p.page === "sessions" && !!p.activeSession && p.rooms[projectId]?.id === p.activeSession;
+
 /** Un dossier de la section Dossiers : il filtre la liste des sessions ; au survol, ses actions. */
 function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; collapsed: boolean; dot: string }) {
   const [menu, setMenu] = useState<"new" | "more" | null>(null);
   const list = p.sessions[proj.id] ?? [];
-  const current = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
+  const room = p.rooms[proj.id];
+  const chosen = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
+  const current = chosen && !inRoom(p, proj.id);
 
   const row = useRef<HTMLDivElement>(null);
   useDismiss(menu !== null, row, () => setMenu(null));
@@ -204,7 +226,7 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
       >
         {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
         {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
-        {collapsed && <Activity list={list} p={p} className={UNDER} />}
+        {collapsed && <Activity list={room ? [...list, room] : list} p={p} className={UNDER} />}
         {!collapsed && (
           <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden group-has-[[aria-expanded=true]]:hidden">
             <Activity list={list} p={p} />
@@ -248,6 +270,16 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
             }}
           >
             <Eye /> Afficher dans le Finder
+          </button>
+          <button
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setMenu(null);
+              p.onRoom(proj.id);
+            }}
+          >
+            <Room /> Ouvrir le salon
           </button>
           <div className="sep" />
           <button
@@ -366,7 +398,7 @@ export function Sidebar(p: Props) {
         </button>
         <button
           className="nav relative"
-          aria-current={inSessions && p.space === "code" && !p.folder ? "page" : undefined}
+          aria-current={inSessions && p.space === "code" && !p.folder && !Object.keys(p.rooms).some((id) => inRoom(p, id)) ? "page" : undefined}
           onClick={p.onSessions}
           title="Sessions : l'agent travaille dans tes dossiers"
         >
@@ -394,7 +426,10 @@ export function Sidebar(p: Props) {
           </button>,
         )}
         {p.projects.map((proj, i) => (
-          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} />
+          <Fragment key={proj.id}>
+            <FolderRow proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} />
+            {!collapsed && (p.rooms[proj.id] || p.folder === proj.id) && <RoomRow proj={proj} p={p} />}
+          </Fragment>
         ))}
         {(collapsed || p.projects.length === 0) && (
           <button className="nav text-faint" onClick={p.onAddProject} title="Ajouter un dossier">

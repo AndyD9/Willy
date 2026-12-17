@@ -52,11 +52,18 @@ pub(crate) async fn run_tool(
         return run_in_machine(ctx, parent, &call.name, &args).await;
     }
     if !ctx.writes && !reads(ctx, &call.name) {
-        let lead = ctx.state.store.session(&ctx.session_id)?.lead.unwrap_or_default();
+        let session = ctx.state.store.session(&ctx.session_id)?;
+        if session.room {
+            bail!("Dans le salon, personne ne modifie de fichier ni ne lance de commande : propose une session avec {}.", crate::room::PROPOSE);
+        }
+        let lead = session.lead.unwrap_or_default();
         bail!(
             "{} a le clavier dans cette session : tes outils ne font que lire. Dis précisément ce qu'il faudrait changer ou lancer.",
             ctx.settings.bot_name(&lead)
         );
+    }
+    if call.name == crate::room::PROPOSE {
+        return crate::room::propose(&ctx.state, &ctx.session_id, &ctx.bot, &args).map(ToolOutput::from);
     }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);

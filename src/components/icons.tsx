@@ -47,6 +47,12 @@ export const Chat = (p: P) => (
     <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />
   </Svg>
 );
+/** Deux bulles : le salon, où l'on discute à plusieurs. */
+export const Room = (p: P) => (
+  <Svg {...p}>
+    <path d="M2 3h8v5.5H5.5L3.5 10.5v-2H2zM12 6h2v5.5h-1.5v2l-2-2H7V10.5" />
+  </Svg>
+);
 /** Chevrons de code « </> ». */
 export const Code = (p: P) => (
   <Svg {...p}>

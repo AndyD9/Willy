@@ -187,6 +187,8 @@ impl Journal {
                 | AgentEvent::UserMessage { .. }
                 | AgentEvent::Queued { .. }
                 | AgentEvent::Round { .. }
+                | AgentEvent::Proposal { .. }
+                | AgentEvent::Report { .. }
                 | AgentEvent::Supervision { .. } => return,
             }
         }

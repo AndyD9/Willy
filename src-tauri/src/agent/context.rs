@@ -39,12 +39,16 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
         return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
     }
     let skills = crate::skills::list(root);
-    let mut specs = if ep.chat_only { vec![] } else { tools::specs(true) };
+    let mut specs = match (ep.chat_only, session.room) {
+        (true, _) => vec![],
+        (_, true) => tools::read_only_specs().into_iter().chain([crate::room::spec()]).collect(),
+        _ => tools::specs(true),
+    };
     if !ep.chat_only {
         specs.extend(crate::skills::spec(&skills));
     }
-    let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: true });
-    system.push_str(&super::prompt::others_section(settings, &session, &lead, true));
+    let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: !session.room });
+    system.push_str(&super::prompt::others_section(settings, &session, &lead, !session.room));
     Ok(context_usage(&system, &specs, &history, None, ep.budget_window))
 }
 

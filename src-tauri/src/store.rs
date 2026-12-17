@@ -8,8 +8,10 @@ use std::sync::Mutex;
 
 mod keys;
 mod members;
+mod proposals;
 mod spent;
 
+pub use proposals::{Choice, Plan, Proposal};
 pub use spent::Spent;
 
 /// Id du projet caché des conversations de l'Assistant (voir `Store::assistant_project`).
@@ -102,7 +104,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -110,6 +112,7 @@ impl Store {
         if !cols.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
+        conn.execute_batch(proposals::SCHEMA)?;
         let store = Self { conn: Mutex::new(conn), keys: Default::default() };
         let _ = store.move_keys();
         store.adopt_bots()?;
@@ -240,7 +243,7 @@ impl Store {
 
     /// Colonnes lues par `row_session`, dans l'ordre.
     const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
-        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from, lead";
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from, lead, kind";
 
     /// Lit des sessions : `rest` est la suite de la requête, après `FROM sessions`.
     fn select_sessions(c: &Connection, rest: &str, args: impl rusqlite::Params) -> Result<Vec<Session>> {
@@ -264,7 +267,8 @@ impl Store {
             supervision_off: r.get::<_, Option<String>>(10)?.is_some(),
             work_ms: r.get(11)?,
             lead: r.get(16)?,
-            bots: serde_json::from_str(&r.get::<_, String>(17)?).unwrap_or_default(),
+            room: r.get::<_, Option<String>>(17)?.as_deref() == Some(proposals::ROOM),
+            bots: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
             batch: r.get(14)?,
@@ -282,6 +286,10 @@ impl Store {
 
     /// Une session vide, menée par le bot par défaut ; dans l'Assistant, par Willy.
     pub fn create_session(&self, project_id: &str) -> Result<Session> {
+        self.add_session(project_id, false)
+    }
+
+    fn add_session(&self, project_id: &str, room: bool) -> Result<Session> {
         let t = now();
         // L'Assistant est Willy lui-même, quelle que soit l'IA des bots.
         let assistant = project_id == ASSISTANT_PROJECT;
@@ -289,7 +297,7 @@ impl Store {
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.into(),
-            title: if assistant { UNTITLED_CHAT } else { UNTITLED }.into(),
+            title: if room { proposals::ROOM_TITLE } else if assistant { UNTITLED_CHAT } else { UNTITLED }.into(),
             created_at: t,
             updated_at: t,
             worktree: None,
@@ -306,11 +314,12 @@ impl Store {
             agent_started: false,
             batch: None,
             continued_from: None,
+            room,
         };
         self.conn.lock().unwrap().execute(
-            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode],
+            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode, kind)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode, room.then_some(proposals::ROOM)],
         )?;
         self.set_lead(&s.id, &lead)?;
         Ok(s)
@@ -550,7 +559,7 @@ impl Store {
         for row in rows {
             let (id, body) = row?;
             let Ok(mut m) = read_message(&body) else { continue };
-            if m.role != "user" || m.is_summary == Some(true) {
+            if !m.is_from_user() {
                 continue;
             }
             if skipped < back {
@@ -576,7 +585,7 @@ impl Store {
         let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (id, body) = row?;
-            if read_message(&body).is_ok_and(|m| m.role == "user" && m.is_summary != Some(true)) {
+            if read_message(&body).is_ok_and(|m| m.is_from_user()) {
                 return Ok(Some(id));
             }
         }
@@ -652,7 +661,7 @@ impl Store {
             if !words.iter().all(|w| folded.contains(w.as_str())) {
                 continue;
             }
-            hits.push(MessageHit { session_id, snippet: snippet(&m.content, first), by_user: m.role == "user" });
+            hits.push(MessageHit { session_id, snippet: snippet(&m.content, first), by_user: m.is_from_user() });
             if hits.len() >= limit {
                 break;
             }
@@ -700,7 +709,7 @@ impl Store {
         for body in st.query_map([session_id], |r| r.get::<_, String>(0))? {
             let Ok(m) = serde_json::from_str::<Message>(&body?) else { continue };
             match m.role.as_str() {
-                _ if m.is_summary == Some(true) => {}
+                _ if m.is_summary == Some(true) || m.report.is_some() => {}
                 "assistant" if !m.content.trim().is_empty() => return Ok(LastWord::Agent(m.content)),
                 "user" => return Ok(LastWord::User),
                 _ => {}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
 import { fold } from "../mentions";
 import { ago } from "../time";
-import { Branch, Chat, FileIcon, Search } from "./icons";
+import { Branch, Chat, FileIcon, Room, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
 export interface PaletteAction {
@@ -83,7 +83,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         (s): PaletteAction => ({
           id: s.id,
           label: s.title,
-          icon: s.branch ? <Branch /> : <Chat />,
+          icon: s.room ? <Room /> : s.branch ? <Branch /> : <Chat />,
           hint: `${names.get(s.project_id) ?? ""} · ${ago(s.updated_at)}`,
           run: () => onSelectSession(s),
         }),

@@ -1,6 +1,5 @@
 //! Bout en bout : un client HTTP pilote une session contre le faux serveur de modèles.
 
-use super::server;
 use crate::mock_llm::{MockLlm, Reply};
 use crate::state::AppState;
 use crate::store::Store;
@@ -31,7 +30,7 @@ impl Harness {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let stop = CancellationToken::new();
-        tokio::spawn(server::serve(listener, state.clone(), stop.clone()));
+        tokio::spawn(super::serve(listener, state.clone(), stop.clone()));
         let token = super::token(&state).unwrap();
         Harness { state, url, token, http: reqwest::Client::new(), mcp_session: None, dir, stop }
     }

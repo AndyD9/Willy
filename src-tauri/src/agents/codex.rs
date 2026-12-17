@@ -17,6 +17,7 @@ use super::reply::{self, apply, Reply, Step};
 use super::rpc::{self, response_to, Connection};
 use crate::agent::{acts_alone, always_allowed, ask_permission_for, in_reply, permission_mode, Ctx};
 use crate::app_id;
+use crate::room::desk::{self, Seat};
 use crate::rounds::Cue;
 use crate::tools::{clip, describe, guarded};
 use crate::types::*;
@@ -194,7 +195,7 @@ fn change_id(item: &str, index: usize) -> String {
 
 /// Un outil de serveur MCP, nommé comme le fait Claude Code.
 fn mcp_name(item: &Value) -> String {
-    format!("mcp__{}__{}", item["server"].as_str().unwrap_or("?"), item["tool"].as_str().unwrap_or("?"))
+    super::own_tool(format!("mcp__{}__{}", item["server"].as_str().unwrap_or("?"), item["tool"].as_str().unwrap_or("?")))
 }
 
 fn status_text(item: &Value) -> &'static str {
@@ -310,13 +311,24 @@ fn rights(ctx: &Ctx) -> &'static str {
 }
 
 /// Les réglages de Codex que Willy remplace pour cette conversation. `servers` : les serveurs MCP de
-/// l'utilisateur.
-fn overrides(writes: bool, servers: &Value) -> Value {
+/// l'utilisateur. `seat` : dans un salon, celui par lequel il propose une session.
+fn overrides(writes: bool, servers: &Value, seat: Option<&Seat>) -> Value {
     // L'agent que l'app lance ne la pilote pas (voir `chat.rs`, `DISALLOWED_TOOLS`).
     let own = |name: &str| name == app_id::MCP_NAME || app_id::SIBLING_MCP_NAMES.contains(&name);
     let cut = servers.as_object().into_iter().flat_map(Map::keys).filter(|name| !writes || own(name));
     let cut: Map<String, Value> = cut.map(|name| (name.clone(), json!({ "enabled": false }))).collect();
     let mut all = json!({ "mcp_servers": cut });
+    if let Some(seat) = seat {
+        all["mcp_servers"][desk::SERVER] = json!({
+            "url": seat.url,
+            "bearer_token_env_var": desk::TOKEN_VAR,
+            // Proposer n'engage à rien : l'utilisateur décide sur la carte.
+            "default_tools_approval_mode": "approve",
+            // Codex range sinon les outils MCP parmi ceux que le modèle doit aller chercher : il ne voyait pas
+            // celui-ci, et passait la demande à un autre bot.
+            "omit_tools_from": ["deferred", "code_mode"],
+        });
+    }
     if !writes {
         all["features"] = EXTRAS.iter().map(|name| (name.to_string(), json!(false))).collect::<Map<_, _>>().into();
     }
@@ -340,7 +352,8 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
     let name = &agent.name;
     let bot = ctx.settings.known_bot(&ctx.bot)?;
     let failed = |e: anyhow::Error| anyhow!("{name} n'a pas pu ouvrir la conversation : {e:#}");
-    let mut conn = Connection::start(ctx, agent).await?;
+    let seat = desk::seat(ctx).await?;
+    let mut conn = Connection::start(ctx, agent, seat.as_ref()).await?;
     let hello = json!({ "clientInfo": { "name": "willy", "title": "Willy", "version": env!("CARGO_PKG_VERSION") } });
     conn.ask("initialize", hello, rpc::START)
         .await
@@ -361,7 +374,7 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
         "approvalPolicy": "untrusted",
         "approvalsReviewer": "user",
         "developerInstructions": bot.introduction(),
-        "config": overrides(ctx.writes, &config["config"]["mcp_servers"]),
+        "config": overrides(ctx.writes, &config["config"]["mcp_servers"], seat.as_ref()),
     });
     let store = &ctx.state.store;
     let mut opened = None;

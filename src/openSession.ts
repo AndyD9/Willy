@@ -10,6 +10,8 @@ export interface OpenSession {
   project: Project;
   /** Conversation de l'Assistant : pas d'outils de code autour. */
   chat: boolean;
+  /** Le salon du projet : on y discute, rien ne s'y modifie. */
+  room: boolean;
   /** Le bot qui la mène ; null : un agent CLI la mène dans son terminal. */
   lead: Bot | null;
   /** Les bots présents, dans l'ordre de leur arrivée. */
@@ -60,6 +62,7 @@ export function describeSession(session: Session | null, { project, view, settin
     view,
     project,
     chat: session.project_id === ASSISTANT_PROJECT,
+    room: session.room,
     lead,
     members,
     speaking: view.running && view.bot ? botOf(bots, view.bot) : null,
@@ -69,7 +72,7 @@ export function describeSession(session: Session | null, { project, view, settin
     inTerminal: !lead || (!!agent && inTerminal.has(session.id)),
     empty,
     // Dans un dépôt git (une branche par bot), quand deux bots au moins peuvent répondre.
-    canCompare: !!project.is_git && empty && readyBots(settings, agents).length >= 2,
+    canCompare: !!project.is_git && !session.room && empty && readyBots(settings, agents).length >= 2,
     batch: batchOf(sessions, session),
     mode: session.permission_mode ?? settings?.permission_mode ?? "manual",
   };

@@ -31,6 +31,53 @@ export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title:
   );
 }
 
+/** Le dossier de la session, avec sa couleur (bg-*), la même que dans la barre latérale. */
+export function ProjectTag({ project, dot }: { project: Project; dot: string }) {
+  return (
+    <Tag title={project.path}>
+      <span className={`mark ${dot}`} />
+      <span className="truncate">{project.name}</span>
+    </Tag>
+  );
+}
+
+/** Une ligne du menu ; `on` : une case, cochée ou non. */
+type Item = (icon: ReactNode, label: string, run: () => void, on?: boolean) => ReactNode;
+
+/** Les autres actions de la session, dans un menu au bout de l'en-tête. */
+export function HeaderMenu({ children }: { children: (item: Item) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(open, box, () => setOpen(false));
+  const item: Item = (icon, label, run, on) => (
+    <button
+      role={on === undefined ? "menuitem" : "menuitemcheckbox"}
+      aria-checked={on}
+      className="menu-item"
+      onClick={() => {
+        setOpen(false);
+        run();
+      }}
+    >
+      {icon}
+      <span className="flex-1">{label}</span>
+      {on && <span className="mark bg-accent" />}
+    </button>
+  );
+  return (
+    <div ref={box} className="relative">
+      <button className="btn-icon size-10 rounded-md" aria-label="Plus d'actions" title="Plus d'actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <More />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
+          {children(item)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * En-tête de la session ouverte : son titre, son dossier, sa branche et qui la mène, ses
  * modifications, et ses autres actions dans un menu.
@@ -61,26 +108,6 @@ export function SessionHeader(p: {
 }) {
   const { session, project, changes } = p;
   const total = changeTotals(changes);
-  const [menu, setMenu] = useState(false);
-
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(menu, box, () => setMenu(false));
-
-  const item = (icon: ReactNode, label: string, run: () => void, on?: boolean) => (
-    <button
-      role={on === undefined ? "menuitem" : "menuitemcheckbox"}
-      aria-checked={on}
-      className="menu-item"
-      onClick={() => {
-        setMenu(false);
-        run();
-      }}
-    >
-      {icon}
-      <span className="flex-1">{label}</span>
-      {on && <span className="mark bg-accent" />}
-    </button>
-  );
 
   return (
     <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
@@ -89,10 +116,7 @@ export function SessionHeader(p: {
         <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.lead.name} · ${p.ai} · ${since(session.updated_at)}`}>
           {session.title}
         </h1>
-        <Tag title={project.path}>
-          <span className={`mark ${p.dot}`} />
-          <span className="truncate">{project.name}</span>
-        </Tag>
+        <ProjectTag project={project} dot={p.dot} />
         {session.branch && (
           <Tag title={`Session isolée : ${session.worktree}`}>
             <Branch className="shrink-0" />
@@ -119,28 +143,18 @@ export function SessionHeader(p: {
         </button>
       )}
       {p.actions}
-      <div ref={box} className="relative">
-        <button
-          className="btn-icon size-10 rounded-md"
-          aria-label="Plus d'actions"
-          title="Plus d'actions"
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu(!menu)}
-        >
-          <More />
-        </button>
-        {menu && (
-          <div role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
+      <HeaderMenu>
+        {(item) => (
+          <>
             {item(<Diff />, "Voir les modifications", p.onOpenChanges)}
             {item(<Book />, "Index des documents", p.onOpenDocs)}
             {item(<Frames />, "Canevas de design", p.onToggleCanvas, p.showCanvas)}
             {item(<PanelLeft className="-scale-x-100" />, "Panneau de la session", p.onTogglePanel, p.showPanel)}
             <div className="sep" />
             {item(<Pencil />, "Renommer la session", p.onRename)}
-          </div>
+          </>
         )}
-      </div>
+      </HeaderMenu>
     </header>
   );
 }

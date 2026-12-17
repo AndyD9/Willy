@@ -6,6 +6,7 @@
 //! en route (`Runs` : sortie rejouée au retour sur la session, statut pour la barre latérale).
 
 use crate::agent::{say, Ctx};
+use crate::room::desk::{cli_tool, Seat, TOKEN_VAR};
 use crate::rounds::Cue;
 use crate::terminal::Program;
 use crate::types::{AgentEvent, Draft, ExternalAgent, Message};
@@ -327,15 +328,23 @@ pub(crate) fn relative_to(roots: &[PathBuf], raw: &str) -> String {
 }
 
 /// Le processus d'un CLI qui converse avec Willy, lancé comme dans le terminal de l'utilisateur ; tué
-/// quand il est lâché.
-fn command(program: &Program, root: &Path) -> Command {
+/// quand il est lâché. `seat` : dans un salon, de quoi proposer une session.
+fn command(program: &Program, root: &Path, seat: Option<&Seat>) -> Command {
     let argv = crate::terminal::argv(program);
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for key in &program.unset {
         cmd.env_remove(key);
     }
+    if let Some(seat) = seat {
+        cmd.env(TOKEN_VAR, &seat.token);
+    }
     cmd
+}
+
+/// L'outil que Willy prête à un bot dans un salon garde le nom qu'il a pour tous ; les autres le leur.
+fn own_tool(name: String) -> String {
+    if name == cli_tool() { crate::room::PROPOSE.into() } else { name }
 }
 
 /// Ce que Willy garde de ce qu'un CLI écrit hors protocole, pour dire pourquoi il s'est arrêté ; et ce

@@ -191,9 +191,9 @@ pub fn tell_absent(ctx: &Ctx, text: &str) {
         return;
     }
     let verb = if missing.len() > 1 {
-        "ne sont pas dans cette session : invite-les pour qu'ils répondent"
+        "ne sont pas là : invite-les pour qu'ils répondent"
     } else {
-        "n'est pas dans cette session : invite-le pour qu'il réponde"
+        "n'est pas là : invite-le pour qu'il réponde"
     };
     ctx.emit(None, AgentEvent::Notice { message: format!("{} {verb}.", names(&ctx.settings, &missing)) });
 }
@@ -230,14 +230,17 @@ pub fn pass_on(ctx: &Ctx) {
 // ---------- ce qu'on dit au bot ----------
 
 /// Qui est là, qui peut modifier les fichiers, et comment passer la parole. None quand le bot est seul
-/// avec l'utilisateur. Rien ici ne change d'un tour à l'autre : un bot à modèle l'a dans ses consignes,
-/// et le serveur garde son cache.
+/// avec l'utilisateur, hors d'un salon. Rien ici ne change d'un tour à l'autre : un bot à modèle l'a dans
+/// ses consignes, et le serveur garde son cache.
 pub fn situation(settings: &Settings, session: &Session, bot: &str, writes: bool) -> Option<String> {
     let others: Vec<&str> = present(settings, session).into_iter().filter(|b| b.id != bot).map(|b| b.name.as_str()).collect();
+    let me = settings.bot_name(bot);
     if others.is_empty() {
-        return None;
+        return session.room.then(|| format!("[Willy] You are {me}. {}", crate::room::manners()));
     }
-    let keyboard = if writes {
+    let keyboard = if session.room {
+        crate::room::manners()
+    } else if writes {
         "You hold the keyboard: you are the only one who can change files and run commands here.".to_string()
     } else {
         let lead = session.lead.as_deref().map_or("another bot", |id| settings.bot_name(id));
@@ -255,9 +258,8 @@ pub fn situation(settings: &Settings, session: &Session, bot: &str, writes: bool
         ),
     };
     Some(format!(
-        "[Willy] You are {}. Also in this conversation, besides the user: {}. {keyboard} {call} Speak only in your own \
+        "[Willy] You are {me}. Also in this conversation, besides the user: {}. {keyboard} {call} Speak only in your own \
          name: never write what another bot would answer.",
-        settings.bot_name(bot),
         others.join(", ")
     ))
 }

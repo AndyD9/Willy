@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, ASSISTANT_PROJECT, type PermissionMode } from "./api";
-import { badgeCount, sessionStatus, speakerName } from "./appHelpers";
+import { badgeCount, sessionStatus, speakerName, splitRooms } from "./appHelpers";
 import { activeBots, aiOf, botOf, defaultBot, leadChoices, leadName, paidUse, whereOf } from "./bots";
 import { APP_NAME } from "./appId";
 import { AppDialogs } from "./components/AppDialogs";
@@ -32,6 +32,7 @@ import { useFiles } from "./hooks/useFiles";
 import { useNavigation } from "./hooks/useNavigation";
 import { usePanels } from "./hooks/usePanels";
 import { useReplay } from "./hooks/useReplay";
+import { useRoom } from "./hooks/useRoom";
 import { useSending } from "./hooks/useSending";
 import { useServer } from "./hooks/useServer";
 import { useSessionContext } from "./hooks/useSessionContext";
@@ -65,6 +66,8 @@ export default function App() {
   const { settings } = server;
   const store = useSessions({ views, threads, ask, showError, onSwitch: composer.stopEditing });
   const { projects, assistant, sessions, sessionsRef, active, activeRef, setActive, unread, setUnread, refreshSessions, selectSession, newSession } = store;
+  const { work, rooms } = useMemo(() => splitRooms(sessions), [sessions]);
+  const room = useRoom(showError);
   const agents = useAgents({ activeRef, setUnread });
   const bots = settings?.bots ?? [];
   const usual = defaultBot(settings);
@@ -144,6 +147,7 @@ export default function App() {
     setActive,
     selectSession,
     newSession,
+    roomOf: store.roomOf,
     addProject: store.addProject,
     assistantSupported: machine.status?.supported,
   });
@@ -200,7 +204,7 @@ export default function App() {
       <PanelLeft />
     </button>
   );
-  const terminalToggle = active && !chat && (
+  const terminalToggle = active && !chat && !active.room && (
     <button
       onClick={panels.toggleTerminal}
       className={`btn-square ${panels.showTerminal ? "btn-on" : ""}`}
@@ -214,8 +218,8 @@ export default function App() {
   const objective = chat ? objectives.find((o) => o.session_id === active?.id) : undefined;
   /** Le projet dont parlent les réglages : celui de la session ouverte, sinon le premier. */
   const nearest = (chat ? null : active?.project_id) ?? projects[0]?.id ?? null;
-  /** La session ouverte est une session de code : le canevas et le panneau peuvent s'afficher à côté. */
-  const coding = open && !chat ? open : null;
+  /** La session ouverte est une session de code (pas un salon) : le canevas et le panneau peuvent s'afficher à côté. */
+  const coding = open && !chat && !open.room ? open : null;
 
   return (
     <div className="h-full flex gap-3 p-3">
@@ -226,7 +230,9 @@ export default function App() {
         assistant={assistantOk}
         folder={nav.filter === "folder" ? nav.folder : null}
         projects={projects}
-        sessions={sessions}
+        sessions={work}
+        rooms={rooms}
+        activeSession={active?.id ?? null}
         waiting={waiting}
         unread={unread}
         running={running}
@@ -235,6 +241,7 @@ export default function App() {
         onSessions={() => nav.showSessions("code")}
         onAssistant={() => nav.showSessions("assistant")}
         onFolder={(id) => nav.showSessions("code", id)}
+        onRoom={nav.openRoom}
         onAddProject={store.addProject}
         onRemoveProject={store.removeProject}
         onRevealProject={(p) => files.reveal(p.path)}
@@ -260,7 +267,7 @@ export default function App() {
               lastCompaction={open.view.lastCompaction}
               busy={open.view.running}
               onCompact={() => runCommand("/compact")}
-              onContinue={!open.empty && !open.session.worktree && !chat ? context.continueSession : undefined}
+              onContinue={!open.empty && !open.session.worktree && !chat && !open.room ? context.continueSession : undefined}
             />
           ) : null
         }
@@ -275,11 +282,11 @@ export default function App() {
 
           <div className="flex-1 min-h-0 flex">
             {/* Le canevas a besoin de place : la liste se retire tant qu'il est ouvert. */}
-            {panels.showList && !(panels.showCanvas && !chat && active) && (
+            {panels.showList && !(panels.showCanvas && coding) && (
               <SessionsColumn
                 space={nav.space}
                 projects={projects}
-                sessions={sessions}
+                sessions={work}
                 folder={nav.folder}
                 filter={nav.filter}
                 newLabel={nav.space === "assistant" ? "Nouvelle conversation" : "Nouvelle session"}
@@ -305,7 +312,9 @@ export default function App() {
                 <SessionPane
                   open={open}
                   machine={machine}
-                  sessions={sessions}
+                  sessions={work}
+                  running={running}
+                  waiting={waiting}
                   changes={changes}
                   devServers={devServers}
                   skills={skills}
@@ -321,6 +330,7 @@ export default function App() {
                   context={context}
                   files={files}
                   panels={panels}
+                  room={room}
                   nav={nav}
                   dot={FOLDER_DOTS[Math.max(0, projects.findIndex((x) => x.id === open.project.id)) % FOLDER_DOTS.length]}
                   listToggle={listToggle}
@@ -330,6 +340,7 @@ export default function App() {
                   refreshSessions={refreshSessions}
                   refreshChanges={refreshChanges}
                   onRename={store.setRenaming}
+                  onResetRoom={() => store.resetRoom(open.session)}
                   runCommand={runCommand}
                   onRetry={() => rewindAndSend(open.session.id)}
                   showError={showError}
@@ -393,7 +404,7 @@ export default function App() {
             </PageHeader>
             <Home
               projects={projects}
-              sessions={sessions}
+              sessions={work}
               folder={nav.folder}
               server={server.status}
               defaultMode={settings?.permission_mode ?? "manual"}
@@ -431,6 +442,7 @@ export default function App() {
         open={open}
         settings={settings}
         panels={panels}
+        room={room}
         agents={agents}
         speakers={speakers}
         compare={compare}
@@ -453,6 +465,7 @@ export default function App() {
           actions={paletteActions({
             open,
             projects,
+            rooms,
             space: nav.space,
             assistant: assistantOk,
             objectiveActive: objectives.some((o) => o.state === "active"),
@@ -462,6 +475,7 @@ export default function App() {
             version: updates.version,
             run: {
               newSession,
+              openRoom: nav.openRoom,
               newChat: nav.newChat,
               newObjective: () => panels.setNewObjective(true),
               stopAll: () => objectivesApi.stopAll().catch((e) => showError("Arrêt d'urgence impossible", e)),

@@ -55,7 +55,8 @@ export function ComposerFooter(p: {
           <span className="truncate">{compare.names ? compare.names.join(" + ") : "Comparer"}</span>
         </button>
       )}
-      {p.members && <ModeSelect mode={p.mode} onMode={p.onMode} />}
+      {/* Dans le salon, rien ne se modifie : pas d'autorisation à régler. */}
+      {p.members && !p.members.room && <ModeSelect mode={p.mode} onMode={p.onMode} />}
       {usage && (
         <span
           className={`hidden @sm:inline ml-auto px-1 text-xs font-mono whitespace-nowrap ${usage.prompt_tokens / usage.context_window > 0.85 ? "text-warn" : "text-faint"}`}

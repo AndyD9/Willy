@@ -55,11 +55,19 @@ fn without_the_keyboard_codex_only_reads() {
     assert_eq!((policy(true, "manual"), policy(true, "auto")), (("untrusted", "workspaceWrite"), ("untrusted", "workspaceWrite")));
     assert_eq!(policy(true, "yolo"), ("never", "dangerFullAccess"));
     let servers = json!({ "figma": {}, app_id::MCP_NAME: {} });
-    let cut = overrides(false, &servers);
+    let cut = overrides(false, &servers, None);
     assert_eq!((&cut["mcp_servers"]["figma"]["enabled"], &cut["features"]["plugins"]), (&json!(false), &json!(false)));
-    let kept = overrides(true, &servers);
+    let kept = overrides(true, &servers, None);
     assert_eq!(kept["mcp_servers"], json!({ app_id::MCP_NAME: { "enabled": false } }), "Willy ne se pilote pas lui-même");
     assert!(kept["features"].is_null());
+    // Dans un salon, il a de quoi proposer une session ; le jeton est dans son environnement.
+    let seat = Seat { url: "http://127.0.0.1:1/mcp".into(), token: "secret".into() };
+    let room = overrides(false, &servers, Some(&seat));
+    let salon = &room["mcp_servers"][desk::SERVER];
+    assert_eq!(salon["bearer_token_env_var"], desk::TOKEN_VAR);
+    assert_eq!(salon["omit_tools_from"], json!(["deferred", "code_mode"]), "le modèle voit l'outil d'emblée");
+    assert!(room["mcp_servers"]["figma"]["enabled"] == false && !room.to_string().contains("secret"));
+    assert_eq!(mcp_name(&json!({ "server": desk::SERVER, "tool": crate::room::PROPOSE })), crate::room::PROPOSE);
 }
 
 /// Une demande d'accord montre chaque fichier touché, et rien n'est demandé sur ce qu'on ne peut montrer.

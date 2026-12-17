@@ -54,6 +54,14 @@ describe("étapes d'un tour fini", () => {
     expect(shown.map((i) => i.block)).toEqual([said("C'est fait.")]);
   });
 
+  it("laisse visibles la session proposée et la phrase qui l'amène", () => {
+    const offer: ToolBlock = { ...tool("propose_session"), result: "[proposal p1] ok" };
+    const { steps, shown } = splitTurn(items(said("Je regarde."), tool("read_file"), tool("grep"), said("D'accord."), offer, said("À toi.")));
+    expect(kinds(steps)).toEqual(["assistant", "read_file", "grep"]);
+    expect(kinds(shown)).toEqual(["assistant", "propose_session", "assistant"]);
+    expect(clusterActions(shown).map((r) => r.kind)).toEqual(["one", "one", "one"]);
+  });
+
   it("laisse visibles les erreurs et avis de la fin", () => {
     const { steps, shown } = splitTurn(items(tool("bash"), tool("bash"), said("Presque."), { kind: "error", message: "serveur injoignable" }));
     expect(kinds(steps)).toEqual(["bash", "bash"]);

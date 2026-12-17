@@ -162,6 +162,8 @@ pub(crate) struct SessionData {
     usage: Option<ContextUsage>,
     /// Tokens consommés, bot par bot.
     spent: Vec<crate::store::Spent>,
+    /// Dans un salon, les sessions que les bots y ont proposées.
+    proposals: Vec<crate::store::Proposal>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
 }
@@ -175,7 +177,7 @@ pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, Stri
 pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
     let root = state.store.session_root(id)?;
     let settings = state.store.settings()?;
-    let (now, messages) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id)));
+    let (now, messages, proposals) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id), state.store.proposals(id)));
     Ok(SessionData {
         messages: messages?,
         live: now.live,
@@ -189,6 +191,7 @@ pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<Se
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(state, id, &root, &settings).ok(),
         spent: state.store.spent(id)?,
+        proposals: proposals?,
         supervision: crate::supervise::supervision_of(state, id),
     })
 }

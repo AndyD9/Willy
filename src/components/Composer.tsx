@@ -26,6 +26,8 @@ interface Props {
    * ni commandes, ni skills.
    */
   chat?: boolean;
+  /** Dans le salon : le nom du projet dont on parle. */
+  room?: string;
   /** Les bots présents, puis ceux qu'on peut inviter : « @ » les cite. */
   members?: Bot[];
   others?: Bot[];
@@ -75,6 +77,7 @@ export function Composer({
   localCommands = true,
   skills = [],
   chat = false,
+  room,
   members = NONE,
   others = NONE,
   onInvite,
@@ -362,6 +365,8 @@ export function Composer({
             disabled ??
             (running
               ? `${speaker.name} travaille… Entrée met ton message en file, il partira ${waiting.length ? `avant ${listOf(waiting)}` : "à la fin du tour"}`
+              : room
+                ? `Parle à tes bots de ${room}, @ pour en citer un`
               : chat
                 ? `Demande quelque chose à ${speaker.name}… (↑ pour modifier)`
                 : `Demande quelque chose à ${speaker.name}… (${["@ pour un bot ou un fichier", ...(localCommands ? ["/ pour les commandes et les skills"] : []), ...(onEditLast ? ["↑ pour modifier"] : [])].join(", ")})`)

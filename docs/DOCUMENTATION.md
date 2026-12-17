@@ -376,6 +376,24 @@ fichiers modifiés), et de même à chaque fois que d'autres ont parlé entre-te
 Inviter un bot en ligne, par un agent CLI ou par un serveur, dans une conversation déjà commencée
 l'envoie hors de chez toi : Willy te demande de confirmer avant.
 
+**Le salon d'un projet** : la ligne « Salon » sous son dossier, dans la barre latérale (ou le menu « ⋯ »
+du dossier, ou ⌘K). Tu y discutes du projet avec tes bots : ils lisent le code, et personne ne modifie
+de fichier ni ne lance de commande.
+
+- **Une session proposée** : quand il y a un travail à faire, un bot le propose sur une carte, avec la
+  demande, qui écrit et qui relit. Rien ne part sans toi : **Lancer**, **Modifier** ou **Ignorer**. La
+  session lancée est une session ordinaire, sur sa propre branche si le projet est sous git. Ses bots
+  n'ont pas lu le salon : ils n'ont que la demande.
+- **Des nouvelles** arrivent dans le salon quand elle a fini : comment, combien de fichiers modifiés, et
+  un clic pour l'ouvrir. Les bots du salon reçoivent aussi ce que chacun y a répondu.
+- Au plus 5 propositions sans réponse à la fois. « Repartir de zéro », dans le menu « ⋯ » du salon,
+  efface la conversation et les propositions ; les sessions lancées restent.
+- Les bots à modèle ont l'outil directement. Claude Code et Codex le reçoivent par un serveur MCP que
+  Willy ouvre sur ta machine, avec un jeton par bot et par salon, passé par leur environnement.
+- Sur le téléphone, le salon se lit et tu peux y écrire ; une session proposée se lance depuis le Mac.
+- Essayé de bout en bout avec Qwen4 sur llama.cpp, puis avec les vrais Claude Code et Codex : chacun
+  propose une session, l'un corrige, l'autre relit, et le salon en connaît le résultat.
+
 **Comparer plusieurs bots** : dans une session encore vide d'un projet git, « Comparer » (sous la
 zone de saisie) envoie ta prochaine demande en même temps aux bots que tu choisis, chacun dans sa
 session isolée, sur sa propre branche. « Comparer N bots », en haut de la session, montre ensuite ce
@@ -420,9 +438,10 @@ src/                     Interface React + Tailwind
   hooks/                 useNavigation (accueil, sessions, réglages, parties), usePanels (panneaux, fenêtres),
                          useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss (fermer un menu),
                          useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
-                         useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
+                         useSessions, useRoom (sessions proposées), useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
                          usePref (liste et panneau affichés, selon la largeur par défaut)
+  components/room/       Le salon : RoomHeader, Proposals (carte, nouvelles), ProposalDialog (retoucher avant de lancer)
   components/session/    Écran de la session ouverte : SessionPane (en-tête, terminal de l'agent), Thread (fil),
                          SessionInput (bandeaux, saisie) ; props.ts en donne les entrées
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
@@ -460,6 +479,9 @@ src-tauri/src/           Cœur en Rust
   bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
                          que chacun en sait de son côté : store/members.rs
   rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
+  room.rs                Le salon d'un projet : `propose_session`, lancer la session, en donner des nouvelles ;
+                         room/desk.rs (l'outil pour les bots en CLI), store/proposals.rs (ce qui est gardé)
+  mcp_http.rs            Serveur MCP en HTTP, partagé par room/desk.rs et supervise/
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
   agents/codex.rs        Codex dans le fil : `codex app-server`, ses éléments et ses demandes d'accord, le modèle que le
@@ -478,7 +500,7 @@ src-tauri/src/           Cœur en Rust
   remote/                Liaison avec un téléphone, côté Mac : mod.rs (téléphones connus, ajout, allumage)
                          · link.rs (une liaison) · commands.rs (commandes permises) · watch.rs (ce qu'il
                          voit passer) · recent.rs (son accueil). Les messages et le côté téléphone sont dans remote/, à la racine
-  supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
+  supervise/             Serveur MCP pour une app superviseure : server.rs (jeton, appels) · bridge.rs
                          (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
                          (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
@@ -763,4 +785,6 @@ téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_mo
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
 `real_gemini_…`, `real_bots_…`) : ils envoient quelques messages courts sur ton abonnement. Pour en
 lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
-travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`.
+travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
+salon de bout en bout avec ce seul modèle, sans abonnement ; `real_bots_use_the_room` le fait avec Claude Code et
+Codex (sept messages courts environ).

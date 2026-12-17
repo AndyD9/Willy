@@ -44,6 +44,7 @@ fn known(state: &S, id: &str) -> Result<ExternalAgent, String> {
 /// raconter une conversation commencée sans lui.
 #[tauri::command]
 pub(crate) fn set_session_agent(state: S, id: String, agent: String) -> Result<Session, String> {
+    crate::room::refuse(&state, &id).map_err(e)?;
     let agent = known(&state, &agent)?;
     super::bots::at_rest(&state, &id)?;
     if state.store.has_messages(&id).map_err(e)? {
@@ -120,6 +121,8 @@ pub(crate) async fn agent_open(
     rows: u16,
     resume: bool,
 ) -> Result<String, String> {
+    // Dans son terminal, un agent écrit comme il veut.
+    crate::room::refuse(&state, &session_id).map_err(e)?;
     let session = state.store.session(&session_id).map_err(e)?;
     let agent_id = match &bot {
         Some(bot) => state.store.settings().and_then(|s| Ok(s.known_bot(bot)?.cli().map(String::from))).map_err(e)?,

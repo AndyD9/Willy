@@ -1,24 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
-import {
-  awaitsYou,
-  badgeCount,
-  batchOf,
-  formatTokens,
-  hostOf,
-  locateFile,
-  projectsOf,
-  appendQuote,
-  approxTokens,
-  later,
-  replayLoss,
-  replayNeedsChoice,
-  restoredNote,
-  sessionStatus,
-  sessionTitle,
-  turnEnded,
-  turnSummary,
-} from "./appHelpers";
+import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, locateFile, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, splitRooms, turnEnded, turnSummary } from "./appHelpers";
 import { changeTotals } from "./diff";
 import { clockOrAgo, dayGroup, formatWork } from "./time";
 import { emptyView, type Block, type SessionView } from "./blocks";
@@ -156,6 +138,7 @@ const session = (id: string, project_id: string, title = id): Session => ({
   agent_started: false,
   batch: null,
   continued_from: null,
+  room: false,
 });
 
 describe("sessionTitle et projectsOf", () => {
@@ -289,5 +272,14 @@ describe("clockOrAgo", () => {
   const now = new Date(2026, 11, 15, 15, 0).getTime();
   it("donne l'heure pour aujourd'hui", () => {
     expect(clockOrAgo(new Date(2026, 11, 15, 9, 5).getTime(), now)).toBe("09:05");
+  });
+});
+
+describe("salons", () => {
+  it("sépare le salon de chaque projet des sessions où l'on travaille", () => {
+    const room = { ...session("salon", "p"), room: true };
+    const { work, rooms } = splitRooms({ p: [session("a", "p"), room], q: [session("b", "q")] });
+    expect(Object.values(work).flat().map((s) => s.id)).toEqual(["a", "b"]);
+    expect(rooms).toEqual({ p: room });
   });
 });

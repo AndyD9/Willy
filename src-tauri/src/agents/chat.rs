@@ -14,6 +14,7 @@
 use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
 use crate::app_id;
 use crate::images::Picture;
+use crate::room::desk;
 use crate::rounds::Cue;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
@@ -402,7 +403,7 @@ fn translate_tool(roots: &[PathBuf], name: &str, input: &Value) -> (String, Valu
             ("todo_write", json!({ "todos": todos }))
         }
         "Task" | "Agent" => ("task", json!({ "description": input["description"], "prompt": input["prompt"] })),
-        other => return (other.to_string(), input.clone()),
+        other => return (super::own_tool(other.to_string()), input.clone()),
     };
     (name.to_string(), without_nulls(args))
 }
@@ -440,6 +441,12 @@ async fn send(stdin: &mut ChildStdin, value: Value) -> Result<()> {
 async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: bool) -> Result<Command> {
     let bot = ctx.settings.known_bot(&ctx.bot)?;
     let reading = READING_TOOLS.join(",");
+    let seat = desk::seat(ctx).await?;
+    // Le CLI met lui-même le jeton à la place de son nom : il n'est pas dans ses arguments.
+    let servers = seat.as_ref().map(|seat| {
+        let headers = json!({ "Authorization": format!("Bearer ${{{}}}", desk::TOKEN_VAR) });
+        json!({ "mcpServers": { desk::SERVER: { "type": "http", "url": seat.url, "headers": headers } } }).to_string()
+    });
     // Sans clavier, le mode de la session ne compte pas : le CLI demande tout, voir `decide`.
     let mode = if ctx.writes { permission_mode(&crate::agent::permission_mode(ctx)) } else { "default" };
     let mut introduction = bot.introduction();
@@ -469,6 +476,9 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: b
         // Les autres outils n'existent pas pour lui, ni les serveurs MCP de l'utilisateur.
         before.extend(["--tools", &reading, "--strict-mcp-config"]);
     }
+    if let Some(servers) = &servers {
+        before.extend(["--mcp-config", servers]);
+    }
     if let Some(model) = bot.cli_model() {
         before.extend(["--model", model]);
     }
@@ -476,7 +486,7 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: b
     let (found, conversation) = (agent.clone(), conversation.to_string());
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
     let program = tokio::task::spawn_blocking(move || super::program_with(&found, &conversation, resume, &before)).await??;
-    Ok(super::command(&program, &ctx.root))
+    Ok(super::command(&program, &ctx.root, seat.as_ref()))
 }
 
 /// Applique une étape du traducteur. Renvoie le résultat du tour quand c'est la dernière.
@@ -575,6 +585,10 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
 /// Réponse à une demande d'autorisation du CLI : l'outil déjà autorisé « toujours » passe, sinon
 /// la question est posée dans le fil (à l'utilisateur, et au superviseur s'il y en a un).
 async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
+    // Proposer n'engage à rien : l'utilisateur décide sur la carte.
+    if ask.own_name == desk::cli_tool() && ctx.in_room() {
+        return json!({ "behavior": "allow", "updatedInput": ask.input });
+    }
     // Ses outils sont déjà limités à la lecture ; un CLI qui en aurait gardé d'autres ne s'en sert pas.
     if !ctx.writes && !READING_TOOLS.contains(&ask.own_name.as_str()) {
         return json!({ "behavior": "deny", "message": "Another bot holds the keyboard in this conversation: you can only read." });

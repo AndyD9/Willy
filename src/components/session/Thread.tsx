@@ -4,18 +4,31 @@ import type { useStickToBottom } from "../../hooks/useStickToBottom";
 import { ActivityLine } from "../Activity";
 import { ArrowDown } from "../icons";
 import { BlockList } from "../Transcript";
-import { TranscriptActionsProvider } from "../transcript/actions";
+import { TranscriptActionsProvider, type RoomActions } from "../transcript/actions";
 import { SelectionReply } from "../transcript/SelectionReply";
-import { EmptyChat, EmptySession } from "../Welcome";
+import { goesOut } from "../../bots";
+import { EmptyChat, EmptyRoom, EmptySession } from "../Welcome";
 import { COLUMN, type SessionProps } from "./props";
 
-type Props = Pick<SessionProps, "open" | "server" | "composer" | "sending" | "replay" | "context" | "files" | "panels" | "onRetry"> & {
+type Props = Pick<SessionProps, "open" | "server" | "composer" | "sending" | "replay" | "context" | "files" | "panels" | "onRetry" | "room" | "running" | "waiting" | "sessions" | "selectSession"> & {
   scroll: ReturnType<typeof useStickToBottom>;
 };
 
 /** Le fil de la conversation, ou l'accueil d'une session encore vide. */
-export function Thread({ open, server, composer, sending, replay, context, files, panels, onRetry, scroll }: Props) {
+export function Thread({ open, server, composer, sending, replay, context, files, panels, onRetry, scroll, ...p }: Props) {
   const { session, view, project, chat, agent, empty } = open;
+  const room: RoomActions | undefined = open.room
+    ? {
+        ...{ proposals: view.proposals, isolated: project.is_git, running: p.running, waiting: p.waiting, launching: p.room.launching },
+        onLaunch: p.room.launch,
+        onEdit: p.room.edit,
+        onIgnore: p.room.ignore,
+        onOpen: (id) => {
+          const launched = p.sessions[project.id]?.find((s) => s.id === id);
+          if (launched) p.selectSession(launched);
+        },
+      }
+    : undefined;
   const last = lastUserBlock(view.blocks);
   return (
     <div className={`relative min-h-0 flex flex-col ${empty ? "shrink-0" : "flex-1"}`}>
@@ -29,7 +42,7 @@ export function Thread({ open, server, composer, sending, replay, context, files
             pr-3 sous le fil, pour que la zone de saisie reste alignée sur la colonne. */}
         <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
           {empty ? (
-            chat ? <EmptyChat /> : <EmptySession projectName={project.name} branch={session.branch} />
+            chat ? <EmptyChat /> : room ? <EmptyRoom projectName={project.name} online={open.members.filter((b) => goesOut(b, server.settings))} /> : <EmptySession projectName={project.name} branch={session.branch} />
           ) : (
             <TranscriptActionsProvider
               value={{
@@ -40,6 +53,7 @@ export function Thread({ open, server, composer, sending, replay, context, files
                 onEdit: sending.edit,
                 onReplay: replay.replay,
                 onRetry: last && open.canRewind(last) ? onRetry : undefined,
+                room,
                 onEditSummary: view.running || agent ? undefined : () => panels.openDialog("summary"),
               }}
             >

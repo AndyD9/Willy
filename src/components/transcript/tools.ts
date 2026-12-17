@@ -43,6 +43,7 @@ const TOOL_LABELS: Record<string, string> = {
   objective_done: "Fin de l'objectif",
   schedule_wake: "Réveil programmé",
   tool_search: "Recherche d'outils",
+  propose_session: "Session proposée",
   web_search: "Recherche sur le web",
   web_fetch: "Page web",
 };
@@ -87,6 +88,8 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
       return str(a.description);
     case "skill":
       return str(a.name);
+    case "propose_session":
+      return str(a.title);
     case "todo_write":
       return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
     case "browser_open":
