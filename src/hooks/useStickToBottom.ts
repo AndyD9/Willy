@@ -5,7 +5,7 @@ const NEAR = 80;
 
 /** Défilement automatique du fil tant que l'utilisateur est en bas ; bouton pour y revenir sinon. */
 export function useStickToBottom(sessionId: string | undefined) {
-  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [el, setEl] = useState<HTMLElement | null>(null);
   const stick = useRef(true);
   const lastTop = useRef(0);
   /** Le fil n'est pas en bas : bouton pour y revenir. */
@@ -29,7 +29,7 @@ export function useStickToBottom(sessionId: string | undefined) {
     setAwayFromBottom(false);
   }, [sessionId]);
 
-  function onScroll(e: UIEvent<HTMLDivElement>) {
+  function onScroll(e: UIEvent<HTMLElement>) {
     const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
     const near = scrollHeight - scrollTop - clientHeight < NEAR;
     // On ne quitte le bas qu'en remontant : si le bas s'éloigne tout seul, le fil le suit.

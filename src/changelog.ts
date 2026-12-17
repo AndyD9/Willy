@@ -11,6 +11,10 @@ export const UPCOMING: string[] = [
   "Fenêtre étroite ou canevas ouvert : plus rien ne sort de l'écran, le titre garde sa place et la zone de saisie se réorganise.",
   "Le fil reste en bas quand une image finit de charger.",
   "Une session qui travaille sans que tu l'aies ouverte se voit dans la liste, et te prévient quand elle attend ton accord. Les notifications disent si un tour est terminé, a échoué ou s'est arrêté.",
+  "Même en mode Auto, Willy demande avant de modifier un fichier qui peut lancer des commandes : réglages de git, serveurs MCP du projet, crochets.",
+  "Demandes d'autorisation : les caractères invisibles se voient, et une modification hors du projet est signalée.",
+  "Arrêt d'urgence : un message en attente ne relance plus un tour juste après.",
+  "Dans le fil, chaque outil a un nom lisible : écran de la machine, canevas, objectifs et réveils compris.",
 ];
 
 /**

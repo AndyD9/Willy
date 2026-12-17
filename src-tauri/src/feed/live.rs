@@ -21,6 +21,10 @@ pub struct Live {
     asks: Vec<EventEnvelope>,
     /// Erreur qui a arrêté le dernier tour : elle n'est enregistrée nulle part ailleurs.
     error: Option<EventEnvelope>,
+    /// Dernier outil lancé par le fil principal, même fini.
+    pub doing: Option<(String, String)>,
+    /// Comment le dernier tour s'est fini.
+    outcome: Option<Outcome>,
 }
 
 fn call_id(env: &EventEnvelope) -> &str {
@@ -35,12 +39,17 @@ impl Live {
     pub fn record(&mut self, env: &EventEnvelope) {
         match &env.event {
             AgentEvent::TurnStart => *self = Live::default(),
-            AgentEvent::TurnEnd { .. } => *self = Live { error: self.error.take(), ..Live::default() },
+            AgentEvent::TurnEnd { outcome, .. } => *self = Live { error: self.error.take(), outcome: Some(*outcome), ..Live::default() },
             AgentEvent::TextDelta { text } => self.writing(&env.parent).text.push_str(text),
             AgentEvent::ReasoningDelta { text } => self.writing(&env.parent).reasoning.push_str(text),
             AgentEvent::ClearText => self.writing(&env.parent).text.clear(),
             AgentEvent::AssistantEnd => self.writing.retain(|w| w.parent != env.parent),
-            AgentEvent::ToolCall { .. } => self.calls.push(env.clone()),
+            AgentEvent::ToolCall { name, arguments, .. } => {
+                if env.parent.is_none() {
+                    self.doing = Some((name.clone(), arguments.clone()));
+                }
+                self.calls.push(env.clone());
+            }
             AgentEvent::ToolResult { id, .. } => {
                 self.calls.retain(|c| call_id(c) != id);
                 // Un sous-agent arrêté en pleine phrase ne la finira pas.
@@ -89,6 +98,11 @@ impl Live {
 
     pub fn open_call(&self, parent: Option<&str>) -> Option<String> {
         self.calls.iter().rev().find(|c| c.parent.as_deref() == parent).map(|c| call_id(c).to_string())
+    }
+
+    pub fn ending(&self) -> (Option<Outcome>, Option<String>) {
+        let error = self.error.as_ref().and_then(|e| if let AgentEvent::Error { message } = &e.event { Some(message.clone()) } else { None });
+        (self.outcome, error)
     }
 
     pub fn clear_error(&mut self) {

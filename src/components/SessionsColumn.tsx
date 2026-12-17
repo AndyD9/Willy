@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
-import { agentChats, agentName, clockOrAgo, dayGroup, formatWork } from "../appHelpers";
+import { agentChats, agentName } from "../appHelpers";
+import { clockOrAgo, dayGroup, formatWork } from "../time";
 import { AgentIcon } from "../speaker";
 import { Branch, Clock, Plus, Trash } from "./icons";
 

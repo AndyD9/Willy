@@ -60,6 +60,11 @@ impl Link {
         Ok((Watch { conn: self.conn.clone(), recv }, Shown { conn: self.conn.clone(), send }))
     }
 
+    /// Vrai si elle passe tout droit, faux par un relais, rien tant qu'aucun chemin n'est choisi.
+    pub fn direct(&self) -> Option<bool> {
+        self.conn.paths().iter().find(|p| p.is_selected()).map(|p| p.is_ip())
+    }
+
     /// Attend la fin de la liaison.
     pub async fn closed(&self) -> LinkError {
         let e = self.conn.closed().await;

@@ -8,6 +8,7 @@ const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n}
 export function toolParts(tools: ToolBlock[]): string[] {
   const count = (...names: string[]) => tools.filter((t) => names.includes(t.name)).length;
   const known = ["read_file", "find_files", "grep", "search_docs", "list_dir", "bash", "edit_file", "write_file", "task", "todo_write"];
+  const family = (prefix: string) => tools.filter((t) => t.name.startsWith(prefix)).length;
   return [
     plural(count("read_file"), "fichier lu", "fichiers lus"),
     plural(count("find_files", "grep", "search_docs"), "recherche", "recherches"),
@@ -15,10 +16,11 @@ export function toolParts(tools: ToolBlock[]): string[] {
     plural(count("bash"), "commande", "commandes"),
     plural(count("edit_file", "write_file"), "modification", "modifications"),
     plural(count("task"), "sous-agent", "sous-agents"),
-    plural(tools.filter((t) => t.name.startsWith("browser_")).length, "action dans le navigateur", "actions dans le navigateur"),
-    plural(tools.filter((t) => t.name.startsWith("server_")).length, "action sur un serveur", "actions sur un serveur"),
-    plural(tools.filter((t) => t.name.startsWith("mcp__")).length, "appel de connecteur", "appels de connecteur"),
-    plural(tools.filter((t) => !known.includes(t.name) && !/^(mcp__|browser_|server_)/.test(t.name)).length, "autre outil", "autres outils"),
+    plural(family("browser_"), "action dans le navigateur", "actions dans le navigateur"),
+    plural(family("computer_"), "action à l'écran", "actions à l'écran"),
+    plural(family("server_"), "action sur un serveur", "actions sur un serveur"),
+    plural(family("mcp__"), "appel de connecteur", "appels de connecteur"),
+    plural(tools.filter((t) => !known.includes(t.name) && !/^(mcp__|browser_|computer_|server_)/.test(t.name)).length, "autre outil", "autres outils"),
   ].filter((p): p is string => p != null);
 }
 

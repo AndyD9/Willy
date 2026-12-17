@@ -68,6 +68,16 @@ fn tools_take_willy_names_and_relative_paths() {
     assert_eq!(tool(json!({"title": ""})), r#"tool {"title":""}"#);
 }
 
+/// Une demande qui touche plusieurs fichiers le dit, et ne passe pas pour une modification ordinaire.
+#[test]
+fn an_edit_of_several_files_says_so() {
+    let diff = |path: &str| json!({"type": "diff", "path": path, "oldText": "un", "newText": "deux"});
+    let one = json!({"toolCallId": "t1", "kind": "edit", "content": [diff("/projet/a.rs")]});
+    let two = json!({"toolCallId": "t2", "kind": "edit", "content": [diff("/projet/a.rs"), diff("/ailleurs/b.rs")]});
+    assert_eq!((written_file(&one), written_file(&two)), (Some("/projet/a.rs"), None));
+    assert_eq!(Translator::new(Path::new("/projet")).asked(&two).2, "Modifier a.rs et un autre fichier");
+}
+
 /// Un outil est annoncé une fois, d'où que vienne sa première mention, et rend un résultat ; un
 /// outil resté sans résultat à la fin du tour en reçoit un.
 #[test]

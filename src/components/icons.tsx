@@ -5,7 +5,7 @@ type P = { className?: string };
 /** 16 px par défaut (index.css) ; une taille donnée à l'icône (`size-3`) l'emporte toujours. */
 const base = "icon";
 
-function Svg({ className, children }: P & { children: ReactNode }) {
+export function Svg({ className, children }: P & { children: ReactNode }) {
   return (
     <svg
       viewBox="0 0 16 16"

@@ -395,7 +395,7 @@ fn translate_tool(roots: &[PathBuf], name: &str, input: &Value) -> (String, Valu
         "Write" => ("write_file", json!({ "path": path("file_path"), "content": input["content"] })),
         "Edit" => (
             "edit_file",
-            json!({ "path": path("file_path"), "old_string": input["old_string"], "new_string": input["new_string"] }),
+            json!({ "path": path("file_path"), "old_string": input["old_string"], "new_string": input["new_string"], "replace_all": input["replace_all"] }),
         ),
         "Bash" => ("bash", json!({ "command": input["command"] })),
         "Grep" => ("grep", json!({ "pattern": input["pattern"], "path": path("path") })),
@@ -596,11 +596,17 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, prompt: &str, resume: bool) 
 /// Réponse à une demande d'autorisation du CLI : l'outil déjà autorisé « toujours » passe, sinon
 /// la question est posée dans le fil (à l'utilisateur, et au superviseur s'il y en a un).
 async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
-    let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&ask.tool));
+    // Claude Code écrit lui-même, où il veut : le chemin d'origine dit où.
+    let written = match ask.tool.as_str() {
+        "write_file" | "edit_file" => ask.input["file_path"].as_str().map(|p| ctx.root.join(p)),
+        _ => None,
+    };
+    let guarded = written.as_deref().is_some_and(|p| crate::tools::guarded(&ctx.root, p).is_some());
+    let always = !guarded && ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&ask.tool));
     let verdict = if always {
         Ok(())
     } else {
-        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone()).await
+        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone(), written.as_deref()).await
     };
     match verdict {
         Ok(()) => json!({ "behavior": "allow", "updatedInput": ask.input }),

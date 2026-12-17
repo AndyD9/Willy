@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Changes, Project, Session } from "../api";
-import { changeTotals, since } from "../appHelpers";
+import { changeTotals } from "../diff";
+import { since } from "../time";
 import { AgentIcon } from "../speaker";
 import { Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
 

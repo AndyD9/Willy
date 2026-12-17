@@ -1,8 +1,8 @@
 # Willy à distance : l'app mobile (plan)
 
 Plan du 16 décembre 2026. **État** : direction validée par l'utilisateur. Les étapes 1
-et 2 sont faites. L'étape 0 a donné de bons résultats sur un seul Mac ; l'essai entre deux réseaux
-attend l'iPhone. Prochaine étape : la 3, l'app, qui demande Xcode et une maquette validée.
+et 2 sont faites. L'app de l'étape 3 est écrite et marche sur ce Mac, dans une fenêtre, reliée au vrai
+Willy. Reste à la mettre sur un iPhone, ce qui demande Xcode ; l'essai entre deux réseaux se fera avec.
 
 **L'idée.** Willy tourne en continu sur un Mac distant. Le téléphone est sa télécommande : donner un
 objectif, répondre à une demande d'accord, voir ce qui a été fait, arrêter. C'est l'idée du Remote
@@ -47,14 +47,15 @@ Le téléphone peut faire agir le Mac : perdu ou volé, il ne doit pas suffire.
 
   | Pour | Commandes |
   |---|---|
-  | Voir | `list_projects`, `assistant_project`, `list_sessions`, `get_session_data`, `session_changes`, `session_diff`, `read_image`, `objectives_list`, `machine_status` |
-  | Agir | `create_session`, `send_message`, `cancel_turn`, `respond_permission`, `objective_create`, `objective_set_state`, `objective_wake_now`, `objective_seen`, `objectives_stop_all` |
+  | Voir | `list_projects`, `assistant_project`, `list_sessions`, `get_session_data`, `session_changes`, `session_diff`, `read_image`, `objectives_list`, `machine_status`, `mac_status`, `recent` |
+  | Agir | `create_session`, `send_message`, `cancel_turn`, `respond_permission`, `objective_create`, `objective_set_state`, `objective_wake_now`, `objective_seen`, `stop_all` |
 
 - **Jamais, au début** : terminal, réglages, connecteurs, secrets, écriture directe de fichiers,
   suppression, changement de mode d'autorisation. Une session en Yolo le reste, puisqu'elle a été mise
   dans ce mode sur le Mac. Un message du téléphone y agit donc sans rien demander.
 - **Accords** : « autoriser » et « refuser », pas « toujours ». La carte montre la commande entière,
-  jamais coupée sans le dire. Face ID avant d'autoriser une commande shell ou un dossier du Mac.
+  jamais coupée sans le dire. Face ID avant d'autoriser quoi que ce soit, sauf la modification d'un
+  fichier ordinaire du projet.
 - **Appairage** : Réglages → **Téléphone** affiche un QR code valable deux minutes et une seule fois,
   avec la clé du Mac et un code. Le Mac affiche le nom du téléphone et demande confirmation, puis
   retient sa clé. Toute autre clé est refusée avant d'avoir pu envoyer une commande.
@@ -169,17 +170,19 @@ passe après une coupure de courant, et Willy ne repart qu'après. Un portable d
   reste propre à la session où on l'a choisi.
 - **Relecture de sécurité** : ni l'appairage, ni la liste de commandes, ni le retrait ne se contournent.
   Corrigé après elle : l'agent ne peut plus lire le fichier de secrets de Willy, qu'il aurait recopié
-  dans la conversation. **À décider avant l'étape 3** : dans un projet, l'agent lit tout fichier du Mac
+  dans la conversation. **À décider avant de l'ouvrir dans une version
+  publiée** (reporté par l'utilisateur le 17 décembre 2026) : dans un projet, l'agent lit tout fichier du Mac
   sans demander, même hors du projet. Un téléphone volé et déverrouillé peut donc se faire lire une clé
   SSH sans que Face ID soit demandé.
 - **Caché dans les versions publiées** tant que l'app mobile n'existe pas (`AVAILABLE`,
-  `src-tauri/src/remote/mod.rs`) : pas de section Téléphone, et rien n'écoute. À ouvrir à l'étape 3.
+  `src-tauri/src/remote/mod.rs`) : pas de section Téléphone, et rien n'écoute. À ouvrir quand l'app
+  tourne sur un iPhone.
 - **Essayé** avec un faux téléphone (`remote/examples/phone.rs`) et la vraie app, par Internet, sur le
   même Mac : relié en 337 ms, tour complet avec accord, retour de veille en 18 ms, clé inconnue refusée.
 
-## Étape 3 : l'app iPhone (L)
+## Étape 3 : l'app iPhone (L), écrite le 17 décembre 2026, pas encore sur un iPhone
 
-Trois écrans. Maquette à valider avant de coder.
+Trois écrans.
 
 - **Accueil** : ce qui **t'attend**, ce qui est **en cours**, ce qui est **fini** depuis ta dernière
   visite. En haut, l'état du Mac : joignable, modèle prêt, machine allumée. « Tout arrêter » y est
@@ -194,8 +197,45 @@ part au retour, et reste marqué « pas encore envoyé » jusque-là.
 Reprend les règles de Willy : grille de 4 px en rem, arrondis imbriqués, clair et sombre. Les zones à
 toucher font au moins 44 points.
 
-- **Il faut** : Xcode (absent de `/Applications`, et il reste 23 Go libres sur ce Mac) et les cibles
-  iOS de Rust.
+**Maquette** (validée le 17 décembre 2026) : [Willy sur iPhone](https://claude.ai/artifact/Pyt9sx58VUngVapDEVBwk2),
+cliquable, en clair, en sombre et sur petit écran. Ce qu'elle précise :
+
+- **Répondre dès l'accueil** : une demande d'accord y montre sa commande et ses deux boutons. Si la
+  commande ne tient pas en entier, l'accueil ne propose que de l'ouvrir : on n'autorise pas ce qu'on
+  n'a pas lu.
+- **Un quatrième écran**, la liste de toutes les conversations, pour retrouver une ancienne.
+- **Refuser** ouvre la conversation, prête à écrire ce qu'il faut faire à la place.
+- **Hors liaison**, un message attend, un accord non : la demande a pu changer entre-temps.
+- **« Tout arrêter »** demande une confirmation, sans Face ID.
+
+**Ce qui a été fait**
+
+- **`mobile/`** : l'app, en deux parties. `mobile/src-tauri` tient la liaison, la refait quand elle tombe
+  et garde la clé ; `mobile/src` montre. La logique du fil, les types et les couleurs viennent de `src/`.
+- **Ajouté à la liaison** : `mac_status` (modèle, prêt ou non, mode des nouvelles sessions), `recent` (ce
+  qui tourne, ce qui a fini et comment) et `stop_all`, qui arrête aussi les sessions des projets.
+- **Un message ne part qu'une fois.** Coupé avant d'avoir la réponse, le téléphone le renvoie ; le Mac
+  reconnaît son identifiant. Refusé par le Mac, il revient dans la saisie.
+- **Accords** : le Mac dit si une demande n'est que la modification d'un fichier ordinaire du projet
+  (`ordinary`) ; pour tout le reste, la partie Rust de l'app exige Face ID, quoi que dise la page. Une
+  longue demande se lit jusqu'en bas avant de pouvoir dire oui, et les caractères invisibles s'affichent.
+- **Relu pour la sécurité** (17 décembre 2026), trois failles corrigées : écrire `.mcp.json` ou
+  `.git/config` faisait lancer une commande sans Face ID ; Claude Code pouvait écrire hors du projet de
+  même ; une longue commande sur une ligne se coupait sans le dire.
+- **La clé** ne se lit que téléphone déverrouillé et ne suit pas une sauvegarde ; les conversations
+  gardées n'y partent pas non plus.
+- **Corrigé au passage** : un message en attente relançait un tour après l'arrêt d'urgence, sur le Mac
+  aussi. Un Mac qui disparaît se voit en 15 secondes au lieu de 30.
+- **Essayé** avec le vrai Willy, par Internet, sur le même Mac : appairage, demande dans un projet,
+  accord, refus, diff, message en attente, arrêt, objectif, « Tout arrêter », Mac fermé puis rouvert,
+  Willy tué en plein tour, téléphone retiré. Message écrit hors liaison : parti une seule fois, une
+  seconde après le retour du Mac.
+
+**Reste, avec un iPhone** : Face ID, le trousseau et la lecture du QR code (leur code compile, sauf celui
+du QR code, jamais compilé) ; le clavier et les bords de l'écran ; la mise en veille ; deux réseaux
+différents.
+
+- **Il faut** : Xcode (absent de `/Applications`), une trentaine de Go libres et les cibles iOS de Rust.
 - **Fini quand** : depuis la 5G, tu lances un objectif, tu réponds à une demande, tu lis le résultat et
   tu arrêtes un tour, sans toucher au Mac.
 

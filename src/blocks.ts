@@ -3,6 +3,7 @@
 // se redessine via un compteur de version.
 
 import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
+import { visible } from "./visible";
 
 export interface PermissionAsk {
   requestId: string;
@@ -292,7 +293,7 @@ function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
       const tool =
         (ev.call && findTool(view.blocks, ev.call)) ||
         [...list].reverse().find((b): b is ToolBlock => b.kind === "tool" && b.status === "running");
-      if (tool) tool.permission = { requestId: ev.request_id, title: ev.title, detail: ev.detail, resolved: null };
+      if (tool) tool.permission = { requestId: ev.request_id, title: visible(ev.title), detail: visible(ev.detail), resolved: null };
       break;
     }
     case "permission_resolved": {

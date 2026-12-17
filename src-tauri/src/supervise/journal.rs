@@ -306,7 +306,7 @@ mod tests {
     fn a_permission_request_is_decisive() {
         let j = Journal::default();
         let (tool, title, detail) = ("bash".into(), "Exécuter une commande".into(), "cargo test".into());
-        j.record(&env(AgentEvent::PermissionRequest { request_id: "p1".into(), call: None, tool, title, detail }));
+        j.record(&env(AgentEvent::PermissionRequest { request_id: "p1".into(), call: None, tool, title, detail, ordinary: false }));
         assert!(j.since("s", 0).0.iter().all(Entry::is_decisive));
     }
 

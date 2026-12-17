@@ -599,6 +599,9 @@ pub enum AgentEvent {
         tool: String,
         title: String,
         detail: String,
+        /// La modification d'un fichier ordinaire du projet, montrée : elle se relit et s'annule. Le
+        /// téléphone demande Face ID pour tout le reste.
+        ordinary: bool,
     },
     PermissionResolved { request_id: String, allowed: bool },
     /// Un message vient d'être enregistré : de l'utilisateur, ou d'`origin` (superviseur, réveil).

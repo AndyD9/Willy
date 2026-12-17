@@ -7,10 +7,12 @@
 //! - ici : les téléphones connus, l'ajout d'un nouveau, l'allumage et l'extinction ;
 //! - `link.rs` : une liaison, de la présentation à la fin ;
 //! - `commands.rs` : les commandes permises, confiées aux mêmes fonctions que celles de la fenêtre ;
+//! - `recent.rs` : ce que montre son accueil ;
 //! - `watch.rs` : ce que le téléphone voit passer.
 
 mod commands;
 mod link;
+mod recent;
 #[cfg(test)]
 mod tests;
 mod watch;
@@ -19,6 +21,7 @@ use crate::clock::now_secs;
 use crate::state::AppState;
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -95,6 +98,8 @@ pub struct Service {
     /// Tient aussi la liste des téléphones en base : un téléphone retiré ne peut pas être accepté
     /// au même moment.
     inner: Mutex<Inner>,
+    /// Messages déjà reçus des téléphones : coupé avant d'avoir la réponse, un téléphone renvoie le sien.
+    received: Mutex<VecDeque<String>>,
     /// Un allumage ou une extinction à la fois.
     switching: tokio::sync::Mutex<()>,
 }

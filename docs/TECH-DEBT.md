@@ -68,6 +68,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 | 12 | 20 avertissements clippy (16 corrigeables automatiquement) | Code | 1 | 1 | 1 | **10** |
 | 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté (archivé), `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
 | 14 | Builds ni signés (Windows) ni notarisés (macOS) : alertes SmartScreen et Gatekeeper | Infra | 2 | 3 | 4 | **10** |
+| 15 | Les serveurs MCP d'un projet (`.mcp.json`) se lancent au premier message, sans demander (17 décembre 2026) | Sécurité | 2 | 4 | 2 | **24** |
 
 ## Détail
 
@@ -131,6 +132,11 @@ l'extraction PDF : attendre leurs mises à jour.
 
 **14. Signature.** Certificat Windows et compte Apple Developer (notarisation) : coût et
 démarches, à décider quand Willy sort de l'alpha.
+
+**15. Serveurs MCP d'un projet.** Ouvrir un dépôt cloné puis y écrire un message suffit à lancer ce que
+son `.mcp.json` demande. Le modèle ne peut plus l'écrire sans accord, mais un dépôt peut l'apporter.
+Claude Code demande une fois par projet s'il faut s'y fier. À décider : la même question dans Willy, ou
+seulement un avertissement.
 
 ## Plan par étapes, à côté des fonctionnalités
 

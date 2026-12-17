@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Changes, type Session } from "../api";
-import { changeTotals, formatWork } from "../appHelpers";
+import { changeTotals } from "../diff";
+import { formatWork } from "../time";
 import { SpeakerBadge, type Speaker } from "../speaker";
 import { Dialog } from "./Dialog";
 import { Columns, Diff, Refresh, Spinner } from "./icons";

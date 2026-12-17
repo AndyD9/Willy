@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Willy sur le téléphone — aperçu avec un Mac simulé</title>
+    <!--
+      L'app du téléphone dans un navigateur, sans Tauri ni Mac : les deux sont simulés ci-dessous.
+      Avec `pnpm mobile:dev` : http://localhost:1450/apercu.html
+      Le fragment d'URL choisit la scène : #calme, #coupe, #connexion, #refuse, #seul, #nombre ; rien : l'accueil chargé.
+      À tenir à jour avec phone.ts et remote/src/protocol.rs.
+    -->
+    <script>
+      // Sans fenêtre visible, requestAnimationFrame n'est pas servi : l'app ne se redessinerait pas.
+      window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+      const scene = location.hash.slice(1);
+      const now = Date.now();
+      const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
+      const MAC = { key: "aa", name: "Mac mini du bureau", willy: "0.6.3" };
+      const sess = (id, project_id, title, ago, extra = {}) => ({
+        id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
+      });
+      const projects = [
+        { id: "meteo", name: "meteo-api", path: "/Users/demo/meteo-api", is_git: true, created_at: now },
+        { id: "notes", name: "notes", path: "/Users/demo/notes", is_git: false, created_at: now },
+      ];
+      const assistant = { id: "assistant", name: "Assistant", path: "/Users/demo/.willy/assistant", is_git: false, created_at: now };
+      const sessions = [
+        sess("cache", "meteo", "Cache des prévisions", 2 * MIN, { branch: "willy/cache" }),
+        sess("deploie", "meteo", "Déploiement de la préproduction", 4 * MIN),
+        sess("velos", "assistant", "Vélos cargo d'occasion près de Lyon", 38 * MIN),
+        sess("menus", "assistant", "Menus de la semaine", 1 * MIN),
+        sess("export", "meteo", "Export CSV par semaine", 2 * HOUR),
+        sess("arrondi", "meteo", "Arrondi des températures", 3 * HOUR),
+        sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * HOUR),
+        sess("lettre", "assistant", "Lettre au syndic", 2 * DAY),
+      ];
+      const byId = (id) => sessions.find((s) => s.id === id);
+      const calm = scene === "calme";
+
+      const asks = calm ? [] : [
+        { session_id: "cache", event: { type: "permission_request", request_id: "p1", call: "c3", tool: "bash", title: "Exécuter une commande", detail: "pnpm test -- --run cache" } },
+        { session_id: "deploie", event: { type: "permission_request", request_id: "p2", tool: "bash", title: "Exécuter une commande", detail: ["set -euo pipefail", "cd infra/preprod", "terraform init -input=false", "terraform plan -out=plan.bin", "terraform apply -input=false plan.bin", "for service in api worker scheduler; do", '  kubectl rollout restart "deployment/$service" --namespace preprod', '  kubectl rollout status "deployment/$service" --namespace preprod --timeout=180s', "done", "curl --fail --silent https://preprod.example.test/health"].join("\n") } },
+      ];
+      const recents = [
+        { session: byId("cache"), project: "meteo-api", running: true, doing: { tool: "bash", arguments: '{"command":"pnpm test -- --run cache"}' }, outcome: null, error: null, said: null },
+        { session: byId("deploie"), project: "meteo-api", running: true, doing: null, outcome: null, error: null, said: null },
+        { session: byId("menus"), project: "Assistant", running: true, doing: { tool: "web_search", arguments: '{"query":"recettes de saison décembre"}' }, outcome: null, error: null, said: null },
+        { session: byId("velos"), project: "Assistant", running: false, doing: null, outcome: "done", error: null, said: "3 nouvelles annonces depuis hier.\n\nLa meilleure est un **Babboe Big** à 1 200 € à Villeurbanne, révisé en octobre.\n\nJe contacte le vendeur du Babboe ? Je ne le fais pas sans ton accord." },
+        { session: byId("export"), project: "meteo-api", running: false, doing: null, outcome: "done", error: null, said: "L'export CSV par semaine est en place. Les 14 tests passent." },
+        { session: byId("arrondi"), project: "meteo-api", running: false, doing: null, outcome: "failed", error: "Le modèle ne répond plus. Vérifie que llama.cpp tourne.", said: null },
+        { session: byId("synthese"), project: "notes", running: false, doing: null, outcome: "stopped", error: null, said: null },
+      ].filter((r) => !calm || !r.running && r.session.id !== "velos");
+
+      const day = new Date(now).toLocaleDateString("sv");
+      const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(8, 0, 0, 0);
+      const objectives = [{
+        session_id: "velos", goal: "Surveille les annonces de vélos cargo près de Lyon.", state: "active", created: (now - 2 * DAY) / 1000, budget_minutes: 60,
+        used_day: day, used_secs: 14 * 60, seen: 0, wake: { at: Math.floor(tomorrow / 1000), note: "relever les annonces", repeat: "daily" }, log: [],
+      }];
+
+      const msg = (role, content, extra = {}) => ({ parent: null, message: { role, content, ...extra } });
+      const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
+      const threads = {
+        cache: {
+          messages: [
+            msg("user", "Mets les prévisions en cache pendant dix minutes, pour ne pas appeler l'API à chaque visite."),
+            msg("assistant", "Je regarde comment les prévisions sont lues.", { tool_calls: [call("c1", "read_file", { path: "src/forecast.ts" }), call("c2", "edit_file", { path: "src/forecast.ts", old: "a", new: "b" })] }),
+            msg("tool", "export async function forecast(city) {…}", { tool_call_id: "c1" }),
+            msg("tool", "Fichier modifié.", { tool_call_id: "c2" }),
+            msg("assistant", "Le cache est écrit. Je lance ses tests avant de conclure.", { tool_calls: [call("c3", "bash", { command: "pnpm test -- --run cache" })] }),
+          ],
+          running: true,
+        },
+        deploie: { messages: [msg("user", "Déploie la branche main en préproduction.")], running: true },
+        menus: {
+          messages: [msg("user", "Prépare les menus de la semaine, sans poisson.")],
+          running: true,
+          live: [{ type: "text_delta", text: "Voici une première idée pour **lundi** : un gratin de courge et une salade d'endives.\n\n- Mardi : lentilles et saucisse\n- Mercredi : " }],
+        },
+        velos: {
+          messages: [
+            { parent: null, message: { role: "user", content: "relever les annonces", origin: "reveil" } },
+            msg("assistant", "", { tool_calls: [call("v1", "web_search", { query: "vélo cargo occasion Lyon" })] }),
+            msg("tool", "12 résultats", { tool_call_id: "v1" }),
+            msg("assistant", recents.find((r) => r.session.id === "velos")?.said ?? "3 nouvelles annonces depuis hier.\n\n| Vélo | Prix | Ville |\n|---|---|---|\n| Babboe Big | 1 200 € | Villeurbanne |\n| Urban Arrow | 2 900 € | Lyon 7 |"),
+          ],
+          running: false,
+        },
+        export: {
+          messages: [
+            msg("user", "Ajoute un export CSV par semaine."),
+            msg("assistant", "Je lis le module d'export.", { tool_calls: [call("e1", "read_file", { path: "src/export.ts" }), call("e2", "write_file", { path: "src/week.ts", content: "x" }), call("e3", "bash", { command: "pnpm test" })] }),
+            msg("tool", "…", { tool_call_id: "e1" }),
+            msg("tool", "Écrit.", { tool_call_id: "e2" }),
+            msg("tool", "Tests  14 passed (14)\nDuration  412ms", { tool_call_id: "e3" }),
+            msg("assistant", "L'export CSV par semaine est en place. Les 14 tests passent.\n\nIl s'appelle ainsi :\n\n```ts\nexportWeek(new Date(\"2026-12-14\"), { separator: \";\", withHeader: true })\n```\n\nLa semaine commence le lundi. Une semaine sans relevé donne un fichier avec son seul en-tête."),
+          ],
+          running: false,
+        },
+        arrondi: { messages: [msg("user", "Arrondis les températures au demi-degré.")], running: false },
+        synthese: { messages: [msg("user", "Résume les articles du dossier rag.")], running: false },
+      };
+      let seq = 1;
+      const dataOf = (id) => {
+        const t = (threads[id] ??= { messages: [], running: false });
+        const live = [...(t.live ?? []), ...asks.filter((a) => a.session_id === id).map((a) => a.event)];
+        return {
+          messages: t.messages, live: live.map((event) => ({ session_id: id, parent: null, event })), seq, queued: t.queued ?? null, plan: [], pins: [], carried_files: [],
+          running: t.running, instructions: { files: [], rules: [], skills: [] }, usage: null, supervision: null, agent: null,
+        };
+      };
+      const DIFF = `diff --git a/src/forecast.ts b/src/forecast.ts
+--- a/src/forecast.ts
++++ b/src/forecast.ts
+@@ -12,9 +12,17 @@ export interface Forecast {
+ const API = process.env.METEO_API;
+ 
+ export async function forecast(city: string): Promise<Forecast> {
+-  const answer = await fetch(\`\${API}/forecast?city=\${encodeURIComponent(city)}\`);
+-  if (!answer.ok) throw new Error(\`La météo ne répond pas (\${answer.status}).\`);
+-  return answer.json();
++  const kept = cache.get(city);
++  if (kept && Date.now() - kept.at < TEN_MINUTES) return kept.value;
++  const answer = await fetch(\`\${API}/forecast?city=\${encodeURIComponent(city)}\`, { signal: AbortSignal.timeout(5000) });
++  if (!answer.ok) {
++    throw new Error(\`La météo ne répond pas (\${answer.status}).\`);
++  }
++  const value = await answer.json();
++  cache.set(city, { at: Date.now(), value });
++  return value;
+ }
+diff --git a/src/cache.ts b/src/cache.ts
+new file mode 100644
+--- /dev/null
++++ b/src/cache.ts
+@@ -0,0 +1,3 @@
++export const TEN_MINUTES = 600_000;
++
++export const cache = new Map<string, { at: number; value: unknown }>();
+`;
+      const changes = { files: [{ path: "src/forecast.ts", status: "M", added: 9, removed: 3 }, { path: "src/cache.ts", status: "A", added: 3, removed: 0 }], branch: "willy/cache", base: "main", commits: 0 };
+
+      // --- L'app : ce que fait mobile/src-tauri.
+      const callbacks = new Map();
+      let next = 0, hear = () => {}, shown = null;
+      const tell = (payload) => hear({ event: "told", id: 0, payload });
+      const update = (u) => tell({ told: "update", update: u });
+      const agent = (session_id, event, parent = null) => update({ what: "events", seq: ++seq, events: [{ kind: "agent", seq, session_id, parent, event }] });
+      const here = () => update({ what: "here", continued: false, running: recents.filter((r) => r.running).map((r) => r.session.id), asks });
+      const link = (state, refusal = null) => tell({ told: "link", state, mac: state === "alone" ? null : MAC, refusal });
+      const linked = () => { status.state = "linked"; link("linked"); here(); };
+      const status = { state: scene === "seul" || scene === "nombre" ? "alone" : "connecting", mac: scene === "seul" || scene === "nombre" ? null : MAC, refusal: null };
+      const lost = () => { throw { lost: true, message: "Le Mac ne répond pas." }; };
+
+      const resolve = (request_id, allowed) => {
+        const i = asks.findIndex((a) => a.event.request_id === request_id);
+        if (i < 0) return false;
+        const [{ session_id }] = asks.splice(i, 1);
+        agent(session_id, { type: "permission_resolved", request_id, allowed });
+        return true;
+      };
+      const mac = {
+        list_projects: () => projects,
+        assistant_project: () => assistant,
+        objectives_list: () => objectives,
+        machine_status: () => ({ state: "running" }),
+        mac_status: () => ({ model: "Qwen4-32B-Q5", ready: !calm, permission_mode: "auto" }),
+        recent: () => recents,
+        list_sessions: ({ project_id }) => sessions.filter((s) => s.project_id === project_id),
+        session_changes: ({ id }) => (id === "cache" || id === "export" ? changes : { files: [], branch: "willy/cache", base: "main", commits: 0 }),
+        session_diff: () => DIFF,
+        create_session: ({ project_id }) => { const s = sess("n" + Date.now(), project_id, "Nouvelle session", 0); sessions.unshift(s); return s; },
+        objective_create: ({ goal }) => { const s = sess("o" + Date.now(), "assistant", goal.slice(0, 40), 0); sessions.unshift(s); return s; },
+        objective_set_state: ({ value }) => { objectives[0].state = value; update({ what: "events", seq: ++seq, events: [{ kind: "signal", seq, name: "objectives", payload: "" }] }); },
+        send_message: async ({ session_id, text, sent_id }) => {
+          const t = (threads[session_id] ??= { messages: [], running: false });
+          if (t.running) { t.queued = { text, attachments: [] }; agent(session_id, { type: "queued", message: t.queued }); return true; }
+          t.messages.push(msg("user", text));
+          agent(session_id, { type: "user_message", text, sent_id });
+          agent(session_id, { type: "turn_start" });
+          setTimeout(() => {
+            for (const part of ["D'accord. ", "Je m'en occupe."]) agent(session_id, { type: "text_delta", text: part });
+            agent(session_id, { type: "assistant_end" });
+            agent(session_id, { type: "turn_end", outcome: "done", next: false });
+          }, 1200);
+          return true;
+        },
+        cancel_turn: ({ session_id }) => { threads[session_id].running = false; agent(session_id, { type: "error", message: "Interrompu." }); agent(session_id, { type: "turn_end", outcome: "stopped", next: false }); },
+        respond_permission: ({ request_id }) => resolve(request_id, false),
+        stop_all: () => { asks.length = 0; for (const r of recents) if (r.running) { r.running = false; r.outcome = "stopped"; threads[r.session.id].running = false; } here(); },
+      };
+      const kept = { home: null, unsent: null };
+      if (scene === "coupe") {
+        kept.home = JSON.stringify({ projects, assistant, recents, objectives, mac: mac.mac_status(), machine: { state: "running" }, asks: asks.map(({ session_id, event: e }) => ({ session: session_id, id: e.request_id, tool: e.tool, title: e.title, detail: e.detail, ordinary: e.ordinary })), seen: now - 25 * MIN, since: now - DAY, left: null });
+        kept.unsent = JSON.stringify([{ id: "u1", session: "export", text: "Ajoute aussi le total par semaine." }]);
+        // Gardée telle que l'app la lit : des blocs, pas des messages.
+        kept["session-export"] = JSON.stringify({ blocks: [{ kind: "user", text: "Ajoute un export CSV par semaine.", attachments: [], images: [] }, { kind: "assistant", text: "L'export CSV par semaine est en place.", reasoning: "" }], running: false, activity: null, queued: null, plan: [], usage: null });
+      }
+      const app = {
+        begin: () => {
+          if (scene === "coupe") setTimeout(() => link((status.state = "away")), 30);
+          else if (scene === "refuse") setTimeout(() => link((status.state = "refused"), "removed"), 30);
+          else if (scene === "nombre" || scene === "seul" || scene === "connexion") ;
+          else setTimeout(linked, 30);
+          return { ...status };
+        },
+        wake: () => {},
+        show: ({ session }) => { shown = session; if (session && status.state === "linked") setTimeout(() => update({ what: "session", id: session, data: dataOf(session) }), 60); },
+        direct: () => (status.state === "linked" ? true : null),
+        pair: ({ link: text }) => {
+          if (!text.startsWith("willy://")) throw { lost: false, message: "Ce n'est pas un lien de Willy." };
+          setTimeout(() => { tell({ told: "paired", failed: null, refusal: null }); linked(); }, 4000);
+          return "482 913";
+        },
+        cancel_pair: () => {},
+        forget: () => link((status.state = "alone")),
+        run_on_mac: async ({ command: { name, ...args } }) => (status.state === "linked" ? (mac[name]?.(args) ?? null) : lost()),
+        approve: async ({ requestId }) => (status.state === "linked" ? resolve(requestId, true) : lost()),
+        image: () => lost(),
+        keep: ({ name, text }) => { kept[name] = text; },
+        kept: ({ name }) => kept[name] ?? null,
+        "plugin:event|listen": ({ handler }) => { hear = callbacks.get(handler); return handler; },
+        "plugin:barcode-scanner|check_permissions": () => ({ camera: "granted" }),
+        "plugin:barcode-scanner|scan": () => new Promise(() => {}),
+        "plugin:barcode-scanner|cancel": () => {},
+      };
+      window.__TAURI_INTERNALS__ = {
+        transformCallback(fn) { callbacks.set(++next, fn); return next; },
+        unregisterCallback() {},
+        invoke: async (cmd, args) => app[cmd]?.(args ?? {}),
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script type="module">
+      if (scene === "nombre") {
+        const click = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent.includes(text))?.click();
+        app.pair = () => "482 913";
+        setTimeout(() => click("Coller le lien"), 300);
+        setTimeout(() => {
+          const field = document.querySelector("textarea");
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "willy://telephone/demo");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }, 400);
+        setTimeout(() => click("Relier"), 500);
+      }
+    </script>
+  </body>
+</html>

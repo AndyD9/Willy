@@ -72,7 +72,7 @@ async fn main() -> Result<()> {
             "sessions" => Command::ListSessions { project_id: rest },
             "nouvelle" => Command::CreateSession { project_id: rest, isolated: false },
             "objectifs" => Command::ObjectivesList,
-            "dire" => Command::SendMessage { session_id: open, text: rest, sent_id: None },
+            "dire" => Command::SendMessage { session_id: open, text: rest, sent_id: key_text(&SecretKey::generate()) },
             "stop" => Command::CancelTurn { session_id: open },
             "oui" | "non" => Command::RespondPermission { request_id: ask, allow: word == "oui" },
             "ouvrir" => {

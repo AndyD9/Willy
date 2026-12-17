@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import type { PermissionMode, Project, Session } from "../api";
-import { formatTokens, formatWork, since } from "../appHelpers";
+import { formatTokens } from "../appHelpers";
+import { formatWork, since } from "../time";
 import type { ServerStatus } from "../hooks/useServer";
 import { ModeSelect } from "./ModeSelect";
 import { Kbd, MOD } from "./Kbd";

@@ -12,6 +12,14 @@ const UNTITLED: &str = "Nouvelle session";
 /// Pareil pour une conversation de l'Assistant.
 const UNTITLED_CHAT: &str = "Nouvelle conversation";
 
+/// Qui a parlé en dernier dans une session.
+#[derive(Debug, PartialEq)]
+pub enum LastWord {
+    Nobody,
+    User,
+    Agent(String),
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -711,6 +719,22 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             }
         }
         Ok(out)
+    }
+
+    /// Qui a parlé en dernier dans la conversation de l'agent principal, et sa réponse si c'est lui.
+    pub fn last_word(&self, session_id: &str) -> Result<LastWord> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
+        for body in st.query_map([session_id], |r| r.get::<_, String>(0))? {
+            let Ok(m) = serde_json::from_str::<Message>(&body?) else { continue };
+            match m.role.as_str() {
+                _ if m.is_summary == Some(true) => {}
+                "assistant" if !m.content.trim().is_empty() => return Ok(LastWord::Agent(m.content)),
+                "user" => return Ok(LastWord::User),
+                _ => {}
+            }
+        }
+        Ok(LastWord::Nobody)
     }
 }
 

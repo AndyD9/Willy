@@ -201,6 +201,27 @@ pub fn cancel(state: &Arc<AppState>, session_id: &str) {
     state.session(session_id, |s| s.steer.clear());
 }
 
+/// Arrête la session sans rien laisser repartir : le message qui attendait reste dans le fil, marqué
+/// comme non envoyé, au lieu de lancer le tour suivant.
+pub fn halt(state: &Arc<AppState>, session_id: &str) {
+    if let Some(Draft { text, attachments, .. }) = state.session(session_id, |s| s.queued.take()) {
+        tell(state, session_id, AgentEvent::Queued { message: None });
+        tell(state, session_id, AgentEvent::UserMessage { text, attachments, images: vec![], origin: None, sent_id: None });
+        tell(state, session_id, AgentEvent::Notice { message: "Message non envoyé : tout a été arrêté.".into() });
+    }
+    cancel(state, session_id);
+}
+
+/// Arrête tout ce que fait Willy : les tours de toutes les sessions, les objectifs et la machine.
+pub async fn stop_all(state: &Arc<AppState>) -> Result<()> {
+    // Les objectifs d'abord : un réveil ne doit pas relancer ce qui vient de s'arrêter.
+    let paused = crate::objectives::stop_all(state).await;
+    for id in state.running() {
+        halt(state, &id);
+    }
+    paused
+}
+
 /// Crée une session, isolée dans son propre worktree git si `isolated`.
 pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: bool) -> Result<Session> {
     let session = state.store.create_session(project_id)?;

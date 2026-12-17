@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
-import { ago } from "../appHelpers";
+import { ago } from "../time";
 import { Branch, Chat, FileIcon, Search } from "./icons";
 import { Kbd } from "./Kbd";
 

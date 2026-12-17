@@ -2,30 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type Changes, type Session } from "../api";
 import { Branch, FileIcon, Refresh, Spinner } from "./icons";
 import { Dialog } from "./Dialog";
-
-interface FileDiff {
-  path: string;
-  lines: string[];
-}
-
-/** Découpe un diff unifié en un bloc par fichier. */
-export function parseDiff(diff: string): FileDiff[] {
-  const files: FileDiff[] = [];
-  let cur: FileDiff | null = null;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
-      const m = / b\/(.+)$/.exec(line);
-      cur = { path: m ? m[1] : line, lines: [] };
-      files.push(cur);
-      continue;
-    }
-    if (!cur) continue;
-    if (line.startsWith("+++ b/")) cur.path = line.slice(6);
-    if (/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity|rename )/.test(line)) continue;
-    cur.lines.push(line);
-  }
-  return files;
-}
+import { parseDiff } from "../diff";
 
 /** Les lignes d'un diff, ajouts en vert et retraits en rouge. */
 export function DiffLines({ lines }: { lines: string[] }) {

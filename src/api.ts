@@ -383,8 +383,11 @@ export type AgentEvent =
   | { type: "assistant_end" }
   | { type: "tool_call"; id: string; name: string; arguments: string }
   | { type: "tool_result"; id: string; content: string; is_error: boolean; images?: string[] }
-  /** `call` : l'appel d'outil sous lequel la montrer. */
-  | { type: "permission_request"; request_id: string; call?: string; tool: string; title: string; detail: string }
+  /**
+   * `call` : l'appel d'outil sous lequel la montrer. `ordinary` : la modification d'un fichier ordinaire du
+   * projet ; le téléphone demande Face ID pour tout le reste.
+   */
+  | { type: "permission_request"; request_id: string; call?: string; tool: string; title: string; detail: string; ordinary?: boolean }
   | { type: "permission_resolved"; request_id: string; allowed: boolean }
   /** Un message vient d'être enregistré ; `origin` : d'un superviseur ou d'un réveil, pas de l'utilisateur. */
   | { type: "user_message"; text: string; attachments?: string[]; images?: string[]; origin?: string; sent_id?: string }
