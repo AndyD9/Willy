@@ -48,17 +48,21 @@ function ConfirmDialog({ opts, onDone }: { opts: ConfirmOptions; onDone: (ok: bo
  * Renvoie la fonction qui ouvre la fenêtre (une promesse du choix) et l'élément à afficher.
  */
 export function useConfirm(): [(o: ConfirmOptions) => Promise<boolean>, ReactNode] {
-  const [state, setState] = useState<{ opts: ConfirmOptions; resolve: (ok: boolean) => void } | null>(null);
+  // Une erreur peut arriver pendant une question : chacune attend son tour, et aura sa réponse.
+  const [queue, setQueue] = useState<{ id: number; opts: ConfirmOptions; resolve: (ok: boolean) => void }[]>([]);
+  const asked = useRef(0);
   const ask = useCallback(
-    (opts: ConfirmOptions) => new Promise<boolean>((resolve) => setState({ opts, resolve })),
+    (opts: ConfirmOptions) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { id: ++asked.current, opts, resolve }])),
     [],
   );
-  const node = state && (
+  const current = queue[0];
+  const node = current && (
     <ConfirmDialog
-      opts={state.opts}
+      key={current.id}
+      opts={current.opts}
       onDone={(ok) => {
-        state.resolve(ok);
-        setState(null);
+        current.resolve(ok);
+        setQueue((q) => q.filter((x) => x !== current));
       }}
     />
   );

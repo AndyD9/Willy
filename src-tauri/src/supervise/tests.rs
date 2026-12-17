@@ -21,8 +21,7 @@ struct Harness {
 
 impl Harness {
     async fn start(mock: &MockLlm) -> Harness {
-        let dir = std::env::temp_dir().join(format!("willy-sup-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         store.add_project(dir.to_str().unwrap()).unwrap();
         store.save_settings(&Settings::single("openai", &mock.url, "mock", 32768)).unwrap();
@@ -131,7 +130,7 @@ async fn a_cli_agent_starts_watches_steers_and_refuses() {
     let seen = h.wait_for(&session, &mut since, "turn ended").await;
     assert!(seen.contains("permission") && seen.contains("denied"), "{seen}");
     assert!(seen.contains("supervisor (test-cli): Ne supprime rien"), "{seen}");
-    assert!(seen.contains("model: Fini."), "{seen}");
+    assert!(seen.contains("model (Zabrico): Fini."), "{seen}");
 
     // Le modèle a reçu la raison du refus, puis le recadrage, avant sa deuxième réponse.
     let second = mock.requests.lock().unwrap()[1].clone();

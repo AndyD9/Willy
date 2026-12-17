@@ -152,9 +152,8 @@ mod tests {
     use std::os::unix::fs::MetadataExt;
 
     fn temp() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-image-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+
+        crate::testing::temp_dir()
     }
 
     /// Une archive .tar.xz qui contient `disk.raw` : 64 Mio, des données au début et à la fin,

@@ -10,6 +10,10 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+/// Délai pour lister les modèles : l'utilisateur l'a demandé et attend, mais une adresse qui ne répond pas
+/// ne laisse pas « Vérification… » à l'écran.
+const LIST_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Délai d'une question au serveur avant un tour : un serveur muet ne doit pas le retarder.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Un serveur sans rien de reconnaissable est réexaminé au bout de ce délai.
@@ -81,7 +85,7 @@ fn writes_text(entry: &Value) -> bool {
 /// Une clé refusée se dit ici, plutôt qu'au premier message. Tout autre échec ne prouve rien contre elle.
 async fn check_key(http: &reqwest::Client, s: &Server) -> Result<()> {
     let Some(path) = extras::key_check(&s.base_url).filter(|_| !s.api_key.trim().is_empty()) else { return Ok(()) };
-    let asked = get_json(with_auth(http.get(format!("{}/{path}", base(&s.base_url))), &s.api_key)).await;
+    let asked = get_json(with_auth(http.get(format!("{}/{path}", base(&s.base_url))), &s.api_key).timeout(LIST_TIMEOUT)).await;
     match asked {
         Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.status == 401) => Err(e),
         _ => Ok(()),
@@ -91,14 +95,14 @@ async fn check_key(http: &reqwest::Client, s: &Server) -> Result<()> {
 pub async fn list_models(http: &reqwest::Client, s: &Server) -> Result<Vec<String>> {
     let base = base(&s.base_url);
     let mut names: Vec<String> = if s.provider == "ollama" {
-        let v = get_json(http.get(format!("{base}/api/tags"))).await?;
+        let v = get_json(http.get(format!("{base}/api/tags")).timeout(LIST_TIMEOUT)).await?;
         v["models"]
             .as_array()
             .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
             .unwrap_or_default()
     } else {
         check_key(http, s).await?;
-        let v = get_json(with_auth(http.get(format!("{base}/models")), &s.api_key)).await?;
+        let v = get_json(with_auth(http.get(format!("{base}/models")), &s.api_key).timeout(LIST_TIMEOUT)).await?;
         let list = v["data"].as_array().map(Vec::as_slice).unwrap_or_default();
         keep_catalog(&base, list);
         list.iter().filter(|m| writes_text(m)).filter_map(|m| m["id"].as_str().map(String::from)).collect()
@@ -126,20 +130,30 @@ pub struct ServerInfo {
     pub price: Option<Price>,
 }
 
+fn fit(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 impl ServerInfo {
-    /// Le contexte à utiliser, d'après ce que le serveur annonce ; `current` s'il n'annonce rien.
+    /// Le contexte à utiliser avec ce modèle, d'après ce que le serveur annonce ; `current` s'il n'annonce rien.
     pub fn context_for(&self, current: u32) -> u32 {
-        let fit = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-        let window = self.context_window.filter(|c| *c > 0).map_or(current, fit);
+        let window = self.announced(current);
         self.max_context.filter(|m| *m > 0).map_or(window, |m| window.min(fit(m)))
     }
 
-    /// Reporte ce que le serveur annonce dans ses réglages. Renvoie true si quelque chose a changé.
+    /// Le contexte avec lequel le serveur tourne, sinon `current`.
+    fn announced(&self, current: u32) -> u32 {
+        self.context_window.filter(|c| *c > 0).map_or(current, fit)
+    }
+
+    /// Reporte ce que le serveur annonce dans ses réglages. Renvoie true si quelque chose a changé. La
+    /// limite d'un modèle (`max_context`) n'y entre pas : le contexte demandé resterait au plus petit
+    /// modèle essayé. Elle va au rôle qui l'emploie (voir `sync_servers`).
     pub fn apply(&self, s: &mut Server) -> bool {
         let before = (s.context_window, s.slots);
-        s.context_window = self.context_for(s.context_window);
+        s.context_window = self.announced(s.context_window);
         if let Some(n) = self.slots.filter(|n| *n > 0) {
-            s.slots = u32::try_from(n).unwrap_or(u32::MAX);
+            s.slots = fit(n);
         }
         before != (s.context_window, s.slots)
     }
@@ -268,14 +282,15 @@ fn told_by(info: &ServerInfo) -> Told {
 /// Un autre rôle qui y utilise un autre modèle garde le sien à part : LM Studio et Ollama ont un
 /// contexte par modèle.
 pub async fn sync_servers(http: &reqwest::Client, settings: &mut Settings) -> bool {
-    // Par serveur : le modèle qui a fixé son contexte, et le contexte demandé avant cette lecture.
-    let mut first: HashMap<String, (String, u32, Told)> = HashMap::new();
+    // Par serveur : le modèle qui a fixé son contexte, le contexte demandé avant cette lecture, et le
+    // contexte propre à ce modèle s'il en accepte moins.
+    let mut first: HashMap<String, (String, u32, Option<u32>, Told)> = HashMap::new();
     let mut changed = false;
     for role in RoleName::AGENTS {
         let (server, model) = settings.role_target(role);
         let (own, told) = match first.get(&server.id) {
-            Some((primary, _, told)) if *primary == model => (None, *told),
-            Some((_, asked, _)) => {
+            Some((primary, _, own, told)) if *primary == model => (*own, *told),
+            Some((_, asked, ..)) => {
                 let info = server_info(http, &server, &model, false).await;
                 let shared = settings.server(&server.id).map_or(*asked, |s| s.context_window);
                 (Some(info.context_for(*asked)).filter(|own| *own != shared), told_by(&info))
@@ -283,11 +298,13 @@ pub async fn sync_servers(http: &reqwest::Client, settings: &mut Settings) -> bo
             None => {
                 let info = server_info(http, &server, &model, false).await;
                 let told = told_by(&info);
-                first.insert(server.id.clone(), (model.clone(), server.context_window, told));
+                let mut own = None;
                 if let Some(s) = settings.servers.iter_mut().find(|s| s.id == server.id) {
                     changed |= info.apply(s);
+                    own = Some(info.context_for(s.context_window)).filter(|own| *own != s.context_window);
                 }
-                (None, told)
+                first.insert(server.id.clone(), (model.clone(), server.context_window, own, told));
+                (own, told)
             }
         };
         let r = settings.role_mut(role);
@@ -449,10 +466,16 @@ mod tests {
         let mut s = Server { provider: "ollama".into(), base_url: url, context_window: 16384, ..Server::default() };
         let info = server_info(&reqwest::Client::new(), &s, "qwen", false).await;
         assert_eq!((info.context_window, info.max_context), (None, Some(8192)));
-        assert!(info.apply(&mut s));
-        assert_eq!(s.context_window, 8192);
+        assert_eq!(info.context_for(16384), 8192);
         // Un contexte demandé plus petit que la limite du modèle est gardé.
-        s.context_window = 4096;
+        assert_eq!(info.context_for(4096), 4096);
+
+        // Le petit modèle travaille avec sa limite ; le contexte demandé reste pour le suivant.
+        let mut settings = Settings::single("ollama", &s.base_url, "petit", 16384);
+        assert!(sync_servers(&reqwest::Client::new(), &mut settings).await);
+        assert_eq!((settings.servers[0].context_window, settings.endpoint(RoleName::Main).context_window), (16384, 8192));
+        assert_eq!(settings.endpoint(RoleName::Subagent).context_window, 8192);
+        assert!(!sync_servers(&reqwest::Client::new(), &mut settings).await);
         assert!(!info.apply(&mut s));
     }
 

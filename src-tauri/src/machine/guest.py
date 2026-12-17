@@ -11,6 +11,7 @@
 # l'écran de la machine.
 
 import base64
+import codecs
 import json
 import os
 import signal
@@ -125,12 +126,16 @@ def op_exec(conn, req):
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
 
-    def flush():
+    # Un morceau peut finir au milieu d'une lettre accentuée : le décodeur garde ses octets.
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def flush(final=False):
         with lock:
             data = b"".join(chunks)
             chunks.clear()
-        if data:
-            send(conn, {"out": data.decode("utf-8", "replace")})
+        text = decoder.decode(data, final)
+        if text:
+            send(conn, {"out": text})
 
     start = time.monotonic()
     timed_out = False
@@ -145,7 +150,7 @@ def op_exec(conn, req):
         flush()
         time.sleep(0.05)
     reader.join(0.3)
-    flush()
+    flush(final=True)
     # Tuée par un signal : pas de code de sortie (Python le rend négatif).
     code = proc.returncode if proc.returncode >= 0 else None
     send(conn, {"ok": True, "exit": code, "timeout": timed_out})

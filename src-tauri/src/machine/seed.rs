@@ -326,8 +326,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn iso_is_built_with_hdiutil() {
-        let dir = std::env::temp_dir().join(format!("willy-seed-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let host = Host { keyboard: ("us".into(), "".into()), locale: "en_US.UTF-8".into(), timezone: None };
         let iso = build_iso(&dir, &host, "essai").unwrap();
         let bytes = std::fs::read(&iso).unwrap();

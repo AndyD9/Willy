@@ -60,12 +60,10 @@ impl Account {
                     self.entries.push(format!("{name}: {}", crate::tools::clip(m.content.trim(), REPLY_CHARS)));
                 }
                 for call in &m.tool_calls {
-                    let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+                    let args = crate::tools::parse_args(&call.arguments).unwrap_or_default();
                     let ok = !failed.contains(call.id.as_str());
-                    if ok && matches!(call.name.as_str(), "write_file" | "edit_file")
-                        && let Some(path) = args["path"].as_str()
-                    {
-                        self.files.insert(path.to_string());
+                    if ok {
+                        self.files.extend(crate::tools::written_paths(&call.name, &args));
                     }
                     self.entries.push(tool_line(&call.name, &args, ok));
                 }

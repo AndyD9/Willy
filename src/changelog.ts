@@ -37,6 +37,13 @@ export const UPCOMING: string[] = [
   "Demandes d'autorisation : les caractères invisibles se voient, et une modification hors du projet est signalée.",
   "Arrêt d'urgence : un message en attente ne relance plus un tour juste après.",
   "Dans le fil, chaque outil a un nom lisible : écran de la machine, canevas, objectifs et réveils compris.",
+  "Ce que tu écris dans une session t'y attend quand tu passes à une autre.",
+  "Une demande d'accord ne s'accepte plus par accident : une touche déjà enfoncée, ou tapée à l'instant où elle arrive, ne compte pas.",
+  "Un tour que tu arrêtes le dit sans alarme, et se relance d'un clic. Une commande arrêtée s'arrête avec tout ce qu'elle avait lancé.",
+  "Willy s'ouvre sur tes projets même si le serveur du modèle est éteint, et la fenêtre ne se fige plus pendant un retour en arrière ou une recherche.",
+  "Un PDF abîmé dans tes documents ne ferme plus Willy.",
+  "Retirer un dossier arrête ce qui y travaillait. Ce qui échoue le dit, au lieu de ne rien faire.",
+  "Menus et fenêtres se parcourent au clavier : flèches, Tab et Échap.",
 ];
 
 /**

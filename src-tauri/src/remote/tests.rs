@@ -25,8 +25,7 @@ impl Drop for Mac {
 
 impl Mac {
     async fn new(mock: &MockLlm) -> Mac {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap().id;
         let session = store.create_session(&project).unwrap().id;

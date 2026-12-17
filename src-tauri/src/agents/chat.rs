@@ -19,12 +19,13 @@ use crate::rounds::Cue;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
+use tokio::time::Instant;
 
 /// Valeur de `ExternalAgent::chat` pour le protocole de Claude Code.
 pub const CLAUDE: &str = "claude";
@@ -149,6 +150,8 @@ pub struct Translator {
     /// Chaque outil appelé : son nom affiché (pour nommer son résultat) et le fil où il est
     /// (pour y poser la demande d'autorisation).
     tools: HashMap<String, (String, Option<String>)>,
+    /// Ceux qui n'ont pas encore rendu leur résultat.
+    waiting: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -178,7 +181,30 @@ impl Translator {
             auth_failed: false,
             streamed: HashMap::new(),
             tools: HashMap::new(),
+            waiting: BTreeSet::new(),
         }
+    }
+
+    /// Le tour s'est arrêté en route : le texte déjà affiché est gardé, et un outil resté sans résultat
+    /// en reçoit un, comme pour les autres agents (`reply.rs`).
+    pub fn finish(&mut self) -> Vec<Step> {
+        let mut steps = vec![];
+        for (parent, shown) in std::mem::take(&mut self.streamed) {
+            if !shown.text.trim().is_empty() {
+                let message = Message { role: "assistant".into(), content: shown.text, ..Default::default() };
+                steps.push(Step::Store(parent, Box::new(message), AgentEvent::AssistantEnd));
+            } else if !shown.thinking.is_empty() {
+                steps.push(Step::Emit(parent, AgentEvent::AssistantEnd));
+            }
+        }
+        for id in std::mem::take(&mut self.waiting) {
+            let (name, parent) = self.tools.get(&id).cloned().unwrap_or_default();
+            let content = "interrompu".to_string();
+            let message = Message::tool_result(&id, &name, content.clone(), true);
+            let event = AgentEvent::ToolResult { id, content, is_error: true, images: vec![] };
+            steps.push(Step::Store(parent, Box::new(message), event));
+        }
+        steps
     }
 
     pub fn read(&mut self, v: &Value) -> Vec<Step> {
@@ -268,6 +294,7 @@ impl Translator {
                     let id = block["id"].as_str().unwrap_or_default().to_string();
                     let (name, args) = translate_tool(&self.roots, block["name"].as_str().unwrap_or_default(), &block["input"]);
                     self.tools.insert(id.clone(), (name.clone(), parent.clone()));
+                    self.waiting.insert(id.clone());
                     let arguments = args.to_string();
                     // Une réflexion affichée sans texte reste ouverte : on la ferme avant la carte.
                     steps.push(Step::Emit(parent.clone(), AgentEvent::AssistantEnd));
@@ -294,6 +321,7 @@ impl Translator {
                 continue;
             }
             let id = block["tool_use_id"].as_str().unwrap_or_default();
+            self.waiting.remove(id);
             let text = crate::tools::clip(&result_text(&block["content"]), super::RESULT_CHARS);
             let is_error = block["is_error"].as_bool().unwrap_or(false);
             let name = self.tools.get(id).map(|(name, _)| name.clone()).unwrap_or_default();
@@ -431,10 +459,12 @@ fn is_wrong_start(said: &str) -> bool {
     said.contains("No conversation found") || said.contains("is already in use")
 }
 
-async fn send(stdin: &mut ChildStdin, value: Value) -> Result<()> {
-    stdin.write_all(format!("{value}\n").as_bytes()).await?;
-    stdin.flush().await?;
-    Ok(())
+/// Un CLI mort ferme son entrée : la suite de sa sortie le dira, et sa sortie d'erreur pourquoi. Un
+/// envoi manqué n'est donc pas une erreur ici.
+async fn send(stdin: &mut ChildStdin, value: Value) {
+    if stdin.write_all(format!("{value}\n").as_bytes()).await.is_ok() {
+        let _ = stdin.flush().await;
+    }
 }
 
 /// La commande d'un tour : le CLI en mode JSON, lancé comme dans le terminal de l'utilisateur.
@@ -507,11 +537,11 @@ async fn apply(ctx: &Ctx, talk: &Talk<'_>, stdin: &mut ChildStdin, step: Step) -
         }
         Step::Ask(ask) => {
             let response = decide(ctx, &ask).await;
-            send(stdin, control_response(&ask.request_id, response)).await?;
+            send(stdin, control_response(&ask.request_id, response)).await;
         }
         Step::Unsupported(request_id) => {
             let error = json!({ "subtype": "error", "request_id": request_id, "error": "not supported by Willy" });
-            send(stdin, json!({ "type": "control_response", "response": error })).await?;
+            send(stdin, json!({ "type": "control_response", "response": error })).await;
         }
         Step::Finished(result) => return Ok(Some(result)),
     }
@@ -525,26 +555,25 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("entrée du CLI indisponible"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie du CLI indisponible"))?;
     let (errors, mut reading) = super::collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);
-    send(&mut stdin, json!({ "type": "user", "message": { "role": "user", "content": talk.prompt } })).await?;
+    send(&mut stdin, json!({ "type": "user", "message": { "role": "user", "content": talk.prompt } })).await;
 
     let mut lines = BufReader::new(stdout).lines();
     let mut translator = Translator::new(&ctx.root, &agent.name);
-    let mut finished: Option<Result<(), String>> = None;
-    let mut stopping = false;
+    let mut stop_by: Option<Instant> = None;
     // Ce qui n'est pas du JSON : un message du shell de connexion, ou une erreur du CLI.
     let mut noise = String::new();
-    while finished.is_none() {
+    let answered = async { loop {
         let line = tokio::select! {
             line = lines.next_line() => line?,
-            _ = ctx.cancel.cancelled(), if !stopping => {
-                stopping = true;
+            _ = ctx.cancel.cancelled(), if stop_by.is_none() => {
+                stop_by = Some(Instant::now() + STOP_GRACE);
                 let interrupt = json!({ "type": "control_request", "request_id": "willy-stop", "request": { "subtype": "interrupt" } });
-                let _ = send(&mut stdin, interrupt).await;
+                send(&mut stdin, interrupt).await;
                 continue;
             }
-            _ = tokio::time::sleep(STOP_GRACE), if stopping => break,
+            _ = tokio::time::sleep_until(stop_by.unwrap_or_else(Instant::now)), if stop_by.is_some() => return Ok(None),
         };
-        let Some(line) = line else { break };
+        let Some(line) = line else { return Ok(None) };
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             if noise.len() < super::KEPT_BYTES {
                 noise.push_str(&line);
@@ -552,10 +581,18 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
             }
             continue;
         };
+        let mut finished = None;
         for step in translator.read(&event) {
-            if let Some(result) = apply(ctx, talk, &mut stdin, step).await? {
-                finished = Some(result);
-            }
+            finished = apply(ctx, talk, &mut stdin, step).await?.or(finished);
+        }
+        if finished.is_some() {
+            return Ok(finished);
+        }
+    } };
+    let answered: Result<Option<Result<(), String>>> = answered.await;
+    if !matches!(answered, Ok(Some(Ok(())))) {
+        for step in translator.finish() {
+            apply(ctx, talk, &mut stdin, step).await?;
         }
     }
     // Entrée fermée : le CLI se termine. S'il traîne (ou s'il a été arrêté), on le tue.
@@ -573,7 +610,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
     if !translator.started && is_wrong_start(&said) {
         return Ok(Outcome::WrongStart);
     }
-    match finished {
+    match answered? {
         Some(Ok(())) => Ok(Outcome::Done),
         Some(Err(message)) => bail!(message),
         None => {

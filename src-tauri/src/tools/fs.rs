@@ -369,8 +369,7 @@ mod tests {
         let secrets = willy_dir().join("secrets.json");
         // Par le rangement commun : d'autres tests se servent du même fichier au même moment.
         crate::secrets::store().put("test:lecture", "introuvable").unwrap();
-        let root = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::testing::temp_dir();
         std::os::unix::fs::symlink(&secrets, root.join("notes.txt")).unwrap();
         for path in [secrets.to_str().unwrap(), "notes.txt"] {
             assert!(read_file(&json!({"path": path}), &root).await.unwrap_err().to_string().contains("secrets"), "{path}");
@@ -384,8 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_file_says_why_it_cannot_read_an_image_or_a_binary() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         std::fs::write(dir.join("shot.PNG"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
         std::fs::write(dir.join("data.bin"), [0xff, 0xfe, 0x00]).unwrap();
 

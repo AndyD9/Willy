@@ -262,8 +262,8 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
 /// La marche à suivre quand l'erreur dit que l'agent demande une connexion.
 fn login_hint(agent: &ExternalAgent, error: &str) -> Option<String> {
     let lower = error.to_lowercase();
-    let asks = ["auth", "log in", "login"].iter().any(|word| lower.contains(word));
-    asks.then(|| rpc::not_connected(agent, &agent.command))
+    let asks = ["authentica", "auth required", "auth_required", "unauthorized", "log in", "login"].iter().any(|word| lower.contains(word));
+    asks.then(|| format!("{} (Il dit : {error})", rpc::not_connected(agent, &agent.command)))
 }
 
 fn opening_error(agent: &ExternalAgent, error: &str) -> String {
@@ -292,12 +292,16 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, cue: Cue) -> Result<()> {
     if let Some(relay) = &relay {
         super::relay::announce(ctx, relay);
     }
-    if seen.is_none() {
-        // Le protocole n'a pas de place pour des consignes : elles ouvrent la conversation.
-        prompt.insert_str(0, &format!("[Willy] {}\n\n", ctx.settings.known_bot(&ctx.bot)?.introduction()));
+    let introduction = ctx.settings.known_bot(&ctx.bot)?.introduction();
+    if seen.is_none() || conn.introduction != introduction {
+        // Le protocole n'a pas de place pour des consignes : elles ouvrent la conversation, et se
+        // redisent si l'utilisateur change la fiche du bot.
+        prompt.insert_str(0, &format!("[Willy] {introduction}\n\n"));
+        conn.introduction = introduction;
     }
 
     let outcome = converse(ctx, agent, &mut conn, &prompt, opening.said).await;
+    connections.rest(ctx, &mut conn);
     if !conn.alive() {
         connections.close(&ctx.session_id, Some(&ctx.bot));
     }
@@ -327,17 +331,14 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
     super::told(ctx, said)?;
     let mut translator = Translator::new(&ctx.root);
     let mut stop_by = None;
-    let stopped = loop {
-        let message = match conn.hear(ctx, &mut stop_by).await {
-            Ok(Some(message)) => message,
-            Ok(None) => {
-                let _ = conn.notify("session/cancel", json!({ "sessionId": conn.conversation })).await;
-                continue;
-            }
-            Err(e) => break Err(e),
+    // Quoi qu'il arrive en route, `finish` garde ensuite ce qui a été affiché.
+    let answered = async { loop {
+        let Some(message) = conn.hear(ctx, &mut stop_by).await? else {
+            let _ = conn.notify("session/cancel", json!({ "sessionId": conn.conversation })).await;
+            continue;
         };
         if let Some(result) = response_to(&message, asked) {
-            break result;
+            return result;
         }
         match message["method"].as_str() {
             Some("session/update") => apply(ctx, translator.update(&message["params"]["update"]))?,
@@ -358,12 +359,14 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
             }
             _ => conn.refuse(&message).await?,
         }
-    };
-    apply(ctx, translator.finish())?;
+    } };
+    let stopped: Result<Value> = answered.await;
+    let finished = apply(ctx, translator.finish());
     if ctx.cancel.is_cancelled() {
         bail!("interrompu");
     }
     let result = stopped.map_err(|e| anyhow!(turn_error(agent, &format!("{e:#}"))))?;
+    finished?;
     match result["stopReason"].as_str() {
         Some("end_turn") | None => Ok(()),
         Some("cancelled") => bail!("interrompu"),

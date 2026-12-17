@@ -45,11 +45,11 @@ export function modelOn(s: Settings, serverId: string): string | undefined {
   return undefined;
 }
 
-/** Contexte à retenir d'après ce que le serveur annonce ; `current` s'il n'annonce rien. */
-export function detectedContext(info: ServerInfo, current: number): number {
-  const window = info.context_window || current;
-  return info.max_context ? Math.min(window, info.max_context) : window;
-}
+/**
+ * Contexte à retenir d'après ce que le serveur annonce ; `current` s'il n'annonce rien. La limite d'un modèle
+ * n'y entre pas : elle vaut pour ceux qui l'emploient, et le cœur s'en charge (llm/server.rs, `sync_servers`).
+ */
+export const detectedContext = (info: ServerInfo, current: number) => info.context_window || current;
 
 /** D'où vient un serveur : un logiciel chez soi, ou un fournisseur en ligne. */
 export interface Software {

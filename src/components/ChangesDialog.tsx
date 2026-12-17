@@ -3,6 +3,7 @@ import { api, type Changes, type Session } from "../api";
 import { Branch, FileIcon, Refresh, Spinner } from "./icons";
 import { Dialog } from "./Dialog";
 import { parseDiff } from "../diff";
+import { visible } from "../visible";
 
 /** Les lignes d'un diff, ajouts en vert et retraits en rouge. */
 export function DiffLines({ lines }: { lines: string[] }) {
@@ -21,7 +22,8 @@ export function DiffLines({ lines }: { lines: string[] }) {
                   : "text-muted"
           }`}
         >
-          {l || " "}
+          {/* Un caractère invisible ou qui retourne le texte se voit : c'est ici qu'on relit. */}
+          {visible(l) || " "}
         </div>
       ))}
     </pre>

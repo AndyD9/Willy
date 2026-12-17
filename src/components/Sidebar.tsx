@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
+import { useMenuKeys } from "../hooks/useMenuKeys";
 import type { Folds } from "../hooks/useFolds";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { Lead, LeadChoice } from "../bots";
@@ -106,6 +107,7 @@ const MENU_GAP = 8;
  */
 function SideMenu({ className, children }: { className: string; children: ReactNode }) {
   const menu = useRef<HTMLDivElement>(null);
+  useMenuKeys(true, menu);
   useLayoutEffect(() => {
     const el = menu.current!;
     const row = el.parentElement!.getBoundingClientRect();

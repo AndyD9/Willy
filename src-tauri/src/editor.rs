@@ -74,9 +74,8 @@ mod tests {
     use super::*;
 
     fn dir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("willy-editor-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+
+        crate::testing::temp_dir()
     }
 
     #[test]

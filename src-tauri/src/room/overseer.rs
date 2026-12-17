@@ -289,7 +289,8 @@ async fn start(state: &Arc<AppState>, room: &str, bot: &str, args: &Value) -> Re
         let why = format!("You already started {} since the user wrote, the most allowed, so this one waits for them.", settings.overseer_launches);
         return Ok(offer(state, room, bot, plan)?.told(&settings, &why));
     }
-    let proposal = offer(state, room, bot, plan)?;
+    // Elle part seule : les propositions qui attendent l'utilisateur ne la retiennent pas.
+    let proposal = add(state, room, bot, plan)?;
     let session = match launch(state, &proposal.id, None).await {
         Ok(session) => session,
         Err(e) => {
@@ -370,15 +371,18 @@ fn same_path(text: &str) -> String {
 
 /// Ce à quoi seul l'utilisateur répond, quoi qu'il ait permis : tout ce qui n'est pas une commande (un
 /// fichier hors du projet, une page du web, un connecteur), une commande qui fusionne ou publie une branche, et
-/// une commande qui nomme le vrai dossier du projet : la session a sa copie, elle n'a rien à y faire.
+/// une commande qui nomme le vrai dossier du projet : la session a sa copie, elle n'a rien à y faire. Une
+/// commande trop longue pour être montrée en entier aussi : ce qui en manque peut être l'un des trois.
 fn left_to_user(tool: &str, command: &str, project: &str) -> bool {
     let words: Vec<&str> = command.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_')).collect();
-    let moves_branch = words.contains(&"git") && words.iter().any(|w| matches!(*w, "merge" | "push" | "pull" | "rebase"));
+    let moves = |w: &&str| matches!(*w, "merge" | "push" | "pull" | "fetch" | "rebase" | "cherry-pick" | "update-ref" | "symbolic-ref");
+    let sets_branch = words.contains(&"branch") && words.iter().any(|w| matches!(*w, "-f" | "--force" | "-d" | "-D" | "--delete" | "-m" | "-M" | "--move"));
+    let moves_branch = words.contains(&"git") && (words.iter().any(moves) || sets_branch);
     let in_home = crate::tools::home_dir().and_then(|home| Some(PathBuf::from(project).strip_prefix(home).ok()?.display().to_string()));
     let written = same_path(command);
     let in_project = [Some(project.to_string()), in_home].into_iter().flatten().any(|path| !path.is_empty() && written.contains(&same_path(&path)));
     // `gh` publie et fusionne sans passer par git.
-    !matches!(tool, "bash" | "server_start") || moves_branch || in_project || words.contains(&"gh")
+    !matches!(tool, "bash" | "server_start") || moves_branch || in_project || words.contains(&"gh") || crate::tools::is_clipped(command)
 }
 
 fn answer(state: &AppState, session: &str, bot: &str, args: &Value) -> Result<String> {
@@ -452,10 +456,21 @@ mod tests {
 
     #[test]
     fn branches_and_anything_but_commands_stay_with_the_user() {
-        for command in ["git merge x", "cd .. && git -C repo push", "/usr/bin/git pull", "gh pr merge 3"] {
+        let long = crate::tools::clip(&format!("{}\ngit push\n{}", "echo a\n".repeat(900), "echo b\n".repeat(900)), 4_000);
+        assert!(!long.contains("push"));
+        for command in [
+            "git merge x",
+            "cd .. && git -C repo push",
+            "/usr/bin/git pull",
+            "gh pr merge 3",
+            "git branch -f main HEAD",
+            "git update-ref refs/heads/main HEAD",
+            "git fetch . HEAD:main",
+            &long,
+        ] {
             assert!(left_to_user("bash", command, "/p/meteo"), "{command}");
         }
-        for command in ["pytest", "git status && git commit -m ok", "python3 merge.py"] {
+        for command in ["pytest", "git status && git commit -m ok", "python3 merge.py", "git branch"] {
             assert!(!left_to_user("bash", command, "/p/meteo"), "{command}");
         }
         assert!(left_to_user("web_fetch", "https://example.org", "/p/meteo"));
@@ -467,7 +482,7 @@ mod tests {
         assert!(!left_to_user("bash", "cp NOTES.md docs/", "/p/meteo"));
         let home = crate::tools::home_dir().unwrap();
         let project = home.join("Documents/meteo").display().to_string();
-        for command in ["cp a ~/Documents/meteo/", "cp a $HOME/Documents/meteo/"] {
+        for command in ["cp a ~/Documents/meteo/", "cp a $HOME/Documents/meteo/", "cp a ~/documents/Meteo/"] {
             assert!(left_to_user("bash", command, &project), "{command}");
         }
         for (command, project) in [

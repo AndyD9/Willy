@@ -88,7 +88,7 @@ pub struct AppState {
     /// Demandes d'autorisation en attente de réponse de l'utilisateur.
     pub pending: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
     /// Projets en cours d'indexation (une seule indexation à la fois par projet).
-    pub indexing: Mutex<HashSet<String>>,
+    indexing: Mutex<HashSet<String>>,
     /// Serveurs MCP lancés.
     pub mcp: crate::mcp::Manager,
     /// Ce qui se passe, pour la fenêtre et les autres clients ; sans abonné pour `willy run`.
@@ -124,7 +124,29 @@ pub struct AppState {
     pub remote: crate::remote::Service,
 }
 
+/// Une indexation en cours : elle est finie quand ceci disparaît, même sur une erreur ou un arrêt.
+pub struct Indexing {
+    state: Arc<AppState>,
+    project: String,
+}
+
+impl Drop for Indexing {
+    fn drop(&mut self) {
+        self.state.indexing.lock().unwrap().remove(&self.project);
+    }
+}
+
 impl AppState {
+    /// Réserve l'indexation du projet ; rien si elle tourne déjà.
+    pub fn start_indexing(self: &Arc<Self>, project: &str) -> Option<Indexing> {
+        let free = self.indexing.lock().unwrap().insert(project.to_string());
+        free.then(|| Indexing { state: self.clone(), project: project.to_string() })
+    }
+
+    pub fn is_indexing(&self, project: &str) -> bool {
+        self.indexing.lock().unwrap().contains(project)
+    }
+
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
         Self {
             store,
@@ -269,8 +291,7 @@ mod tests {
 
     #[test]
     fn a_deleted_session_leaves_nothing_behind() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let state = AppState::new(Store::open(&dir.join("t.db")).unwrap(), dir.clone());
         let token = CancellationToken::new();
         state.session("s", |s| {

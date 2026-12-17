@@ -189,9 +189,11 @@ impl Store {
     /// Ces nouvelles entrent dans le fil du salon.
     pub fn record_report(&self, room: &str, proposal: &str, text: &str) -> Result<()> {
         let message = Message { report: Some(proposal.into()), ..Message::user(text.into()) };
-        self.add_message(room, None, &message)?;
-        self.conn.lock().unwrap().execute("UPDATE proposals SET report=NULL WHERE id=?1 AND report=?2", [proposal, text])?;
-        Ok(())
+        self.together(|c| {
+            insert_message(c, room, None, &message)?;
+            c.execute("UPDATE proposals SET report=NULL WHERE id=?1 AND report=?2", [proposal, text])?;
+            Ok(())
+        })
     }
 }
 
@@ -201,8 +203,7 @@ mod tests {
 
     #[test]
     fn a_project_has_one_room_and_its_proposals_are_chosen_once() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap().id;
         assert!(store.room(&project).unwrap().is_none());

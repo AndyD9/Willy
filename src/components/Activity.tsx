@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
+import { formatTokens } from "../appHelpers";
 import type { Activity } from "../blocks";
 import { Dots } from "./Dots";
 import { toolLabel } from "./transcript/tools";
-
-const k = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k` : String(n);
 
 function duration(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -53,8 +51,8 @@ export function ActivityLine({ activity }: { activity: Activity }) {
   // L'avancement ne s'affiche que s'il reste à lire ; les chiffres sont au survol.
   const reading = activity.phase === "prompt" && p != null && p.total > 0;
   const detail = [
-    reading && `${k(read)} / ${k(toRead)} tokens à lire`,
-    reading && p.cache > 0 && `${k(p.cache)} repris du cache`,
+    reading && `${formatTokens(read)} / ${formatTokens(toRead)} tokens à lire`,
+    reading && p.cache > 0 && `${formatTokens(p.cache)} repris du cache`,
     (activity.phase === "thinking" || activity.phase === "writing") && speed != null && `≈ ${speed} tokens par seconde, d'après le texte reçu`,
   ].filter(Boolean);
 

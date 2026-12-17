@@ -3,8 +3,7 @@ use super::specs::*;
 
 #[test]
 fn addresses_are_completed_and_local_ones_recognised() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("ma page.html"), "<p>x</p>").unwrap();
     assert_eq!(target_url(&dir, "https://exemple.fr/a"), "https://exemple.fr/a");
     assert_eq!(target_url(&dir, " localhost:3000/x "), "http://localhost:3000/x");
@@ -85,8 +84,7 @@ async fn serve_site() -> String {
 #[ignore]
 async fn real_browser_fills_a_form_and_follows_the_pages() {
     let site = serve_site().await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let browsers = Browsers::default();
     let run = |tool: &'static str, args: Value| {
         let (browsers, dir) = (browsers.clone(), dir.clone());

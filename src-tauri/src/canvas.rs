@@ -63,6 +63,8 @@ pub struct FrameView {
 pub struct CanvasView {
     pub name: String,
     pub frames: Vec<FrameView>,
+    /// Pourquoi ses cadres ne se montrent pas : son `canvas.json` est illisible.
+    pub error: Option<String>,
 }
 
 fn canvas_dir(root: &Path, canvas: &str) -> PathBuf {
@@ -91,10 +93,7 @@ fn read_layout(root: &Path, canvas: &str) -> Result<Layout> {
 }
 
 fn write_layout(root: &Path, canvas: &str, layout: &Layout) -> Result<()> {
-    let dir = canvas_dir(root, canvas);
-    std::fs::create_dir_all(&dir)?;
-    let text = serde_json::to_string_pretty(layout)? + "\n";
-    std::fs::write(dir.join(LAYOUT), text).with_context(|| format!("impossible d'écrire {DIR}/{canvas}/{LAYOUT}"))
+    crate::json_file::write(&canvas_dir(root, canvas).join(LAYOUT), layout)
 }
 
 /// Le cadre nommé dans les arguments d'un outil, avec son canevas.
@@ -241,10 +240,13 @@ pub fn list(root: &Path) -> Vec<CanvasView> {
     names.sort();
     names
         .into_iter()
-        .filter_map(|name| {
-            let layout = read_layout(root, &name).ok()?;
+        .map(|name| {
+            let (layout, error) = match read_layout(root, &name) {
+                Ok(layout) => (layout, None),
+                Err(e) => (Layout::default(), Some(format!("{e:#}"))),
+            };
             let frames = layout.frames.into_iter().map(|frame| FrameView { version: version(&frame_path(root, &name, &frame.id)), frame }).collect();
-            Some(CanvasView { name, frames })
+            CanvasView { name, frames, error }
         })
         .collect()
 }

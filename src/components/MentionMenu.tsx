@@ -8,6 +8,10 @@ export const FileOrFolder = ({ path, className }: { path: string; className?: st
 /** Première phrase d'une fiche, pour rappeler à qui on s'adresse. */
 const gist = (card: string) => /^[^.\n]*/.exec(card.trim())![0];
 
+/** Le champ garde le curseur : c'est lui qui désigne la ligne choisie aux lecteurs d'écran. */
+export const MENTION_MENU = "mentions";
+export const mentionOption = (i: number) => `${MENTION_MENU}-${i}`;
+
 export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
   bots: MentionChoice[];
   files: string[];
@@ -17,6 +21,7 @@ export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
   onPick: (i: number) => void;
 }) {
   const option = (i: number) => ({
+    id: mentionOption(i),
     role: "option",
     "aria-selected": i === selected,
     onMouseEnter: () => onSelect(i),
@@ -28,7 +33,7 @@ export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
   });
   const tone = (i: number) => (i === selected ? "bg-hover text-fg" : "text-muted");
   return (
-    <div role="listbox" aria-label="Bots et fichiers" className="menu over-composer inset-x-0 max-h-96 overflow-auto">
+    <div id={MENTION_MENU} role="listbox" aria-label="Bots et fichiers" className="menu over-composer inset-x-0 max-h-96 overflow-auto">
       {bots.length > 0 && <div className="label px-3 pt-2 pb-1">Bots</div>}
       {bots.map((c, i) => (
         <button key={c.name} {...option(i)} className={`w-full flex items-center gap-3 h-10 px-2 rounded-sm text-left ${tone(i)}`}>

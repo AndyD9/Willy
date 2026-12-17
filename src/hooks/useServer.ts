@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { follow } from "../backend";
 import { api, serverOf, type Provider, type ServerInfo, type Settings } from "../api";
 import { hostOf } from "../appHelpers";
+import { patched, type Patch } from "../patch";
 
 /** État du serveur de modèles principal, affiché dans la barre latérale et l'accueil. */
 export interface ServerStatus {
@@ -41,23 +42,34 @@ export function useServer() {
     await done;
   }, []);
 
+  /** Numéro de la dernière vérification : la réponse d'une plus ancienne, sur un autre serveur, ne compte plus. */
+  const checks = useRef(0);
+
   /** Interroge le serveur de l'agent principal ; choisit un modèle s'il n'y en a pas encore. */
-  const checkServer = useCallback(async (base?: Settings) => {
-    let s = base ?? settingsRef.current;
-    if (!s) return;
+  const checkServer = useCallback(async () => {
+    const asked = settingsRef.current;
+    if (!asked) return;
+    const turn = ++checks.current;
+    const last = () => turn === checks.current;
     setChecking(true);
     try {
-      const m = await api.listModels(serverOf(s, "main"));
+      const m = await api.listModels(serverOf(asked, "main"));
+      if (!last()) return;
       setModels(m);
+      // Les réglages du moment : ils ont pu changer pendant que le serveur répondait.
+      let s = settingsRef.current ?? asked;
       if (!s.roles.main.model && m.length) {
         s = { ...s, roles: { ...s.roles, main: { ...s.roles.main, model: m[0] } } };
         await write(s);
       }
-      api.serverInfo(serverOf(s, "main"), s.roles.main.model).then(setServerInfo, () => setServerInfo(null));
+      api.serverInfo(serverOf(s, "main"), s.roles.main.model).then(
+        (info) => last() && setServerInfo(info),
+        () => last() && setServerInfo(null),
+      );
     } catch {
-      setModels([]);
+      if (last()) setModels([]);
     } finally {
-      setChecking(false);
+      if (last()) setChecking(false);
     }
   }, []);
 
@@ -89,11 +101,12 @@ export function useServer() {
     return () => window.removeEventListener("focus", onFocus);
   }, [checkServer]);
 
-  /** Chargement initial : les réglages, puis le serveur. */
+  /** Chargement initial : les réglages. Le serveur est interrogé ensuite, sans faire attendre : il peut être éteint. */
   async function loadSettings() {
     const s = await api.getSettings();
+    settingsRef.current = s;
     setSettings(s);
-    await checkServer(s);
+    void checkServer();
   }
 
   /** Enregistre des réglages ; le serveur principal est revérifié s'il change. */
@@ -101,11 +114,11 @@ export function useServer() {
     const before = settingsRef.current;
     await write(s);
     const main = (x: Settings) => JSON.stringify([serverOf(x, "main"), x.roles.main.model]);
-    if (!before || main(before) !== main(s)) checkServer(s);
+    if (!before || main(before) !== main(s)) checkServer();
   }
 
-  async function updateSettings(patch: Partial<Settings>) {
-    if (settingsRef.current) await saveSettings({ ...settingsRef.current, ...patch });
+  async function updateSettings(patch: Patch<Settings>) {
+    if (settingsRef.current) await saveSettings(patched(settingsRef.current, patch));
   }
 
   const mainServer = settings && serverOf(settings, "main");

@@ -104,8 +104,7 @@ mod tests {
 
     #[tokio::test]
     async fn relays_requests_and_keeps_the_mcp_session() {
-        let dir = std::env::temp_dir().join(format!("willy-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let state = Arc::new(AppState::new(Store::open(&dir.join("test.db")).unwrap(), dir.clone()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
@@ -145,8 +144,7 @@ mod tests {
 
     #[test]
     fn a_disabled_server_is_explained() {
-        let dir = std::env::temp_dir().join(format!("willy-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         store.save_settings(&Settings { supervise_enabled: false, ..store.settings().unwrap() }).unwrap();
         assert!(target(&store).unwrap_err().to_string().contains("Réglages → Pilotage"));

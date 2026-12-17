@@ -323,7 +323,8 @@ async fn wait(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Strin
 
 fn wait_report(state: &AppState, id: &str, entries: &[Entry], next: u64, reasoning: bool) -> String {
     let mut out = format!("status: {} — next: {next}\n", status(state, id));
-    let body = journal::render(entries, reasoning);
+    let settings = state.store.settings().unwrap_or_default();
+    let body = journal::render(entries, reasoning, |bot| settings.bot_name(bot).to_string());
     out.push_str(if body.is_empty() { "(nothing new)\n" } else { &body });
     let pending = state.feed.asks(id);
     if !pending.is_empty() {
@@ -407,6 +408,7 @@ pub async fn changes(state: &AppState, id: &str, args: &Value) -> Result<String>
 pub fn read(state: &AppState, id: &str, args: &Value) -> Result<String> {
     let from = args["from"].as_u64().unwrap_or(0) as usize;
     let limit = args["limit"].as_u64().unwrap_or(40).clamp(1, 200) as usize;
+    let settings = state.store.settings()?;
     let messages: Vec<_> = state.store.all_messages(id)?.into_iter().filter(|m| m.parent.is_none()).collect();
     let mut out = format!("{} messages, status: {}\n", messages.len(), status(state, id));
     for (i, m) in messages.iter().enumerate().skip(from).take(limit) {
@@ -418,7 +420,8 @@ pub fn read(state: &AppState, id: &str, args: &Value) -> Result<String> {
                 None => format!("user: {}", m.content),
             },
             "assistant" => {
-                let mut l = format!("model: {}", wtools::clip(m.content.trim(), 800));
+                let model = journal::speaker(m.bot.as_deref(), |bot| settings.bot_name(bot).to_string());
+                let mut l = format!("{model}: {}", wtools::clip(m.content.trim(), 800));
                 for tc in &m.tool_calls {
                     let _ = write!(l, "\n    → {} {}", tc.name, wtools::clip(&tc.arguments, 200));
                 }

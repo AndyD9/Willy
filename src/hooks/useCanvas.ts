@@ -15,10 +15,15 @@ export function useCanvas(sessionId: string | undefined, open: boolean, onDrawn:
   const drawn = useRef(onDrawn);
   drawn.current = onDrawn;
 
+  const shown = useRef(sessionId);
+  shown.current = sessionId;
+
   const reload = useCallback(() => {
     if (!sessionId) return;
     api.canvasList(sessionId).then(
       (o) => {
+        // Une autre session s'est ouverte pendant la lecture.
+        if (shown.current !== sessionId) return;
         // Rien de changé : pas de nouvel objet, qui ferait tout redessiner (et oublier un glissé en cours).
         const text = JSON.stringify(o);
         if (text === last.current) return;

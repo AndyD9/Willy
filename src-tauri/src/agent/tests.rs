@@ -6,8 +6,7 @@ use std::sync::Mutex;
 #[tokio::test]
 #[ignore]
 async fn full_turn_reads_a_file() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("notes.txt"), "Le mot secret est : pamplemousse.\n").unwrap();
 
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -79,8 +78,7 @@ async fn sub_agent_reports_back() {
 #[tokio::test]
 #[ignore]
 async fn compaction_keeps_full_log_but_shortens_model_history() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -151,8 +149,7 @@ fn ctx_of(run: &Run) -> Ctx {
 
 /// Une session dont le projet contient un gros fichier, et un tour exécuté contre `mock`.
 async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     run_in(dir, mock, window, prompt).await
 }
 
@@ -194,8 +191,7 @@ async fn run_on(dir: PathBuf, settings: Settings, prompt: &str, attachments: Vec
 #[tokio::test]
 async fn a_model_without_tools_only_talks_and_its_tokens_are_counted() {
     let mock = MockLlm::start(|_, _| Reply::text("{\"name\": \"read_file\", \"arguments\": {\"path\": \"big.txt\"}}")).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
     settings.roles.main.tools = Some(false);
     let run = run_on(dir, settings, "Lis big.txt", vec![]).await;
@@ -407,8 +403,7 @@ async fn sloppy_edit_flow_still_lands() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("other.py"), "if True:\n        x = 1\n").unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -446,8 +441,7 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -493,8 +487,7 @@ async fn a_model_that_reads_images_gets_the_picture_it_opens() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     use base64::Engine;
     std::fs::write(dir.join("shot.png"), base64::engine::general_purpose::STANDARD.decode(crate::images::PIXEL).unwrap()).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -551,8 +544,7 @@ fn the_budget_learns_what_pictures_really_cost() {
 #[tokio::test]
 #[ignore]
 async fn real_model_reads_a_screenshot() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images/permission.png"), dir.join("shot.png")).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -581,8 +573,7 @@ async fn real_model_reads_a_screenshot() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_model_uses_the_browser() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let page = r#"<!doctype html><title>Compteur</title><body style="font:40px sans-serif;background:#143;color:#fff">
         <h1>Stock</h1><p id=n>Bananes : 3</p>
         <button onclick="document.getElementById('n').textContent='Bananes : 4'; document.body.style.background='#a22'">Ajouter une banane</button>"#;
@@ -626,8 +617,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
     let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
     std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
@@ -659,8 +649,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_for_a_permission_does_not_count_as_work() {
     let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", serde_json::json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -731,8 +720,7 @@ async fn the_model_sees_the_skills_and_loads_one_with_the_skill_tool() {
 
 #[tokio::test]
 async fn init_asks_for_the_instructions_file_without_showing_the_request() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("AGENTS.md"), "Déjà là.").unwrap();
     let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
     let run = run_in(dir, &mock, 32768, "/init surtout les tests").await;
@@ -757,8 +745,7 @@ async fn a_message_that_only_mentions_init_is_a_plain_message() {
 
 #[tokio::test]
 async fn continuing_a_session_opens_a_new_one_from_its_summary() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let mock = MockLlm::start(|req, _| {
         if is_summary_request(req) { Reply::text("Le résumé de la session.") } else { Reply::text("Fini.") }
     })
@@ -789,8 +776,7 @@ async fn continuing_a_session_opens_a_new_one_from_its_summary() {
 
 #[tokio::test]
 async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let mock = MockLlm::start(|_req, n| match n {
         0 => Reply::call("write_file", serde_json::json!({"path": "nouveau.txt", "content": "écrit par l'agent"})),
         _ => Reply::text("Fini."),
@@ -814,8 +800,7 @@ async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds()
 
 #[tokio::test]
 async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("a.txt"), "avant\n").unwrap();
     // Ce dossier de test sert aussi de dossier de données à Willy : git ne doit pas les suivre.
     std::fs::write(dir.join(".gitignore"), "*\n!a.txt\n!b.txt\n!.gitignore\n").unwrap();
@@ -841,8 +826,7 @@ async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
 
 #[tokio::test]
 async fn files_sent_without_a_message_reach_the_model_with_a_note() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("note.md"), "Contenu de la note.").unwrap();
     let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
     let run = run_with(dir, &mock, 32768, "", vec!["note.md".into()]).await;
@@ -883,8 +867,7 @@ async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
         if system.starts_with("Write a short title") { Reply::text("Courses") } else { Reply::text("Voilà une liste.") }
     })
     .await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.assistant_project(&dir.join("assistant")).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -1195,8 +1178,7 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
 }
 
 fn temp_state(headless: bool) -> AppState {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     if headless { AppState::headless(store, dir) } else { AppState::new(store, dir) }
 }
@@ -1559,4 +1541,24 @@ async fn stopping_a_turn_silences_the_waiting_bots() {
     assert!(matches!(seen.last(), Some(AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false })), "{seen:#?}");
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::Notice { message } if message.starts_with("Léza n'est pas là"))), "{seen:#?}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Relancer les mêmes tests après une correction n'est pas tourner en rond ; refaire le même appel pour le même
+/// résultat, si.
+#[test]
+fn a_repeated_call_only_counts_when_nothing_has_changed() {
+    use step_loop::{call_key, note_result};
+    let call = |name: &str, args: Value| ToolCall { id: "c".into(), name: name.into(), arguments: args.to_string() };
+    let (tests, edit) = (call("bash", json!({ "command": "cargo test" })), call("edit_file", json!({ "path": "a.rs" })));
+    let times = |seen: &HashMap<String, (u64, usize)>, c: &ToolCall| seen.get(&call_key(c)).map_or(0, |s| s.1);
+    let mut seen = HashMap::new();
+    note_result(&mut seen, &tests, 1, false);
+    note_result(&mut seen, &tests, 1, false);
+    assert_eq!(times(&seen, &tests), 2);
+    note_result(&mut seen, &tests, 2, false);
+    assert_eq!(times(&seen, &tests), 1, "un autre résultat");
+    note_result(&mut seen, &edit, 3, true);
+    assert_eq!(times(&seen, &tests), 1, "une écriture ratée ne change rien");
+    note_result(&mut seen, &edit, 4, false);
+    assert_eq!((times(&seen, &tests), times(&seen, &edit)), (0, 1));
 }

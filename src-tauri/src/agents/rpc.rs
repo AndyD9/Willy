@@ -25,10 +25,12 @@ pub const START: Duration = Duration::from_secs(120);
 pub const OPEN: Duration = Duration::from_secs(60);
 /// Après une demande d'arrêt, temps laissé à l'agent pour conclure avant de le tuer.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+/// Un agent qui n'a pas servi depuis ce temps est fermé : sa conversation se recharge au besoin.
+const IDLE: Duration = Duration::from_secs(15 * 60);
 
 /// Les agents ouverts : un processus par bot dans chaque session, gardé d'un tour à l'autre.
 #[derive(Default)]
-pub struct Connections(Mutex<HashMap<(String, String), Shared>>);
+pub struct Connections(Arc<Mutex<HashMap<(String, String), Shared>>>);
 
 pub type Shared = Arc<tokio::sync::Mutex<Connection>>;
 
@@ -47,7 +49,8 @@ impl Connections {
         if let Some(shared) = known {
             let usable = {
                 let mut conn = shared.lock().await;
-                conn.agent == agent.id && conn.alive() && fits(&conn)
+                // Les réglages de l'agent ont pu changer : sa commande, ou ses clés d'API.
+                conn.agent == *agent && conn.alive() && fits(&conn)
             };
             if usable {
                 return Ok(shared);
@@ -64,6 +67,20 @@ impl Connections {
         Ok(shared)
     }
 
+    /// Le tour est fini : l'agent reste ouvert pour le suivant, un moment.
+    pub fn rest(&self, ctx: &Ctx, conn: &mut Connection) {
+        conn.used = Instant::now();
+        let (all, place) = (self.0.clone(), (ctx.session_id.clone(), ctx.bot.clone()));
+        tokio::spawn(async move {
+            tokio::time::sleep(IDLE).await;
+            let mut all = all.lock().unwrap();
+            // Occupé, ou servi entre-temps : la fin de ce tour-là s'en charge.
+            if all.get(&place).is_some_and(|shared| shared.try_lock().is_ok_and(|conn| conn.used.elapsed() >= IDLE)) {
+                all.remove(&place);
+            }
+        });
+    }
+
     /// Ferme les agents de la session, ou celui d'un seul bot : leur processus s'arrête (dès la fin
     /// du tour en cours).
     pub fn close(&self, session_id: &str, bot: Option<&str>) {
@@ -72,9 +89,11 @@ impl Connections {
 }
 
 pub struct Connection {
-    /// Agent qui tourne (un bot peut en changer dans les réglages), et son nom affiché.
-    agent: String,
-    name: String,
+    /// Agent qui tourne, tel qu'il était réglé à son lancement.
+    agent: ExternalAgent,
+    /// Ce qu'il sait du bot pour lequel il parle (`Bot::introduction`).
+    pub introduction: String,
+    used: Instant,
     /// Tué quand la connexion est lâchée.
     child: Child,
     stdin: ChildStdin,
@@ -116,8 +135,9 @@ impl Connection {
             }
         });
         Ok(Connection {
-            agent: agent.id.clone(),
-            name: agent.name.clone(),
+            agent: agent.clone(),
+            introduction: ctx.settings.known_bot(&ctx.bot)?.introduction(),
+            used: Instant::now(),
             child,
             stdin,
             incoming,
@@ -171,7 +191,7 @@ impl Connection {
             }
         };
         let answered = tokio::time::timeout(within, waiting).await;
-        answered.map_err(|_| anyhow!("{} ne répond pas.", self.name))?
+        answered.map_err(|_| anyhow!("{} ne répond pas.", self.agent.name))?
     }
 
     /// Répond à une demande de l'agent.
@@ -217,7 +237,7 @@ impl Connection {
     /// Pourquoi l'agent s'est arrêté, d'après la fin de sa sortie d'erreur.
     fn stopped(&self) -> String {
         let said = String::from_utf8_lossy(&self.errors.lock().unwrap()).to_string();
-        format!("{} s'est arrêté. {}", self.name, super::last_words(&said)).trim().to_string()
+        format!("{} s'est arrêté. {}", self.agent.name, super::last_words(&said)).trim().to_string()
     }
 
     pub fn alive(&mut self) -> bool {

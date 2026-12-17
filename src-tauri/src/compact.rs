@@ -8,6 +8,8 @@ use anyhow::{bail, Result};
 use std::fmt::Write as _;
 use tokio_util::sync::CancellationToken;
 
+/// Caractères par token, tant que le serveur n'a pas donné ses vrais chiffres.
+pub const CHARS_PER_TOKEN: f64 = 3.5;
 /// Au-delà de cette part de la fenêtre, on gère le contexte.
 pub const THRESHOLD: f64 = 0.75;
 /// Objectif après réduction mécanique (sans appel au modèle).

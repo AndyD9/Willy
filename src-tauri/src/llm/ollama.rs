@@ -40,7 +40,7 @@ fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
                     .tool_calls
                     .iter()
                     .map(|t| {
-                        let args: Value = serde_json::from_str(&t.arguments).unwrap_or(json!({}));
+                        let args = crate::tools::parse_args(&t.arguments).unwrap_or(json!({}));
                         json!({"function": {"name": t.name, "arguments": args}})
                     })
                     .collect();

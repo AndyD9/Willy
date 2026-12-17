@@ -41,14 +41,15 @@ impl Store {
     /// Le bot principal de la session, ajouté aux présents s'il n'y était pas. La session ne dépend
     /// plus d'un agent en terminal.
     pub fn set_lead(&self, id: &str, bot: &str) -> Result<()> {
-        lead(&self.conn.lock().unwrap(), id, bot)
+        self.together(|c| lead(c, id, bot))
     }
 
     /// Ce bot mène la session, encore vide, et il y est seul.
     pub fn choose_only(&self, id: &str, bot: &str) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute("DELETE FROM session_bots WHERE session_id=?1", [id])?;
-        lead(&c, id, bot)
+        self.together(|c| {
+            c.execute("DELETE FROM session_bots WHERE session_id=?1", [id])?;
+            lead(c, id, bot)
+        })
     }
 
     pub fn invite(&self, id: &str, bot: &str) -> Result<()> {
@@ -67,11 +68,12 @@ impl Store {
     /// Confie la session à un agent CLI qui n'a que son terminal : les bots la quittent. `title` :
     /// titre donné à la session si elle n'en a pas encore.
     pub fn set_terminal_agent(&self, id: &str, agent: &str, title: &str) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute("UPDATE sessions SET agent=?2, lead=NULL WHERE id=?1", params![id, agent])?;
-        c.execute("UPDATE session_bots SET position=NULL WHERE session_id=?1", [id])?;
-        c.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title=?3", params![id, title, UNTITLED])?;
-        Ok(())
+        self.together(|c| {
+            c.execute("UPDATE sessions SET agent=?2, lead=NULL WHERE id=?1", params![id, agent])?;
+            c.execute("UPDATE session_bots SET position=NULL WHERE session_id=?1", [id])?;
+            c.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title=?3", params![id, title, UNTITLED])?;
+            Ok(())
+        })
     }
 
     pub fn memory(&self, id: &str, bot: &str) -> Result<Memory> {
@@ -114,15 +116,16 @@ impl Store {
     /// Donne à la session `to` les bots de `from`, sans leurs conversations.
     pub fn copy_bots(&self, from: &str, to: &str) -> Result<()> {
         let source = self.session(from)?;
-        let c = self.conn.lock().unwrap();
-        c.execute("DELETE FROM session_bots WHERE session_id=?1", [to])?;
-        for bot in &source.bots {
-            join(&c, to, bot)?;
-        }
-        if let Some(bot) = &source.lead {
-            lead(&c, to, bot)?;
-        }
-        Ok(())
+        self.together(|c| {
+            c.execute("DELETE FROM session_bots WHERE session_id=?1", [to])?;
+            for bot in &source.bots {
+                join(c, to, bot)?;
+            }
+            if let Some(bot) = &source.lead {
+                lead(c, to, bot)?;
+            }
+            Ok(())
+        })
     }
 
     /// Les conversations de l'Assistant ouvertes avant d'être à Willy étaient menées par Zabrico.
@@ -144,7 +147,6 @@ impl Store {
             rows.collect::<Result<_, _>>()?
         };
         let mut settings = self.settings()?;
-        let known = (settings.bots.len(), settings.agents.len());
         for (session, agent, started) in old {
             // Seuls Claude Code et Gemini CLI répondaient alors dans le fil ; un autre agent garde sa session
             // en terminal, même s'il a appris à y répondre depuis.
@@ -153,46 +155,57 @@ impl Store {
             {
                 continue;
             }
-            let c = self.conn.lock().unwrap();
-            let mut st = c.prepare(
-                "SELECT json_extract(body, '$.agent') AS by, max(id) FROM messages
-                 WHERE session_id=?1 AND parent IS NULL AND json_valid(body) AND by IS NOT NULL GROUP BY by",
-            )?;
-            let mut authors: Vec<(String, Option<i64>)> =
-                st.query_map([&session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            let mut authors: Vec<(String, Option<i64>)> = self.with_conn(|c| {
+                let mut st = c.prepare(
+                    "SELECT json_extract(body, '$.agent') AS by, max(id) FROM messages
+                     WHERE session_id=?1 AND parent IS NULL AND json_valid(body) AND by IS NOT NULL GROUP BY by",
+                )?;
+                let rows = st.query_map([&session], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })?;
             if let Some(a) = &agent
                 && !authors.iter().any(|(by, _)| by == a)
             {
                 authors.push((a.clone(), None));
             }
-            lead(&c, &session, agent.as_deref().map_or(bots::ZABRICO, bots::of_agent))?;
-            for (by, seen) in authors {
-                let bot = bots::of_agent(&by);
-                if settings.bot(bot).is_none()
-                    && let Some(agent) = settings.agent(&by)
+            // Leurs bots d'abord : une session adoptée n'est plus relue, elle ne doit pas en nommer d'inconnus.
+            let mut added = false;
+            for (by, _) in &authors {
+                if settings.bot(bots::of_agent(by)).is_none()
+                    && let Some(own) = settings.agent(by).map(bots::Bot::for_agent)
                 {
-                    let own = bots::Bot::for_agent(agent);
                     settings.bots.push(own);
+                    added = true;
                 }
-                join(&c, &session, bot)?;
-                // Claude Code tenait la sienne sous l'id de la session ; les agents ACP donnaient le leur.
-                let key = format!("agent_session:{session}:{by}");
-                let own: Option<String> = c.query_row("SELECT value FROM kv WHERE key=?1", [&key], |r| r.get(0)).optional()?;
-                let conversation = own.or_else(|| (by == "claude" && started).then(|| session.clone()));
-                c.execute(
-                    "UPDATE session_bots SET conversation=?3, seen=?4 WHERE session_id=?1 AND bot=?2",
-                    params![session, bot, conversation, seen],
-                )?;
-                c.execute("DELETE FROM kv WHERE key=?1", [&key])?;
             }
+            if added {
+                self.save_settings(&settings)?;
+            }
+            // La session et les conversations de ses bots passent ensemble : sans elles, Claude Code
+            // aurait tout oublié.
+            self.together(|c| {
+                lead(c, &session, agent.as_deref().map_or(bots::ZABRICO, bots::of_agent))?;
+                for (by, seen) in &authors {
+                    let bot = bots::of_agent(by);
+                    join(c, &session, bot)?;
+                    // Claude Code tenait la sienne sous l'id de la session ; les agents ACP donnaient le leur.
+                    let key = format!("agent_session:{session}:{by}");
+                    let own: Option<String> = c.query_row("SELECT value FROM kv WHERE key=?1", [&key], |r| r.get(0)).optional()?;
+                    let conversation = own.or_else(|| (by == "claude" && started).then(|| session.clone()));
+                    c.execute(
+                        "UPDATE session_bots SET conversation=?3, seen=?4 WHERE session_id=?1 AND bot=?2",
+                        params![session, bot, conversation, seen],
+                    )?;
+                    c.execute("DELETE FROM kv WHERE key=?1", [&key])?;
+                }
+                Ok(())
+            })?;
         }
         self.assistant_speaks_as_willy()?;
         // L'agent retiré ne reste que s'il a déjà pris part à une conversation.
         let retired = crate::agents::RETIRED;
-        if settings.bot(retired).is_none() {
+        if settings.bot(retired).is_none() && settings.agent(retired).is_some() {
             settings.agents.retain(|a| a.id != retired);
-        }
-        if (settings.bots.len(), settings.agents.len()) != known {
             self.save_settings(&settings)?;
         }
         Ok(())
@@ -211,8 +224,7 @@ mod tests {
     use crate::types::ExternalAgent;
 
     fn store() -> (Store, String, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap().id;
         (store, project, dir)

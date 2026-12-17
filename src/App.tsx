@@ -168,8 +168,8 @@ export default function App() {
   // Chargement initial : réglages et serveur, puis projets et sessions.
   useEffect(() => {
     (async () => {
-      await server.loadSettings();
-      await store.loadProjects();
+      await server.loadSettings().catch((e) => showError("Réglages illisibles", e));
+      await store.loadProjects().catch((e) => showError("Projets et sessions illisibles", e));
       agents.loadAgents();
     })();
   }, []);
@@ -359,7 +359,7 @@ export default function App() {
                 onRemovePin={context.unpin}
                 origin={(sessions[coding.session.project_id] ?? []).find((s) => s.id === coding.session.continued_from)}
                 onOpenSession={selectSession}
-                onSkipStep={(i) => api.skipStep(coding.session.id, i)}
+                onSkipStep={(i) => api.skipStep(coding.session.id, i).catch((e) => showError("Impossible de passer cette étape", e))}
               />
             )}
           </div>
@@ -440,6 +440,7 @@ export default function App() {
           projects={projects}
           sessions={sessions}
           activeSession={active?.id ?? null}
+          shownSession={nav.page === "sessions" ? (active?.id ?? null) : null}
           actions={paletteActions({
             open,
             projects,

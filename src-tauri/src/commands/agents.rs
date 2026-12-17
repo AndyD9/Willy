@@ -134,11 +134,12 @@ pub(crate) async fn agent_open(
         None => None,
     };
     let known = saved.is_some();
+    let mut opened_now = None;
     let (conversation, resume) = match (saved, &bot) {
         (Some(conversation), _) => (conversation, true),
         (None, Some(bot)) if agents::takes_conversation(&agent) => {
             let new = uuid::Uuid::new_v4().to_string();
-            state.store.set_conversation(&session_id, bot, &new).map_err(e)?;
+            opened_now = Some((bot.clone(), new.clone()));
             (new, false)
         }
         // Il n'a encore rien dit ici : la dernière conversation du dossier n'est pas la sienne.
@@ -188,6 +189,10 @@ pub(crate) async fn agent_open(
     if let Err(err) = opened {
         runs.remove(&session_id);
         return Err(e(err));
+    }
+    // Notée une fois le CLI lancé : sinon, l'ouverture suivante reprendrait une conversation qui n'existe pas.
+    if let Some((bot, conversation)) = opened_now {
+        state.store.set_conversation(&session_id, &bot, &conversation).map_err(e)?;
     }
     state.store.set_agent_started(&session_id).map_err(e)?;
     emit_status(&app, &session_id, Status::Working);

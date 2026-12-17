@@ -135,6 +135,8 @@ mod client {
     use std::sync::Arc;
     use std::time::Duration;
 
+    const ANSWER: Duration = Duration::from_secs(120);
+
     /// Client de `willy-guest` dans une machine allumée.
     pub struct Guest {
         vm: Arc<Vm>,
@@ -152,9 +154,16 @@ mod client {
             exchange(tokio::net::UnixStream::from_std(std)?, &req, on_out).await
         }
 
+        /// Une demande qui doit aboutir vite, à la différence d'une commande (`exec`) : une machine
+        /// figée ne retient pas qui l'attend.
+        async fn ask(&self, req: Value) -> Result<Value> {
+            let answer = tokio::time::timeout(ANSWER, self.request(req, |_| {})).await;
+            answer.map_err(|_| anyhow!("willy-guest n'a pas répondu en {} s", ANSWER.as_secs()))?
+        }
+
         /// Version de `willy-guest`.
         pub async fn hello(&self) -> Result<String> {
-            let v = self.request(json!({"op": "hello"}), |_| {}).await?;
+            let v = self.ask(json!({"op": "hello"})).await?;
             Ok(v["version"].as_str().unwrap_or_default().to_string())
         }
 
@@ -184,24 +193,24 @@ mod client {
 
         /// Chemins relatifs : depuis `/home/willy`.
         pub async fn read(&self, path: &str) -> Result<Vec<u8>> {
-            bytes_of(&self.request(json!({"op": "read", "path": path}), |_| {}).await?, "data")
+            bytes_of(&self.ask(json!({"op": "read", "path": path})).await?, "data")
         }
 
         /// Écrit le fichier (et ses dossiers parents) d'un coup.
         pub async fn write(&self, path: &str, data: &[u8]) -> Result<()> {
-            self.request(json!({"op": "write", "path": path, "data": B64.encode(data)}), |_| {}).await?;
+            self.ask(json!({"op": "write", "path": path, "data": B64.encode(data)})).await?;
             Ok(())
         }
 
         /// Dossiers d'abord, puis par nom.
         pub async fn list(&self, path: &str) -> Result<Vec<Entry>> {
-            let v = self.request(json!({"op": "list", "path": path}), |_| {}).await?;
+            let v = self.ask(json!({"op": "list", "path": path})).await?;
             Ok(serde_json::from_value(v["entries"].clone())?)
         }
 
         /// Capture de l'écran en PNG, réduite à `width` pixels de large si elle est plus grande.
         pub async fn screenshot(&self, width: Option<u32>) -> Result<Screenshot> {
-            let v = self.request(json!({"op": "screenshot", "width": width}), |_| {}).await?;
+            let v = self.ask(json!({"op": "screenshot", "width": width})).await?;
             Ok(Screenshot {
                 png: bytes_of(&v, "png")?,
                 width: v["width"].as_u64().unwrap_or(0) as u32,
@@ -218,12 +227,12 @@ mod client {
 
         /// Mémoire et disque ; `sync` : vider d'abord les écritures en attente sur le disque.
         pub async fn stats(&self, sync: bool) -> Result<Stats> {
-            Ok(serde_json::from_value(self.request(json!({"op": "stats", "sync": sync}), |_| {}).await?)?)
+            Ok(serde_json::from_value(self.ask(json!({"op": "stats", "sync": sync})).await?)?)
         }
 
         /// Les fenêtres affichées et leurs éléments, numérotés pour `Target::Element`.
         pub async fn look(&self) -> Result<Look> {
-            let v = self.request(json!({"op": "look"}), |_| {}).await?;
+            let v = self.ask(json!({"op": "look"})).await?;
             Ok(Look {
                 text: v["text"].as_str().unwrap_or_default().to_string(),
                 elements: v["elements"].as_u64().unwrap_or(0) as u32,
@@ -298,7 +307,7 @@ mod tests {
         assert!(SCRIPT.contains(&format!("PROXY_PORT = {}", crate::machine::network::PORT)));
         let (host, port) = crate::machine::network::GUEST_PROXY.trim_start_matches("http://").split_once(':').unwrap();
         assert!(SCRIPT.contains(&format!("PROXY_ADDR = (\"{host}\", {port})")));
-        for op in ["hello", "exec", "read", "write", "list", "screenshot", "input", "look"] {
+        for op in ["hello", "exec", "read", "write", "list", "screenshot", "input", "look", "stats"] {
             assert!(SCRIPT.contains(&format!("\"{op}\": op_{op}")), "opération {op}");
         }
         for action in ["click", "scroll", "drag", "type", "key"] {

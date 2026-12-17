@@ -104,6 +104,14 @@ export interface SessionView {
   quiet: boolean;
 }
 
+/** Ce que dit le cœur d'un tour que l'utilisateur a arrêté (src-tauri/src/agent/mod.rs). */
+export const STOPPED = "Interrompu.";
+/** La même chose, telle qu'on la lit : un arrêt voulu n'est pas une erreur. */
+export const STOPPED_LINE = "Arrêté. Le travail déjà fait est gardé.";
+
+/** Qui a écrit un message qui ne vient pas de toi : un réveil de l'Assistant (`WAKE_ORIGIN`, objectives.rs), ou un superviseur. */
+export const originLabel = (origin: string) => (origin === "réveil" ? "Réveil programmé" : `Superviseur · ${origin}`);
+
 /** Le bot auteur d'un bloc (null : un bloc qui n'en a pas). */
 export function authorOf(block: Block): string | null {
   return "bot" in block ? (block.bot ?? null) : null;
@@ -149,7 +157,7 @@ export function emptyView(): SessionView {
   };
 }
 
-export function findTool(blocks: Block[], id: string): ToolBlock | null {
+function findTool(blocks: Block[], id: string): ToolBlock | null {
   for (const b of blocks) {
     if (b.kind !== "tool") continue;
     if (b.id === id) return b;
@@ -215,7 +223,7 @@ function closeRunning(blocks: Block[]) {
       if (b.status === "running") {
         b.status = "error";
         b.isError = true;
-        b.result ??= "Interrompu.";
+        b.result ??= STOPPED;
       }
       if (b.permission && b.permission.resolved === null) b.permission.resolved = false;
       closeRunning(b.children);

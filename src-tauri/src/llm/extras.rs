@@ -64,14 +64,25 @@ pub(super) fn add(body: &mut Value, ep: &Endpoint) {
 }
 
 /// Retire de la requête l'option que le serveur vient de refuser, et s'en souvient. Faux si le refus
-/// vient d'autre chose.
+/// vient d'autre chose. Un refus de `max_tokens` peut ne tenir qu'à sa valeur : il ne vaut que pour cette
+/// requête, sauf si le serveur dit ne pas connaître l'option. Sans elle, rien ne borne une réponse.
 pub(super) fn give_up(body: &mut Value, ep: &Endpoint, e: &anyhow::Error) -> bool {
     let Some(refusal) = e.downcast_ref::<Refused>().filter(|r| matches!(r.status, 400 | 422)) else { return false };
     let Some(body) = body.as_object_mut() else { return false };
     let Some(name) = OPTIONAL.into_iter().find(|name| body.contains_key(*name) && refusal.body.contains(name)) else { return false };
     body.remove(name);
-    REFUSED.lock().unwrap().entry(place(ep)).or_default().insert(name);
+    if name != "max_tokens" || unknown_option(&refusal.body) {
+        REFUSED.lock().unwrap().entry(place(ep)).or_default().insert(name);
+    }
     true
+}
+
+/// Le serveur dit-il ne pas connaître l'option, plutôt que refuser sa valeur ?
+fn unknown_option(refusal: &str) -> bool {
+    let refusal = refusal.to_lowercase();
+    ["unsupported parameter", "not supported", "not permitted", "unrecognized", "unknown", "max_completion_tokens"]
+        .iter()
+        .any(|said| refusal.contains(said))
 }
 
 #[cfg(test)]
@@ -124,6 +135,22 @@ mod tests {
         assert_eq!(mock.requests.lock().unwrap().len(), 3);
         assert_eq!(ask().await.unwrap().content, "ok");
         assert_eq!(mock.requests.lock().unwrap().len(), 4, "la seconde fois, plus de refus");
+    }
+
+    /// Une limite trop grande pour le modèle n'ôte pas la limite des requêtes suivantes.
+    #[test]
+    fn a_length_refused_for_its_value_is_asked_again_next_time() {
+        let limited = |model: &str, said: &str| {
+            let ep = Endpoint { base_url: "http://ici/v1".into(), model: model.into(), ..Default::default() };
+            let mut first = json!({ "max_tokens": 32768 });
+            let refusal = anyhow::Error::new(Refused { status: 400, body: said.into(), retry_after: None });
+            assert!(give_up(&mut first, &ep, &refusal) && first.get("max_tokens").is_none());
+            let mut next = json!({ "max_tokens": 2000 });
+            add(&mut next, &ep);
+            next.get("max_tokens").is_some()
+        };
+        assert!(limited("petit", "max_tokens is too large: 32768. This model supports at most 4096"));
+        assert!(!limited("autre", "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."));
     }
 
     #[tokio::test]

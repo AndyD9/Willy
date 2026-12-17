@@ -31,7 +31,7 @@ use willy_remote::pairing::{Invitation, check_number};
 use willy_remote::protocol::Refusal;
 use willy_remote::{Reach, bind};
 
-/// L'app mobile n'existe pas encore : d'ici là, seules les versions de développement proposent
+/// L'app mobile n'est pas encore publiée : d'ici là, seules les versions de développement proposent
 /// d'ajouter un téléphone, et une version publiée n'écoute jamais.
 const AVAILABLE: bool = cfg!(debug_assertions);
 

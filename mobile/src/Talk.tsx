@@ -62,6 +62,7 @@ export function Talk({ phone, id, onBack, onDiff }: { phone: Phone; id: string; 
         <AskDock key={ask.id} phone={phone} ask={ask} onDenied={() => setDenied(true)} />
       ) : (
         <Composer
+          session={id}
           placeholder={denied ? "Dis-lui quoi faire à la place" : objective ? "Réponds à Willy" : "Écris à Willy"}
           focus={denied}
           takeBack={() => phone.takeBack(id)}
@@ -126,8 +127,12 @@ function AskDock({ phone, ask, onDenied }: { phone: Phone; ask: Ask; onDenied: (
   );
 }
 
-function Composer({ placeholder, focus, takeBack, onSend }: { placeholder: string; focus: boolean; takeBack: () => string; onSend: (text: string) => void }) {
-  const [text, setText] = useState("");
+/** Ce qui s'écrit, par conversation : une demande d'accord prend la place du champ, et on peut partir et revenir. */
+const drafts = new Map<string, string>();
+
+function Composer({ session, placeholder, focus, takeBack, onSend }: { session: string; placeholder: string; focus: boolean; takeBack: () => string; onSend: (text: string) => void }) {
+  const [text, setText] = useState(() => drafts.get(session) ?? "");
+  useEffect(() => void drafts.set(session, text), [session, text]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (focus) field.current?.focus();

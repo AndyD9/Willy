@@ -1,6 +1,6 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState, type ReactNode } from "react";
-import { proposedBy, type Block } from "../../blocks";
+import { originLabel, proposedBy, STOPPED, STOPPED_LINE, type Block } from "../../blocks";
 import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner, Star } from "../icons";
 import { ProposalCard, ReportRow } from "../room/Proposals";
 import { ReasoningLine, ReasoningText } from "./Reasoning";
@@ -114,7 +114,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
     case "user":
       return (
         <div className="flex flex-col items-end gap-1">
-          {block.origin && <span className="text-xs text-faint">Superviseur · {block.origin}</span>}
+          {block.origin && <span className="text-xs text-faint">{originLabel(block.origin)}</span>}
           {/* Ta bulle, à droite, à l'encre ; celle d'un superviseur reste claire. */}
           <div
             // Pièces jointes et images `sm`, à 12 px du bord.
@@ -191,17 +191,19 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
     case "summary":
       // Seul le dernier résumé est lu par le modèle : c'est le seul qui se corrige.
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;
-    case "error":
+    case "error": {
+      const stopped = block.message === STOPPED;
       return (
-        <div className="flex items-start gap-3 rounded-lg frame frame-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
-          <span className="flex-1 min-w-0 selectable">{block.message}</span>
+        <div className={`flex gap-3 text-xs ${stopped ? "items-center text-faint" : "items-start rounded-lg frame frame-bad/40 bg-bad/5 px-3 py-2 text-bad"}`}>
+          <span className={`min-w-0 selectable ${stopped ? "" : "flex-1"}`}>{stopped ? STOPPED_LINE : block.message}</span>
           {last && actions.onRetry && (
-            <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
-              <Refresh className="size-3" /> Réessayer
+            <button className={`btn btn-sm shrink-0 ${stopped ? "btn-ghost" : "text-fg border-bad/40"}`} onClick={actions.onRetry}>
+              <Refresh className="size-3" /> {stopped ? "Relancer" : "Réessayer"}
             </button>
           )}
         </div>
       );
+    }
     case "notice":
       return <div className="px-3 py-2 rounded-lg frame bg-panel text-xs text-muted selectable">{block.message}</div>;
   }

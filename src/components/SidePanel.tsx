@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import type { Project, Session, Spent, Stats } from "../api";
-import type { Block, SessionView } from "../blocks";
+import type { Block, SessionView, ToolBlock } from "../blocks";
 import { approxTokens, formatTokens } from "../appHelpers";
 import { formatWork } from "../time";
 import { HOME_DIR } from "../appId";
 import { Steps } from "./PlanPanel";
+import { changedFiles } from "./transcript/steps";
 import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin, Reply } from "./icons";
 
 interface Props {
@@ -122,26 +123,12 @@ function Speed({ stats }: { stats: Stats }) {
   );
 }
 
-/** Fichiers créés ou modifiés par l'agent dans cette session, d'après les cartes d'outils. */
-function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
-  for (const b of blocks) {
-    if (b.kind !== "tool") continue;
-    if ((b.name === "write_file" || b.name === "edit_file") && !b.isError && b.status === "done") {
-      try {
-        const path = JSON.parse(b.args).path;
-        if (typeof path === "string") out.add(path);
-      } catch {
-        /* arguments illisibles */
-      }
-    }
-    changedFiles(b.children, out);
-  }
-  return out;
-}
+/** Les outils du fil, ceux des sous-agents compris. */
+const allTools = (blocks: Block[]): ToolBlock[] => blocks.flatMap((b) => (b.kind === "tool" ? [b, ...allTools(b.children)] : []));
 
 export function SidePanel({ view, session, project, lead, ai, serverName, paid, nameOf, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
   // Une suite de session montre aussi les fichiers modifiés dans celle qu'elle continue.
-  const files = [...changedFiles(view.blocks, new Set(view.carriedFiles))];
+  const files = [...new Set([...view.carriedFiles, ...changedFiles(allTools(view.blocks)).map((f) => f.path)])];
   const done = view.plan.filter((i) => i.status === "completed").length;
 
   return (

@@ -56,6 +56,8 @@ pub struct Shot {
 struct Cdp {
     ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     next: u64,
+    /// Plus de réponse à attendre de lui : fermé, coupé, ou figé.
+    dead: bool,
 }
 
 impl Cdp {
@@ -63,13 +65,15 @@ impl Cdp {
         // Une capture de page entière dépasse la taille de message par défaut.
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
         let (ws, _) = tokio_tungstenite::connect_async_with_config(url, Some(config), false).await.context("connexion au navigateur impossible")?;
-        Ok(Cdp { ws, next: 0 })
+        Ok(Cdp { ws, next: 0, dead: false })
     }
 
     async fn send(&mut self, method: &str, params: Value) -> Result<u64> {
         self.next += 1;
         let frame = json!({ "id": self.next, "method": method, "params": params }).to_string();
-        self.ws.send(Frame::text(frame)).await.context("le navigateur ne répond plus")?;
+        let sent = self.ws.send(Frame::text(frame)).await;
+        self.dead |= sent.is_err();
+        sent.context("le navigateur ne répond plus")?;
         Ok(self.next)
     }
 
@@ -77,7 +81,10 @@ impl Cdp {
         let id = self.send(method, params).await?;
         let reply = async {
             loop {
-                let frame = self.ws.next().await.ok_or_else(|| anyhow!("le navigateur s'est fermé"))??;
+                let Some(Ok(frame)) = self.ws.next().await else {
+                    self.dead = true;
+                    bail!("le navigateur s'est fermé");
+                };
                 let Ok(text) = frame.to_text() else { continue };
                 let Ok(v) = serde_json::from_str::<Value>(text) else { continue };
                 if v["id"].as_u64() == Some(id) {
@@ -92,7 +99,13 @@ impl Cdp {
                 }
             }
         };
-        tokio::time::timeout(CALL_TIMEOUT, reply).await.map_err(|_| anyhow!("le navigateur n'a pas répondu à {method} en {} s", CALL_TIMEOUT.as_secs()))?
+        match tokio::time::timeout(CALL_TIMEOUT, reply).await {
+            Ok(answer) => answer,
+            Err(_) => {
+                self.dead = true;
+                bail!("le navigateur n'a pas répondu à {method} en {} s", CALL_TIMEOUT.as_secs())
+            }
+        }
     }
 
     /// Évalue du JavaScript dans la page et rend sa valeur.
@@ -263,11 +276,10 @@ impl Browsers {
         s.used = Instant::now();
         let result = s.act(root, tool, args).await;
         s.used = Instant::now();
+        let dead = s.cdp.dead;
         drop(s);
         // Un navigateur qui ne répond plus est relancé au prochain appel.
-        if let Err(e) = &result
-            && (e.to_string().contains("ne répond plus") || e.to_string().contains("s'est fermé"))
-        {
+        if dead {
             self.open.lock().await.remove(session_id);
         }
         result

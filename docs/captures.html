@@ -193,7 +193,7 @@
           { id: "venice", name: "Venice", provider: "openai", base_url: "https://api.venice.ai/api/v1", key: "server:venice", context_window: 131072, slots: 1 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
         permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 65536,
-        supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, overseer_sessions: 2, overseer_launches: 5, default_bot: "zabrico",
+        supervise_enabled: false, supervise_port: 47321, agents: [], keep_awake: true, bot_replies: 6, overseer_sessions: 2, overseer_launches: 5, default_bot: "zabrico",
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
       settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("codex", "Codex", "codex", "codex"), cli("opencode", "OpenCode", "opencode")];
@@ -213,7 +213,7 @@
         connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
       ];
       const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
-      const skills = [
+      let skills = [
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
       ];
@@ -226,7 +226,7 @@
       };
       // Canevas de design de la session « Arrondi des températures » : les cadres sont dans docs/demo-design/.
       const canvases = {
-        arrondi: [{ name: "main", frames: [
+        arrondi: [{ name: "main", error: null, frames: [
           { id: "home", title: "Accueil · mobile", x: 0, y: 0, width: 390, height: 640, version: 1 },
           { id: "week", title: "Semaine · bureau", x: 470, y: 0, width: 1024, height: 420, version: 1 },
         ] }],
@@ -262,6 +262,17 @@
           { id: "1765720000-d4e5f6", created: now / 1000 - 86400, auto: true },
         ],
       };
+      let projects = [
+        { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: true },
+        { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
+      ];
+      /** Documents indexés, les mêmes pour chaque projet. */
+      const docs = { files: 42, chunks: 318, embedded: 318, errors: 0, indexed_at: now - HOUR, sources: ["/Users/demo/Documents/meteo"], embed_error: null };
+      const demoTerminal = (text) => {
+        const id = "t" + Date.now();
+        setTimeout(() => signal("term", { id, data: btoa(String.fromCharCode(...new TextEncoder().encode(text))) }));
+        return id;
+      };
       const isLocal = (server) => server.base_url.includes("localhost");
       const table = {
         get_settings: () => settings,
@@ -278,13 +289,10 @@
           return isLocal(a.server) ? ["qwen3-coder-30b-a3b", "qwen3-4b"] : ["glm-5-3", "grand-modele", "petit-bavard"];
         },
         server_info: (a) => isLocal(a.server)
-          ? { context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp", tools: true, price: null }
-          : { context_window: 200000, max_context: null, slots: null, kind: null, tools: a.model === "glm-5-3" ? true : null, price: { input: 1.75, output: 5.5 } },
+          ? { context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp", vision: null, tools: true, max_output: null, price: null }
+          : { context_window: 200000, max_context: null, slots: null, kind: null, vision: null, max_output: null, tools: a.model === "glm-5-3" ? true : null, price: { input: 1.75, output: 5.5 } },
         try_tools: async (a) => { await wait(600); return a.model !== "petit-bavard"; },
-        list_projects: () => [
-          { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: true },
-          { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
-        ],
+        list_projects: () => structuredClone(projects),
         list_sessions: (a) => sessions[a.projectId] ?? [],
         assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
         list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: true, chat: a.chat !== "" })),
@@ -513,7 +521,104 @@
         machine_delete_snapshot: (a) => { machine.snapshots = machine.snapshots.filter((s) => s.id !== a.id); },
         "plugin:event|listen": (a) => { (handlers[a.event] ??= []).push(a.handler); return a.handler; },
         "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },
-        "plugin:app|version": () => "0.2.3",
+        "plugin:app|version": async () => (await (await fetch("/package.json")).json()).version,
+        add_project: (a) => {
+          const p = { id: "p" + Date.now(), name: a.path.split("/").filter(Boolean).pop(), path: a.path, created_at: Date.now(), is_git: false };
+          projects.push(p);
+          return p;
+        },
+        remove_project: (a) => {
+          projects = projects.filter((p) => p.id !== a.id);
+          for (const s of sessions[a.id] ?? []) { delete data[s.id]; delete turns[s.id]; }
+          delete sessions[a.id];
+        },
+        rename_session: (a) => { const x = sessionOf(a.id); x.title = a.title; signal("sessions", projectOf(a.id)); },
+        // « Interrompu. » : ce que dit le cœur (src-tauri/src/agent/mod.rs), et que l'interface reconnaît.
+        cancel_turn: (a) => {
+          const t = turns[a.sessionId];
+          if (!t && !dataOf(a.sessionId).running) return;
+          delete turns[a.sessionId];
+          dataOf(a.sessionId).running = false;
+          answers[t?.ask]?.(false);
+          if (t?.queued) emit(a.sessionId, { type: "queued", message: null });
+          emit(a.sessionId, { type: "error", message: "Interrompu." });
+          emit(a.sessionId, { type: "turn_end", outcome: "stopped", next: false });
+        },
+        compact_session: async (a) => {
+          const covered = dataOf(a.sessionId).messages.length;
+          emit(a.sessionId, { type: "turn_start" });
+          emit(a.sessionId, { type: "compacting" });
+          await wait(400);
+          const summary = "Résumé de démonstration.";
+          record(a.sessionId, { role: "user", is_summary: true, content: `[Résumé]\n\n${summary}` }, { type: "compacted", summary, covered });
+          emit(a.sessionId, { type: "turn_end", outcome: "done", next: false });
+        },
+        plan_task: async (a) => {
+          emit(a.sessionId, { type: "turn_start" });
+          record(a.sessionId, { role: "user", content: a.message.text, attachments: a.message.attachments }, { type: "user_message", ...a.message });
+          await wait(400);
+          dataOf(a.sessionId).plan = ["Lire le code concerné", "Faire le changement", "Lancer les tests"].map((content) => ({ content, status: "pending" }));
+          emit(a.sessionId, { type: "plan", items: dataOf(a.sessionId).plan });
+          emit(a.sessionId, { type: "turn_end", outcome: "done", next: false });
+        },
+        skip_step: (a) => { const { plan } = dataOf(a.sessionId); plan[a.index].status = "skipped"; emit(a.sessionId, { type: "plan", items: structuredClone(plan) }); },
+        set_supervision: (a) => {
+          const supervision = { by: dataOf(a.sessionId).supervision?.by ?? "Claude Code", active: a.active };
+          dataOf(a.sessionId).supervision = supervision;
+          emit(a.sessionId, { type: "supervision", ...supervision });
+        },
+        launch_batch: (a) => {
+          const batch = "b" + Date.now();
+          const made = a.bots.map((bot, i) => sess(`s${Date.now()}${i}`, a.projectId, a.message.text.slice(0, 40), 0, { lead: bot, bots: [bot], batch, branch: `willy/essai-${i + 1}`, worktree: `/Users/demo/.willy/worktrees/essai-${i + 1}`, base: "a41c9e2" }));
+          (sessions[a.projectId] ??= []).unshift(...made);
+          for (const s of made) void runTurn(s.id, a.message);
+          return structuredClone(made);
+        },
+        keep_session: (a) => {
+          const s = sessionOf(a.id);
+          return { branch: s.branch, into: "main", others: structuredClone(Object.values(sessions).flat().filter((x) => s.batch && x.batch === s.batch && x.id !== s.id)) };
+        },
+        index_status: () => structuredClone(docs),
+        index_running: () => false,
+        index_project: async (a) => {
+          const step = (phase, done) => signal("index", { project_id: a.projectId, phase, done, total: docs.files });
+          for (const phase of ["scan", "read", "embed"]) { step(phase, Math.round(docs.files / 2)); await wait(300); }
+          docs.indexed_at = Date.now();
+          step("done", docs.files);
+        },
+        add_doc_source: (a) => { if (!docs.sources.includes(a.path)) docs.sources.push(a.path); },
+        remove_doc_source: (a) => { docs.sources = docs.sources.filter((p) => p !== a.path); },
+        search_docs: (a) => [{ path: "README.md", chunk: 0, text: `Extrait de démonstration pour « ${a.query} ».`, via: "mots" }],
+        mcp_login_cancel: () => null,
+        mcp_protect: (a) => { connectors.find((c) => c.name === a.name).clear_secrets = 0; return connectorsOverview(); },
+        mcp_set_secret: (a) => {
+          const c = connectors.find((x) => x.name === a.name);
+          c.missing_secrets = c.missing_secrets.filter((x) => x.id !== a.id);
+          if (!c.missing_secrets.length) c.state = "prêt";
+          return connectorsOverview();
+        },
+        skill_create: (a) => {
+          const dir = `${a.global ? "/Users/demo/.willy" : "/Users/demo/Projets/meteo-cli/.willy"}/skills/${a.name}`;
+          skills.push({ name: a.name, description: a.description, scope: a.global ? "global" : "projet", dir });
+          return `${dir}/SKILL.md`;
+        },
+        skill_import: (a) => table.skill_create({ ...a, name: a.path.split("/").filter(Boolean).pop(), description: "Skill importé" }).replace(/\/SKILL\.md$/, ""),
+        skill_remove: (a) => { skills = skills.filter((s) => s.dir !== a.dir); },
+        supervise_new_token: () => ({ ...table.supervise_info(), token: "jeton-de-demo-" + Date.now().toString(36) }),
+        objective_create: (a) => {
+          const x = sess("s" + Date.now(), "assistant", a.goal.slice(0, 40), 0, { lead: "willy", bots: ["willy"] });
+          sessions.assistant.unshift(x);
+          objectives.push({ session_id: x.id, goal: a.goal, state: "active", created: sec(Date.now()), wake: null, budget_minutes: a.budgetMinutes, used_day: day, used_secs: 0, seen: sec(Date.now()), log: [] });
+          return structuredClone(x);
+        },
+        // Terminaux : ils affichent une ligne, et ce qu'on y tape.
+        term_open: () => demoTerminal("Terminal de démonstration : rien n'est exécuté.\r\n$ "),
+        term_write: (a) => { signal("term", { id: a.id, data: a.data }); },
+        term_resize: () => null,
+        term_close: (a) => { signal("term-exit", a.id); },
+        agent_attach: () => null,
+        agent_open: () => demoTerminal("Agent de démonstration : rien n'est exécuté.\r\n> "),
+        agent_close: () => null,
       };
       let callbacks = 0;
       window.__TAURI_INTERNALS__ = {
@@ -522,6 +627,9 @@
         unregisterCallback() {},
         convertFileSrc: (p) => p,
         invoke: async (cmd, args) => {
+          // Les plugins de Tauri (fenêtres de fichiers, notifications…) n'ont rien à faire ici ; une commande
+          // de Willy absente d'ici, si : captures.test.ts les compare à celles de l'interface.
+          if (!table[cmd] && !cmd.startsWith("plugin:")) throw `commande absente de l'aperçu : ${cmd}`;
           const out = table[cmd] ? table[cmd](args ?? {}) : null;
           // Comme le backend : une commande qui change la machine la signale.
           if (cmd.startsWith("machine_") && !["machine_status", "machine_stats"].includes(cmd)) {
@@ -555,6 +663,7 @@
       async function askFor(id, request) {
         const request_id = "ask" + Date.now();
         const allowed = new Promise((done) => { answers[request_id] = done; });
+        turns[id].ask = request_id;
         emit(id, { type: "permission_request", request_id, ...request });
         emit(id, { type: "permission_resolved", request_id, allowed: await allowed });
         return allowed;
@@ -570,7 +679,9 @@
         const called = settings.bots.filter((b) => session?.bots.includes(b.id) && text.includes("@" + b.name)).sort((a, b) => text.indexOf("@" + a.name) - text.indexOf("@" + b.name)).map((b) => b.id);
         const [bot = session?.lead, ...waiting] = called;
         turns[id] = { live: [], queued: null, bot, waiting };
+        const t = turns[id];
         await wait(300);
+        if (turns[id] !== t) return;
         emit(id, { type: "turn_start" });
         record(id, { role: "user", content: text, attachments }, { type: "user_message", text, attachments, sent_id });
         await answer(id, text, attachments);
@@ -584,6 +695,7 @@
           record(id, { role: "assistant", content: "", tool_calls: [call] }, { type: "assistant_end" });
           emit(id, { type: "tool_call", ...call });
           const ok = await askFor(id, { call: call.id, tool: "bash", title: "Exécuter une commande", detail: "pytest -q" });
+          if (turns[id] !== t) return;
           const content = ok ? "24 passed" : "Refusé par l'utilisateur.";
           record(id, { role: "tool", tool_call_id: call.id, content, is_error: !ok }, { type: "tool_result", id: call.id, content, is_error: !ok });
         }
@@ -591,6 +703,8 @@
         for (const word of text.includes("lent") ? reply.match(/\S+\s*/g) : [reply]) {
           emit(id, { type: "text_delta", text: word });
           if (word !== reply) await wait(400);
+          // Interrompu : ce qui restait à écrire ne s'écrit pas.
+          if (turns[id] !== t) return;
         }
         record(id, { role: "assistant", content: reply }, { type: "assistant_end" });
         endTurn(id);

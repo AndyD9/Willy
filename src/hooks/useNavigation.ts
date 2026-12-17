@@ -12,7 +12,7 @@ interface Options {
   sessions: Record<string, Session[]>;
   active: Session | null;
   setActive: (s: Session | null) => void;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<boolean>;
   newSession: (projectId: string) => Promise<Session | undefined>;
   roomOf: (projectId: string) => Promise<Session | undefined>;
   addProject: () => Promise<void>;
@@ -30,7 +30,9 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
   /** L'accueil est affiché par-dessus la page Sessions (qui reste montée dessous). */
   const [home, setHome] = useState(true);
   /** Dossier des prochaines sessions : celui de la dernière ouverte. */
-  const [folder, setFolder] = useState<string | null>(null);
+  const [lastFolder, setFolder] = useState<string | null>(null);
+  // Un dossier retiré de Willy n'en reçoit plus.
+  const folder = projects.some((p) => p.id === lastFolder) ? lastFolder : null;
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
   // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
   const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "assistant" ? "assistant" : "code"));
@@ -72,8 +74,7 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
   /** Ouvre une session depuis une liste, en quittant l'accueil (même si c'est déjà la session ouverte). */
   async function openSession(s: Session) {
     setShowSettings(false);
-    await selectSession(s);
-    setHome(false);
+    if (await selectSession(s)) setHome(false);
   }
 
   async function openRoom(projectId: string) {

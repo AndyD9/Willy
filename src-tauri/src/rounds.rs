@@ -179,7 +179,7 @@ impl Round {
     }
 }
 
-fn names(settings: &Settings, ids: &[String]) -> String {
+pub fn names(settings: &Settings, ids: &[String]) -> String {
     ids.iter().map(|id| settings.bot_name(id)).collect::<Vec<_>>().join(", ")
 }
 

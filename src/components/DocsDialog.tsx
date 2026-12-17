@@ -25,11 +25,12 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   const [hits, setHits] = useState<DocHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const refresh = () => api.indexStatus(project.id).then(setStatus);
+  const fail = (e: unknown) => setError(String(e));
+  const refresh = () => api.indexStatus(project.id).then(setStatus, fail);
 
   useEffect(() => {
     refresh();
-    api.indexRunning(project.id).then(setRunning);
+    api.indexRunning(project.id).then(setRunning, fail);
     const stop = follow<IndexProgress>("index", (payload) => {
       if (payload.project_id !== project.id) return;
       if (payload.phase === "done") {
@@ -64,16 +65,20 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   async function addSource(directory: boolean) {
     const picked = await open({ directory, multiple: false });
     if (!picked || Array.isArray(picked)) return;
-    await api.addDocSource(project.id, picked);
+    await changeSources(api.addDocSource(project.id, picked));
+  }
+
+  async function changeSources(change: Promise<void>) {
+    try {
+      await change;
+    } catch (e) {
+      return fail(e);
+    }
     await refresh();
     reindex();
   }
 
-  async function removeSource(path: string) {
-    await api.removeDocSource(project.id, path);
-    await refresh();
-    reindex();
-  }
+  const removeSource = (path: string) => changeSources(api.removeDocSource(project.id, path));
 
   async function search() {
     if (!query.trim()) return;

@@ -399,7 +399,7 @@ async fn an_overseer_only_acts_on_its_own_sessions() {
 
     crate::supervise::set_active(&f.state, &a, false).unwrap();
     assert!(refused("message_session", &a).await.contains("took this session back"));
-    assert!(f.tool(&room, "read_session", json!({"session": "a"})).await.unwrap().contains("model: Fini."));
+    assert!(f.tool(&room, "read_session", json!({"session": "a"})).await.unwrap().contains("model (Zabrico): Fini."));
     crate::supervise::set_active(&f.state, &a, true).unwrap();
     assert!(f.tool(&room, "stop_session", json!({"session": a})).await.is_ok());
 

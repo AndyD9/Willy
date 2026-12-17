@@ -10,7 +10,8 @@
 //! - `overseer.rs` : le bot que l'utilisateur a nommé superviseur lance ses sessions sans attendre.
 
 use crate::bots::Bot;
-use crate::runner;
+use crate::rounds::names;
+use crate::runner::{self, tell};
 use crate::state::AppState;
 use crate::store::{Choice, Plan, Proposal, ASSISTANT_PROJECT};
 use crate::text::fold;
@@ -203,6 +204,11 @@ fn offer(state: &Arc<AppState>, room: &str, bot: &str, plan: Plan) -> Result<Pro
     if state.store.proposals(room)?.iter().filter(|p| p.state == Choice::Open).count() >= MOST_OPEN {
         bail!("{MOST_OPEN} proposals already wait for the user's answer: let them decide first.");
     }
+    add(state, room, bot, plan)
+}
+
+/// Note cette session parmi celles du salon, et l'annonce.
+fn add(state: &Arc<AppState>, room: &str, bot: &str, plan: Plan) -> Result<Proposal> {
     let proposal = Proposal {
         id: uuid::Uuid::new_v4().to_string(),
         room: room.into(),
@@ -234,14 +240,6 @@ impl Proposal {
             settings.bot_name(&self.plan.lead),
         )
     }
-}
-
-fn names(settings: &Settings, bots: &[String]) -> String {
-    bots.iter().map(|b| settings.bot_name(b)).collect::<Vec<_>>().join(", ")
-}
-
-fn tell(state: &Arc<AppState>, room: &str, event: AgentEvent) {
-    (state.emitter())(EventEnvelope { session_id: room.into(), parent: None, bot: None, event });
 }
 
 /// La proposition est nouvelle, ou a changé.

@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use crate::tools::number;
 
 mod process;
+pub use process::{isolate, kill_tree};
 #[cfg(test)]
 mod tests;
 

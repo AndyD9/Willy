@@ -36,6 +36,8 @@ pub struct Entry {
     pub seq: u64,
     /// Id de l'appel `task` pour un sous-agent.
     pub parent: Option<String>,
+    /// Id du bot qui parle ; None pour celui qui mène la session.
+    pub bot: Option<String>,
     pub item: Item,
 }
 
@@ -49,13 +51,15 @@ impl Entry {
 #[derive(Default)]
 struct Log {
     next: u64,
+    /// Bot de l'événement en cours d'écriture.
+    bot: Option<String>,
     entries: VecDeque<Entry>,
 }
 
 impl Log {
     fn push(&mut self, parent: Option<String>, item: Item) {
         self.next += 1;
-        self.entries.push_back(Entry { seq: self.next, parent, item });
+        self.entries.push_back(Entry { seq: self.next, parent, bot: self.bot.clone(), item });
         if self.entries.len() > MAX_ENTRIES {
             self.entries.pop_front();
         }
@@ -63,7 +67,7 @@ impl Log {
 
     /// Le dernier message en cours d'écriture de ce fil (agent principal ou sous-agent).
     fn streaming(&mut self, parent: &Option<String>, reasoning: bool) -> Option<&mut Entry> {
-        let last = self.entries.back_mut()?;
+        let last = self.entries.back_mut().filter(|e| e.bot == self.bot)?;
         let open = match &last.item {
             Item::Text { streaming, .. } => *streaming && !reasoning,
             Item::Reasoning { streaming, .. } => *streaming && reasoning,
@@ -134,6 +138,7 @@ impl Journal {
             let mut logs = self.logs.lock().unwrap();
             let log = logs.entry(env.session_id.clone()).or_default();
             let parent = env.parent.clone();
+            log.bot = env.bot.clone();
             match &env.event {
                 AgentEvent::TurnStart => log.push(parent, Item::TurnStart),
                 AgentEvent::UserMessage { text, origin: Some(origin), .. } => {
@@ -237,23 +242,24 @@ fn first_lines(text: &str, n: usize) -> String {
 }
 
 /// Les entrées en texte lisible pour le superviseur. La réflexion du modèle n'y est que sur
-/// demande.
-pub fn render(entries: &[Entry], reasoning: bool) -> String {
+/// demande. `voice` : le nom d'un bot, pour distinguer qui parle quand ils sont plusieurs.
+pub fn render(entries: &[Entry], reasoning: bool, voice: impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     for e in entries {
         let sub = if e.parent.is_some() { "  [sub-agent] " } else { "" };
+        let model = speaker(e.bot.as_deref(), &voice);
         let line = match &e.item {
             Item::TurnStart => "turn started".to_string(),
             Item::Supervisor { text, origin } => format!("supervisor ({origin}): {text}"),
             Item::Text { text, streaming } => {
                 let more = if *streaming { " […still writing]" } else { "" };
-                format!("model: {}{more}", text.trim())
+                format!("{model}: {}{more}", text.trim())
             }
             Item::Reasoning { text, .. } => {
                 if !reasoning {
                     continue;
                 }
-                format!("model thinking: {}", tools::clip(text.trim(), 1500))
+                format!("{model} thinking: {}", tools::clip(text.trim(), 1500))
             }
             Item::ToolCall { name, args, diff, .. } => match diff {
                 Some(d) if !d.trim().is_empty() => format!("tool {name} {args}\n{}", indent(d)),
@@ -291,6 +297,11 @@ pub fn render(entries: &[Entry], reasoning: bool) -> String {
         let _ = writeln!(out, "#{} {sub}{line}", e.seq);
     }
     out
+}
+
+/// Qui parle, pour le superviseur : `model`, avec le nom du bot s'il est connu.
+pub fn speaker(bot: Option<&str>, voice: impl Fn(&str) -> String) -> String {
+    bot.map_or("model".into(), |bot| format!("model ({})", voice(bot)))
 }
 
 fn indent(text: &str) -> String {
@@ -338,12 +349,22 @@ mod tests {
             matches!(&entries[1].item, Item::Text { text, streaming: false } if text == "Je regarde le fichier."),
             "{entries:?}"
         );
-        let text = render(&entries, false);
+        let text = render(&entries, false, |bot| bot.to_string());
         assert!(text.contains("tool edit_file a.rs\n    - un\n    + deux"), "{text}");
         assert!(text.contains("result edit_file (ok)"), "{text}");
         assert!(text.len() < 1200, "résultat coupé : {} caractères", text.len());
         // Rien de neuf depuis `next`.
         assert!(j.since("s", next).0.is_empty());
+    }
+
+    #[test]
+    fn each_bot_speaks_under_its_name() {
+        let j = Journal::default();
+        for (bot, text) in [("a", "C'est fait."), ("b", "Non, le test échoue.")] {
+            j.record(&EventEnvelope { bot: Some(bot.into()), ..env(AgentEvent::TextDelta { text: text.into() }) });
+        }
+        let text = render(&j.since("s", 0).0, false, |id| id.to_uppercase());
+        assert!(text.contains("model (A): C'est fait.") && text.contains("model (B): Non, le test échoue."), "{text}");
     }
 
     #[test]

@@ -164,8 +164,6 @@ fn instructions_section(root: &Path, global: &Path) -> String {
     out
 }
 
-/// Prompt d'une conversation de l'Assistant : un aide du quotidien, pas un développeur, qui a son
-/// propre ordinateur (la machine) et n'agit que là. Ni instructions ni skills des projets.
 /// Taille au plus de `MEMOIRE.md` donnée au modèle ; noms des autres fichiers de la mémoire.
 const MEMORY_MAX: usize = 16 * 1024;
 const MEMORY_FILES: usize = 40;
@@ -250,6 +248,8 @@ fn walkdir(dir: &Path) -> Vec<String> {
     out
 }
 
+/// Prompt d'une conversation de l'Assistant : un aide du quotidien, pas un développeur, qui a son
+/// propre ordinateur (la machine) et n'agit que là. Ni instructions ni skills des projets.
 pub(super) fn assistant_text(settings: &Settings) -> String {
     let date = crate::clock::today();
     let app = crate::app_id::NAME;
@@ -365,9 +365,8 @@ mod tests {
     const BOT: Who = Who::Bot { id: crate::bots::ZABRICO, writes: true };
 
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+
+        crate::testing::temp_dir()
     }
 
     #[test]

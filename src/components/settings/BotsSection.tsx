@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, type AgentInfo, type Bot, type Settings } from "../../api";
 import { activeBots, aiOf, defaultBot, goesOut, isHome, serverOfBot, whereOf, whyMissing } from "../../bots";
 import { canBeCited } from "../../mentions";
+import { patched, type Patch } from "../../patch";
 import { BotTile, ICONS } from "../../speaker";
 import type { ConfirmOptions } from "../Confirm";
 import { Plus } from "../icons";
@@ -19,7 +20,7 @@ const CLI = "cli:";
 export function BotsSection({ settings: s, probes, onChange, onTry, onAddOnline, ask }: {
   settings: Settings;
   probes: Record<string, Probe>;
-  onChange: (patch: Partial<Settings>) => void;
+  onChange: (patch: Patch<Settings>) => void;
   /** Ouvrir une session neuve avec ce bot (absent sans projet). */
   onTry?: (bot: string) => void;
   /** Ajouter un fournisseur en ligne, dans « Modèles ». */
@@ -32,10 +33,10 @@ export function BotsSection({ settings: s, probes, onChange, onTry, onAddOnline,
   const usual = defaultBot(s);
   const [chosen, setChosen] = useState(usual.id);
   const bot = bots.find((b) => b.id === chosen) ?? bots[0];
-  const set = (id: string, patch: Partial<Bot>) => onChange({ bots: s.bots.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
+  const set = (id: string, patch: Patch<Bot>) => onChange((now) => ({ bots: now.bots.map((b) => (b.id === id ? patched(b, patch) : b)) }));
   const add = () => {
     const made = newBot(s.bots, `bot-${crypto.randomUUID()}`);
-    onChange({ bots: [...s.bots, made] });
+    onChange((now) => ({ bots: [...now.bots, made] }));
     setChosen(made.id);
   };
   const retire = async (b: Bot) => {
@@ -130,7 +131,7 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onAddOnline, 
   settings: Settings;
   probes: Record<string, Probe>;
   agents: AgentInfo[];
-  onChange: (patch: Partial<Bot>) => void;
+  onChange: (patch: Patch<Bot>) => void;
   onTry?: (bot: string) => void;
   onAddOnline: () => void;
   /** Absent pour le dernier bot : il en faut un. */
@@ -220,7 +221,12 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onAddOnline, 
           server={engine.model ? server : null}
           model={engine.model}
           tools={engine.tools ?? null}
-          onTools={(tools) => onChange({ engine: { ...engine, tools } })}
+          // L'essai a duré : sa réponse ne vaut que si le bot a gardé ce modèle.
+          onTools={(tools) =>
+            onChange(({ engine: now }) =>
+              now.kind === "model" && now.model === engine.model && now.server === engine.server ? { engine: { ...now, tools } } : {},
+            )
+          }
         >
           {s.servers.every(isHome) && (
             <button className="btn" onClick={onAddOnline}>

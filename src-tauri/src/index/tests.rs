@@ -51,8 +51,7 @@ fn full_text_search_with_fts5() {
 #[test]
 #[ignore]
 fn pdf_docx_and_semantic_search() {
-    let dir = std::env::temp_dir().join(format!("willy-idx-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("a.txt"), "Rapport annuel. Le chiffre d'affaires a progressé de 12 % grâce à l'export.\n").unwrap();
     std::fs::write(dir.join("b.txt"), "Procédure : en cas d'incendie, évacuer par l'escalier nord.\n").unwrap();
     let ok = |c: &mut std::process::Command| c.status().map(|s| s.success()).unwrap_or(false);

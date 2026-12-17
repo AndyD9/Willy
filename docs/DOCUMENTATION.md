@@ -17,7 +17,8 @@ lancement) : les essais ne touchent pas aux vraies sessions.
 Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
-retouche comme le ferait Willy). La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+retouche comme le ferait Willy). Une commande de plus dans l'interface s'ajoute aussi à ce backend :
+`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
 Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
 exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
@@ -77,7 +78,8 @@ qui fixe combien de sous-agents tournent en même temps.
 Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
 avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
 chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
-le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+le contexte maximal de chaque modèle (`/api/show`), qui plafonne celui que Willy demande pour lui, sans
+toucher au réglage du serveur. Un serveur qui
 n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
 travaille avec le contexte de son modèle.
 
@@ -455,7 +457,8 @@ src/                     Interface React + Tailwind
   backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
   sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
-  visible.ts             Montre les caractères invisibles d'une demande d'accord
+  visible.ts             Montre les caractères invisibles d'une demande d'accord ou d'un diff
+  patch.ts               Changement d'un réglage, calculé d'après les réglages du moment
   time.ts, diff.ts       Dates et durées en clair ; lecture d'un diff (repris par l'app du téléphone)
   appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
@@ -465,7 +468,7 @@ src/                     Interface React + Tailwind
   theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
   lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
   hooks/                 useNavigation (accueil, sessions, réglages, parties), usePanels (panneaux, fenêtres),
-                         useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss (fermer un menu),
+                         useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss et useMenuKeys (fermer un menu, le parcourir au clavier),
                          useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
                          useSessions, useRoom (sessions proposées), useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts, useZoom, useDevServers (serveurs lancés), useCanvas,
@@ -571,6 +574,8 @@ src-tauri/src/           Cœur en Rust
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, servers, canvas, machine, objectives, system
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
+  json_file.rs           Petits fichiers JSON de Willy : écrits d'un coup ; illisible, une copie est gardée (`.illisible`)
+  testing.rs             Ce que les tests partagent
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
@@ -600,7 +605,7 @@ Points propres aux modèles locaux :
 - L'historique envoyé reste identique d'un appel à l'autre tant que le contexte n'est pas presque plein,
   pour que llama.cpp réutilise son cache au lieu de tout recalculer.
 - `parallel_tool_calls` est activé : le modèle peut lancer plusieurs sous-agents d'un coup.
-- Un appel d'outil répété à l'identique est bloqué ; après trois blocages, les outils sont retirés et
+- Un appel d'outil répété à l'identique est bloqué quand il a rendu deux fois de suite le même résultat ; après trois blocages, les outils sont retirés et
   le modèle doit conclure.
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
@@ -651,7 +656,8 @@ ignore les marges d'un `<select>` nu.
 - **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
-  interrogé par l'agent avec `search_docs`. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
+  interrogé par l'agent avec `search_docs`. Un PDF est lu par un autre processus (`willy pdf-text`), deux
+  minutes au plus : un fichier abîmé ne ferme pas l'app. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
@@ -665,7 +671,10 @@ ignore les marges d'un `<select>` nu.
 - **Fichiers qui lancent des commandes** : même en mode Auto, ou après « Toujours », Willy demande avant
   d'écrire dans `.git`, `.mcp.json`, `.claude`, `.willy`, `.husky`, ou hors du projet en suivant un lien.
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
-  toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
+  toute la session, Échap refuse. La première demi-seconde ne compte pas : une touche destinée à autre
+  chose n'accorde rien. La demande est rappelée au-dessus de la zone de saisie.
+- **Brouillons** : ce que tu écris dans une session t'y attend si tu passes à une autre, jusqu'à la
+  fermeture de Willy.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
 - **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
   « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la

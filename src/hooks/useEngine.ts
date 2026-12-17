@@ -2,6 +2,7 @@ import { useState, type Dispatch, type RefObject, type SetStateAction } from "re
 import { api, type AgentInfo, type Bot, type Overseer, type PermissionMode, type Project, type Session, type Settings } from "../api";
 import { agentName, botOf, cliOf, serverOfBot, sharesHistory, type Lead } from "../bots";
 import type { SessionView } from "../blocks";
+import type { Patch } from "../patch";
 import type { ConfirmOptions } from "../components/Confirm";
 
 interface Options {
@@ -10,7 +11,7 @@ interface Options {
   projects: Project[];
   settings: Settings | null;
   setSettings: Dispatch<SetStateAction<Settings | null>>;
-  updateSettings: (patch: Partial<Settings>) => void;
+  updateSettings: (patch: Patch<Settings>) => void;
   agents: AgentInfo[];
   views: RefObject<Map<string, SessionView>>;
   refreshSessions: (projectId: string) => Promise<void>;
@@ -110,7 +111,7 @@ export function useEngine({ active, setActive, projects, settings, setSettings, 
 
   /** Choisit le modèle local, celui de l'agent principal. */
   function setLocalModel(model: string) {
-    if (settings) updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
+    updateSettings(({ roles }) => ({ roles: { ...roles, main: { ...roles.main, model } } }));
   }
 
   return { inTerminal, setInTerminal, setMode, setModeOf, setLead, invite, dismiss, setOverseer, setLocalModel };
