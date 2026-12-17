@@ -405,7 +405,8 @@ async fn home_tells_what_runs_and_stops_it_all() {
     assert_eq!((outcome(&cut), outcome(&empty)), (json!("stopped"), Value::Null));
 }
 
-/// Beaucoup de texte d'un coup : il arrive entier, en peu d'envois.
+/// Beaucoup de texte d'un coup : il arrive entier, en un envoi par `PACE` au plus. Pas un nombre fixe : sous
+/// Windows, une pause de 2 ms en dure 16.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_answer_takes_few_sends() {
     let mac = Mac::quiet().await;
@@ -415,6 +416,7 @@ async fn a_long_answer_takes_few_sends() {
     read_until(&mut watch, |u| matches!(u, Update::Session { .. })).await;
     let state = mac.state.clone();
     let session = mac.session.clone();
+    let started = std::time::Instant::now();
     tokio::spawn(async move {
         for n in 0..300 {
             let event = crate::types::AgentEvent::TextDelta { text: format!("{n} ") };
@@ -426,7 +428,8 @@ async fn a_long_answer_takes_few_sends() {
     let sends = read_until(&mut watch, |u| has(u, "assistant_end")).await;
     let text: String = events(&sends).iter().filter_map(|e| e["event"]["text"].as_str().map(str::to_string)).collect();
     assert_eq!(text, (0..300).map(|n| format!("{n} ")).collect::<String>());
-    assert!(sends.len() <= 20, "{} envois", sends.len());
+    let most = started.elapsed().as_millis() / super::watch::PACE.as_millis() + 2;
+    assert!(sends.len() as u128 <= most, "{} envois, {most} au plus", sends.len());
 }
 
 #[test]

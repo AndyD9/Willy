@@ -13,7 +13,7 @@ use willy_remote::protocol::{Show, Update};
 use willy_remote::wire::{self, Limit};
 
 /// Temps laissé aux événements pour s'accumuler : dix envois par seconde au plus.
-const PACE: Duration = Duration::from_millis(100);
+pub(super) const PACE: Duration = Duration::from_millis(100);
 /// Événements passés sous silence avant de dire au téléphone où il en est : sans ça, une autre
 /// session qui écrit longtemps le ferait tout relire à sa prochaine liaison.
 const QUIET: u64 = 1000;
