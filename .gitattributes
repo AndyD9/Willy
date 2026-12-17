@@ -1,0 +1,3 @@
+# Les mêmes fins de ligne partout, Windows compris : des tests lisent le code source, et run-signed.sh
+# ne se lance pas avec des fins de ligne Windows.
+* text=auto eol=lf
