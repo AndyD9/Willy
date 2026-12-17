@@ -1,8 +1,8 @@
 // La session ouverte, et ce qu'on en déduit pour l'afficher.
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type PermissionMode, type Project, type Session, type Settings } from "./api";
 import { batchOf } from "./appHelpers";
-import type { SessionView } from "./blocks";
-import { agentName, aiOf, botOf, cliOf, lastAuthor, readyBots } from "./bots";
+import type { SessionView, UserBlock } from "./blocks";
+import { agentName, aiOf, botOf, canRewind, cliOf, readyBots } from "./bots";
 
 export interface OpenSession {
   session: Session;
@@ -12,6 +12,10 @@ export interface OpenSession {
   chat: boolean;
   /** Le bot qui la mène ; null : un agent CLI la mène dans son terminal. */
   lead: Bot | null;
+  /** Les bots présents, dans l'ordre de leur arrivée. */
+  members: Bot[];
+  /** Celui dont c'est le tour ; null hors d'un tour. */
+  speaking: Bot | null;
   /** L'IA de qui la mène : son modèle, ou son agent CLI. */
   ai: string;
   /**
@@ -19,8 +23,8 @@ export interface OpenSession {
    * ou l'agent de son terminal. Null pour un bot à modèle : Willy s'en charge.
    */
   agent: { name: string } | null;
-  /** Le dernier échange a eu lieu avec un agent CLI (ou va avoir lieu avec lui). */
-  byAgent: boolean;
+  /** On peut modifier ou rejouer ce message : voir `canRewind`. Jamais pendant un tour. */
+  canRewind: (message: UserBlock) => boolean;
   /** Le terminal de l'agent remplace le fil : il n'a que lui, ou on l'a demandé. */
   inTerminal: boolean;
   /** Encore vide : le titre, la zone de saisie, puis les raccourcis. */
@@ -49,7 +53,7 @@ export function describeSession(session: Session | null, { project, view, settin
   const lead = session.lead ? botOf(bots, session.lead) : null;
   const ai = lead ? aiOf(lead, settings, agents) : agentName(agents, session.agent ?? "");
   const agent = !lead ? { name: ai } : cliOf(lead) !== null ? { name: lead.name } : null;
-  const last = lastAuthor(view.blocks);
+  const members = session.bots.map((id) => botOf(bots, id)).filter((b) => !b.retired || b.id === session.lead);
   const empty = view.blocks.length === 0;
   return {
     session,
@@ -57,9 +61,11 @@ export function describeSession(session: Session | null, { project, view, settin
     project,
     chat: session.project_id === ASSISTANT_PROJECT,
     lead,
+    members,
+    speaking: view.running && view.bot ? botOf(bots, view.bot) : null,
     ai,
     agent,
-    byAgent: !!agent || (!!last && cliOf(botOf(bots, last)) !== null),
+    canRewind: (message) => !view.running && canRewind(view.blocks, message, members),
     inTerminal: !lead || (!!agent && inTerminal.has(session.id)),
     empty,
     // Dans un dépôt git (une branche par bot), quand deux bots au moins peuvent répondre.

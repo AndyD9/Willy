@@ -7,7 +7,7 @@ import type { Files } from "../hooks/useFiles";
 import type { Panels } from "../hooks/usePanels";
 import type { ReplayState } from "../hooks/useReplay";
 import { lazyNamed } from "../lazy";
-import { aiOf, readyBots } from "../bots";
+import { aiOf, readyBots, whereOf } from "../bots";
 import type { OpenSession } from "../openSession";
 import type { Speakers } from "../speaker";
 
@@ -93,6 +93,7 @@ export function AppDialogs(p: Props) {
         <BotsDialog
           bots={readyBots(settings, p.agents.agents)}
           aiOf={(bot) => aiOf(bot, settings, p.agents.agents)}
+          whereOf={(bot) => whereOf(bot, settings)}
           chosen={compare.bots}
           onChoose={(bots) => {
             compare.setBots(bots);

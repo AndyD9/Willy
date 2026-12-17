@@ -1,5 +1,6 @@
-//! Les bots : des voix nommées, reliées chacune à une IA (un modèle, ou un agent CLI sur
-//! l'abonnement de l'utilisateur), qui prennent part aux mêmes conversations. Voir docs/PLAN-bots.md.
+//! Les bots : des voix nommées, reliées chacune à une IA, qui prennent part aux mêmes conversations.
+//! L'utilisateur choisit l'IA de chacun, d'où qu'elle vienne : un modèle d'un serveur (chez lui ou en
+//! ligne), ou un agent CLI sur son abonnement. Aucun nom n'en suppose une. Voir docs/PLAN-bots.md.
 //!
 //! Ici : ce qu'est un bot et les préréglages. Qui est dans une session est dans `store.rs` (table
 //! `session_bots`) ; qui répond à un message est décidé par `runner.rs`.
@@ -7,12 +8,26 @@
 use crate::types::{ExternalAgent, Role, Settings};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
-/// Le bot du modèle local : il mène une session tant qu'on n'en choisit pas un autre, et c'est
-/// l'auteur des réponses enregistrées avant les bots.
-pub const LOCAL: &str = "zabrico";
-/// Le bot de Claude Code.
-pub const CLAUDE: &str = "leza";
+/// Préréglage qui mène les nouvelles sessions tant que l'utilisateur n'en choisit pas un autre ; il
+/// signe les réponses du modèle local enregistrées avant les bots.
+pub const ZABRICO: &str = "zabrico";
+/// Préréglage qui signe celles de Claude Code enregistrées avant les bots.
+pub const LEZA: &str = "leza";
+/// Willy lui-même, par le modèle de l'agent principal : l'Assistant, et `willy run` quand tous les
+/// bots passent par un agent CLI. Il n'est pas dans les réglages.
+pub const WILLY: &str = "willy";
+
+static WILLY_BOT: LazyLock<Bot> = LazyLock::new(|| Bot {
+    id: WILLY.into(),
+    name: "Willy".into(),
+    color: "yellow".into(),
+    icon: "bot".into(),
+    card: String::new(),
+    engine: Engine::Model(Role::default()),
+    retired: false,
+});
 
 /// L'IA d'un bot.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,6 +54,9 @@ pub struct Bot {
     /// Sa fiche : ce qu'il sait faire et comment il travaille, écrit pour lui.
     pub card: String,
     pub engine: Engine,
+    /// Retiré par l'utilisateur : il ne répond plus, mais ses réponses passées gardent son nom.
+    #[serde(default)]
+    pub retired: bool,
 }
 
 impl Bot {
@@ -50,6 +68,22 @@ impl Bot {
         }
     }
 
+    /// Sa fiche, telle qu'elle lui est donnée avec ses consignes ; None si elle est vide.
+    pub fn card_note(&self) -> Option<String> {
+        let card = self.card.trim();
+        (!card.is_empty()).then(|| format!("Your role, as the user wrote it: {card}"))
+    }
+
+    /// Ce qu'un agent CLI, qui a ses propres consignes, doit savoir pour parler en tant que ce bot.
+    pub fn introduction(&self) -> String {
+        let who = format!(
+            "In this conversation you are {}, one of the bots of Willy, an app where several of them can talk with the \
+             same user. Lines starting with [Willy] come from the app, not from the user.",
+            self.name
+        );
+        std::iter::once(who).chain(self.card_note()).collect::<Vec<_>>().join("\n\n")
+    }
+
     /// Un bot pour un agent CLI qui n'en a pas : il garde l'id et le nom de l'agent.
     pub fn for_agent(agent: &ExternalAgent) -> Bot {
         Bot {
@@ -59,25 +93,25 @@ impl Bot {
             icon: "bot".into(),
             card: String::new(),
             engine: Engine::Cli { agent: agent.id.clone(), model: String::new() },
+            retired: false,
         }
     }
 }
 
-/// Les bots fournis avec Willy.
+/// Les bots fournis avec Willy : un point de départ, tout s'y change.
 pub fn presets() -> Vec<Bot> {
     vec![
         Bot {
-            id: LOCAL.into(),
+            id: ZABRICO.into(),
             name: "Zabrico".into(),
             color: "yellow".into(),
             icon: "apricot".into(),
-            card: "Tu travailles en local, sur la machine de l'utilisateur : rien ne sort. Tu fais les tâches \
-                   courantes, vite et simplement. Quand une question te dépasse, tu le dis."
-                .into(),
+            card: "Tu fais les tâches courantes, vite et simplement. Quand une question te dépasse, tu le dis.".into(),
             engine: Engine::Model(Role::default()),
+            retired: false,
         },
         Bot {
-            id: CLAUDE.into(),
+            id: LEZA.into(),
             name: "Léza".into(),
             color: "coral".into(),
             icon: "gecko".into(),
@@ -85,6 +119,7 @@ pub fn presets() -> Vec<Bot> {
                    règle le problème, et tu le vérifies avec les tests."
                 .into(),
             engine: Engine::Cli { agent: "claude".into(), model: String::new() },
+            retired: false,
         },
     ]
 }
@@ -101,12 +136,28 @@ pub fn complete(bots: &mut Vec<Bot>) {
 /// L'id du bot derrière un agent CLI, d'après l'id de l'agent : c'est lui qui signe les messages
 /// enregistrés avant les bots, qui ne portent que l'agent.
 pub fn of_agent(agent: &str) -> &str {
-    if agent == "claude" { CLAUDE } else { agent }
+    if agent == "claude" { LEZA } else { agent }
 }
 
 impl Settings {
     pub fn bot(&self, id: &str) -> Option<&Bot> {
-        self.bots.iter().find(|b| b.id == id)
+        self.bots.iter().find(|b| b.id == id).or_else(|| (id == WILLY).then(|| &*WILLY_BOT))
+    }
+
+    /// Les bots que l'utilisateur n'a pas retirés.
+    pub fn active_bots(&self) -> impl Iterator<Item = &Bot> {
+        self.bots.iter().filter(|b| !b.retired)
+    }
+
+    /// Le bot qui mène une nouvelle session : celui des réglages, sinon le premier qui est encore là.
+    pub fn default_bot(&self) -> &Bot {
+        self.active_bots().find(|b| b.id == self.default_bot).or_else(|| self.active_bots().next()).unwrap_or(&WILLY_BOT)
+    }
+
+    /// Pour un tour que seule la boucle de Willy sait mener (superviseur, `willy run`) : le bot par
+    /// défaut s'il a un modèle, sinon le premier qui en a un, sinon Willy.
+    pub fn model_bot(&self) -> &Bot {
+        std::iter::once(self.default_bot()).chain(self.active_bots()).find(|b| b.cli().is_none()).unwrap_or(&WILLY_BOT)
     }
 
     pub fn known_bot(&self, id: &str) -> Result<&Bot> {
@@ -187,7 +238,27 @@ mod tests {
         let summary = turn.endpoint(RoleName::Summary);
         assert_eq!((summary.base_url.as_str(), summary.model.as_str()), ("http://localhost:1", "petit"));
         // Sans modèle à lui, un bot prend celui des réglages.
-        assert_eq!(s.for_bot(LOCAL).endpoint(RoleName::Main).model, "local");
+        assert_eq!(s.for_bot(ZABRICO).endpoint(RoleName::Main).model, "local");
+    }
+
+    /// Aucun nom n'est lié à une IA : Zabrico peut passer par un CLI, et le bot par défaut se choisit.
+    #[test]
+    fn any_bot_can_lead_whatever_its_ai() {
+        let mut s = Settings::default();
+        assert_eq!((s.default_bot().id.as_str(), s.model_bot().id.as_str()), (ZABRICO, ZABRICO));
+        s.bots[0].engine = Engine::Cli { agent: "claude".into(), model: String::new() };
+        assert_eq!((s.default_bot().id.as_str(), s.model_bot().id.as_str()), (ZABRICO, WILLY));
+        s.bots[1].engine = Engine::Model(Role { model: "grand".into(), ..Role::default() });
+        assert_eq!(s.model_bot().id, LEZA);
+        s.default_bot = LEZA.into();
+        assert_eq!(s.default_bot().id, LEZA);
+        // Retiré, il ne mène plus rien ; son nom reste connu, et il ne revient pas à la relecture.
+        s.bots[1].retired = true;
+        assert_eq!((s.default_bot().id.as_str(), s.bot_name(LEZA)), (ZABRICO, "Léza"));
+        let again = Settings::from_json(serde_json::to_value(&s).unwrap());
+        assert_eq!(again.bots, s.bots);
+        s.bots[0].retired = true;
+        assert_eq!(s.default_bot().id, WILLY);
     }
 
     /// Ce que le serveur annonce pour le modèle d'un bot se range chez ce bot.
@@ -204,9 +275,9 @@ mod tests {
         s.take_detected(&live, "z");
         assert_eq!(s.roles.main.context_window, None);
         assert_eq!(s.bot_role_mut("z").unwrap().context_window, Some(131072));
-        let mut live = s.clone().for_bot(LOCAL);
+        let mut live = s.clone().for_bot(ZABRICO);
         live.roles.main.context_window = Some(8192);
-        s.take_detected(&live, LOCAL);
+        s.take_detected(&live, ZABRICO);
         assert_eq!(s.roles.main.context_window, Some(8192));
     }
 }

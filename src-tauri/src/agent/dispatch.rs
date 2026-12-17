@@ -51,6 +51,13 @@ pub(crate) async fn run_tool(
         }
         return run_in_machine(ctx, parent, &call.name, &args).await;
     }
+    if !ctx.writes && !reads(ctx, &call.name) {
+        let lead = ctx.state.store.session(&ctx.session_id)?.lead.unwrap_or_default();
+        bail!(
+            "{} a le clavier dans cette session : tes outils ne font que lire. Dis précisément ce qu'il faudrait changer ou lancer.",
+            ctx.settings.bot_name(&lead)
+        );
+    }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
     }
@@ -74,6 +81,13 @@ pub(crate) async fn run_tool(
         return read_image(ctx, &path, mime);
     }
     Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// Cet outil est-il de ceux qu'un bot sans clavier reçoit ? Ceux des serveurs MCP ne sont pas tous
+/// dans la liste quand ils se cherchent par `tool_search`.
+fn reads(ctx: &Ctx, name: &str) -> bool {
+    mcp_tools(ctx).iter().any(|t| t.full_name == name && t.read_only)
+        || reader_specs(ctx).iter().any(|s| s["function"]["name"] == name)
 }
 
 /// Outil de l'Assistant : il agit dans sa machine, allumée s'il le faut, sans demander

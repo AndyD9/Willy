@@ -15,7 +15,7 @@ interface Options {
   assistant: boolean;
   /** Un objectif de l'Assistant est en cours. */
   objectiveActive: boolean;
-  /** Qui peut mener une nouvelle session, à part le bot du modèle local. */
+  /** Qui peut mener une nouvelle session, à part le bot par défaut. */
   leads: LeadChoice[];
   showTerminal: boolean;
   showCanvas: boolean;

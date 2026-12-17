@@ -15,8 +15,9 @@
 //! - `Connection` : le processus, les demandes et leurs réponses ;
 //! - `turn` : un tour, de la demande au `stopReason`.
 
-use crate::agent::{ask_permission_for, in_turn, say, Ctx};
+use crate::agent::{ask_permission_for, in_reply, Ctx};
 use crate::images::Picture;
+use crate::rounds::Cue;
 use crate::terminal;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
@@ -46,10 +47,13 @@ const RESULT_CHARS: usize = 20_000;
 /// Ce que Willy montre de la sortie d'erreur d'un agent qui s'arrête.
 const SHOWN_CHARS: usize = 600;
 
-/// Un tour : le message de l'utilisateur, puis la réponse de l'agent dans le fil.
-pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, message: Draft) {
-    in_turn(&ctx, turn(&ctx, &agent, message)).await
+/// Un tour : la réponse de l'agent dans le fil.
+pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
+    in_reply(&ctx, turn(&ctx, &agent, cue)).await
 }
+
+/// Modes où l'agent n'écrit rien sans demander, du plus strict au moins strict (ids de Gemini CLI).
+const READING_MODES: [&str; 2] = ["plan", "default"];
 
 /// Mode de l'agent pour celui de la session Willy (ids de Gemini CLI ; un agent qui ne les
 /// connaît pas garde le sien).
@@ -511,14 +515,8 @@ fn login_hint(agent: &ExternalAgent, error: &str) -> String {
 
 // ---------- tour ----------
 
-async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
-    let Draft { text, attachments, sent_id } = message;
-    let store = &ctx.state.store;
-    let history = store.history(&ctx.session_id)?;
-    let mut prompt = super::chat::prompt_text(&text, &attachments);
-    let user = Message { role: "user".into(), content: text.clone(), attachments, ..Default::default() };
-    let said = say(ctx, &user, sent_id)?;
-    store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
+async fn turn(ctx: &Ctx, agent: &ExternalAgent, cue: Cue) -> Result<()> {
+    let opening = super::open(ctx, cue)?;
 
     // L'agent déjà ouvert pour ce bot, s'il tourne encore ; sinon il est lancé.
     let mut shared = ctx.state.acp.get(ctx);
@@ -545,13 +543,18 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
     let mut conn = shared.lock().await;
 
     // Ce qu'il a manqué : la suite de la conversation menée sans lui, ou toute la conversation
-    // s'il a dû en ouvrir une neuve (ni enregistré ni affiché).
-    if let Some(relay) = super::relay::relay(&ctx.settings, &history, store.memory(&ctx.session_id, &ctx.bot)?.seen) {
-        prompt.insert_str(0, &relay.text);
-        super::relay::announce(ctx, &relay);
+    // s'il a dû en ouvrir une neuve.
+    let seen = ctx.state.store.memory(&ctx.session_id, &ctx.bot)?.seen;
+    let (mut prompt, relay) = opening.prompt(ctx, seen);
+    if let Some(relay) = &relay {
+        super::relay::announce(ctx, relay);
+    }
+    if seen.is_none() {
+        // Le protocole n'a pas de place pour des consignes : elles ouvrent la conversation.
+        prompt.insert_str(0, &format!("[Willy] {}\n\n", ctx.settings.known_bot(&ctx.bot)?.introduction()));
     }
 
-    let outcome = converse(ctx, agent, &mut conn, &prompt, said).await;
+    let outcome = converse(ctx, agent, &mut conn, &prompt, opening.said).await;
     if !conn.alive() {
         ctx.state.acp.close(&ctx.session_id, Some(&ctx.bot));
     }
@@ -579,8 +582,14 @@ fn apply(ctx: &Ctx, steps: Vec<Step>) -> Result<()> {
 /// du tour.
 async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, prompt: &str, said: i64) -> Result<()> {
     let name = &agent.name;
-    // Le mode de la session Willy, si l'agent le propose et n'y est pas déjà.
-    let mode = mode_for(&crate::agent::permission_mode(ctx));
+    // Le mode de la session Willy, si l'agent le propose et n'y est pas déjà. Sans clavier, celui où
+    // il ne fait que lire, ou à défaut celui où il demande tout (et se voit refuser).
+    let offers = |mode: &str| conn.modes.iter().any(|m| m == mode);
+    let mode = match READING_MODES.into_iter().find(|mode| offers(mode)) {
+        _ if ctx.writes => mode_for(&crate::agent::permission_mode(ctx)),
+        Some(mode) => mode,
+        None => bail!("{name} ne sait pas répondre sans pouvoir modifier les fichiers : donne-lui le clavier."),
+    };
     if conn.mode.as_deref() != Some(mode) && conn.modes.iter().any(|m| m == mode) {
         let id = conn.call("session/set_mode", json!({ "sessionId": conn.session, "modeId": mode })).await?;
         conn.answer(id, OPEN, name).await?;
@@ -621,7 +630,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
                 apply(ctx, steps)?;
                 let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&tool));
                 let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
-                let allowed = always || ask_permission_for(ctx, None, call, &tool, title, detail).await.is_ok();
+                let allowed = ctx.writes && (always || ask_permission_for(ctx, None, call, &tool, title, detail).await.is_ok());
                 let outcome = match option_for(&params["options"], allowed) {
                     Some(option) if !ctx.cancel.is_cancelled() => json!({ "outcome": "selected", "optionId": option }),
                     _ => json!({ "outcome": "cancelled" }),

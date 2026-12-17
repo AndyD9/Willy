@@ -1,0 +1,181 @@
+// La barre des bots, sous la zone de saisie : qui est dans la conversation, et qui a le clavier. Elle
+// ouvre le menu qui les invite, les retire et passe le clavier de l'un à l'autre.
+import { useRef, useState, type ReactNode } from "react";
+import type { AgentInfo, Bot } from "../api";
+import { cliOf, type Lead } from "../bots";
+import { useDismiss } from "../hooks/useDismiss";
+import { BotTile } from "../speaker";
+import { Cross, Keyboard, Plus, Terminal } from "./icons";
+import { SelectBox } from "./SelectBox";
+
+export interface Members {
+  /** Celui qui répond quand personne n'est cité, et le seul à modifier les fichiers. */
+  lead: Bot | null;
+  present: Bot[];
+  /** Ceux qu'on peut inviter. */
+  others: Bot[];
+  /** Ceux dont l'IA manque (agent CLI pas installé, aucun modèle choisi). */
+  missing: Bot[];
+  /** Agents CLI qui peuvent prendre la conversation, encore vide, dans leur terminal. */
+  terminals: AgentInfo[];
+  /** L'IA d'un bot, pour la nommer à côté de lui. */
+  aiOf: (bot: Bot) => string;
+  /** Par où il passe : chez toi, en ligne, ton abonnement. */
+  whereOf: (bot: Bot) => string;
+  /** Ce qu'il lit sort de chez l'utilisateur. */
+  goesOut: (bot: Bot) => boolean;
+  /** Les modèles de l'agent principal, quand il se choisit ici : celui des bots qui n'ont pas le leur. */
+  models: string[];
+  onModel: (model: string) => void;
+  onInvite: (bot: string) => void;
+  onDismiss: (bot: string) => void;
+  /** Donner le clavier à ce bot, ou confier la session à cet agent en terminal. */
+  onLead: (lead: Lead) => void;
+  /** Ouvrir le terminal de celui qui a le clavier, s'il en a un. */
+  onTerminal?: () => void;
+}
+
+/** `running` : un tour est en cours, on peut inviter mais pas retirer ni passer le clavier. */
+export function MembersBar({ members: m, running, disabled }: { members: Members; running: boolean; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(open, box, () => setOpen(false));
+  return (
+    // Sans `relative` : le menu se place sur la carte de saisie, plus large que la barre.
+    <div ref={box} className="min-w-0">
+      <button
+        type="button"
+        className="group flex items-center gap-1 max-w-full rounded-md disabled:opacity-50"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Bots de la conversation : ${m.present.map((b) => (b.id === m.lead?.id ? `${b.name} (a le clavier)` : b.name)).join(", ")}`}
+        title="Les bots de la conversation : inviter, retirer, passer le clavier"
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+      >
+        {m.present.map((b) => {
+          const lead = b.id === m.lead?.id;
+          return (
+            <span
+              key={b.id}
+              className={`flex items-center gap-2 h-10 px-2 rounded-md text-xs min-w-0 group-hover:bg-hover ${lead ? "bg-raised font-medium" : "text-muted"}`}
+            >
+              <BotTile face={b} size="sm" />
+              <span className={`truncate ${lead ? "" : "hidden @xl:inline"}`}>{b.name}</span>
+              {lead && m.present.length > 1 && <Keyboard className="text-muted" />}
+            </span>
+          );
+        })}
+        <span className="flex items-center justify-center size-10 shrink-0 rounded-md text-muted group-hover:bg-hover group-hover:text-fg">
+          <Plus />
+        </span>
+      </button>
+      {open && <MembersMenu members={m} running={running} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+function MembersMenu({ members: m, running, onClose }: { members: Members; running: boolean; onClose: () => void }) {
+  const wait = running ? "Attends la fin du tour" : null;
+  const leaveTo = (run: () => void) => () => {
+    onClose();
+    run();
+  };
+  const give = (b: Bot) => (
+    <button className="btn btn-sm" disabled={running} title={wait ?? `${b.name} répondra par défaut et pourra modifier les fichiers`} onClick={() => m.onLead({ bot: b.id })}>
+      <Keyboard />
+      <span className="hidden @md:inline">Donner le clavier</span>
+      <span className="@md:hidden">Clavier</span>
+    </button>
+  );
+  const online = m.others.some(m.goesOut);
+  return (
+    <div role="dialog" aria-label="Bots de la conversation" className="@container menu over-composer left-0 w-full max-w-lg max-h-96 overflow-y-auto">
+      <h2 className="label px-3 pt-2 pb-1">Dans la conversation</h2>
+      {m.present.map((b) => {
+        const lead = b.id === m.lead?.id;
+        return (
+          <MemberRow key={b.id} bot={b} note={<>{lead ? "Modifie les fichiers" : "Lit et conseille"} · <Ai bot={b} members={m} running={running} /></>}>
+            {lead ? (
+              <>
+                {m.onTerminal && (
+                  <button className="btn btn-sm" aria-label="Terminal" disabled={running} title={wait ?? `Continuer dans le terminal de ${m.aiOf(b)}`} onClick={leaveTo(m.onTerminal)}>
+                    <Terminal /> <span className="hidden @md:inline">Terminal</span>
+                  </button>
+                )}
+                <span className="inline-flex items-center gap-1 h-8 px-3 text-xs text-muted whitespace-nowrap">
+                  <Keyboard /> <span className="hidden @md:inline">A le</span> clavier
+                </span>
+              </>
+            ) : (
+              <>
+                {give(b)}
+                <button className="btn-icon size-8" disabled={running} aria-label={`Retirer ${b.name} de la conversation`} title={wait ?? "Retirer de la conversation"} onClick={() => m.onDismiss(b.id)}>
+                  <Cross />
+                </button>
+              </>
+            )}
+          </MemberRow>
+        );
+      })}
+      {m.others.length + m.missing.length > 0 && (
+        <>
+          <div className="sep" />
+          <h2 className="label px-3 pt-1 pb-1">Inviter</h2>
+          {m.others.map((b) => (
+            <MemberRow key={b.id} bot={b} note={<span className="truncate">{m.aiOf(b)} · {m.whereOf(b)}</span>}>
+              {give(b)}
+              <button className="btn btn-sm" title={`${b.name} répondra quand il est cité, sans modifier les fichiers`} onClick={() => m.onInvite(b.id)}>
+                <Plus /> Inviter
+              </button>
+            </MemberRow>
+          ))}
+          {m.missing.map((b) => (
+            <MemberRow key={b.id} bot={b} off note={cliOf(b) !== null ? `${m.aiOf(b)} n'est pas installé` : "Aucun modèle choisi dans les réglages"} />
+          ))}
+          {online && <p className="px-3 pt-1 pb-2 text-xs text-muted">Un bot en ligne reçoit le compte rendu de la conversation : elle sort de ta machine.</p>}
+        </>
+      )}
+      {m.terminals.length > 0 && (
+        <>
+          <div className="sep" />
+          <h2 className="label px-3 pt-1 pb-1">Seul, dans son terminal</h2>
+          {m.terminals.map((a) => (
+            <button key={a.id} className="menu-item" onClick={leaveTo(() => m.onLead({ agent: a.id }))}>
+              <Terminal /> {a.name}
+            </button>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MemberRow({ bot, note, off, children }: { bot: Bot; note: ReactNode; off?: boolean; children?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 min-h-14 px-2">
+      <span className={off ? "opacity-50" : ""}>
+        <BotTile face={bot} size="md" />
+      </span>
+      <div className="flex-1 min-w-0 pl-1">
+        <div className={`text-sm font-medium truncate ${off ? "text-muted" : ""}`}>{bot.name}</div>
+        <div className="flex items-center gap-1 text-xs text-muted whitespace-nowrap overflow-hidden">{note}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** L'IA d'un bot présent ; celui de l'agent principal se change ici quand il y en a plusieurs. */
+function Ai({ bot, members: m, running }: { bot: Bot; members: Members; running: boolean }) {
+  const ai = m.aiOf(bot);
+  if (bot.engine.kind !== "model" || bot.engine.model || m.models.length < 2) return <span className="truncate">{ai}</span>;
+  return (
+    <SelectBox compact aria-label={`Modèle de ${bot.name}`} box="min-w-0" className="h-6 rounded-sm bg-raised text-xs font-mono hover:bg-hover" disabled={running} value={ai} onChange={(e) => m.onModel(e.target.value)}>
+      {!m.models.includes(ai) && <option value={ai}>{ai}</option>}
+      {m.models.map((model) => (
+        <option key={model}>{model}</option>
+      ))}
+    </SelectBox>
+  );
+}

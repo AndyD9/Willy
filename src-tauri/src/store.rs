@@ -1,3 +1,4 @@
+use crate::text::fold;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -28,37 +29,9 @@ fn read_message(body: &str) -> serde_json::Result<Message> {
     let mut message: Message = serde_json::from_str(body)?;
     if message.bot.is_none() && message.role != "user" {
         let Before { agent } = serde_json::from_str(body)?;
-        message.bot = Some(agent.as_deref().map_or(crate::bots::LOCAL, crate::bots::of_agent).to_string());
+        message.bot = Some(agent.as_deref().map_or(crate::bots::ZABRICO, crate::bots::of_agent).to_string());
     }
     Ok(message)
-}
-
-/// Un bot en CLI donne sa réponse par morceaux, enregistrés un par un : un texte, puis chaque appel
-/// d'outil. Pour un modèle qui reprend la conversation, ils redeviennent un seul message suivi des
-/// résultats, la forme qu'attendent les serveurs de modèles. L'id gardé est celui du dernier
-/// morceau : un résumé qui couvre le message couvre tous ses morceaux. Les réponses du modèle local
-/// restent telles qu'il les a écrites : son serveur les retrouve dans son cache.
-fn merge_replies(all: Vec<Message>) -> Vec<Message> {
-    let mut out: Vec<Message> = Vec::with_capacity(all.len());
-    for m in all {
-        match out.last_mut() {
-            Some(last) if {
-                let pieces = m.role == "assistant" && last.role == "assistant" && m.bot == last.bot;
-                pieces && m.bot.as_deref() != Some(crate::bots::LOCAL)
-            } => {
-                if !m.content.is_empty() {
-                    if !last.content.is_empty() {
-                        last.content.push_str("\n\n");
-                    }
-                    last.content.push_str(&m.content);
-                }
-                last.tool_calls.extend(m.tool_calls);
-                last.db_id = m.db_id;
-            }
-            _ => out.push(m),
-        }
-    }
-    out
 }
 
 fn now() -> i64 {
@@ -72,22 +45,6 @@ pub struct MessageHit {
     /// Le passage autour du premier mot cherché.
     pub snippet: String,
     pub by_user: bool,
-}
-
-/// Minuscules sans accents, caractère pour caractère : « Réglages » se cherche comme « reglages ».
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
-            'ç' => 'c',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            c => c,
-        })
-        .collect()
 }
 
 /// Une ligne d'environ 120 caractères de `content` autour de `word` (déjà plié par `fold`).
@@ -159,6 +116,7 @@ impl Store {
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
+        self.forget_former_agents(&self.settings()?, s)?;
         let c = self.conn.lock().unwrap();
         c.execute(
             "INSERT INTO kv(key, value) VALUES('settings', ?1)
@@ -308,13 +266,16 @@ impl Store {
         Self::select_sessions(&self.conn.lock().unwrap(), "WHERE id=?1", [id])?.pop().ok_or_else(|| anyhow!("session introuvable"))
     }
 
-    /// Une session vide, menée par le bot du modèle local.
+    /// Une session vide, menée par le bot par défaut ; dans l'Assistant, par Willy.
     pub fn create_session(&self, project_id: &str) -> Result<Session> {
         let t = now();
+        // L'Assistant est Willy lui-même, quelle que soit l'IA des bots.
+        let assistant = project_id == ASSISTANT_PROJECT;
+        let lead = if assistant { crate::bots::WILLY.to_string() } else { self.settings()?.default_bot().id.clone() };
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.into(),
-            title: if project_id == ASSISTANT_PROJECT { UNTITLED_CHAT } else { UNTITLED }.into(),
+            title: if assistant { UNTITLED_CHAT } else { UNTITLED }.into(),
             created_at: t,
             updated_at: t,
             worktree: None,
@@ -325,8 +286,8 @@ impl Store {
             supervisor: None,
             supervision_off: false,
             work_ms: 0,
-            lead: Some(crate::bots::LOCAL.into()),
-            bots: vec![crate::bots::LOCAL.into()],
+            lead: Some(lead.clone()),
+            bots: vec![lead.clone()],
             agent: None,
             agent_started: false,
             batch: None,
@@ -337,7 +298,7 @@ impl Store {
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
             params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode],
         )?;
-        self.set_lead(&s.id, crate::bots::LOCAL)?;
+        self.set_lead(&s.id, &lead)?;
         Ok(s)
     }
 
@@ -541,7 +502,6 @@ impl Store {
                 all.push(m);
             }
         }
-        let all = merge_replies(all);
         let last_summary = all.iter().rposition(|m| m.summary_until.is_some());
         let Some(si) = last_summary else { return Ok(all) };
         let until = all[si].summary_until.unwrap_or(0);
@@ -769,56 +729,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Un bot en CLI donne sa réponse par morceaux ; le modèle local qui reprend la conversation la
-    /// lit comme une seule réponse suivie de ses résultats. Le fil, lui, garde tout tel quel.
-    #[test]
-    fn an_agent_reply_reads_as_one_message_in_the_history() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("t.db")).unwrap();
-        let project = store.add_project(dir.to_str().unwrap()).unwrap();
-        let s = store.create_session(&project.id).unwrap();
-        let by = |m: Message| Message { bot: Some("leza".into()), ..m };
-        let said = |text: &str| Message { role: "assistant".into(), content: text.into(), ..Default::default() };
-        let call = |id: &str| Message {
-            role: "assistant".into(),
-            tool_calls: vec![ToolCall { id: id.into(), name: "read_file".into(), arguments: "{}".into() }],
-            ..Default::default()
-        };
-        for m in [Message::user("Lis".into()), by(said("Je lis.")), by(call("t1")), by(call("t2"))] {
-            store.add_message(&s.id, None, &m).unwrap();
-        }
-        store.add_message(&s.id, None, &by(Message::tool_result("t1", "read_file", "a".into(), false))).unwrap();
-        store.add_message(&s.id, None, &by(Message::tool_result("t2", "read_file", "b".into(), false))).unwrap();
-        let last = store.add_message(&s.id, None, &by(said("Voilà."))).unwrap();
-
-        store.add_message(&s.id, None, &Message::user("Continue".into())).unwrap();
-        // Deux réponses du modèle local à la suite ne sont pas fusionnées.
-        store.add_message(&s.id, None, &said("Un")).unwrap();
-        store.add_message(&s.id, None, &said("Deux")).unwrap();
-
-        let history = store.history(&s.id).unwrap();
-        let shape: Vec<(&str, &str, usize)> =
-            history.iter().map(|m| (m.role.as_str(), m.content.as_str(), m.tool_calls.len())).collect();
-        assert_eq!(
-            shape,
-            [
-                ("user", "Lis", 0),
-                ("assistant", "Je lis.", 2),
-                ("tool", "a", 0),
-                ("tool", "b", 0),
-                ("assistant", "Voilà.", 0),
-                ("user", "Continue", 0),
-                ("assistant", "Un", 0),
-                ("assistant", "Deux", 0),
-            ]
-        );
-        // La réponse fusionnée porte l'id de son dernier morceau.
-        assert_eq!(history[1].db_id, Some(last - 3));
-        assert_eq!(store.all_messages(&s.id).unwrap().len(), 10);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
     #[test]
     fn a_first_message_without_text_titles_the_session_after_its_files() {
         let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
@@ -925,6 +835,7 @@ mod tests {
         store.invite(&s.id, "leza").unwrap();
         store.add_message(&s.id, None, &Message::user("quatre".into())).unwrap();
         let told = store.add_message(&s.id, None, &Message { bot: Some("leza".into()), ..reply("réponse du CLI") }).unwrap();
+        store.set_conversation(&s.id, "leza", "chez-claude").unwrap();
         store.set_seen(&s.id, "leza", told).unwrap();
         store.add_message(&s.id, None, &Message::user("cinq".into())).unwrap();
         assert!(store.rewind_user(&s.id, 1, "quatre").is_err());

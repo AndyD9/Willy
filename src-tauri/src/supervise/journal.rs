@@ -185,6 +185,7 @@ impl Journal {
                 | AgentEvent::Compacting
                 | AgentEvent::UserMessage { .. }
                 | AgentEvent::Queued { .. }
+                | AgentEvent::Round { .. }
                 | AgentEvent::Supervision { .. } => return,
             }
         }

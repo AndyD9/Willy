@@ -12,6 +12,8 @@ struct Writing {
 
 #[derive(Default)]
 pub struct Live {
+    /// Les bots qui suivent celui du tour.
+    round: Option<EventEnvelope>,
     /// Outils en route.
     calls: Vec<EventEnvelope>,
     /// Résumés du contexte en cours.
@@ -51,6 +53,7 @@ impl Live {
             AgentEvent::Compacted { .. } => self.compacting.retain(|c| c.parent != env.parent),
             AgentEvent::PermissionRequest { .. } => self.asks.push(env.clone()),
             AgentEvent::PermissionResolved { request_id, .. } => self.asks.retain(|a| request_of(a) != request_id),
+            AgentEvent::Round { .. } => self.round = Some(env.clone()),
             AgentEvent::Error { .. } => self.error = Some(env.clone()),
             _ => {}
         }
@@ -67,7 +70,7 @@ impl Live {
 
     /// Les événements qui refont cet état, le texte en un seul morceau par réponse.
     pub fn replay(&self, session: &str) -> Vec<EventEnvelope> {
-        let mut out: Vec<EventEnvelope> = self.calls.iter().chain(&self.compacting).cloned().collect();
+        let mut out: Vec<EventEnvelope> = self.round.iter().chain(&self.calls).chain(&self.compacting).cloned().collect();
         for w in &self.writing {
             let mut push = |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), bot: w.bot.clone(), event });
             if !w.reasoning.is_empty() {

@@ -120,6 +120,10 @@ pub struct Settings {
     pub agents: Vec<ExternalAgent>,
     /// Les bots : les préréglages, puis ceux de l'utilisateur (voir `bots.rs`).
     pub bots: Vec<crate::bots::Bot>,
+    /// Celui qui mène les nouvelles sessions (voir `Settings::default_bot`).
+    pub default_bot: String,
+    /// Réponses que les bots peuvent se demander entre eux après un message (voir `rounds.rs`).
+    pub bot_replies: u32,
     /// Empêcher le Mac de s'endormir tant que Willy est ouvert (voir `awake.rs`).
     pub keep_awake: bool,
 }
@@ -140,6 +144,8 @@ impl Default for Settings {
             supervise_port: crate::app_id::DEFAULT_SUPERVISE_PORT,
             agents: crate::agents::presets(),
             bots: crate::bots::presets(),
+            default_bot: crate::bots::ZABRICO.into(),
+            bot_replies: crate::rounds::DEFAULT_REPLIES,
             keep_awake: false,
         }
     }
@@ -644,7 +650,10 @@ pub enum AgentEvent {
     Error { message: String },
     /// Information non bloquante (gestion du contexte, etc.).
     Notice { message: String },
-    /// `next` : un autre tour suit aussitôt (message en attente).
+    /// Plusieurs bots répondent : ceux qui parleront après celui-ci, et les réponses qu'ils se sont
+    /// demandées entre eux (`used`) sur ce qui leur est permis (`max`).
+    Round { queue: Vec<String>, used: u32, max: u32 },
+    /// `next` : un autre tour suit aussitôt (message en attente, bot suivant).
     TurnEnd { outcome: Outcome, next: bool },
 }
 

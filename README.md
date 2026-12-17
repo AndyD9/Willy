@@ -21,9 +21,10 @@ partent nulle part.
 - **Naviguer et dessiner.** Il ouvre des pages web, teste ton site, et dessine des maquettes que tu
   retouches à la souris.
 - **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic.
-- **Passer la main.** Une session peut être confiée à Claude Code ou Codex, sur ton abonnement ;
-  Claude Code répond dans le fil et rend la main au modèle local quand tu veux. Tu peux
-  aussi donner la même tâche aux deux et garder le meilleur travail.
+- **Réunir plusieurs IA.** Tes bots, chacun avec l'IA que tu lui choisis (modèle local, serveur en
+  ligne, ou Claude sur ton abonnement), parlent dans la même session : tu les cites avec `@`, ils se
+  relisent, et un seul modifie les fichiers à la fois. Tu peux aussi donner la même tâche à
+  plusieurs et garder le meilleur travail.
 
 ### L'Assistant (Mac Apple Silicon, macOS 14 et plus)
 

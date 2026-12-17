@@ -1,8 +1,9 @@
 import { Fragment, useState } from "react";
 import type { Role, RoleName, Settings } from "../../api";
 import { Sliders } from "../icons";
-import { Choice, CommitInput, Group, Note, Row, Select } from "./fields";
-import { ROLES, choiceValue, fromChoice, modelWarnings, numberIn, roleChoice, type Probe } from "./logic";
+import { Choice, CommitInput, Group, Note, Row } from "./fields";
+import { ROLES, fromChoice, modelWarnings, numberIn, roleChoice, type Probe } from "./logic";
+import { ModelSelect } from "./ModelSelect";
 
 type Info = (typeof ROLES)[number];
 
@@ -26,7 +27,15 @@ export function RolesSection({
         return (
           <Fragment key={r.name}>
             <Row label={r.label} desc={r.hint}>
-              <ModelSelect role={r} settings={s} probes={probes} onChange={(choice) => onChange(r.name, fromChoice(choice))} />
+              <ModelSelect
+                label={`Modèle : ${r.label}`}
+                servers={s.servers}
+                probes={probes}
+                value={roleChoice(s, r.name)}
+                model={value.model}
+                empty={r.empty}
+                onChange={(choice) => onChange(r.name, fromChoice(choice))}
+              />
               {r.name === "embed" ? (
                 // Pas d'options : la place du bouton reste, pour que les menus s'alignent.
                 <span className="w-10" />
@@ -56,36 +65,6 @@ export function RolesSection({
         </Note>
       ))}
     </Group>
-  );
-}
-
-/** Les modèles de tous les serveurs, rangés par serveur quand il y en a plusieurs. */
-function ModelSelect({ role, settings: s, probes, onChange }: { role: Info; settings: Settings; probes: Record<string, Probe>; onChange: (choice: string) => void }) {
-  const current = roleChoice(s, role.name);
-  const groups = s.servers.map((server) => ({
-    server,
-    options: (probes[server.id]?.models ?? []).map((model) => ({ model, value: choiceValue(server.id, model) })),
-  }));
-  const listed = groups.some((g) => g.options.some((o) => o.value === current));
-  const options = (g: (typeof groups)[number]) =>
-    g.options.map((o) => (
-      <option key={o.value} value={o.value}>
-        {o.model}
-      </option>
-    ));
-  return (
-    <Select label={`Modèle : ${role.label}`} width="lg" value={current} onChange={onChange}>
-      {role.empty !== null ? <option value="">{role.empty}</option> : !current && <option value="">À choisir</option>}
-      {/* Serveur éteint, ou modèle qu'il n'annonce plus : le choix reste affiché. */}
-      {current && !listed && <option value={current}>{s.roles[role.name].model}</option>}
-      {groups.length === 1
-        ? options(groups[0])
-        : groups.map((g) => (
-            <optgroup key={g.server.id} label={g.server.name}>
-              {options(g)}
-            </optgroup>
-          ))}
-    </Select>
   );
 }
 

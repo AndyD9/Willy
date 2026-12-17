@@ -28,7 +28,11 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
 
 /// Estimation de l'occupation du contexte d'une session, avant tout appel au modèle.
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
-    let history = state.store.history(session_id)?;
+    // Celui qui répond par défaut : c'est son modèle que la jauge mesure.
+    let session = state.store.session(session_id)?;
+    let lead = session.lead.clone().unwrap_or_else(|| settings.default_bot().id.clone());
+    let settings = &settings.clone().for_bot(&lead);
+    let history = crate::agents::relay::view(settings, &lead, state.store.history(session_id)?);
     let ep = settings.endpoint(RoleName::Main);
     if state.store.is_assistant(session_id) {
         let (prompt, specs) = (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
@@ -37,7 +41,14 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
     let skills = crate::skills::list(root);
     let mut specs = tools::specs(true);
     specs.extend(crate::skills::spec(&skills));
-    Ok(context_usage(&system_text(root, &skills, settings, false), &specs, &history, None, ep.budget_window))
+    let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: true });
+    system.push_str(&super::prompt::others_section(settings, &session, &lead, true));
+    Ok(context_usage(&system, &specs, &history, None, ep.budget_window))
+}
+
+/// La session telle que la lit le bot du tour (voir `relay::view`).
+pub(super) fn own_history(ctx: &Ctx) -> Result<Vec<Message>> {
+    Ok(crate::agents::relay::view(&ctx.settings, &ctx.bot, ctx.state.store.history(&ctx.session_id)?))
 }
 
 /// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.
@@ -295,7 +306,7 @@ pub(super) async fn summarize_into(
 /// `/compact` : résumé demandé par l'utilisateur.
 pub async fn run_compact(ctx: Ctx) {
     let work = async {
-        let mut history = ctx.state.store.history(&ctx.session_id)?;
+        let mut history = own_history(&ctx)?;
         let Some(cut) = compact::cut_point(&history, 2) else { bail!("pas encore assez de messages à résumer") };
         summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await
     };
@@ -321,7 +332,7 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
     if old.worktree.is_some() {
         bail!("Une session isolée garde sa branche : elle ne se continue pas ailleurs. Résume-la avec /compact.");
     }
-    let history = store.history(&ctx.session_id)?;
+    let history = own_history(ctx)?;
     if history.iter().all(|m| m.is_summary == Some(true)) {
         bail!("rien à reprendre : cette session n'a pas encore de messages");
     }

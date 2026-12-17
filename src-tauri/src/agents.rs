@@ -5,8 +5,10 @@
 //! Ici : les préréglages, la recherche des programmes, la commande lancée, et le suivi des CLI
 //! en route (`Runs` : sortie rejouée au retour sur la session, statut pour la barre latérale).
 
+use crate::agent::{say, Ctx};
+use crate::rounds::Cue;
 use crate::terminal::Program;
-use crate::types::ExternalAgent;
+use crate::types::{AgentEvent, Draft, ExternalAgent, Message};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
@@ -187,9 +189,9 @@ pub fn program(agent: &ExternalAgent, conversation: &str, resume: bool) -> Resul
     program_with(agent, conversation, resume, &[])
 }
 
-pub fn program_with(agent: &ExternalAgent, conversation: &str, resume: bool, before: &[&str]) -> Result<Program> {
+pub fn program_with(agent: &ExternalAgent, conversation: &str, resume: bool, before: &[String]) -> Result<Program> {
     let own = if resume { &agent.resume_args } else { &agent.args };
-    let args = before.iter().map(|a| a.to_string()).chain(own.iter().cloned());
+    let args = before.iter().chain(own).cloned();
     launch(agent, args.map(|a| a.replace(SESSION, conversation)).collect())
 }
 
@@ -205,21 +207,81 @@ pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
 }
 
 /// Un tour dans le fil de la session, par le protocole de l'agent.
-pub async fn chat_turn(ctx: crate::agent::Ctx, agent: ExternalAgent, message: crate::types::Draft) {
+pub async fn chat_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
     match agent.chat.as_str() {
-        acp::ACP => acp::run_turn(ctx, agent, message).await,
-        _ => chat::run_turn(ctx, agent, message).await,
+        acp::ACP => acp::run_turn(ctx, agent, cue).await,
+        _ => chat::run_turn(ctx, agent, cue).await,
     }
+}
+
+/// Ce qui ouvre le tour d'un bot en CLI.
+struct Opening {
+    /// La session avant ce tour.
+    history: Vec<Message>,
+    /// Le message de l'utilisateur tel que le CLI le reçoit ; None quand c'est à lui de parler sans
+    /// que l'utilisateur vienne d'écrire.
+    message: Option<String>,
+    /// Le bot qui l'a cité.
+    by: Option<String>,
+    /// Le dernier message de la session qu'il connaîtra une fois ceci envoyé.
+    said: i64,
+}
+
+/// Enregistre le message de l'utilisateur, s'il y en a un, et retient ce qui le précède.
+fn open(ctx: &Ctx, cue: Cue) -> Result<Opening> {
+    let store = &ctx.state.store;
+    let history = store.history(&ctx.session_id)?;
+    let Draft { text, attachments, sent_id } = match cue {
+        Cue::Message { draft, .. } => draft,
+        Cue::Turn { by } => {
+            let said = history.iter().filter_map(|m| m.db_id).max().unwrap_or(0);
+            return Ok(Opening { history, message: None, by, said });
+        }
+    };
+    let message = Some(prompt_text(&text, &attachments));
+    let user = Message { role: "user".into(), content: text, attachments, ..Default::default() };
+    let said = say(ctx, &user, sent_id)?;
+    crate::rounds::tell_absent(ctx, &user.content);
+    store.maybe_set_title(&ctx.session_id, &user.content, &user.attachments)?;
+    Ok(Opening { history, message, by: None, said })
+}
+
+impl Opening {
+    /// Ce qui part au CLI : ce qu'il a manqué depuis `seen`, sa place dans la conversation, puis le
+    /// message. Seul ce dernier est enregistré.
+    fn prompt(&self, ctx: &Ctx, seen: Option<i64>) -> (String, Option<relay::Relay>) {
+        let relay = relay::relay(&ctx.settings, &self.history, seen);
+        let mut parts: Vec<String> = relay.iter().map(|r| r.text.trim_end().to_string()).collect();
+        let session = ctx.state.store.session(&ctx.session_id).ok();
+        parts.extend(session.and_then(|s| crate::rounds::situation(&ctx.settings, &s, &ctx.bot, ctx.writes)));
+        parts.extend(crate::rounds::exhausted(ctx).map(String::from));
+        match &self.message {
+            Some(message) if parts.is_empty() => parts.push(message.clone()),
+            Some(message) => parts.push(format!("The user's message:\n\n{message}")),
+            None => parts.push(crate::rounds::your_turn(&ctx.settings, self.by.as_deref())),
+        }
+        (parts.join("\n\n"), relay)
+    }
+}
+
+/// Le message tel que le CLI le reçoit : les pièces jointes sont des chemins qu'il lit lui-même.
+fn prompt_text(text: &str, attachments: &[String]) -> String {
+    if attachments.is_empty() {
+        return text.to_string();
+    }
+    let files = format!("Attached files and folders (read them first): {}", attachments.join(", "));
+    // Des fichiers sans un mot : le CLI les lit, puis demande quoi en faire.
+    if text.trim().is_empty() { files } else { format!("{text}\n\n{files}") }
 }
 
 /// Le message de l'utilisateur est parti chez le bot du tour, avec ce qu'il avait manqué : il connaît
 /// la session jusqu'ici. Ses réponses suivent, notées une à une par `record_own`.
-fn told(ctx: &crate::agent::Ctx, message: i64) -> Result<()> {
+fn told(ctx: &Ctx, message: i64) -> Result<()> {
     ctx.state.store.set_seen(&ctx.session_id, &ctx.bot, message)
 }
 
 /// Enregistre et annonce un message de l'agent CLI, qui le connaît forcément.
-fn record_own(ctx: &crate::agent::Ctx, parent: Option<&str>, message: &crate::types::Message, event: crate::types::AgentEvent) -> Result<()> {
+fn record_own(ctx: &Ctx, parent: Option<&str>, message: &Message, event: AgentEvent) -> Result<()> {
     let id = ctx.record(parent, message, event)?;
     if parent.is_none() { told(ctx, id) } else { Ok(()) }
 }

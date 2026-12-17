@@ -242,11 +242,14 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
     std::fs::create_dir_all(&data)?;
     let store = Store::open(&crate::database_path(&data))?;
     let settings = store.settings()?;
+    let bot = settings.model_bot().id.clone();
+    let settings = settings.for_bot(&bot);
     if settings.endpoint(RoleName::Main).model.trim().is_empty() {
         bail!("aucun modèle choisi : ouvre les réglages de Willy");
     }
     let project = store.add_project(&dir.to_string_lossy())?;
     let session = store.create_session(&project.id)?;
+    store.choose_only(&session.id, &bot)?;
     store.pin_session_mode(&session.id, &args.mode)?;
     store.rename_session(&session.id, &title_of(&text))?;
     let state = Arc::new(AppState::headless(store, data));
@@ -268,7 +271,8 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot,
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: cancel.clone(),

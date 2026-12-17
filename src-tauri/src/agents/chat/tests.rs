@@ -245,6 +245,7 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
                 state: self.state.clone(),
                 session_id: self.session.clone(),
                 bot: self.state.store.session(&self.session).unwrap().lead.unwrap(),
+                writes: true,
                 root: self.dir.clone(),
                 settings: self.state.store.settings().unwrap(),
                 cancel: CancellationToken::new(),
@@ -375,7 +376,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
         settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         crate::agent::run_turn(f.ctx(), "Continue sans lui.".into(), vec![]).await;
 
         let last_request = || mock.requests.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().clone();
@@ -384,20 +385,21 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
             .iter()
             .map(|m| format!("{}{}", m["role"].as_str().unwrap(), m["tool_calls"].as_array().map_or(String::new(), |c| format!("+{}", c.len()))))
             .collect();
-        // Le texte et les deux appels du CLI, enregistrés un par un, forment une seule réponse.
-        assert_eq!(shape, ["system", "user", "assistant+2", "tool", "tool", "assistant", "user"], "{sent:#?}");
-        assert_eq!(sent[2]["content"], "Je regarde.");
-        assert_eq!(sent[2]["tool_calls"][0]["function"]["name"], "read_file");
-        assert_eq!(sent[3]["tool_call_id"], "t1");
-        let last = sent[6]["content"].as_str().unwrap();
-        assert!(last.starts_with("Continue sans lui.") && last.contains("another agent (Faux CLI)"), "{last}");
+        // Ce que le CLI a dit et fait lui arrive signé, pas comme ses propres réponses.
+        assert_eq!(shape, ["system", "user"], "{sent:#?}");
+        let told = sent[1]["content"].as_str().unwrap().to_string();
+        for expected in ["User: Quel est le mot ?\nFaux CLI: Je regarde.\n  → read_file notes.txt", "User: Continue sans lui."] {
+            assert!(told.contains(expected), "il manque « {expected} » dans :\n{told}");
+        }
 
-        // La consigne n'est ni enregistrée ni répétée au tour suivant, et le modèle local signe ses messages.
+        // Au tour suivant, ce début ne change pas, et le
+        // modèle local relit sa réponse comme la sienne.
         crate::agent::run_turn(f.ctx(), "Encore.".into(), vec![]).await;
         let sent = last_request();
-        assert!(sent.iter().filter(|m| m["role"] == "user").all(|m| !m["content"].as_str().unwrap().contains("another agent")), "{sent:#?}");
+        assert!(told.starts_with(sent[1]["content"].as_str().unwrap()), "{sent:#?}");
+        assert_eq!((&sent[2]["role"], &sent[2]["content"]), (&json!("assistant"), &json!("Je continue.")));
         let stored = f.state.store.all_messages(&f.session).unwrap();
-        assert_eq!(stored.last().unwrap().message.bot.as_deref(), Some(crate::bots::LOCAL));
+        assert_eq!(stored.last().unwrap().message.bot.as_deref(), Some(crate::bots::ZABRICO));
         assert_eq!(stored.last().unwrap().message.content, "Je continue.");
     }
 
@@ -408,28 +410,79 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let f = Fixture::new(READS_A_FILE);
         let store = &f.state.store;
         // La session a commencé avec le modèle local, puis l'utilisateur la confie au CLI.
-        store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
+        store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         f.local_turn("Écris le lexer", "Voilà le lexer.", "lexer.rs", "x");
         store.set_lead(&f.session, "faux").unwrap();
         f.turn("Relis ce qu'il a fait.").await;
 
         let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
         let heard = heard["message"]["content"].as_str().unwrap();
-        assert!(heard.starts_with("[Willy] You are taking over a conversation"), "{heard}");
+        assert!(heard.starts_with("[Willy] You are joining a conversation"), "{heard}");
         for expected in ["User: Écris le lexer", "Zabrico: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
             assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
         }
         assert!(heard.ends_with("The user's message:\n\nRelis ce qu'il a fait."), "{heard}");
         // Le fil le dit, et le message enregistré reste celui de l'utilisateur.
-        assert!(f.seen().iter().any(|e| e.contains("notice Faux CLI reçoit avec ton message un compte rendu") && e.contains("(3 messages)")), "{:?}", f.seen());
+        assert!(f.seen().iter().any(|e| e.contains("notice Faux CLI arrive dans la conversation") && e.contains("(3 messages)")), "{:?}", f.seen());
         let stored = store.all_messages(&f.session).unwrap();
         assert_eq!(stored[3].message.content, "Relis ce qu'il a fait.");
 
-        // Au tour suivant il sait tout : plus de compte rendu.
+        // Au tour suivant il sait tout : plus de compte rendu, seulement qui est là.
         f.turn("Encore.").await;
         let input = f.log("input.log");
         let again: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
-        assert_eq!(again["message"]["content"], "Encore.");
+        let again = again["message"]["content"].as_str().unwrap();
+        assert!(again.starts_with("[Willy] You are Faux CLI. Also in this conversation, besides the user: Zabrico."), "{again}");
+        assert!(again.ends_with("The user's message:\n\nEncore."), "{again}");
+    }
+
+    /// Sans clavier, le CLI n'a que des outils de lecture, quel que soit le mode de la session ; ce
+    /// qu'il demanderait d'autre est refusé sans déranger l'utilisateur. Cité par un autre bot, il
+    /// répond sans qu'un message de l'utilisateur s'ajoute au fil.
+    #[tokio::test]
+    async fn without_the_keyboard_the_cli_can_only_read() {
+        let f = Fixture::new(WRITES_A_FILE);
+        let store = &f.state.store;
+        store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
+        f.local_turn("Écris le lexer", "Voilà. @Faux CLI relis.", "lexer.rs", "x");
+        store.set_session_mode(&f.session, "full").unwrap();
+        let reader = || Ctx { bot: "faux".into(), writes: false, ..f.ctx() };
+        run_turn(reader(), f.agent.clone(), Cue::Turn { by: Some(crate::bots::ZABRICO.into()) }).await;
+
+        let args = f.log("args.log");
+        assert!(args.contains("--tools Read,Grep,Glob,WebFetch,WebSearch --strict-mcp-config"), "{args}");
+        assert!(args.contains("--permission-mode default") && !args.contains("bypassPermissions"), "{args}");
+        let seen = f.seen();
+        assert!(!seen.iter().any(|e| e.contains("PermissionRequest")), "{seen:?}");
+        assert!(seen.contains(&"result refusé true".to_string()), "{seen:?}");
+        let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
+        let heard = heard["message"]["content"].as_str().unwrap();
+        assert!(heard.contains("User: Écris le lexer") && heard.contains("Zabrico holds the keyboard"), "{heard}");
+        assert!(heard.ends_with("It is your turn: Zabrico called you in its last answer. Reply to it."), "{heard}");
+        assert_eq!(store.all_messages(&f.session).unwrap().iter().filter(|m| m.message.role == "user").count(), 1);
+
+        // Avec le clavier, il retrouve tous ses outils et le mode de la session.
+        std::fs::remove_file(f.dir.join("outils/args.log")).unwrap();
+        let answered = f.answer(Verdict::Allow);
+        run_turn(Ctx { bot: "faux".into(), ..f.ctx() }, f.agent.clone(), "Écris".into()).await;
+        answered.await.unwrap();
+        let args = f.log("args.log");
+        assert!(!args.contains("--tools") && args.contains("bypassPermissions"), "{args}");
+    }
+
+    /// La fiche et le modèle du bot partent avec sa commande.
+    #[tokio::test]
+    async fn the_cli_gets_the_card_and_the_model_of_its_bot() {
+        let f = Fixture::new(READS_A_FILE);
+        let mut settings = f.state.store.settings().unwrap();
+        let bot = settings.bots.iter_mut().find(|b| b.id == "faux").unwrap();
+        bot.card = "Tu relis le code.".into();
+        bot.engine = Engine::Cli { agent: "faux".into(), model: "petit".into() };
+        f.state.store.save_settings(&settings).unwrap();
+        f.turn("Quel est le mot ?").await;
+        let args = f.log("args.log");
+        assert!(args.contains("--append-system-prompt In this conversation you are Faux CLI"), "{args}");
+        assert!(args.contains("as the user wrote it: Tu relis le code.") && args.contains("--model petit"), "{args}");
     }
 
     /// La même bascule avec un vrai modèle local (Ollama par défaut, voir `test_settings`) : il
@@ -444,7 +497,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let mut settings = test_settings();
         settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         crate::agent::run_turn(f.ctx(), "Quel mot l'autre agent a-t-il trouvé ? Réponds par ce seul mot.".into(), vec![]).await;
         let seen = f.seen();
         assert_eq!(seen.iter().filter(|e| e.starts_with("Error")).count(), 0, "{seen:#?}");
@@ -454,7 +507,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
             let calls: Vec<&str> = m.message.tool_calls.iter().map(|t| t.name.as_str()).collect();
             println!("{:?} {} {calls:?} {}", m.message.bot, m.message.role, m.message.content.chars().take(100).collect::<String>());
         }
-        assert_eq!((answer.role.as_str(), answer.bot.as_deref()), ("assistant", Some(crate::bots::LOCAL)));
+        assert_eq!((answer.role.as_str(), answer.bot.as_deref()), ("assistant", Some(crate::bots::ZABRICO)));
         assert!(answer.content.to_lowercase().contains("pamplemousse"), "{}", answer.content);
     }
 

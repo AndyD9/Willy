@@ -40,7 +40,7 @@ pub fn list() -> Value {
         },
         {
             "name": "willy_start",
-            "description": "Create a session in a project and start the local model on a task. By default the session works in \
+            "description": "Create a session in a project and start the model on a task. By default the session works in \
                 its own git worktree and branch, and file edits are allowed while shell commands need approval (yours or the \
                 user's). Keep the task short and precise: files to look at, what to change, how to know it is done. Then follow \
                 it with willy_wait.",
@@ -48,7 +48,7 @@ pub fn list() -> Value {
                 "type": "object",
                 "properties": {
                     "project": {"type": "string", "description": "Project id or name."},
-                    "task": {"type": "string", "description": "What the local model should do."},
+                    "task": {"type": "string", "description": "What the model should do."},
                     "isolated": {"type": "boolean", "description": "Work in a separate git worktree (default: true in a git repository)."},
                     "mode": {"type": "string", "enum": MODES, "description": "manual: every edit and command needs approval; auto (default): edits allowed, commands need approval; full: everything allowed."},
                 },
@@ -57,7 +57,7 @@ pub fn list() -> Value {
         },
         {
             "name": "willy_wait",
-            "description": "Wait for what the local model does next and return it, condensed (its messages, tool calls with \
+            "description": "Wait for what the model does next and return it, condensed (its messages, tool calls with \
                 diffs for edits, results, plan, permission requests). Returns as soon as a permission request arrives or the \
                 turn ends, otherwise after `timeout` seconds. Pass the `next` value from the previous call as `since` to get \
                 only new events.",
@@ -74,15 +74,15 @@ pub fn list() -> Value {
         },
         {
             "name": "willy_send",
-            "description": "Send a message to the local model. If it is idle, this starts a new turn. If it is working, the \
+            "description": "Send a message to the model. If it is idle, this starts a new turn. If it is working, the \
                 message is slipped in before its next step: use it to correct course early (wrong file, loop, unrequested \
                 refactor, deleted test).",
             "inputSchema": {"type": "object", "properties": {"session": session, "message": {"type": "string"}}, "required": ["session", "message"]},
         },
         {
             "name": "willy_permission",
-            "description": "Answer a permission request of the local model. allow: this once; always: this tool for the rest \
-                of the session; deny: refuse. When you deny, give a reason: the local model receives it and adapts. The user \
+            "description": "Answer a permission request of the model. allow: this once; always: this tool for the rest \
+                of the session; deny: refuse. When you deny, give a reason: the model receives it and adapts. The user \
                 may answer first in the app.",
             "inputSchema": {
                 "type": "object",
@@ -97,12 +97,12 @@ pub fn list() -> Value {
         },
         {
             "name": "willy_cancel",
-            "description": "Stop the current turn of the local model.",
+            "description": "Stop the current turn of the model.",
             "inputSchema": {"type": "object", "properties": {"session": session}, "required": ["session"]},
         },
         {
             "name": "willy_rewind",
-            "description": "Remove the last message sent to the local model and everything after it, to rephrase it with \
+            "description": "Remove the last message sent to the model and everything after it, to rephrase it with \
                 willy_send. Files it changed are not restored. Only when the session is idle.",
             "inputSchema": {"type": "object", "properties": {"session": session}, "required": ["session"]},
         },
@@ -136,7 +136,7 @@ pub fn list() -> Value {
         },
         {
             "name": "willy_set_mode",
-            "description": "Change what the local model may do without approval in this session: manual, auto or full.",
+            "description": "Change what the model may do without approval in this session: manual, auto or full.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"session": session, "mode": {"type": "string", "enum": MODES}},
@@ -165,9 +165,9 @@ pub async fn call(state: &Arc<AppState>, client: &str, name: &str, args: &Value)
             let id = claim(state, client, args)?;
             let message = str_arg(args, "message")?;
             if runner::supervisor_message(state, &id, message.to_string())? {
-                Ok("Sent: the local model started a new turn. Follow it with willy_wait.".into())
+                Ok("Sent: the model started a new turn. Follow it with willy_wait.".into())
             } else {
-                Ok("Queued: the local model will see it before its next step.".into())
+                Ok("Queued: the model will see it before its next step.".into())
             }
         }
         "willy_permission" => permission(state, client, args),
@@ -270,6 +270,8 @@ async fn start(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Stri
         None => tokio::task::spawn_blocking(move || worktree::is_repo(&path)).await?,
     };
     let session = runner::create_session(state, &project.id, isolated).await?;
+    // Un superviseur ne pilote que la boucle de Willy.
+    state.store.choose_only(&session.id, &state.store.settings()?.model_bot().id)?;
     state.store.set_session_mode(&session.id, mode)?;
     let id = session.id.clone();
     claim(state, client, &json!({"session": id}))?;
@@ -346,7 +348,7 @@ fn permission(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Strin
 fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     let id = claim(state, client, args)?;
     if state.is_running(&id) {
-        bail!("the local model is still working: stop it with willy_cancel first");
+        bail!("the model is still working: stop it with willy_cancel first");
     }
     let last = state
         .store
@@ -361,7 +363,7 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     crate::checkpoint::discard_since(&state.data_dir, &id, removed.db_id.unwrap_or(i64::MAX));
     state.rewound(&id);
     Ok(format!(
-        "Removed the last message and everything after it: \"{}\". Files changed by the local model are not restored. \
+        "Removed the last message and everything after it: \"{}\". Files changed by the model are not restored. \
          Send the new version with willy_send.",
         wtools::clip(&removed.content, 300)
     ))

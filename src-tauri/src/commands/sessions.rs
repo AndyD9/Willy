@@ -16,7 +16,7 @@ pub(crate) fn list_sessions(state: S, project_id: String) -> Result<Vec<Session>
 }
 
 /// `isolated` : la session travaille dans son propre worktree git, sur sa propre branche.
-/// `bot` : elle est menée par ce bot au lieu de celui du modèle local.
+/// `bot` : elle est menée par ce bot au lieu du bot par défaut.
 #[tauri::command]
 pub(crate) async fn create_session(
     state: S<'_>,
@@ -149,6 +149,8 @@ pub(crate) struct SessionData {
     /// Fichiers modifiés dans la session dont celle-ci est la suite.
     carried_files: Vec<String>,
     running: bool,
+    /// Le bot dont c'est le tour.
+    bot: Option<String>,
     /// Ce qui n'est pas encore en base : réponse en cours d'écriture, demandes d'accord, erreur du
     /// dernier tour. À rejouer après `messages`, puis les événements de numéro supérieur à `seq`.
     live: Vec<EventEnvelope>,
@@ -181,6 +183,7 @@ pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<Se
         pins: state.store.pins(id)?,
         carried_files: state.store.carried_files(id)?,
         running: state.is_running(id),
+        bot: state.session(id, |s| s.last_bot.clone().filter(|_| s.running.is_some())),
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(state, id, &root, &settings).ok(),
         supervision: crate::supervise::supervision_of(state, id),
@@ -291,7 +294,8 @@ mod tests {
             emitter: state.emitter(),
             state: state.clone(),
             session_id: id.clone(),
-            bot: crate::bots::LOCAL.into(),
+            bot: crate::bots::ZABRICO.into(),
+            writes: true,
             root: dir.clone(),
             settings: Settings::default(),
             cancel: Default::default(),

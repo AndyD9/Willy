@@ -51,6 +51,10 @@ export interface Settings {
   /** Agents CLI : les préréglages, puis ceux ajoutés à la main. Un bot peut parler par l'un d'eux. */
   agents: ExternalAgent[];
   bots: Bot[];
+  /** Réponses que les bots peuvent se demander entre eux après un message. */
+  bot_replies: number;
+  /** Le bot qui mène les nouvelles sessions (voir `defaultBot`, bots.ts). */
+  default_bot: string;
 }
 
 /** Une voix nommée, reliée à une IA (voir src-tauri/src/bots.rs). */
@@ -63,6 +67,8 @@ export interface Bot {
   /** Ce qu'il sait faire et comment il travaille, écrit pour lui. */
   card: string;
   engine: BotEngine;
+  /** Retiré : il ne répond plus, mais ses réponses passées gardent son nom et son visage. */
+  retired: boolean;
 }
 
 /** Un modèle (vide : celui de l'agent principal), par la boucle de Willy, ou un agent CLI des réglages. */
@@ -356,6 +362,8 @@ export interface SessionData {
   /** Fichiers modifiés dans la session dont celle-ci est la suite. */
   carried_files: string[];
   running: boolean;
+  /** Le bot dont c'est le tour. */
+  bot: string | null;
   instructions: Instructions;
   usage: ContextUsage | null;
   supervision: Supervision | null;
@@ -392,6 +400,8 @@ export interface ContextUsage {
 
 export type AgentEvent =
   | { type: "turn_start" }
+  /** Les bots qui répondront après celui-ci, et combien de réponses ils se sont demandées (au plus `max`). */
+  | { type: "round"; queue: string[]; used: number; max: number }
   | { type: "text_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
   | { type: "clear_text" }
@@ -512,12 +522,15 @@ export const api = {
   addProject: (path: string) => call<Project>("add_project", { path }),
   removeProject: (id: string) => call<void>("remove_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
-  /** `bot` : la session est menée par ce bot au lieu de celui du modèle local. */
+  /** `bot` : la session est menée par ce bot au lieu du bot par défaut. */
   createSession: (projectId: string, isolated: boolean, bot: string | null = null) =>
     call<Session>("create_session", { projectId, isolated, bot }),
   listAgents: () => call<AgentInfo[]>("list_agents"),
   /** Ce bot mène désormais la session, entre deux tours ; il y entre s'il n'y était pas. */
   setSessionLead: (id: string, bot: string) => call<Session>("set_session_lead", { id, bot }),
+  /** Ce bot entre dans la session (même pendant un tour) ; il la quitte, entre deux tours. */
+  inviteBot: (id: string, bot: string) => call<Session>("invite_bot", { id, bot }),
+  dismissBot: (id: string, bot: string) => call<Session>("dismiss_bot", { id, bot }),
   /** Confie une session encore vide à un agent CLI qui n'a que son terminal. */
   setSessionAgent: (id: string, agent: string) => call<Session>("set_session_agent", { id, agent }),
   /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */

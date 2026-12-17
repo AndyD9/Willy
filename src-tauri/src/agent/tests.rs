@@ -23,7 +23,8 @@ async fn full_turn_reads_a_file() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -60,7 +61,8 @@ async fn sub_agent_reports_back() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -100,7 +102,8 @@ async fn compaction_keeps_full_log_but_shortens_model_history() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings: test_settings(),
         cancel: CancellationToken::new(),
@@ -138,7 +141,8 @@ fn ctx_of(run: &Run) -> Ctx {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: run.state.clone(),
         session_id: run.session.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: run.dir.clone(),
         settings: run.state.store.settings().unwrap(),
         cancel: CancellationToken::new(),
@@ -173,7 +177,8 @@ async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attac
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -387,7 +392,7 @@ async fn sloppy_edit_flow_still_lands() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Modifie les fichiers.".into(), vec![]).await;
 
     let results: Vec<(bool, String)> = state.store.all_messages(&session.id).unwrap().into_iter()
@@ -431,13 +436,13 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
     let state = Arc::new(AppState::new(store, dir.clone()));
     let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
     let sink = events.clone();
-    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Regarde big.txt".into(), vec![]).await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
     let by = |prefix: &str| reqs.iter().filter(|r| r["messages"][0]["content"].as_str().unwrap_or("").starts_with(prefix)).cloned().collect::<Vec<_>>();
-    let main = by("You are Willy");
+    let main = by("You are Zabrico");
     let sub = by("You are a sub-agent");
     let title = by("Write a short title");
     assert!(main.iter().all(|r| r["id_slot"] == 0), "agent principal hors du slot 0");
@@ -475,7 +480,7 @@ async fn a_model_that_reads_images_gets_the_picture_it_opens() {
     settings.roles.main.images = "on".into();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Que montre shot.png ?".into(), vec!["shot.png".into()]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -531,7 +536,7 @@ async fn real_model_reads_a_screenshot() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     run_turn(ctx, "Open shot.png with read_file and look at it. Which two buttons does the dialog offer? Answer with their two labels only.".into(), vec![]).await;
 
@@ -564,7 +569,7 @@ async fn real_model_uses_the_browser() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     let ask = "Open stock.html in the browser, click the button once, then tell me how many bananas the page shows and what colour its background is now.";
     run_turn(ctx, ask.into(), vec![]).await;
@@ -608,7 +613,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Répète salut".into(), vec![]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -643,7 +648,8 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -897,7 +903,8 @@ async fn real_model_uses_its_computer() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -962,7 +969,8 @@ async fn real_model_asks_for_internet() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1100,7 +1108,8 @@ async fn real_model_asks_for_a_folder() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1152,7 +1161,8 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
         emitter: Arc::new(|_| {}),
         state,
         session_id: session.id,
-        bot: crate::bots::LOCAL.into(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1341,5 +1351,134 @@ async fn a_waiting_message_that_cannot_leave_stays_in_the_thread_with_the_reason
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::UserMessage { text, .. } if text == "Et après ?")));
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::Error { message } if message.contains("Aucun modèle choisi"))));
     assert!(!state.is_running(&id));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Plusieurs bots dans une session (voir `rounds.rs`) ---
+
+/// Une session menée par Zabrico où Deux, un autre bot à modèle, est invité.
+fn two_bots(mock: &MockLlm) -> (Arc<AppState>, String, PathBuf) {
+    let (state, id, dir) = app_with(mock, "full");
+    let mut settings = state.store.settings().unwrap();
+    settings.bots.push(crate::bots::Bot { id: "deux".into(), name: "Deux".into(), ..crate::bots::presets().remove(0) });
+    state.store.save_settings(&settings).unwrap();
+    state.store.invite(&id, "deux").unwrap();
+    (state, id, dir)
+}
+
+/// Le bot à qui cette requête s'adresse, et les messages qu'elle porte.
+fn speaker(req: &Value) -> String {
+    let system = req["messages"][0]["content"].as_str().unwrap();
+    system.strip_prefix("You are ").and_then(|s| s.split(',').next()).unwrap_or_default().to_string()
+}
+
+fn last_heard(req: &Value) -> String {
+    req["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string()
+}
+
+/// Qui a dit quoi, d'après la base.
+fn said(state: &AppState, id: &str) -> Vec<String> {
+    let name = |m: &Message| m.bot.clone().unwrap_or_else(|| "user".into());
+    state.store.all_messages(id).unwrap().iter().filter(|m| m.message.role != "tool" && !m.message.content.is_empty()).map(|m| format!("{}: {}", name(&m.message), m.message.content)).collect()
+}
+
+/// Le bot cité répond, sans pouvoir écrire ; celui qu'il appelle dans sa réponse finale parle
+/// ensuite, sans nouveau message de l'utilisateur. Le fil dit qui a dit quoi.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cited_bot_answers_without_writing_and_calls_another() {
+    let mock = MockLlm::start(|req, _| match speaker(req).as_str() {
+        "Deux" if last_heard(req).contains("a le clavier") => Reply::text("Il faut écrire a.txt. @Zabrico, tu peux ?"),
+        "Deux" => Reply { content: "Je préviens @Zabrico.".into(), ..Reply::call("write_file", json!({"path": "a.txt", "content": "x"})) },
+        _ => Reply::text("C'est noté."),
+    })
+    .await;
+    let (state, id, dir) = two_bots(&mock);
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "@deux corrige".into()).unwrap();
+    let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
+    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+
+    assert!(!dir.join("a.txt").exists(), "un bot sans clavier a écrit");
+    assert_eq!(said(&state, &id), ["user: @deux corrige", "deux: Je préviens @Zabrico.", "deux: Il faut écrire a.txt. @Zabrico, tu peux ?", "zabrico: C'est noté."]);
+    let requests = mock.requests.lock().unwrap().clone();
+    let tools = |req: &Value| req["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for missing in ["write_file", "edit_file", "bash", "todo_write", "task"] {
+        assert!(!tools(&requests[0]).iter().any(|t| t == missing), "{missing}");
+        assert!(tools(requests.last().unwrap()).iter().any(|t| t == missing), "{missing}");
+    }
+    let told = |req: &Value| req["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(told(&requests[0]).contains("Zabrico holds the keyboard"));
+    assert!(told(requests.last().unwrap()).contains("You hold the keyboard"));
+    let heard = last_heard(requests.last().unwrap());
+    for expected in ["User: @deux corrige", "Deux: Il faut écrire a.txt.", "→ write_file a.txt (failed)", "Deux called you"] {
+        assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
+    }
+    let seen = seen.lock().unwrap();
+    let ended: Vec<bool> = seen.iter().filter_map(|e| if let AgentEvent::TurnEnd { next, .. } = e { Some(*next) } else { None }).collect();
+    assert_eq!(ended, [true, false]);
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Round { queue, used: 1, max: 6 } if queue.is_empty())), "{seen:#?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Ce qu'un bot a déjà lu ne change pas au tour suivant : le serveur retrouve son cache, outils et
+/// consignes compris, même quand un autre bot a parlé entre-temps.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_rereads_the_same_beginning_at_every_turn() {
+    let mock = MockLlm::start(|req, _| Reply::text(if speaker(req) == "Deux" { "Vu. @Zabrico ?" } else { "Bien." })).await;
+    let (state, id, dir) = two_bots(&mock);
+    for text in ["Bonjour", "@Deux relis", "@Zabrico et @Deux, encore", "Merci"] {
+        let before = state.store.all_messages(&id).unwrap().len();
+        crate::runner::send(&state, &id, text.into()).unwrap();
+        let idle = || state.session(&id, |s| s.running.is_none() && s.round.queue.is_empty());
+        until(text, || idle() && state.store.all_messages(&id).unwrap().len() > before + 1).await;
+    }
+    let requests = mock.requests.lock().unwrap().clone();
+    let own: Vec<&Value> = requests.iter().filter(|r| speaker(r) == "Zabrico").collect();
+    assert!(own.len() >= 4, "{}", own.len());
+    for pair in own.windows(2) {
+        let [before, after] = [0, 1].map(|i| pair[i]["messages"].as_array().unwrap());
+        assert_eq!(before[..], after[..before.len()]);
+        assert_eq!(pair[0]["tools"], pair[1]["tools"]);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Deux bots qui se renvoient la balle s'arrêtent au plafond, et le fil le dit.
+#[tokio::test(flavor = "multi_thread")]
+async fn bots_calling_each_other_stop_at_the_cap() {
+    let mock = MockLlm::start(|req, _| Reply::text(if speaker(req) == "Deux" { "À toi @Zabrico" } else { "À toi @Deux" })).await;
+    let (state, id, dir) = two_bots(&mock);
+    let mut settings = state.store.settings().unwrap();
+    settings.bot_replies = 3;
+    state.store.save_settings(&settings).unwrap();
+    let (_link, seen) = watch(&state);
+    let capped = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::Notice { message } if message.contains("déjà répondu 3 fois"))).count();
+    crate::runner::send(&state, &id, "@tous".into()).unwrap();
+    until("plafond", || capped() == 1 && !state.is_running(&id)).await;
+    // Zabrico répond, puis Deux (cité, et qui attendait déjà), puis trois appels de plus.
+    assert_eq!(said(&state, &id).len(), 1 + 5);
+    // Un message de l'utilisateur relance le compte.
+    crate::runner::send(&state, &id, "Encore".into()).unwrap();
+    until("plafond, encore", || capped() == 2 && !state.is_running(&id)).await;
+    assert_eq!(said(&state, &id).len(), 6 + 1 + 4);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Arrêter le tour coupe toute la file ; un bot cité qui n'est pas là est signalé.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_turn_silences_the_waiting_bots() {
+    let mock = MockLlm::start(|_, n| if n == 0 { Reply::call("bash", json!({"command": "sleep 30"})) } else { Reply::text("Fait.") }).await;
+    let (state, id, dir) = two_bots(&mock);
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "@Zabrico @Deux et @Léza".into()).unwrap();
+    until("la file", || seen.lock().unwrap().iter().any(|e| matches!(e, AgentEvent::Round { queue, used: 0, .. } if queue == &["deux"]))).await;
+    until("la commande", || seen.lock().unwrap().iter().any(|e| matches!(e, AgentEvent::ToolCall { .. }))).await;
+    crate::runner::cancel(&state, &id);
+    until("l'arrêt", || !state.is_running(&id)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!state.is_running(&id));
+    let seen = seen.lock().unwrap();
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false })), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Notice { message } if message.starts_with("Léza n'est pas dans cette session"))), "{seen:#?}");
     std::fs::remove_dir_all(&dir).ok();
 }

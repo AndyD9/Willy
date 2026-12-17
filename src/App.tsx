@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, ASSISTANT_PROJECT, type PermissionMode } from "./api";
 import { badgeCount, sessionStatus, speakerName } from "./appHelpers";
-import { botOf, leadChoices, leadName } from "./bots";
+import { activeBots, aiOf, botOf, defaultBot, leadChoices, leadName, whereOf } from "./bots";
 import { APP_NAME } from "./appId";
 import { AppDialogs } from "./components/AppDialogs";
 import { CommandPalette } from "./components/CommandPalette";
@@ -67,6 +67,7 @@ export default function App() {
   const { projects, assistant, sessions, sessionsRef, active, activeRef, setActive, unread, setUnread, refreshSessions, selectSession, newSession } = store;
   const agents = useAgents({ activeRef, setUnread });
   const bots = settings?.bots ?? [];
+  const usual = defaultBot(settings);
   const leads = leadChoices(settings, agents.agents);
   /** De qui vient une annonce : pour les écouteurs d'événements, qui ne sont pas réinstallés à chaque rendu. */
   const nameOf = useRef((_sessionId: string, _bot: string | undefined) => WILLY.name);
@@ -149,9 +150,10 @@ export default function App() {
 
   const view = active ? views.current.get(active.id) : undefined;
   const open = describeSession(active, { project, view, settings, agents: agents.agents, sessions, inTerminal: engine.inTerminal });
-  /** Qui parle dans le fil : celui qui mène la session, et l'auteur de chaque réponse passée. Dans l'Assistant, c'est Willy. */
-  const current: Speaker = chat || !open ? WILLY : open.lead ? speakerOfBot(open.lead) : speakerOfAgent(open.ai);
-  const speakers: Speakers = { current, of: (bot) => (chat || !bot ? current : speakerOfBot(botOf(bots, bot))) };
+  /** Qui parle dans le fil : celui dont c'est le tour, sinon celui qui mène la session, et l'auteur de chaque réponse passée. Dans l'Assistant, c'est Willy. */
+  const lead: Speaker = chat || !open ? WILLY : open.lead ? speakerOfBot(open.lead) : speakerOfAgent(open.ai);
+  const current = !chat && open?.speaking ? speakerOfBot(open.speaking) : lead;
+  const speakers: Speakers = { current, of: (bot) => (chat || !bot ? current : speakerOfBot(botOf(bots, bot))), bots: chat ? [] : activeBots(settings) };
   const { running, waiting } = sessionStatus(views.current, agents.status);
   const model = settings?.roles.main.model || undefined;
 
@@ -210,6 +212,8 @@ export default function App() {
     </button>
   );
   const objective = chat ? objectives.find((o) => o.session_id === active?.id) : undefined;
+  /** Le projet dont parlent les réglages : celui de la session ouverte, sinon le premier. */
+  const nearest = (chat ? null : active?.project_id) ?? projects[0]?.id ?? null;
   /** La session ouverte est une session de code : le canevas et le panneau peuvent s'afficher à côté. */
   const coding = open && !chat ? open : null;
 
@@ -282,6 +286,7 @@ export default function App() {
                 waiting={waiting}
                 unread={unread}
                 bots={bots}
+                usual={usual.id}
                 agents={agents.agents}
                 objectives={new Set(objectives.map((o) => o.session_id))}
                 renaming={store.renaming}
@@ -302,6 +307,7 @@ export default function App() {
                   devServers={devServers}
                   skills={skills}
                   speakers={speakers}
+                  lead={lead}
                   server={server}
                   agents={agents}
                   engine={engine}
@@ -348,7 +354,7 @@ export default function App() {
                 view={coding.view}
                 session={coding.session}
                 project={coding.project}
-                lead={speakers.current.name}
+                lead={lead.name}
                 ai={coding.ai}
                 serverName={server.status?.name ?? ""}
                 agent={coding.agent?.name}
@@ -386,6 +392,7 @@ export default function App() {
               folder={nav.folder}
               server={server.status}
               defaultMode={settings?.permission_mode ?? "manual"}
+              who={{ name: usual.name, ai: aiOf(usual, settings, agents.agents), where: whereOf(usual, settings) }}
               onLaunch={launch}
               onAddProject={store.addProject}
               onOpenFolder={(id) => nav.showSessions("code", id)}
@@ -399,7 +406,7 @@ export default function App() {
         {nav.page === "settings" && settings && (
           <SettingsPage
             settings={settings}
-            projectId={(chat ? null : active?.project_id) ?? projects[0]?.id ?? null}
+            projectId={nearest}
             onSkillsChange={loadSkills}
             assistant={assistantOk}
             onSave={async (s) => {
@@ -408,6 +415,7 @@ export default function App() {
               if (s.agents !== before) agents.loadAgents();
             }}
             onClose={nav.closeSettings}
+            onTry={nearest === null ? undefined : (bot) => newSession(nearest, false, { bot })}
             tab={nav.settingsTab}
             onTab={nav.setSettingsTab}
           />

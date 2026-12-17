@@ -1,5 +1,5 @@
 use super::*;
-use crate::bots::LOCAL;
+use crate::bots::ZABRICO;
 #[cfg(unix)]
 use crate::mock_llm::{MockLlm, Reply};
 use crate::store::Store;
@@ -110,11 +110,11 @@ async fn a_request_goes_to_each_bot_in_its_own_worktree() {
     settings.agents.push(cli);
     let f = Fixture::new(settings);
 
-    let sessions = launch(&f.state, &f.project, vec![LOCAL.into(), "faux".into()], "Écris un fichier.".into()).await.unwrap();
+    let sessions = launch(&f.state, &f.project, vec![ZABRICO.into(), "faux".into()], "Écris un fichier.".into()).await.unwrap();
     f.idle(&sessions).await;
 
     let sessions: Vec<Session> = sessions.iter().map(|s| f.state.store.session(&s.id).unwrap()).collect();
-    assert_eq!(sessions.iter().map(|s| s.bots.join(" ")).collect::<Vec<_>>(), [LOCAL, "faux"]);
+    assert_eq!(sessions.iter().map(|s| s.bots.join(" ")).collect::<Vec<_>>(), [ZABRICO, "faux"]);
     assert!(sessions[0].batch.is_some() && sessions[0].batch == sessions[1].batch);
     assert_ne!(sessions[0].branch, sessions[1].branch);
     let batch = f.state.store.batch_sessions(sessions[0].batch.as_ref().unwrap()).unwrap();
@@ -145,10 +145,10 @@ async fn a_refused_batch_creates_nothing() {
         let (state, project) = (f.state.clone(), f.project.clone());
         async move { launch(&state, &project, bots, "x".into()).await.err().unwrap().to_string() }
     };
-    assert!(refused(&[LOCAL]).await.contains("au moins deux bots"));
-    assert!(refused(&[LOCAL, LOCAL]).await.contains("qu'une fois"));
-    assert!(refused(&[LOCAL, "inconnu"]).await.contains("bot inconnu"));
-    assert!(refused(&[LOCAL, "term"]).await.contains("que dans son terminal"));
+    assert!(refused(&[ZABRICO]).await.contains("au moins deux bots"));
+    assert!(refused(&[ZABRICO, ZABRICO]).await.contains("qu'une fois"));
+    assert!(refused(&[ZABRICO, "inconnu"]).await.contains("bot inconnu"));
+    assert!(refused(&[ZABRICO, "term"]).await.contains("que dans son terminal"));
     assert!(f.state.store.sessions(&f.project).unwrap().is_empty());
     assert!(!f.tmp.join("worktrees").exists());
 }

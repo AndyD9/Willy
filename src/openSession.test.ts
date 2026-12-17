@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Settings } from "./api";
 import { botList } from "./bots.test-data";
-import { emptyView } from "./blocks";
+import { emptyView, type Block, type SessionView, type UserBlock } from "./blocks";
 import { describeSession } from "./openSession";
 import { paletteActions } from "./paletteActions";
 
@@ -39,9 +39,32 @@ describe("session ouverte", () => {
   });
 
   it("dit qui la mène et avec quelle IA", () => {
-    expect(describeSession(session(), around)).toMatchObject({ lead: { name: "Zabrico" }, ai: "qwen", agent: null, byAgent: false });
+    expect(describeSession(session(), around)).toMatchObject({ lead: { name: "Zabrico" }, ai: "qwen", agent: null });
     expect(describeSession(session({ lead: "leza" }), around)).toMatchObject({ lead: { name: "Léza" }, ai: "Claude Code", agent: { name: "Léza" } });
     expect(describeSession(session({ lead: null, agent: "codex" }), around)).toMatchObject({ lead: null, ai: "Codex", agent: { name: "Codex" } });
+  });
+});
+
+describe("plusieurs bots", () => {
+  const user: UserBlock = { kind: "user", text: "Salut", attachments: [] };
+  const said = (bot: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, bot });
+  const opened = (blocks: Block[], over: Partial<SessionView> = {}) =>
+    describeSession(session({ bots: ["zabrico", "leza"] }), { ...around, view: { ...emptyView(), blocks, ...over } })!;
+
+  it("nomme les présents, et celui dont c'est le tour", () => {
+    expect(opened([]).members.map((b) => b.name)).toEqual(["Zabrico", "Léza"]);
+    expect(opened([user], { running: true, bot: "leza" }).speaking?.name).toBe("Léza");
+    expect(opened([user]).speaking).toBeNull();
+  });
+
+  it("ne reprend pas un message qu'un bot en ligne a suivi", () => {
+    const next: UserBlock = { ...user, text: "Et après ?" };
+    const open = opened([user, said("zabrico"), said("leza"), next, said("zabrico")]);
+    expect([open.canRewind(user), open.canRewind(next)]).toEqual([false, true]);
+    expect(opened([user], { running: true }).canRewind(user)).toBe(false);
+    // Parti, il ne retient plus rien.
+    const alone = describeSession(session(), { ...around, view: { ...emptyView(), blocks: [user, said("leza")] } })!;
+    expect(alone.canRewind(user)).toBe(true);
   });
 });
 

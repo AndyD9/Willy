@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Skill } from "../api";
-import { appendQuote } from "../appHelpers";
-import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
+import { api, type Bot, type Skill } from "../api";
+import { appendQuote, listOf } from "../appHelpers";
+import { isWritten, mentionChoices, type MentionChoice } from "../mentions";
 import { useSpeaker } from "../speaker";
+import { ArrowUp, Cross, Paperclip, Stop } from "./icons";
+import { FileOrFolder, MentionMenu } from "./MentionMenu";
 import { rem } from "../resize";
 
 interface Props {
@@ -24,6 +26,13 @@ interface Props {
    * ni commandes, ni skills.
    */
   chat?: boolean;
+  /** Les bots présents, puis ceux qu'on peut inviter : « @ » les cite. */
+  members?: Bot[];
+  others?: Bot[];
+  /** Fait entrer un bot dans la conversation ; faux si on y renonce. */
+  onInvite?: (bot: string) => Promise<boolean>;
+  /** Noms des bots qui attendent leur tour : un message passe devant eux. */
+  waiting?: string[];
   /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
   onEditLast?: () => void;
   /** Texte à charger dans le champ (modification d'un message) ; `nonce` force le rechargement. */
@@ -33,6 +42,8 @@ interface Props {
   /** Un message est en cours de modification : Échap l'abandonne. */
   editing?: boolean;
   onCancelEdit?: () => void;
+  /** La carte est en haut de l'écran (session vide) : ses menus s'ouvrent vers le bas. */
+  below?: boolean;
   footer: ReactNode;
 }
 
@@ -50,6 +61,9 @@ function relative(projectPath: string, p: string) {
   return p.startsWith(root) ? p.slice(root.length) : p;
 }
 
+/** Toujours le même tableau vide : pas de nouveau calcul à chaque rendu. */
+const NONE: Bot[] = [];
+
 export function Composer({
   sessionId,
   projectPath,
@@ -61,17 +75,22 @@ export function Composer({
   localCommands = true,
   skills = [],
   chat = false,
+  members = NONE,
+  others = NONE,
+  onInvite,
+  waiting = [],
   onEditLast,
   draft,
   quote,
   editing,
   onCancelEdit,
+  below,
   footer,
 }: Props) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
-  const [results, setResults] = useState<string[]>([]);
+  const [found, setFound] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -123,6 +142,11 @@ export function Composer({
     return () => resized.disconnect();
   }, [text]);
 
+  /** Ce que propose « @ » : les bots, puis les fichiers trouvés. */
+  const cited = mention && !chat ? mentionChoices(mention.query, members, others) : [];
+  const files = mention ? found : [];
+  const options = cited.length + files.length;
+
   // Autocomplétion @ : recherche dans les fichiers du projet.
   useEffect(() => {
     if (!mention) return;
@@ -130,8 +154,8 @@ export function Composer({
     const t = setTimeout(() => {
       api.searchFiles(sessionId, mention.query).then((r) => {
         if (!cancelled) {
-          setResults(r);
-          setSelected(0);
+          setFound(r);
+          setSelected((s) => Math.min(s, Math.max(0, cited.length + r.length - 1)));
         }
       });
     }, 90);
@@ -165,17 +189,40 @@ export function Composer({
   function onChange(value: string, caret: number) {
     setText(value);
     const m = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
-    if (m && !chat) setMention({ query: m[2], start: caret - m[2].length - 1 });
-    else setMention(null);
+    if (m && !chat) {
+      setMention({ query: m[2], start: caret - m[2].length - 1 });
+      setSelected(0);
+    } else setMention(null);
   }
 
-  function pick(path: string) {
-    if (!mention) return;
-    const caret = ref.current?.selectionStart ?? text.length;
-    setText(text.slice(0, mention.start) + text.slice(caret));
+  /** Remplace le « @… » en cours par `by`, et pose le curseur après. */
+  function complete(by: string) {
+    const el = ref.current;
+    if (!mention || !el) return;
+    const { start, query } = mention;
+    setText((cur) => {
+      const rest = cur.slice(start + 1 + query.length);
+      // `by` apporte déjà son espace.
+      return cur.slice(0, start) + by + (by && rest.startsWith(" ") ? rest.slice(1) : rest);
+    });
     setMention(null);
+    el.focus();
+    requestAnimationFrame(() => el.setSelectionRange(start + by.length, start + by.length));
+  }
+
+  function pickFile(path: string) {
+    complete("");
     addAttachments([path]);
   }
+
+  /** Cite un bot ; absent, il est d'abord invité. */
+  async function pickBot({ name, bot, absent }: MentionChoice) {
+    if (absent && bot && !(await onInvite?.(bot.id))) return;
+    complete(`@${name} `);
+  }
+
+  /** Le choix numéro `i` du menu : les bots, puis les fichiers. */
+  const pick = (i: number) => (i < cited.length ? void pickBot(cited[i]) : pickFile(files[i - cited.length]));
 
   const commands = localCommands && !chat ? COMMANDS : [];
   /** Un message part avec du texte, ou avec des pièces jointes seules. */
@@ -200,20 +247,22 @@ export function Composer({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (mention && results.length > 0) {
+    if (mention && options > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelected((s) => (s + 1) % results.length);
+        setSelected((s) => (s + 1) % options);
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelected((s) => (s - 1 + results.length) % results.length);
+        setSelected((s) => (s - 1 + options) % options);
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      // Le nom d'un bot présent est déjà écrit en entier : Entrée envoie.
+      const written = e.key === "Enter" && isWritten(cited[selected], mention.query);
+      if ((e.key === "Enter" && !written) || e.key === "Tab") {
         e.preventDefault();
-        pick(results[selected]);
+        pick(selected);
         return;
       }
     }
@@ -258,54 +307,31 @@ export function Composer({
   return (
     <div className="pr-3">
     <div className="relative max-w-3xl mx-auto px-6 pb-6">
-      {commandHints.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-0 right-0 menu p-1 z-20">
-          {commandHints.map((c) => (
-            <button
-              key={c.name}
-              className="w-full flex items-center gap-3 px-3 h-8 rounded-sm text-left text-xs hover:bg-hover"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setText(c.arg ? c.name + " " : c.name);
-              }}
-            >
-              <span className="font-mono text-fg shrink-0">{c.name}</span>
-              <span className="text-muted truncate">{c.hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {mention && results.length > 0 && (
-        <div
-          role="listbox"
-          className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto menu p-1 z-20"
-        >
-          {results.map((r, i) => (
-            <button
-              key={r}
-              role="option"
-              aria-selected={i === selected}
-              className={`w-full flex items-center gap-2 px-3 h-8 rounded-sm text-left text-xs font-mono ${
-                i === selected ? "bg-hover text-fg" : "text-muted"
-              }`}
-              onMouseEnter={() => setSelected(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pick(r);
-              }}
-            >
-              {r.endsWith("/") ? <Folder /> : <FileIcon />}
-              <span className="truncate">{r}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
       <div
-        className={`@container rounded-xl frame p-2 transition-colors ${
+        data-menus={below ? "below" : undefined}
+        className={`relative @container rounded-xl frame p-2 transition-colors ${
           dragging ? "frame-faint bg-hover" : "frame-line-strong bg-bg focus-within:frame-faint"
         }`}
       >
+        {/* Les menus s'ouvrent au-dessus de la carte, à sa largeur (en dessous, dans une session vide). */}
+        {commandHints.length > 0 && (
+          <div className="menu over-composer inset-x-0">
+            {commandHints.map((c) => (
+              <button
+                key={c.name}
+                className="w-full flex items-center gap-3 px-3 h-8 rounded-sm text-left text-xs hover:bg-hover"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setText(c.arg ? c.name + " " : c.name);
+                }}
+              >
+                <span className="font-mono text-fg shrink-0">{c.name}</span>
+                <span className="text-muted truncate">{c.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {mention && options > 0 && <MentionMenu bots={cited} files={files} selected={selected} onSelect={setSelected} onPick={pick} />}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 px-2 pt-1">
             {attachments.map((p) => (
@@ -313,7 +339,7 @@ export function Composer({
                 key={p}
                 className="inline-flex items-center gap-1 h-6 rounded-sm text-xs font-mono text-fg bg-raised pl-2 pr-1"
               >
-                {p.endsWith("/") ? <Folder className="size-3" /> : <FileIcon className="size-3" />}
+                <FileOrFolder path={p} className="size-3" />
                 <span className="max-w-64 truncate">{p}</span>
                 <button
                   className="size-4 inline-flex items-center justify-center rounded-sm text-faint hover:text-fg hover:bg-hover"
@@ -335,10 +361,10 @@ export function Composer({
           placeholder={
             disabled ??
             (running
-              ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
+              ? `${speaker.name} travaille… Entrée met ton message en file, il partira ${waiting.length ? `avant ${listOf(waiting)}` : "à la fin du tour"}`
               : chat
                 ? `Demande quelque chose à ${speaker.name}… (↑ pour modifier)`
-                : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes et les skills, ↑ pour modifier" : "@ pour joindre"})`)
+                : `Demande quelque chose à ${speaker.name}… (${["@ pour un bot ou un fichier", ...(localCommands ? ["/ pour les commandes et les skills"] : []), ...(onEditLast ? ["↑ pour modifier"] : [])].join(", ")})`)
           }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}

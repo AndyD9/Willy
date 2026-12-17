@@ -64,7 +64,7 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
   );
 }
 
-function Header({ open, machine, speakers, changes, panels, nav, dot, listToggle, terminalToggle, onRename }: SessionProps & { machine: Machine }) {
+function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, terminalToggle, onRename }: SessionProps & { machine: Machine }) {
   const { session, project } = open;
   if (open.chat)
     return (
@@ -80,13 +80,13 @@ function Header({ open, machine, speakers, changes, panels, nav, dot, listToggle
     );
   return (
     <SessionHeader
-      lead={listToggle}
+      before={listToggle}
       actions={terminalToggle}
       dot={dot}
       session={session}
       project={project}
       changes={changes}
-      speaker={speakers.current}
+      lead={lead}
       ai={open.ai || "aucun modèle"}
       showCanvas={panels.showCanvas}
       showPanel={panels.showPanel}

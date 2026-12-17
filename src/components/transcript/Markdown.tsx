@@ -1,8 +1,10 @@
-import { useRef, useState, type ComponentProps } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { useCitable } from "../../speaker";
 import { Check, Copy } from "../icons";
+import { citeBots } from "./citeBots";
 
 async function copyText(text: string) {
   try {
@@ -77,8 +79,10 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & { 
 const MD_COMPONENTS = { pre: CodeBlock, a: Link };
 
 export function Markdown({ text }: { text: string }) {
+  const bots = useCitable();
+  const plugins = useMemo(() => (bots.length ? [citeBots(bots)] : []), [bots]);
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={MD_COMPONENTS}>
       {text}
     </ReactMarkdown>
   );

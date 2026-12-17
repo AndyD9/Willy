@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDismiss } from "../hooks/useDismiss";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
@@ -55,7 +56,7 @@ interface Props {
   sessions: Record<string, Session[]>;
   /** Sessions qui attendent l'utilisateur (accord, réponse, tour pas encore vu). */
   attention: Set<string>;
-  /** Qui peut mener une nouvelle session, à part le bot du modèle local. */
+  /** Qui peut mener une nouvelle session, à part le bot par défaut. */
   leads: LeadChoice[];
   onHome: () => void;
   onSessions: () => void;
@@ -64,7 +65,7 @@ interface Props {
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
   onRevealProject: (p: Project) => void;
-  /** `lead` : qui la mène, au lieu du bot du modèle local. */
+  /** `lead` : qui la mène, au lieu du bot par défaut. */
   onNewSession: (projectId: string, isolated: boolean, lead?: Lead) => void;
   onTool: (tab: ToolTab) => void;
   onOpenSettings: () => void;
@@ -95,7 +96,7 @@ const MENU_GAP = 8;
  * Menu ouvert à droite de la ligne qui le contient. Placé par rapport à la fenêtre : la barre, qui
  * défile, couperait ce qui en dépasse. Trop bas, il remonte pour rester entier.
  */
-function SideMenu({ className, onClose, children }: { className: string; onClose: () => void; children: ReactNode }) {
+function SideMenu({ className, children }: { className: string; children: ReactNode }) {
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = menu.current!;
@@ -104,20 +105,17 @@ function SideMenu({ className, onClose, children }: { className: string; onClose
     el.style.top = `${Math.max(MENU_GAP, Math.min(row.top, window.innerHeight - el.offsetHeight - MENU_GAP))}px`;
   });
   return (
-    <>
-      <div className="fixed inset-0 z-30" onClick={onClose} />
-      <div ref={menu} role="menu" className={`fixed z-40 menu p-1 ${className}`}>
-        {children}
-      </div>
-    </>
+    <div ref={menu} role="menu" className={`fixed z-40 menu p-1 ${className}`}>
+      {children}
+    </div>
   );
 }
 
 /** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un autre bot. */
-function NewSessionMenu({ proj, leads, onPick, onClose }: { proj: Project; leads: LeadChoice[]; onPick: (isolated: boolean, lead?: Lead) => void; onClose: () => void }) {
+function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadChoice[]; onPick: (isolated: boolean, lead?: Lead) => void }) {
   const item = "w-full text-left px-3 py-2 rounded-sm hover:bg-hover";
   return (
-    <SideMenu className="w-64" onClose={onClose}>
+    <SideMenu className="w-64">
       <button role="menuitem" className={item} onClick={() => onPick(false)}>
         <div className="flex items-center gap-2 text-sm">
           <Chat /> Dans le dossier
@@ -155,18 +153,8 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
   const waiting = list.some((s) => p.attention.has(s.id));
   const current = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
 
-  // Échap ferme le menu ouvert.
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setMenu(null);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [menu]);
+  const row = useRef<HTMLDivElement>(null);
+  useDismiss(menu !== null, row, () => setMenu(null));
 
   const pick = (isolated: boolean, lead?: Lead) => {
     setMenu(null);
@@ -176,12 +164,15 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
     proj.is_git || p.leads.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
 
   return (
-    <div className="group relative">
+    <div ref={row} className="group relative">
       <button
         className="nav pr-16"
         aria-current={current ? "page" : undefined}
         title={proj.path}
-        onClick={() => p.onFolder(proj.id)}
+        onClick={() => {
+          setMenu(null);
+          p.onFolder(proj.id);
+        }}
       >
         {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
         {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
@@ -216,9 +207,9 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
           </button>
         </div>
       )}
-      {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} onClose={() => setMenu(null)} />}
+      {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} />}
       {menu === "more" && (
-        <SideMenu className="w-56" onClose={() => setMenu(null)}>
+        <SideMenu className="w-56">
           <button
             role="menuitem"
             className="menu-item"

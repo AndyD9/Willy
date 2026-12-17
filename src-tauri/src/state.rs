@@ -29,6 +29,10 @@ pub struct SessionState {
     pub steer: Vec<String>,
     /// Message de l'utilisateur arrivé pendant un tour : il part à la fin de celui-ci.
     pub queued: Option<Draft>,
+    /// Les bots qui doivent encore répondre (voir `rounds.rs`).
+    pub round: crate::rounds::Round,
+    /// Le bot du dernier tour : un autre ne connaît pas les fichiers que celui-là a lus.
+    pub last_bot: Option<String>,
     /// Attente des réponses aux demandes d'autorisation pendant le tour en cours (ms), retirée
     /// de son temps de travail.
     pub waited_ms: u64,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
 import { ago } from "../appHelpers";
+import { fold } from "../mentions";
 import { Branch, Chat, FileIcon, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
@@ -27,17 +28,10 @@ interface Props {
   onClose: () => void;
 }
 
-/** Minuscules sans accents, pour chercher « reglages » comme « Réglages ». */
-const norm = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-
 /** Tous les mots de la recherche doivent apparaître. */
 function matches(query: string, ...fields: string[]) {
-  const hay = norm(fields.join(" "));
-  return norm(query)
+  const hay = fold(fields.join(" "));
+  return fold(query)
     .split(/\s+/)
     .filter(Boolean)
     .every((w) => hay.includes(w));

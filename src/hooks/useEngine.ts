@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { api, type AgentInfo, type PermissionMode, type Project, type Session, type Settings } from "../api";
-import { agentName, botOf, cliOf, LOCAL, sharesHistory, type Lead } from "../bots";
+import { api, type AgentInfo, type Bot, type PermissionMode, type Project, type Session, type Settings } from "../api";
+import { agentName, botOf, cliOf, serverOfBot, sharesHistory, type Lead } from "../bots";
 import type { SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 
@@ -54,38 +54,59 @@ export function useEngine({ active, setActive, projects, settings, setSettings, 
   }
 
   /**
-   * Change qui mène la conversation ouverte, entre deux tours : un bot, qui la reprend où elle en est,
-   * ou (si elle est vide) un agent CLI, dont le terminal remplace le fil. Faux si rien n'a changé.
+   * Un bot en ligne qui arrive dans une conversation commencée en reçoit le compte rendu : il quitte
+   * la machine, donc on demande. Un bot déjà présent a été accepté à son arrivée.
    */
-  async function setLead(lead: Lead) {
-    if (!active) return false;
-    const view = views.current.get(active.id);
-    const bot = "bot" in lead ? botOf(settings?.bots ?? [], lead.bot) : null;
-    if (bot && view && sharesHistory(view.blocks, bot)) {
-      const ok = await ask({
-        title: `Confier cette conversation à ${bot.name} ?`,
-        message: `${bot.name} n'a pas vu ce qui s'est passé ici sans lui. Avec ton prochain message, Willy lui enverra un compte rendu : tes demandes, les réponses et la liste des fichiers modifiés. Cela part chez le fournisseur de ${agentName(agents, cliOf(bot) ?? "")}, sur ton abonnement.`,
-        confirmLabel: `Confier à ${bot.name}`,
-      });
-      if (!ok) return false;
-    }
+  function mayJoin(session: Session, bot: Bot) {
+    const view = views.current.get(session.id);
+    if (session.bots.includes(bot.id) || !view || !sharesHistory(view.blocks, bot, settings)) return Promise.resolve(true);
+    const server = serverOfBot(bot, settings);
+    const where = server ? `sur ${server.name} (${server.base_url})` : `chez le fournisseur de ${agentName(agents, cliOf(bot) ?? "")}, sur ton abonnement`;
+    return ask({
+      title: `Inviter ${bot.name} dans cette conversation ?`,
+      message: `${bot.name} n'a pas vu ce qui s'est passé ici sans lui. À son premier tour, Willy lui enverra un compte rendu : tes demandes, les réponses et la liste des fichiers modifiés. Cela part ${where}.`,
+      confirmLabel: `Inviter ${bot.name}`,
+    });
+  }
+
+  /** Applique un changement de bots à la session ouverte. Faux s'il est refusé. */
+  async function change(request: () => Promise<Session>) {
     try {
-      const s = "bot" in lead ? await api.setSessionLead(active.id, lead.bot) : await api.setSessionAgent(active.id, lead.agent);
-      setInTerminal(s.id, false);
+      const s = await request();
       setActive((cur) => (cur && cur.id === s.id ? s : cur));
       refreshSessions(s.project_id);
-      return true;
+      return s;
     } catch (e) {
-      showError("Impossible de changer qui répond ici", e);
-      return false;
+      showError("Impossible de changer les bots de cette session", e);
+      return null;
     }
   }
 
-  /** Choisit le modèle local ; si un autre menait la conversation, elle revient d'abord au bot de ce modèle. */
-  async function setLocalModel(model: string) {
-    if (!settings || (active && active.lead !== LOCAL && !(await setLead({ bot: LOCAL })))) return;
-    updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
+  /** Fait entrer un bot dans la session ouverte. Faux si on y renonce. */
+  async function invite(id: string) {
+    if (!active || !(await mayJoin(active, botOf(settings?.bots ?? [], id)))) return false;
+    return !!(await change(() => api.inviteBot(active.id, id)));
   }
 
-  return { inTerminal, setInTerminal, setMode, setModeOf, setLead, setLocalModel };
+  async function dismiss(id: string) {
+    if (active) await change(() => api.dismissBot(active.id, id));
+  }
+
+  /**
+   * Change qui mène la conversation ouverte, entre deux tours : un bot, qui la reprend où elle en est,
+   * ou (si elle est vide) un agent CLI, dont le terminal remplace le fil.
+   */
+  async function setLead(lead: Lead) {
+    if (!active) return;
+    if ("bot" in lead && !(await mayJoin(active, botOf(settings?.bots ?? [], lead.bot)))) return;
+    const s = await change(() => ("bot" in lead ? api.setSessionLead(active.id, lead.bot) : api.setSessionAgent(active.id, lead.agent)));
+    if (s) setInTerminal(s.id, false);
+  }
+
+  /** Choisit le modèle local, celui de l'agent principal. */
+  function setLocalModel(model: string) {
+    if (settings) updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
+  }
+
+  return { inTerminal, setInTerminal, setMode, setModeOf, setLead, invite, dismiss, setLocalModel };
 }

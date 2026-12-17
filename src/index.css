@@ -114,28 +114,53 @@
   --color-part-system: #5e5e66;
 }
 
-/* Couleur d'un bot, par son nom dans bots.rs : sa tuile et ce qu'on y dessine, et l'encre qui se lit
-   sur le fond de l'app. */
+/* Couleur d'un bot, par son nom dans bots.rs : sa tuile et ce qu'on y dessine, puis l'encre et le fond
+   pâle de son nom dans un texte. */
 [data-tint="yellow"] {
   --bot: #f2c230;
   --bot-fg: #18181b;
+  --bot-soft: #fbf1cf;
   --bot-ink: #7a5b00;
 }
 [data-tint="coral"] {
   --bot: #d97757;
   --bot-fg: #ffffff;
+  --bot-soft: #fbebe5;
   --bot-ink: #9a4326;
+}
+[data-tint="blue"] {
+  --bot: #2f6fd0;
+  --bot-fg: #ffffff;
+  --bot-soft: #e8f0fc;
+  --bot-ink: #1f5fbf;
+}
+[data-tint="green"] {
+  --bot: #2f8a5b;
+  --bot-fg: #ffffff;
+  --bot-soft: #e6f4ec;
+  --bot-ink: #1d6b43;
 }
 [data-tint="gray"] {
   --bot: var(--color-raised);
   --bot-fg: var(--color-fg);
+  --bot-soft: color-mix(in srgb, var(--color-fg) 8%, transparent);
   --bot-ink: var(--color-muted);
 }
 :root[data-theme="dark"] [data-tint="yellow"] {
+  --bot-soft: rgb(242 194 48 / 0.16);
   --bot-ink: #f2c230;
 }
 :root[data-theme="dark"] [data-tint="coral"] {
+  --bot-soft: rgb(217 119 87 / 0.2);
   --bot-ink: #f0a086;
+}
+:root[data-theme="dark"] [data-tint="blue"] {
+  --bot-soft: rgb(59 130 246 / 0.2);
+  --bot-ink: #8ab4f8;
+}
+:root[data-theme="dark"] [data-tint="green"] {
+  --bot-soft: rgb(47 138 91 / 0.26);
+  --bot-ink: #7fd6a6;
 }
 
 html,
@@ -316,6 +341,13 @@ select {
   .menu {
     @apply rounded-md ring ring-line-strong bg-bg shadow-xl;
   }
+  /* Menu de la zone de saisie, posé sur sa carte : au-dessus, ou en dessous quand elle est en haut. */
+  .over-composer {
+    @apply absolute bottom-full mb-2 p-1 z-20;
+  }
+  [data-menus="below"] .over-composer {
+    @apply top-full bottom-auto mt-2 mb-0;
+  }
   .menu-item {
     @apply w-full flex items-center gap-2 h-8 px-3 rounded-sm text-sm text-left hover:bg-hover;
   }
@@ -364,6 +396,12 @@ select {
   }
   .bot-ink {
     --bot-cut: var(--color-bg);
+    color: var(--bot-ink);
+  }
+  /* Un bot cité avec « @ », dans un message. */
+  .cite {
+    @apply px-1 rounded-sm font-medium;
+    background: var(--bot-soft);
     color: var(--bot-ink);
   }
   /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */

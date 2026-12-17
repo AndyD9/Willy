@@ -1,5 +1,5 @@
 import { api } from "../../api";
-import { hasPendingPermission } from "../../blocks";
+import { hasPendingPermission, lastUserBlock } from "../../blocks";
 import type { useStickToBottom } from "../../hooks/useStickToBottom";
 import { ActivityLine } from "../Activity";
 import { ArrowDown } from "../icons";
@@ -16,8 +16,7 @@ type Props = Pick<SessionProps, "open" | "server" | "composer" | "sending" | "re
 /** Le fil de la conversation, ou l'accueil d'une session encore vide. */
 export function Thread({ open, server, composer, sending, replay, context, files, panels, onRetry, scroll }: Props) {
   const { session, view, project, chat, agent, empty } = open;
-  // L'agent CLI garde sa propre conversation : rien à y retirer d'ici. Pendant un tour non plus.
-  const fixed = view.running || open.byAgent;
+  const last = lastUserBlock(view.blocks);
   return (
     <div className={`relative min-h-0 flex flex-col ${empty ? "shrink-0" : "flex-1"}`}>
       {scroll.awayFromBottom && (
@@ -37,10 +36,11 @@ export function Thread({ open, server, composer, sending, replay, context, files
                 onOpenFile: files.openFile,
                 onQuote: composer.quoteText,
                 loadImage: server.settings?.show_images ? (name) => api.readImage(session.id, name) : undefined,
-                onEdit: fixed ? undefined : sending.edit,
-                onReplay: fixed ? undefined : replay.replay,
-                onRetry: fixed ? undefined : onRetry,
-                onEditSummary: fixed ? undefined : () => panels.openDialog("summary"),
+                canRewind: open.canRewind,
+                onEdit: sending.edit,
+                onReplay: replay.replay,
+                onRetry: last && open.canRewind(last) ? onRetry : undefined,
+                onEditSummary: view.running || agent ? undefined : () => panels.openDialog("summary"),
               }}
             >
               <BlockList blocks={view.blocks} running={view.running} />

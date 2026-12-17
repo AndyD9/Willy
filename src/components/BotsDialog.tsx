@@ -12,6 +12,8 @@ export function BotsDialog(p: {
   /** Les bots qui peuvent répondre maintenant. */
   bots: Bot[];
   aiOf: (bot: Bot) => string;
+  /** Par où il passe : chez toi, en ligne, ton abonnement. */
+  whereOf: (bot: Bot) => string;
   chosen: string[] | null;
   /** Les bots à comparer, ou null pour y renoncer. */
   onChoose: (bots: string[] | null) => void;
@@ -58,7 +60,7 @@ export function BotsDialog(p: {
             <span className="min-w-0">
               {b.name}
               <span className="block text-faint leading-5 truncate">
-                {cliOf(b) === null ? <span className="font-mono">{p.aiOf(b)}</span> : `${p.aiOf(b)}, sur ton abonnement`}
+                <span className={cliOf(b) === null ? "font-mono" : ""}>{p.aiOf(b)}</span> · {p.whereOf(b)}
               </span>
             </span>
           </label>

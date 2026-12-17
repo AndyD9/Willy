@@ -173,6 +173,10 @@ export function speakerName(sessions: Record<string, Session[]>, bots: Bot[], ag
   return bot ? botOf(bots, bot).name : leadName(s, bots, agents);
 }
 
+const LIST = new Intl.ListFormat("fr");
+/** « Léza, Pélikan et Zabrico ». */
+export const listOf = (names: string[]) => LIST.format(names);
+
 /** Projets dont la liste contient la session. */
 export function projectsOf(sessions: Record<string, Session[]>, sessionId: string): string[] {
   return Object.entries(sessions)

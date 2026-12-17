@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { useDismiss } from "../hooks/useDismiss";
 import type { Changes, Project, Session } from "../api";
 import { changeTotals, since } from "../appHelpers";
 import { BotFace, type Speaker } from "../speaker";
@@ -35,7 +36,7 @@ export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title:
  */
 export function SessionHeader(p: {
   /** Avant le titre : le bouton qui montre ou cache la liste. */
-  lead?: ReactNode;
+  before?: ReactNode;
   /** Avant le menu : le bouton du terminal. */
   actions?: ReactNode;
   session: Session;
@@ -44,7 +45,7 @@ export function SessionHeader(p: {
   dot: string;
   changes: Changes | null;
   /** Qui mène la session, et son IA (un modèle ou un agent CLI). */
-  speaker: Speaker;
+  lead: Speaker;
   ai: string;
   showCanvas: boolean;
   showPanel: boolean;
@@ -61,17 +62,8 @@ export function SessionHeader(p: {
   const total = changeTotals(changes);
   const [menu, setMenu] = useState(false);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setMenu(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [menu]);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(menu, box, () => setMenu(false));
 
   const item = (icon: ReactNode, label: string, run: () => void, on?: boolean) => (
     <button
@@ -91,9 +83,9 @@ export function SessionHeader(p: {
 
   return (
     <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
-      {p.lead}
+      {p.before}
       <div data-tauri-drag-region className="@container flex-1 min-w-0 flex items-center gap-3">
-        <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.speaker.name} · ${p.ai} · ${since(session.updated_at)}`}>
+        <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.lead.name} · ${p.ai} · ${since(session.updated_at)}`}>
           {session.title}
         </h1>
         <Tag title={project.path}>
@@ -106,10 +98,10 @@ export function SessionHeader(p: {
             <span className="truncate normal-case">{session.branch}</span>
           </Tag>
         )}
-        {p.speaker.face && (
-          <Tag title={`${p.speaker.name} mène la session, avec ${p.ai}`}>
-            <BotFace face={p.speaker.face} tinted />
-            <span className="truncate normal-case">{p.speaker.name}</span>
+        {p.lead.face && (
+          <Tag title={`${p.lead.name} mène la session, avec ${p.ai}`}>
+            <BotFace face={p.lead.face} tinted />
+            <span className="truncate normal-case">{p.lead.name}</span>
           </Tag>
         )}
       </div>
@@ -126,7 +118,7 @@ export function SessionHeader(p: {
         </button>
       )}
       {p.actions}
-      <div className="relative">
+      <div ref={box} className="relative">
         <button
           className="btn-icon size-10 rounded-md"
           aria-label="Plus d'actions"
@@ -138,17 +130,14 @@ export function SessionHeader(p: {
           <More />
         </button>
         {menu && (
-          <>
-            <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
-            <div role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
-              {item(<Diff />, "Voir les modifications", p.onOpenChanges)}
-              {item(<Book />, "Index des documents", p.onOpenDocs)}
-              {item(<Frames />, "Canevas de design", p.onToggleCanvas, p.showCanvas)}
-              {item(<PanelLeft className="-scale-x-100" />, "Panneau de la session", p.onTogglePanel, p.showPanel)}
-              <div className="sep" />
-              {item(<Pencil />, "Renommer la session", p.onRename)}
-            </div>
-          </>
+          <div role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
+            {item(<Diff />, "Voir les modifications", p.onOpenChanges)}
+            {item(<Book />, "Index des documents", p.onOpenDocs)}
+            {item(<Frames />, "Canevas de design", p.onToggleCanvas, p.showCanvas)}
+            {item(<PanelLeft className="-scale-x-100" />, "Panneau de la session", p.onTogglePanel, p.showPanel)}
+            <div className="sep" />
+            {item(<Pencil />, "Renommer la session", p.onRename)}
+          </div>
         )}
       </div>
     </header>

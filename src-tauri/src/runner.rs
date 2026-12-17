@@ -3,6 +3,7 @@
 
 use crate::agent;
 use crate::bots::Bot;
+use crate::rounds::{self, Call, Cue};
 use crate::state::AppState;
 use crate::types::*;
 use crate::worktree;
@@ -16,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
     let settings = state.store.settings()?;
     let lead = model_lead(state, session_id, &settings)?;
-    start_model(state, session_id, settings, &lead)
+    start_model(state, session_id, settings, &lead, None)
 }
 
 /// Le bot principal, s'il passe par la boucle de Willy. Refusé quand il passe par un agent CLI : ni
@@ -42,6 +43,9 @@ fn lead(state: &AppState, session_id: &str, settings: &Settings) -> Result<Bot> 
 /// Un bot à qui il manque de quoi répondre (modèle, agent CLI) le dit avant que son tour commence.
 pub fn check_bot(settings: &Settings, id: &str) -> Result<()> {
     let bot = settings.known_bot(id)?;
+    if bot.retired {
+        bail!("{} a été retiré des réglages : donne le clavier à un autre bot pour continuer.", bot.name);
+    }
     match bot.cli() {
         Some(agent) => chat_agent(settings, agent).map(|_| ()),
         None if settings.clone().for_bot(id).endpoint(RoleName::Main).model.trim().is_empty() => {
@@ -51,10 +55,10 @@ pub fn check_bot(settings: &Settings, id: &str) -> Result<()> {
     }
 }
 
-/// Un tour d'un bot à modèle.
-fn start_model(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot) -> Result<agent::Ctx> {
+/// Un tour d'un bot à modèle. `next` : voir `begin`.
+fn start_model(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, next: Option<Vec<String>>) -> Result<agent::Ctx> {
     check_bot(&settings, &bot.id)?;
-    begin(state, session_id, settings.for_bot(&bot.id), bot)
+    begin(state, session_id, settings.for_bot(&bot.id), bot, next)
 }
 
 /// Envoie un message de l'utilisateur, d'où qu'il l'ait écrit : il lance un tour si la session est
@@ -115,22 +119,61 @@ fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
     (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, bot: None, event });
 }
 
-/// Lance le tour d'un message : le bot principal répond, par la boucle de Willy ou par son agent CLI,
-/// dans le même fil.
+/// Lance le tour d'un message : répondent les bots qu'il cite, l'un après l'autre, sinon le bot
+/// principal.
 fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<()> {
     let settings = state.store.settings()?;
-    let bot = lead(state, session_id, &settings)?;
+    let lead = lead(state, session_id, &settings)?;
+    let session = state.store.session(session_id)?;
+    let mut called = rounds::cited(&message.text, &rounds::present(&settings, &session));
+    if called.is_empty() {
+        called.push(lead.id);
+    }
+    // Un bot cité à qui il manque de quoi répondre le dit avant que les autres se mettent au travail.
+    for bot in &called {
+        check_bot(&settings, bot)?;
+    }
+    let next = called.split_off(1);
+    launch(state, session_id, settings, &called[0], message.into(), Some(next))
+}
+
+/// Fin d'un tour : le bot suivant prend la parole.
+pub fn next_bot(state: &Arc<AppState>, session_id: &str, call: Option<Call>) {
+    let Some(call) = call else { return };
+    let cue = Cue::Turn { by: call.by.clone() };
+    let started = state.store.settings().and_then(|settings| launch(state, session_id, settings, &call.bot, cue, None));
+    if let Err(e) = started {
+        // Un message arrivé entre-temps a lancé un tour : le bot parlera à la fin de celui-là.
+        let waits = state.session(session_id, |s| {
+            let busy = s.running.is_some();
+            if busy {
+                s.round.queue.push_front(call);
+            } else {
+                s.round.queue.clear();
+            }
+            busy
+        });
+        if !waits {
+            not_started(state, session_id, format!("{e:#}"));
+        }
+    }
+}
+
+/// Un tour du bot `id`, par la boucle de Willy ou par son agent CLI, dans le même fil. `next` : voir
+/// `begin`.
+fn launch(state: &Arc<AppState>, session_id: &str, settings: Settings, id: &str, cue: Cue, next: Option<Vec<String>>) -> Result<()> {
+    let bot = settings.known_bot(id)?.clone();
     if state.agent_runs.has(session_id) {
         bail!("Un terminal de cette session est ouvert sur la même conversation : ferme-le pour continuer ici.");
     }
     let Some(agent_id) = bot.cli() else {
-        let ctx = start_model(state, session_id, settings, &bot)?;
-        spawn(ctx, |ctx| agent::run_turn_as(ctx, message, None));
+        let ctx = start_model(state, session_id, settings, &bot, next)?;
+        spawn(ctx, |ctx| agent::run_turn_as(ctx, cue));
         return Ok(());
     };
     let agent = chat_agent(&settings, agent_id)?.clone();
-    let ctx = begin(state, session_id, settings, &bot)?;
-    tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, message));
+    let ctx = begin(state, session_id, settings, &bot, next)?;
+    tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, cue));
     Ok(())
 }
 
@@ -143,9 +186,11 @@ fn chat_agent<'a>(settings: &'a Settings, id: &str) -> Result<&'a ExternalAgent>
     Ok(agent)
 }
 
-/// Le contexte d'un tour de ce bot, la session marquée comme occupée.
-fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot) -> Result<agent::Ctx> {
+/// Le contexte d'un tour de ce bot, la session marquée comme occupée. `next` : l'utilisateur vient
+/// d'écrire, et ces bots répondront ensuite.
+fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, next: Option<Vec<String>>) -> Result<agent::Ctx> {
     let root = state.store.session_root(session_id)?;
+    let writes = state.store.session(session_id)?.lead.as_deref() == Some(&bot.id);
     let cancel = CancellationToken::new();
     // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
     let busy = state.session(session_id, |s| {
@@ -153,6 +198,14 @@ fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot)
             return true;
         }
         s.running = Some(cancel.clone());
+        if let Some(next) = next {
+            s.round.open(&bot.id, next);
+        }
+        // Il n'a pas lu les fichiers que le bot d'avant connaissait.
+        if s.last_bot.as_deref() != Some(&bot.id) {
+            s.known_files.clear();
+            s.last_bot = Some(bot.id.clone());
+        }
         false
     });
     if busy {
@@ -163,6 +216,7 @@ fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot)
         state: state.clone(),
         session_id: session_id.to_string(),
         bot: bot.id.clone(),
+        writes,
         root,
         settings,
         cancel,
@@ -205,7 +259,7 @@ pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String)
     match start(state, session_id) {
         Ok(ctx) => {
             let origin = supervisor_name(state, session_id);
-            spawn(ctx, move |ctx| agent::run_turn_as(ctx, text.into(), Some(origin)));
+            spawn(ctx, move |ctx| agent::run_turn_as(ctx, Cue::Message { draft: text.into(), origin: Some(origin) }));
             Ok(true)
         }
         // Un tour vient de commencer entre-temps : le message attend dans la file.
@@ -277,7 +331,7 @@ mod tests {
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let local = store.create_session(&project.id).unwrap();
         let cli = store.create_session(&project.id).unwrap();
-        store.set_lead(&cli.id, crate::bots::CLAUDE).unwrap();
+        store.set_lead(&cli.id, crate::bots::LEZA).unwrap();
         let terminal = store.create_session(&project.id).unwrap();
         store.set_terminal_agent(&terminal.id, "codex", "Codex").unwrap();
         let state = Arc::new(AppState::new(store, dir.clone()));
@@ -288,6 +342,14 @@ mod tests {
         assert!(supervisor_message(&state, &cli.id, "au travail".into()).is_err());
         let err = format!("{:#}", send(&state, &terminal.id, "bonjour".into()).err().unwrap());
         assert!(err.contains("Codex ne se pilote que dans son terminal"), "{err}");
+        // Retiré des réglages, un bot ne répond plus ; la session attend qu'on donne le clavier.
+        let mut settings = state.store.settings().unwrap();
+        settings.bots.iter_mut().for_each(|b| b.retired = b.id == crate::bots::LEZA);
+        state.store.save_settings(&settings).unwrap();
+        let err = format!("{:#}", send(&state, &cli.id, "bonjour".into()).err().unwrap());
+        assert!(err.contains("Léza a été retiré des réglages"), "{err}");
+        settings.bots.iter_mut().for_each(|b| b.retired = false);
+        state.store.save_settings(&settings).unwrap();
         // Son CLI tourne dans le terminal : un message dans le fil arriverait à une seconde
         // instance de la même conversation.
         state.agent_runs.start(&cli.id, "t1");

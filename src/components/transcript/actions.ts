@@ -3,9 +3,11 @@ import type { UserBlock } from "../../blocks";
 
 /** Actions sur le fil, fournies par l'application. */
 export interface TranscriptActions {
-  /** Modifier un message et reprendre la conversation de là (absent pendant un tour). */
+  /** On peut reprendre la conversation à ce message, pour le modifier ou le rejouer (voir `OpenSession.canRewind`). */
+  canRewind?: (block: UserBlock) => boolean;
+  /** Modifier un message et reprendre la conversation de là. */
   onEdit?: (block: UserBlock) => void;
-  /** Rejouer un message tel quel, en reprenant la conversation de là (absent pendant un tour). */
+  /** Rejouer un message tel quel, en reprenant la conversation de là. */
   onReplay?: (block: UserBlock) => void;
   /** Renvoyer le dernier message après une erreur (absent pendant un tour). */
   onRetry?: () => void;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Project, type Session, type Space } from "../api";
 import { clockOrAgo, dayGroup, formatWork } from "../appHelpers";
-import { botOf, leadName, LOCAL } from "../bots";
+import { botOf, leadName } from "../bots";
 import { BotFace } from "../speaker";
 import { Branch, Clock, Plus, Terminal, Trash } from "./icons";
 
@@ -24,6 +24,8 @@ interface Props {
   /** Sessions qui ont fini un tour que tu n'as pas encore vu. */
   unread: Set<string>;
   bots: Bot[];
+  /** Id du bot par défaut : on ne nomme que les autres. */
+  usual: string;
   agents: AgentInfo[];
   /** Conversations qui portent un objectif. */
   objectives: Set<string>;
@@ -74,9 +76,9 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
   // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
   // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
   const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent);
-  // Dans l'Assistant, c'est Willy qui parle ; le bot du modèle local, lui, va de soi.
+  // Dans l'Assistant, c'est Willy qui parle ; le bot par défaut, lui, va de soi.
   const lead = s.project_id === ASSISTANT_PROJECT ? "Willy" : leadName(s, p.bots, p.agents);
-  const guest = s.lead && s.lead !== LOCAL ? botOf(p.bots, s.lead) : null;
+  const guest = s.lead && s.lead !== p.usual && s.project_id !== ASSISTANT_PROJECT ? botOf(p.bots, s.lead) : null;
   const state = isWaiting
     ? "attend ta réponse"
     : isRunning

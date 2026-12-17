@@ -14,7 +14,7 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, live: [], seq: 0, queued: null, plan: [], running, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null };
+  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null };
 }
 
 describe("auteur des réponses", () => {
@@ -53,6 +53,29 @@ describe("auteur des réponses", () => {
       ["bot", "leza", 4],
       ["bot", "zabrico", 1],
     ]);
+  });
+});
+
+describe("plusieurs bots dans un tour", () => {
+  const from = (view: SessionView, bot: string | undefined, event: AgentEvent) => applyEvent(view, { seq: view.seq + 1, session_id: "s", parent: null, bot, event });
+
+  it("sait qui parle et qui suit, jusqu'à la fin du tour", () => {
+    const view = emptyView();
+    from(view, "leza", { type: "turn_start" });
+    expect([view.bot, view.round]).toEqual(["leza", null]);
+    from(view, "leza", { type: "round", queue: ["zabrico"], used: 1, max: 6 });
+    expect(view.round).toEqual({ queue: ["zabrico"], used: 1, max: 6 });
+    from(view, "leza", { ...END, next: true });
+    expect([view.bot, view.round]).toEqual([null, null]);
+    from(view, "zabrico", { type: "turn_start" });
+    expect([view.bot, view.round]).toEqual(["zabrico", null]);
+  });
+
+  it("retrouve qui parle et qui suit dans une fenêtre ouverte en plein tour", () => {
+    const round: AgentEvent = { type: "round", queue: ["zabrico"], used: 0, max: 6 };
+    const data = { ...stored([{ parent: null, message: { role: "user", content: "@Léza @Zabrico" } }], true), bot: "leza" };
+    expect(fromStored(data)).toMatchObject({ bot: "leza", round: null });
+    expect(fromStored({ ...data, live: [{ session_id: "s", parent: null, bot: "leza", event: round }] }).round?.queue).toEqual(["zabrico"]);
   });
 });
 

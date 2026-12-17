@@ -12,7 +12,7 @@ import type { Sending } from "../../hooks/useSending";
 import type { Server } from "../../hooks/useServer";
 import type { SessionContext } from "../../hooks/useSessionContext";
 import type { OpenSession } from "../../openSession";
-import type { Speakers } from "../../speaker";
+import type { Speaker, Speakers } from "../../speaker";
 
 /** Ce dont l'écran d'une session a besoin ; chacune de ses parties en prend ce qui la concerne. */
 export interface SessionProps {
@@ -22,6 +22,8 @@ export interface SessionProps {
   devServers: DevServer[];
   skills: Skill[];
   speakers: Speakers;
+  /** Celui qui mène la session, même quand un autre parle. */
+  lead: Speaker;
   server: Server;
   agents: Agents;
   engine: EngineActions;

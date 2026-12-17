@@ -61,6 +61,13 @@ export interface Activity {
   sub: boolean;
 }
 
+/** Ce qui suit le tour en cours : les bots en attente, et les réponses qu'ils se sont demandées entre eux. */
+export interface Round {
+  queue: string[];
+  used: number;
+  max: number;
+}
+
 export interface SessionView {
   blocks: Block[];
   plan: TodoItem[];
@@ -69,6 +76,10 @@ export interface SessionView {
   /** Fichiers modifiés dans la session dont celle-ci est la suite. */
   carriedFiles: string[];
   running: boolean;
+  /** Le bot dont c'est le tour ; null hors d'un tour, ou tant que le cœur ne l'a pas dit. */
+  bot: string | null;
+  /** null : il est seul à répondre. */
+  round: Round | null;
   usage: ContextUsage | null;
   stats: Stats | null;
   /** Fichiers d'instructions lus pour la session : celui du projet, celui de tous les projets. */
@@ -98,6 +109,8 @@ export function emptyView(): SessionView {
     pins: [],
     carriedFiles: [],
     running: false,
+    bot: null,
+    round: null,
     usage: null,
     stats: null,
     instructions: { name: null, clipped: false, sent: 0, global: false, global_clipped: false, global_sent: 0 },
@@ -135,10 +148,10 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, usage, instructions, supervision, queued, seq } = data;
+  const { messages, plan, pins, running, bot, usage, instructions, supervision, queued, seq } = data;
   const view: SessionView = {
     ...emptyView(),
-    ...{ plan, pins, running, usage, instructions, supervision, queued, seq },
+    ...{ plan, pins, running, bot, usage, instructions, supervision, queued, seq },
     carriedFiles: data.carried_files,
   };
   for (const { parent, message: m } of messages) {
@@ -233,6 +246,8 @@ export function applyEvent(view: SessionView, env: EventEnvelope) {
 function play(view: SessionView, env: AgentEnvelope) {
   const list = target(view, env.parent);
   trackActivity(view, env);
+  // Un événement arrivé après la fin d'un tour ne le rouvre pas.
+  if (env.bot && (view.running || env.event.type === "turn_start")) view.bot = env.bot;
   const before = view.blocks.length;
   applyTo(view, list, env);
   if (!env.bot) return;
@@ -244,6 +259,10 @@ function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
   switch (ev.type) {
     case "turn_start":
       view.running = true;
+      view.round = null;
+      break;
+    case "round":
+      view.round = { queue: ev.queue, used: ev.used, max: ev.max };
       break;
     case "text_delta": {
       const last = lastStreaming(list);
@@ -345,6 +364,8 @@ function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
       break;
     case "turn_end":
       view.running = false;
+      view.bot = null;
+      view.round = null;
       dropPendingSummaries(view.blocks);
       closeRunning(view.blocks);
       break;

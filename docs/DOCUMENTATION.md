@@ -262,21 +262,30 @@ cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --noc
 
 ## Choisir qui répond : les bots
 
-Un **bot** est une voix avec un nom, une couleur et un pictogramme, reliée à une IA :
+Un **bot** est une voix avec un nom, une couleur, un pictogramme et un rôle, reliée à l'IA que tu lui
+choisis. Aucun nom n'est lié à une IA, et plusieurs bots peuvent partager la même :
 
-| Bot | IA |
-|---|---|
-| **Zabrico** | le modèle local, par la boucle de Willy |
-| **Léza** | Claude, par Claude Code, sur ton abonnement |
+| IA du bot | Passe par | Ce qu'il lit |
+|---|---|---|
+| un modèle d'un serveur chez toi (llama.cpp, Ollama…) | la boucle de Willy | reste chez toi |
+| un modèle d'un serveur en ligne au format OpenAI (Venice, OpenRouter…), avec ta clé | la boucle de Willy | part chez ce fournisseur |
+| un agent CLI : Claude Code | ton abonnement | part chez son fournisseur |
 
-Une nouvelle session est menée par Zabrico. Le menu sous la zone de saisie propose les modèles
-locaux, Léza si Claude Code est installé, et, tant que la session est vide, les agents CLI qui n'ont
-que leur terminal (Codex, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
+Willy en fournit deux pour commencer : **Zabrico**, sur le modèle de l'agent principal, et **Léza**, sur
+Claude Code. Réglages → **Bots** change leur IA, en ajoute, en retire et choisit le **bot par défaut**.
+Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles**. « Chez toi » se
+lit dans l'adresse du serveur : ta machine, ton réseau local ou un réseau privé (Tailscale).
+
+Une nouvelle session est menée par le bot par défaut. La barre sous la zone de saisie montre les bots de la
+conversation ; un clic ouvre leur menu : inviter (ceux dont l'IA est là), retirer, donner
+le clavier, choisir le modèle de l'agent principal, et, tant que la session est vide, la confier à un agent CLI qui
+n'a que son terminal (Codex, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
 une copie isolée quand le projet est un dépôt git. Chaque réponse garde le nom de son bot. Dans
-l'Assistant, c'est toujours Willy qui répond. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui
+l'Assistant, c'est toujours Willy qui répond, avec le modèle de l'agent principal, quelle que soit l'IA
+des bots. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui
 l'embarque, quand il n'est pas dans le PATH ou que son installation npm est incomplète.
 
-L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
+Un agent CLI passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
 un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
@@ -285,20 +294,39 @@ Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, 
 comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
 le borne pas au dossier de la session.
 
-**Léza répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
+**Un bot sur Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
 mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
 toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
 continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
 le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
-`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Léza mène.
+`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant qu'il mène.
 
-**Changer de bot en cours de conversation** : entre deux tours, choisis un modèle local dans le même
-menu et Zabrico reprend la conversation où Léza l'a laissée, avec tout ce qui a été lu et fait.
+**Plusieurs bots dans une session** : cite-les avec `@` (`@Léza corrige ce bug, @Zabrico relis`,
+`@tous`). Ils répondent l'un après l'autre, dans l'ordre où tu les cites, et chacun lit ce que les
+autres ont dit. Sans `@`, c'est le bot qui a le clavier qui répond. Choisir dans le menu `@` un bot
+absent l'invite.
 
-Dans l'autre sens, Léza peut prendre une conversation commencée ou continuée par Zabrico. Claude Code
-garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
+- **Le clavier** : un seul bot modifie les fichiers à la fois. Les autres lisent et conseillent ;
+  l'écriture et les commandes leur sont retirées, pas seulement déconseillées.
+- **Un bot peut en appeler un autre**, présent dans la session, en le citant dans sa réponse. Au plus
+  6 réponses entre bots après chacun de tes messages (Réglages → **Bots**, 0 pour l'interdire).
+  Un message envoyé pendant ce temps passe devant les bots qui attendent ; arrêter coupe toute la file.
+- **Réglages → Bots** : le nom, le visage, l'IA, le modèle et le rôle de chacun. Le rôle est ajouté
+  à ses consignes. Un bot qui change d'agent CLI repart avec une conversation neuve. Un bot retiré ne
+  répond plus ; ses réponses passées gardent son nom.
+- Un message ne se modifie ni ne se relance si un bot en CLI présent a répondu depuis : il garde sa
+  propre conversation, que Willy ne peut pas raccourcir.
+
+**Changer le clavier de main** : entre deux tours, donne-le à un bot à modèle et il reprend la
+conversation où l'autre l'a laissée, avec tout ce qui a été lu et fait.
+
+Dans l'autre sens, un bot sur Claude Code peut rejoindre une conversation commencée ou continuée sans
+lui. Claude Code garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
 envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils appelés, les
-fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
+fichiers modifiés), et de même à chaque fois que d'autres ont parlé entre-temps.
+
+Inviter un bot en ligne, par un agent CLI ou par un serveur, dans une conversation déjà commencée
+l'envoie hors de chez toi : Willy te demande de confirmer avant.
 
 **Comparer plusieurs bots** : dans une session encore vide d'un projet git, « Comparer » (sous la
 zone de saisie) envoie ta prochaine demande en même temps aux bots que tu choisis, chacun dans sa
@@ -310,8 +338,8 @@ de supprimer les autres.
 **Gemini CLI** n'est plus proposé : Google en a coupé l'accès aux abonnements personnels, et
 l'interdit par une app tierce. Une conversation qu'il a déjà menée garde son bot.
 
-Changer de bot, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
-pas encore dans la fenêtre de Willy.
+Plusieurs bots dans une session ont été essayés avec le vrai Claude Code et Qwen4 sur llama.cpp, sans
+la fenêtre de Willy. Changer de bot, comparer et garder n'ont été vérifiés que par les tests.
 
 **Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
 place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
@@ -335,11 +363,12 @@ src/                     Interface React + Tailwind
   appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
-  speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
+  bots.ts, mentions.ts   Les bots vus de l'interface ; les @ d'un texte et les choix du menu @
+  speaker.tsx            Nom, icône et pastille de celui qui répond (un bot ou un agent CLI)
   theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
   lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
   hooks/                 useNavigation (accueil, sessions, réglages, parties), usePanels (panneaux, fenêtres),
-                         useComposer et useSending (saisie, envoi, modification), useEngine (moteur, mode),
+                         useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss (fermer un menu),
                          useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
                          useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
                          useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
@@ -351,7 +380,7 @@ src/                     Interface React + Tailwind
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
-                         ComposerFooter (qui répond, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @), RoundLine (qui répond, qui suit), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
@@ -373,6 +402,7 @@ src-tauri/src/           Cœur en Rust
                          événements de Willy, ses demandes d'autorisation
   bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
                          que chacun en sait de son côté : store/members.rs
+  rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
   agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
@@ -647,9 +677,9 @@ ignore les marges d'un `<select>` nu.
 ```bash
 cd src-tauri
 cargo test --workspace                    # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
-cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ollama + llama3.2 par défaut
+cargo test -- --ignored --nocapture --skip real_claude --skip real_bots --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
-  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server
+  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_bots --skip real_gemini   # contre un llama-server
 ```
 
 `WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
@@ -662,5 +692,6 @@ téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_mo
 --skip real_model_pursues` les écarte.
 
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
-`real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :
-`cargo test real_claude_code_answers -- --ignored --nocapture`.
+`real_gemini_…`, `real_bots_…`) : ils envoient quelques messages courts sur ton abonnement. Pour en
+lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
+travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`.

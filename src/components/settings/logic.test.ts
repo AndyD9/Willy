@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Role, RoleName, Server, Settings } from "../../api";
+import type { Bot, Role, RoleName, Server, Settings } from "../../api";
+import { leza, zabrico } from "../../bots.test-data";
 import { DEFAULT_SUPERVISE_PORT } from "../../appId";
 import {
+  botChoice,
+  choiceValue,
   commandLine,
   customAgent,
   detectedContext,
@@ -10,6 +13,7 @@ import {
   mainServerId,
   modelOn,
   modelWarnings,
+  newBot,
   numberIn,
   parseCommandLine,
   roleChoice,
@@ -47,6 +51,8 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     supervise_enabled: false,
     keep_awake: false,
     bots: [],
+    bot_replies: 6,
+    default_bot: "",
     supervise_port: DEFAULT_SUPERVISE_PORT,
     pin_slots: false,
     auto_split: false,
@@ -83,6 +89,15 @@ describe("serveur de chaque rôle", () => {
   });
 });
 
+describe("newBot", () => {
+  it("prend un nom libre et une couleur que personne n'a", () => {
+    const first = newBot([zabrico, leza], "b1");
+    expect([first.name, first.color, first.engine.kind]).toEqual(["Nouveau bot", "blue", "model"]);
+    expect(newBot([zabrico, leza, first], "b2")).toMatchObject({ id: "b2", name: "Nouveau bot 2", color: "green" });
+    expect(newBot([zabrico, leza, { ...first, retired: true }], "b3")).toMatchObject({ name: "Nouveau bot", color: "blue" });
+  });
+});
+
 describe("modelWarnings", () => {
   it("rien si chaque serveur ne sert qu'un modèle", () => {
     const s = settings([server("a")], { subagent: role("", "m") });
@@ -92,7 +107,7 @@ describe("modelWarnings", () => {
   it("llama.cpp ne sert qu'un modèle", () => {
     const s = settings([server("a")], { summary: role("", "petit") });
     expect(modelWarnings(s, { a: probe(["m"], "llama.cpp") })).toEqual([
-      "A (llama.cpp) ne sert qu'un modèle : les rôles qui en demandent un autre recevront quand même celui-là.",
+      "A (llama.cpp) ne sert qu'un modèle : les rôles et les bots qui en demandent un autre recevront quand même celui-là.",
     ]);
     // Le serveur en sert plusieurs : pas d'alerte.
     expect(modelWarnings(s, { a: probe(["m", "petit"], "llama.cpp") })).toEqual([]);
@@ -101,8 +116,17 @@ describe("modelWarnings", () => {
   it("Ollama garde plusieurs modèles en mémoire", () => {
     const s = settings([server("a", "ollama")], { summary: role("", "petit"), subagent: role("", "moyen") });
     expect(modelWarnings(s, {})).toEqual([
-      "A (Ollama) devra garder 3 modèles en mémoire, ou les recharger à chaque changement de rôle.",
+      "A (Ollama) devra garder 3 modèles en mémoire, ou les recharger à chaque changement de rôle ou de bot.",
     ]);
+  });
+
+  it("compte le modèle propre à un bot", () => {
+    const s = settings([server("a", "ollama"), server("b", "ollama")], {});
+    const ask = (engine: Bot["engine"]) => modelWarnings({ ...s, bots: [{ ...zabrico, engine }] }, {});
+    expect(ask({ kind: "model", ...role("", "autre") })).toHaveLength(1);
+    expect(ask({ kind: "model", ...role("", "") })).toEqual([]);
+    expect(ask({ kind: "model", ...role("b", "autre") })).toEqual([]);
+    expect(ask({ kind: "cli", agent: "claude", model: "opus" })).toEqual([]);
   });
 
   it("ignore les embeddings et les titres sans modèle", () => {
@@ -187,5 +211,22 @@ describe("nombre saisi", () => {
     expect(parse("-1")).toBe(0);
     expect(parse("")).toBeUndefined();
     expect(parse("chaud")).toBeUndefined();
+  });
+});
+
+describe("les bots et leurs modèles", () => {
+  const bot = (over: Partial<Role>): Bot => ({ ...zabrico, engine: { kind: "model", ...role("", ""), ...over } });
+  const engine = (b: Bot) => b.engine as Extract<Bot["engine"], { kind: "model" }>;
+
+  it("un bot sans modèle à lui suit l'agent principal", () => {
+    const s = settings([server("a"), server("b")], {});
+    expect(botChoice(s, engine(bot({})))).toBe("");
+    expect(botChoice(s, engine(bot({ model: "grand" })))).toBe(choiceValue("a", "grand"));
+    expect(botChoice(s, engine(bot({ server: "b", model: "grand" })))).toBe(choiceValue("b", "grand"));
+  });
+
+  it("retirer un serveur ramène ses bots au serveur principal", () => {
+    const s = { ...settings([server("a"), server("b")], {}), bots: [bot({ server: "b", model: "grand" }), leza] };
+    expect(withoutServer(s, "b").bots).toEqual([bot({ server: "", model: "grand" }), leza]);
   });
 });

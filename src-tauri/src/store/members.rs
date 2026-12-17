@@ -93,9 +93,21 @@ impl Store {
         Ok(())
     }
 
-    /// Le bot connaît la session jusqu'à ce message.
+    /// Un bot qui passe par un autre agent repart sans conversation : la sienne est restée chez l'ancien.
+    pub(super) fn forget_former_agents(&self, before: &Settings, after: &Settings) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        for bot in before.bots.iter().filter(|b| b.cli().is_some()) {
+            if after.bot(&bot.id).and_then(bots::Bot::cli) != bot.cli() {
+                c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE bot=?1", [&bot.id])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Le bot connaît la session jusqu'à ce message. Sans effet s'il n'a plus de conversation : il a
+    /// changé d'agent pendant son tour.
     pub fn set_seen(&self, id: &str, bot: &str, message: i64) -> Result<()> {
-        self.conn.lock().unwrap().execute("UPDATE session_bots SET seen=?3 WHERE session_id=?1 AND bot=?2", params![id, bot, message])?;
+        self.conn.lock().unwrap().execute("UPDATE session_bots SET seen=?3 WHERE session_id=?1 AND bot=?2 AND conversation IS NOT NULL", params![id, bot, message])?;
         Ok(())
     }
 
@@ -110,6 +122,15 @@ impl Store {
         if let Some(bot) = &source.lead {
             lead(&c, to, bot)?;
         }
+        Ok(())
+    }
+
+    /// Les conversations de l'Assistant ouvertes avant d'être à Willy étaient menées par Zabrico.
+    fn assistant_speaks_as_willy(&self) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let own = "(SELECT id FROM sessions WHERE project_id=?1)";
+        c.execute(&format!("UPDATE session_bots SET bot=?2 WHERE bot=?3 AND session_id IN {own}"), params![ASSISTANT_PROJECT, bots::WILLY, bots::ZABRICO])?;
+        c.execute("UPDATE sessions SET lead=?2 WHERE project_id=?1 AND lead=?3", params![ASSISTANT_PROJECT, bots::WILLY, bots::ZABRICO])?;
         Ok(())
     }
 
@@ -143,7 +164,7 @@ impl Store {
             {
                 authors.push((a.clone(), None));
             }
-            lead(&c, &session, agent.as_deref().map_or(bots::LOCAL, bots::of_agent))?;
+            lead(&c, &session, agent.as_deref().map_or(bots::ZABRICO, bots::of_agent))?;
             for (by, seen) in authors {
                 let bot = bots::of_agent(&by);
                 if settings.bot(bot).is_none()
@@ -164,6 +185,7 @@ impl Store {
                 c.execute("DELETE FROM kv WHERE key=?1", [&key])?;
             }
         }
+        self.assistant_speaks_as_willy()?;
         // L'agent retiré ne reste que s'il a déjà pris part à une conversation.
         let retired = crate::agents::RETIRED;
         if settings.bot(retired).is_none() {
@@ -233,6 +255,58 @@ mod tests {
         store.copy_bots(&id, &next).unwrap();
         assert_eq!(present(&store, &next), present(&store, &id));
         assert_eq!(store.memory(&next, "leza").unwrap(), Memory::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_bot_that_changes_agent_leaves_its_conversation_behind() {
+        let (store, project, dir) = store();
+        let id = store.create_session(&project).unwrap().id;
+        store.set_lead(&id, "leza").unwrap();
+        store.set_conversation(&id, "leza", "chez-claude").unwrap();
+        store.set_seen(&id, "leza", 7).unwrap();
+        let known = store.memory(&id, "leza").unwrap();
+
+        // Un autre modèle du même agent, ou un autre nom : la conversation continue.
+        let mut settings = store.settings().unwrap();
+        let leza = settings.bots.iter_mut().find(|b| b.id == "leza").unwrap();
+        let claude = leza.cli().unwrap().to_string();
+        leza.name = "Margouillat".into();
+        leza.engine = bots::Engine::Cli { agent: claude, model: "opus".into() };
+        store.save_settings(&settings).unwrap();
+        assert_eq!(store.memory(&id, "leza").unwrap(), known);
+
+        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine = bots::Engine::Cli { agent: "autre".into(), model: String::new() };
+        store.save_settings(&settings).unwrap();
+        // La fin d'un tour commencé avant le changement n'y touche pas non plus.
+        store.set_seen(&id, "leza", 9).unwrap();
+        assert_eq!(store.memory(&id, "leza").unwrap(), Memory::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Une nouvelle session revient au bot choisi dans les réglages ; l'Assistant, toujours à Willy, même
+    /// ouvert du temps où Zabrico le menait.
+    #[test]
+    fn a_new_session_goes_to_the_default_bot_and_the_assistant_to_willy() {
+        let (store, project, dir) = store();
+        let mut settings = store.settings().unwrap();
+        settings.default_bot = "leza".into();
+        settings.bots[0].engine = bots::Engine::Cli { agent: "claude".into(), model: String::new() };
+        store.save_settings(&settings).unwrap();
+        let work = store.create_session(&project).unwrap().id;
+        assert_eq!(present(&store, &work), (Some("leza".into()), vec!["leza".into()]));
+        store.assistant_project(&dir.join("assistant")).unwrap();
+        let chat = store.create_session(ASSISTANT_PROJECT).unwrap().id;
+        let willy = (Some("willy".to_string()), vec!["willy".to_string()]);
+        assert_eq!(present(&store, &chat), willy);
+        assert!(settings.known_bot("willy").unwrap().cli().is_none());
+
+        store.choose_only(&chat, "zabrico").unwrap();
+        store.choose_only(&work, "zabrico").unwrap();
+        drop(store);
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        assert_eq!(present(&store, &chat), willy);
+        assert_eq!(present(&store, &work).0.as_deref(), Some("zabrico"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

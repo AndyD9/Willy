@@ -229,6 +229,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
                 state: self.state.clone(),
                 session_id: self.session.clone(),
                 bot: self.state.store.session(&self.session).unwrap().lead.unwrap(),
+                writes: true,
                 root: self.dir.clone(),
                 settings: self.state.store.settings().unwrap(),
                 cancel: CancellationToken::new(),
@@ -321,12 +322,15 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         );
         assert_eq!(f.state.store.plan(&f.session).unwrap()[0].content, "Lire");
         assert_eq!(f.methods(), ["initialize", "session/new", "session/prompt"]);
-        assert_eq!(f.last_prompt(), "Quel est le mot ?");
+        // Le protocole n'a pas de place pour des consignes : elles ouvrent la conversation, une fois.
+        let heard = f.last_prompt();
+        assert!(heard.starts_with("[Willy] In this conversation you are Faux ACP") && heard.ends_with("\n\nQuel est le mot ?"), "{heard}");
 
         // Tour suivant : le même processus, la même conversation.
         f.turn("Encore.").await;
         assert_eq!(f.log("starts.log").lines().count(), 1);
         assert_eq!(f.methods()[3..], ["session/prompt"]);
+        assert_eq!(f.last_prompt(), "Encore.");
     }
 
     /// Après un redémarrage de Willy, l'agent recharge sa conversation : pas de compte rendu, et
@@ -349,9 +353,31 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         f.turn("Et maintenant ?").await;
         assert_eq!(f.methods()[6..], ["initialize", "session/load", "session/new", "session/prompt"]);
         let heard = f.last_prompt();
-        assert!(heard.starts_with("[Willy] You are taking over a conversation"), "{heard}");
+        assert!(heard.contains("[Willy] You are joining a conversation"), "{heard}");
         assert!(heard.contains("User: Quel est le mot ?") && heard.contains("→ read_file notes.txt"), "{heard}");
         assert!(heard.ends_with("The user's message:\n\nEt maintenant ?"), "{heard}");
+    }
+
+    /// Sans clavier, l'agent reste dans un mode où il demande, et chaque demande est refusée sans
+    /// déranger l'utilisateur. Un agent qui n'a pas ce mode ne répond pas.
+    #[tokio::test]
+    async fn without_the_keyboard_the_agent_writes_nothing() {
+        let f = Fixture::new(WRITES);
+        f.state.store.set_session_mode(&f.session, "full").unwrap();
+        run_turn(Ctx { writes: false, ..f.ctx() }, f.agent.clone(), "Écris neuf.txt".into()).await;
+        let seen = f.seen();
+        assert!(!seen.iter().any(|e| e.contains("PermissionRequest")), "{seen:#?}");
+        assert!(seen.iter().any(|e| e == "result true échec"), "{seen:#?}");
+        assert!(!f.dir.join("neuf.txt").exists());
+        assert!(!f.log("heard.log").contains("yolo"), "{}", f.log("heard.log"));
+
+        let cli = f.dir.join("outils/faux-acp");
+        let blind = std::fs::read_to_string(&cli).unwrap().replace(r#""id":"default""#, r#""id":"libre""#);
+        std::fs::write(&cli, blind).unwrap();
+        f.state.acp.close(&f.session, None);
+        std::fs::remove_file(f.dir.join("outils/known")).unwrap();
+        run_turn(Ctx { writes: false, ..f.ctx() }, f.agent.clone(), "Encore".into()).await;
+        assert!(f.seen().iter().any(|e| e.contains("donne-lui le clavier")), "{:#?}", f.seen());
     }
 
     /// L'agent demande s'il peut écrire : la question est posée dans le fil, la réponse lui est

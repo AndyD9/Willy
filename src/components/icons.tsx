@@ -223,6 +223,13 @@ export const External = (p: P) => (
     <path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5M11 9.5v3h-7.5V5h3" />
   </Svg>
 );
+/** Le clavier : le bot qui l'a peut modifier les fichiers. */
+export const Keyboard = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.5" y="4" width="13" height="8" rx="1.5" />
+    <path d="M4.5 6.75h.01M8 6.75h.01M11.5 6.75h.01M5 9.5h6" />
+  </Svg>
+);
 export const Eye = (p: P) => (
   <Svg {...p}>
     <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />

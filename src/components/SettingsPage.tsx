@@ -8,6 +8,7 @@ import { MachineSection } from "./machine/MachineSection";
 import { NetworkSection } from "./machine/NetworkSection";
 import { AgentSections } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
+import { BotsSection } from "./settings/BotsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { Choice, Group, Row, Select } from "./settings/fields";
 import { PhoneSection } from "./settings/PhoneSection";
@@ -29,18 +30,21 @@ interface Props {
   /** Applique et enregistre les réglages ; échoue si l'écriture échoue. */
   onSave: (s: Settings) => Promise<void>;
   onClose: () => void;
+  /** Essayer un bot dans une session neuve (absent sans projet). */
+  onTry?: (bot: string) => void;
   /** Section affichée : choisie ici, ou depuis la barre latérale (Outils). */
   tab: SettingsTab;
   onTab: (tab: SettingsTab) => void;
 }
 
-export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system" | "phone";
+export type SettingsTab = "models" | "bots" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system" | "phone";
 
 const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; label: string }[] }[] = [
   {
     label: "Général",
     items: [
       { id: "models", label: "Modèles" },
+      { id: "bots", label: "Bots" },
       { id: "agent", label: "Agent" },
       { id: "look", label: "Apparence" },
       { id: "system", label: "Système" },
@@ -80,7 +84,7 @@ const SAVED_MS = 2000;
  * liste des sessions, et une colonne de lignes au centre. Chaque changement s'applique tout de suite ;
  * seul un serveur se teste avant d'être enregistré.
  */
-export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant, onSave, onClose, tab, onTab }: Props) {
+export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant, onSave, onClose, onTry, tab, onTab }: Props) {
   const [probes, setProbes] = useState<Record<string, Probe>>({});
   const [saved, setSaved] = useState<"ok" | { error: string } | null>(null);
   const [confirm, confirmNode] = useConfirm();
@@ -208,6 +212,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
         <RolesSection settings={s} probes={probes} onChange={setRole} />
       </>
     ),
+    bots: () => <BotsSection settings={s} probes={probes} onChange={patch} onTry={onTry} ask={confirm} />,
     agent: () => <AgentSections settings={s} onChange={patch} />,
     look: () => <LookSection />,
     system: () => <SystemSection settings={s} onChange={patch} />,

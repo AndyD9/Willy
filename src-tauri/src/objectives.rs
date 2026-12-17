@@ -450,7 +450,8 @@ fn start_wake(state: &Arc<AppState>, session_id: &str, text: &str, limit: Option
                 cancel.cancel();
             })
         });
-        crate::agent::run_turn_as(ctx, text.into(), Some(WAKE_ORIGIN.into())).await;
+        let cue = crate::rounds::Cue::Message { draft: text.into(), origin: Some(WAKE_ORIGIN.into()) };
+        crate::agent::run_turn_as(ctx, cue).await;
         if let Some(w) = watchdog {
             w.abort();
         }

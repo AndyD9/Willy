@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_PROJECT, type AgentInfo, type Session, type Settings } from "./api";
+import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Server, type Session, type Settings } from "./api";
 import { speakerName } from "./appHelpers";
 import type { Block } from "./blocks";
-import { aiOf, botOf, lastAuthor, leadChoices, leadName, readyBots, sharesHistory } from "./bots";
+import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, readyBots, sharesHistory, whereOf } from "./bots";
 import { botList, leza, zabrico } from "./bots.test-data";
 
 const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true };
 const codex: AgentInfo = { id: "codex", name: "Codex", found: true, chat: false };
-const settings = (model: string) => ({ roles: { main: { model } }, bots: botList }) as unknown as Settings;
+const server = (id: string, name: string, base_url: string) => ({ id, name, base_url }) as Server;
+const servers = [server("a", "llama.cpp", "http://localhost:8080/v1"), server("v", "Venice", "https://api.venice.ai/api/v1")];
+const settings = (model: string, over: Partial<Settings> = {}) => ({ roles: { main: { model, server: "" } }, servers, bots: botList, default_bot: "zabrico", ...over }) as unknown as Settings;
+/** Un bot par un modèle de ce serveur. */
+const on = (id: string, model = "grand"): Bot => ({ ...zabrico, id: "z", name: "Zandoli", engine: { ...zabrico.engine, server: id, model } as Bot["engine"] });
 const ids = (list: { id: string }[]) => list.map((b) => b.id);
 const user: Block = { kind: "user", text: "Salut", attachments: [] };
 const reply = (bot: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, bot });
@@ -26,6 +30,37 @@ describe("les bots", () => {
     expect(aiOf(leza, settings("qwen"), [claude])).toBe("Claude Code");
   });
 
+  it("passent par l'IA qu'on leur choisit, et on sait ce qui sort de chez soi", () => {
+    const s = settings("qwen");
+    expect([zabrico, leza, on("a"), on("v")].map((b) => [goesOut(b, s), whereOf(b, s)])).toEqual([
+      [false, "chez toi"],
+      [true, "ton abonnement"],
+      [false, "chez toi"],
+      [true, "en ligne, Venice"],
+    ]);
+    // Sans modèle à lui, un bot suit l'agent principal, serveur compris.
+    const away = settings("qwen", { roles: { main: { model: "grand", server: "v" } } as Settings["roles"] });
+    expect(goesOut(zabrico, away)).toBe(true);
+    expect(goesOut(on("a", ""), away)).toBe(true);
+  });
+
+  it("distingue un serveur de chez soi d'un serveur en ligne", () => {
+    const home = ["http://localhost:1", "http://127.0.0.1:8080", "http://[::1]:8080", "http://192.168.1.4", "http://10.0.0.2", "http://172.20.0.3", "http://100.101.1.2", "http://mac-mini:8080", "http://mac.local", "http://nas.tail1.ts.net"];
+    const away = ["https://api.venice.ai/api/v1", "https://openrouter.ai", "http://8.8.8.8", "http://172.40.0.1", "http://100.200.0.1", "https://localhost.evil.com", "http://10.evil.com", "pas une adresse", ""];
+    expect(home.filter((u) => !isHome(server("x", "x", u)))).toEqual([]);
+    expect(away.filter((u) => isHome(server("x", "x", u)))).toEqual([]);
+  });
+
+  it("retirés, ne répondent plus mais gardent leur nom", () => {
+    const s = settings("qwen", { bots: [{ ...zabrico, retired: true }, leza] });
+    expect(ids(readyBots(s, [claude]))).toEqual(["leza"]);
+    expect(botOf(s.bots, "zabrico").name).toBe("Zabrico");
+    // Le bot par défaut n'est plus là : le premier qui reste le remplace.
+    expect(defaultBot(s).id).toBe("leza");
+    expect(defaultBot(settings("qwen", { default_bot: "leza" })).id).toBe("leza");
+    expect(defaultBot(null).id).toBe("willy");
+  });
+
   it("gardent leur id pour nom quand ils ont disparu des réglages", () => {
     expect(botOf(botList, "leza").name).toBe("Léza");
     expect(botOf(botList, "parti").name).toBe("parti");
@@ -36,6 +71,7 @@ describe("les bots", () => {
       ["Léza", { bot: "leza" }],
       ["Codex", { agent: "codex" }],
     ]);
+    expect(leadChoices(settings("qwen", { default_bot: "leza" }), [claude]).map((l) => l.name)).toEqual(["Zabrico"]);
   });
 });
 
@@ -62,9 +98,13 @@ describe("qui mène, qui parle", () => {
   });
 
   it("prévient avant d'envoyer hors de la machine une conversation qui a avancé sans lui", () => {
-    expect(sharesHistory([], leza)).toBe(false);
-    expect(sharesHistory([user, reply("leza")], leza)).toBe(false);
-    expect(sharesHistory([user, reply("zabrico")], leza)).toBe(true);
-    expect(sharesHistory([user, reply("leza")], zabrico)).toBe(false);
+    const s = settings("qwen");
+    expect(sharesHistory([], leza, s)).toBe(false);
+    expect(sharesHistory([user, reply("leza")], leza, s)).toBe(false);
+    expect(sharesHistory([user, reply("zabrico")], leza, s)).toBe(true);
+    expect(sharesHistory([user, reply("leza")], zabrico, s)).toBe(false);
+    // Un modèle en ligne compte autant qu'un abonnement ; un autre modèle de chez soi, non.
+    expect(sharesHistory([user, reply("zabrico")], on("v"), s)).toBe(true);
+    expect(sharesHistory([user, reply("zabrico")], on("a"), s)).toBe(false);
   });
 });

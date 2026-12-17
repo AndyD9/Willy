@@ -1,6 +1,6 @@
 // Briques des réglages : un groupe (titre, actions, carte), des lignes de 56px (libellé et une phrase
 // à gauche, contrôle de 40px à droite, à 8px des bords de la carte), et les contrôles eux-mêmes.
-import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { Chevron, Info, Spinner } from "../icons";
 import { SelectBox } from "../SelectBox";
 
@@ -238,20 +238,10 @@ export function Input({ width = "xl", className = "", ...props }: InputHTMLAttri
 }
 
 /**
- * Champ dont la valeur ne part qu'une fois saisie (Entrée, ou en le quittant), pas à chaque frappe.
- * `parse` rend la valeur à retenir, ou undefined si la saisie ne convient pas : l'ancienne revient.
+ * Saisie dont la valeur ne part qu'une fois finie (en quittant le champ), pas à chaque frappe. `parse`
+ * rend la valeur à retenir, ou undefined si la saisie ne convient pas : l'ancienne revient.
  */
-export function CommitInput<T>({
-  value,
-  parse,
-  onCommit,
-  ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "width"> & {
-  value: string;
-  width?: Width;
-  parse: (text: string) => T | undefined;
-  onCommit: (value: T) => void;
-}) {
+function useCommit<T>(value: string, parse: (text: string) => T | undefined, onCommit: (value: T) => void) {
   /** Saisie en cours ; null = la valeur enregistrée. */
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
@@ -265,15 +255,39 @@ export function CommitInput<T>({
   const last = useRef(commit);
   last.current = commit;
   useEffect(() => () => last.current(), []);
+  return { value: draft ?? value, onChange: (e: { target: { value: string } }) => setDraft(e.target.value), onBlur: commit };
+}
+
+/** Champ d'une ligne enregistré avec Entrée, ou en le quittant (voir `useCommit`). */
+export function CommitInput<T>({
+  value,
+  parse,
+  onCommit,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "width"> & {
+  value: string;
+  width?: Width;
+  parse: (text: string) => T | undefined;
+  onCommit: (value: T) => void;
+}) {
   return (
     <Input
       {...props}
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      {...useCommit(value, parse, onCommit)}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
       }}
+    />
+  );
+}
+
+/** Texte de plusieurs lignes, enregistré en le quittant (voir `useCommit`). */
+export function CommitArea({ value, onCommit, ...props }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & { value: string; onCommit: (value: string) => void }) {
+  return (
+    <textarea
+      {...props}
+      {...useCommit(value, (text) => text.trim(), onCommit)}
+      className="block w-full resize-y rounded-md bg-raised px-3 py-2 text-sm leading-6 selectable placeholder:text-faint"
     />
   );
 }

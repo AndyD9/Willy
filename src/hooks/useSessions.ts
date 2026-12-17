@@ -88,7 +88,7 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     if (active?.project_id === p.id) setActive(null);
   }
 
-  /** `lead` : qui la mène, au lieu du bot du modèle local. */
+  /** `lead` : qui la mène, au lieu du bot par défaut. */
   async function newSession(projectId: string, isolated = false, lead: Lead | null = null) {
     let s: Session;
     try {

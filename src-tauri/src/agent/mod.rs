@@ -1,6 +1,7 @@
 //! La boucle d'agent : appel au modèle, exécution des outils, sous-agents, permissions.
 
 use crate::orchestrator::PlanPolicy;
+use crate::rounds::{self, Cue};
 use crate::state::{AppState, Decision, Verdict};
 use crate::tools::{self, Access};
 use crate::types::*;
@@ -44,6 +45,8 @@ pub struct Ctx {
     pub session_id: String,
     /// Le bot dont c'est le tour.
     pub bot: String,
+    /// Il a le clavier : lui seul modifie les fichiers et lance des commandes. Les autres lisent.
+    pub writes: bool,
     pub root: PathBuf,
     /// Réglages du tour : le rôle principal y est le modèle du bot (voir `Settings::for_bot`).
     pub settings: Settings,
@@ -91,19 +94,39 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
         }
     };
     // Libéré en même temps que les files sont relevées : un message arrivé après lance un tour.
-    let (queued, leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
+    let (queued, leftover, waited, call) = ctx.state.session(&ctx.session_id, |s| {
         s.running = None;
-        (s.queued.take(), std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
+        // Un tour arrêté ou échoué coupe la parole aux bots qui attendaient.
+        if outcome != Outcome::Done {
+            s.round.queue.clear();
+        }
+        let (queued, leftover) = (s.queued.take(), std::mem::take(&mut s.steer));
+        // Un message passe devant eux : ils parleront à la fin de son tour.
+        let call = if queued.is_none() && leftover.is_empty() { s.round.queue.pop_front() } else { None };
+        (queued, leftover, std::mem::take(&mut s.waited_ms), call)
     });
     // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
     let worked = (started.elapsed().as_millis() as u64).saturating_sub(waited) as i64;
     if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
         ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
     }
-    ctx.emit(None, AgentEvent::TurnEnd { outcome, next: queued.is_some() || !leftover.is_empty() });
+    ctx.emit(None, AgentEvent::TurnEnd { outcome, next: queued.is_some() || !leftover.is_empty() || call.is_some() });
     // Le message de l'utilisateur d'abord : ceux du superviseur se glissent dans son tour.
     crate::runner::send_queued(&ctx.state, &ctx.session_id, queued);
     crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
+    crate::runner::next_bot(&ctx.state, &ctx.session_id, call);
+}
+
+/// Un tour où un bot répond : les clients savent qui parlera ensuite, et sa réponse peut en citer
+/// d'autres (voir `rounds.rs`).
+pub(crate) async fn in_reply(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
+    in_turn(ctx, async {
+        rounds::show(ctx);
+        work.await?;
+        rounds::pass_on(ctx);
+        Ok(())
+    })
+    .await
 }
 
 /// Avant un tour : reprend le contexte et les slots que les serveurs annoncent, et les
@@ -127,12 +150,12 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
 
 #[cfg(test)]
 pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
-    run_turn_as(ctx, Draft { text, attachments, sent_id: None }, None).await
+    run_turn_as(ctx, Draft { text, attachments, sent_id: None }.into()).await
 }
 
-/// Un tour lancé par l'utilisateur (`origin` vide) ou par le superviseur (son nom).
-pub async fn run_turn_as(ctx: Ctx, message: Draft, origin: Option<String>) {
-    in_turn(&ctx, turn(&ctx, message, origin)).await
+/// Un tour d'un bot à modèle, ouvert par un message ou parce que c'est à lui de parler.
+pub async fn run_turn_as(ctx: Ctx, cue: Cue) {
+    in_reply(&ctx, turn(&ctx, cue)).await
 }
 
 /// Enregistre le message qui ouvre un tour (ou le recadre), puis l'annonce à tous les clients.
@@ -199,8 +222,18 @@ fn attach_images(ctx: &Ctx, user: &mut Message) {
     }
 }
 
-async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
-    let Draft { text, attachments, sent_id } = message;
+async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
+    let (Draft { text, attachments, sent_id }, origin) = match cue {
+        Cue::Message { draft, origin } => (draft, origin),
+        Cue::Turn { by } => {
+            let mut history = own_history(ctx)?;
+            // D'ordinaire, ce que les autres viennent de dire se termine déjà par ces mots (`relay::view`).
+            if history.last().is_none_or(|m| m.role != "user") {
+                history.push(Message::user(rounds::your_turn(&ctx.settings, by.as_deref())));
+            }
+            return answer(ctx, &mut history, "").await;
+        }
+    };
     // L'Assistant n'a ni skills ni /init : ce sont des outils de projet.
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
@@ -234,29 +267,25 @@ async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
         Message { role: "user".into(), content: text.clone(), attachments, context, origin, ..Default::default() };
     attach_images(ctx, &mut user);
     say(ctx, &user, sent_id)?;
-    title_session(ctx, &user)?;
-    let mut history = ctx.state.store.history(&ctx.session_id)?;
-    let handoff = handoff_note(ctx, &history);
-    if let Some(last) = history.last_mut() {
-        if permission_mode(ctx) == "yolo" && !assistant {
-            last.content.push_str(AUTONOMOUS_NOTE);
-        }
-        last.content.push_str(&handoff.unwrap_or_default());
+    if user.origin.is_none() {
+        rounds::tell_absent(ctx, &text);
     }
-    main_turn(ctx, &mut history, &text).await
+    title_session(ctx, &user)?;
+    answer(ctx, &mut own_history(ctx)?, &text).await
 }
 
-/// Consigne ajoutée (sans être enregistrée) au premier message qu'un bot à modèle reçoit après
-/// un autre : la conversation qui précède n'est pas la sienne, ni ses outils.
-pub(crate) fn handoff_note(ctx: &Ctx, history: &[Message]) -> Option<String> {
-    // Le dernier message est celui qui vient d'arriver ; celui d'avant dit qui menait jusque-là.
-    let before = history.iter().rev().nth(1)?.bot.as_deref().filter(|by| *by != ctx.bot)?;
-    let name = ctx.settings.bot_name(before);
-    Some(format!(
-        "\n\n[Willy] Until now this conversation was handled by another agent ({name}), with its own tools. You take \
-         over from here. Use only the tools you have been given, even if earlier messages call others, and read a \
-         file before you edit it."
-    ))
+/// Répond au dernier message de `history`, auquel Willy joint ce que le bot doit savoir de ce tour
+/// (ni enregistré ni affiché). `goal` : la demande de l'utilisateur, pour un plan éventuel.
+async fn answer(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
+    if let Some(last) = history.last_mut() {
+        if permission_mode(ctx) == "yolo" && ctx.writes && !ctx.state.store.is_assistant(&ctx.session_id) {
+            last.content.push_str(AUTONOMOUS_NOTE);
+        }
+        if let Some(note) = rounds::exhausted(ctx) {
+            last.content.push_str(&format!("\n\n{note}"));
+        }
+    }
+    main_turn(ctx, history, goal).await
 }
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
@@ -268,6 +297,11 @@ async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<
         return Ok(());
     }
     load_extensions(ctx).await;
+    // Sans clavier : de quoi lire et conseiller, pas de plan à exécuter.
+    if !ctx.writes {
+        agent_loop(ctx, None, history, &reader_specs(ctx), &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Keep).await?;
+        return Ok(());
+    }
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
     crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
@@ -355,9 +389,14 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
     specs
 }
 
+/// Les outils d'un bot sans clavier : ceux qui ne font que lire.
+fn reader_specs(ctx: &Ctx) -> Vec<Value> {
+    with_extensions(ctx, tools::read_only_specs(), true)
+}
+
 /// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.
 pub async fn run_plan(ctx: Ctx, message: Draft) {
-    in_turn(&ctx, plan(&ctx, message)).await
+    in_reply(&ctx, plan(&ctx, message)).await
 }
 
 async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
@@ -368,7 +407,7 @@ async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
     let user = Message::user(text.clone());
     say(ctx, &user, message.sent_id)?;
     title_session(ctx, &user)?;
-    let mut history = ctx.state.store.history(&ctx.session_id)?;
+    let mut history = own_history(ctx)?;
     // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
     if let Some(last) = history.last_mut() {
         last.content.push_str(

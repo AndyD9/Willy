@@ -21,7 +21,7 @@ pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 const INSTRUCTIONS: &str = "Willy runs a local LLM as a coding agent. Use these tools to delegate work to it and supervise \
 it: start a session with willy_start, follow it with willy_wait, correct it with willy_send, answer its permission \
 requests with willy_permission (give a reason when you deny), and check the result with willy_changes. Give short, \
-precise tasks one at a time. Do not do the work yourself: have the local model do it, then verify.";
+precise tasks one at a time. Do not do the work yourself: have the model do it, then verify.";
 
 pub async fn serve(listener: tokio::net::TcpListener, state: Arc<AppState>, stop: CancellationToken) {
     let app = Router::new().route("/mcp", post(handle).get(no_stream).delete(no_stream)).with_state(state);

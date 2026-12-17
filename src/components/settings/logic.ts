@@ -1,5 +1,7 @@
 // Logique pure des réglages : rôles, serveur de chaque rôle, alertes, retrait d'un serveur.
-import type { ExternalAgent, Provider, Role, RoleName, Server, ServerInfo, Settings } from "../../api";
+import type { Bot, BotEngine, ExternalAgent, Provider, Role, RoleName, Server, ServerInfo, Settings } from "../../api";
+import { activeBots } from "../../bots";
+import { fold } from "../../mentions";
 
 export const ROLES: { name: RoleName; label: string; hint: string; empty: string | null }[] = [
   { name: "main", label: "Agent principal", hint: "Te répond et pilote le travail.", empty: null },
@@ -75,6 +77,32 @@ export function roleChoice(s: Settings, r: RoleName): string {
   return s.roles[r].model && choiceValue(roleServer(s, r).id, s.roles[r].model);
 }
 
+/** Le modèle propre à un bot, de même ("" = celui de l'agent principal). */
+export function botChoice(s: Settings, engine: Extract<BotEngine, { kind: "model" }>): string {
+  return engine.model && choiceValue(engine.server || (mainServerId(s) ?? ""), engine.model);
+}
+
+/** Un bot par un modèle, celui de l'agent principal tant qu'on ne lui en choisit pas un. */
+export const modelEngine = (): BotEngine => ({ kind: "model", server: "", model: "", thinking: "", temperature: null, max_tokens: null, images: "" });
+
+/** Les couleurs de bot, par leur nom dans index.css (`data-tint`). */
+export const COLORS = [
+  { value: "yellow", label: "Jaune" },
+  { value: "coral", label: "Corail" },
+  { value: "blue", label: "Bleu" },
+  { value: "green", label: "Vert" },
+  { value: "gray", label: "Gris" },
+];
+
+/** Un bot à remplir : un nom encore libre, une couleur que personne n'a, le modèle de l'agent principal. */
+export function newBot(bots: Bot[], id: string): Bot {
+  const taken = new Set(bots.filter((b) => !b.retired).map((b) => fold(b.name)));
+  let name = "Nouveau bot";
+  for (let n = 2; taken.has(fold(name)); n++) name = `Nouveau bot ${n}`;
+  const color = COLORS.find((c) => !bots.some((b) => !b.retired && b.color === c.value))?.value ?? "gray";
+  return { id, name, color, icon: "bot", card: "", engine: modelEngine(), retired: false };
+}
+
 export function choiceValue(serverId: string, model: string) {
   return JSON.stringify([serverId, model]);
 }
@@ -90,17 +118,20 @@ export function fromChoice(value: string): Pick<Role, "server" | "model"> {
 export function modelWarnings(s: Settings, probes: Record<string, Probe>): string[] {
   const warnings: string[] = [];
   for (const server of s.servers) {
-    const used = new Set(
-      ROLES.filter((r) => r.name !== "embed" && roleServer(s, r.name).id === server.id)
-        .map((r) => s.roles[r.name].model || (r.name === "title" ? "" : s.roles.main.model))
-        .filter(Boolean),
+    const roles = ROLES.filter((r) => r.name !== "embed" && roleServer(s, r.name).id === server.id).map(
+      (r) => s.roles[r.name].model || (r.name === "title" ? "" : s.roles.main.model),
     );
+    // Un bot sans modèle à lui prend celui de l'agent principal, déjà compté.
+    const bots = activeBots(s).map(({ engine }) =>
+      engine.kind === "model" && (engine.server || roleServer(s, "main").id) === server.id ? engine.model : "",
+    );
+    const used = new Set([...roles, ...bots].filter(Boolean));
     if (used.size < 2) continue;
     const kind = probes[server.id]?.info?.kind;
     if (kind === "llama.cpp" && (probes[server.id]?.models.length ?? 0) < 2)
-      warnings.push(`${server.name} (llama.cpp) ne sert qu'un modèle : les rôles qui en demandent un autre recevront quand même celui-là.`);
+      warnings.push(`${server.name} (llama.cpp) ne sert qu'un modèle : les rôles et les bots qui en demandent un autre recevront quand même celui-là.`);
     else if (server.provider === "ollama")
-      warnings.push(`${server.name} (Ollama) devra garder ${used.size} modèles en mémoire, ou les recharger à chaque changement de rôle.`);
+      warnings.push(`${server.name} (Ollama) devra garder ${used.size} modèles en mémoire, ou les recharger à chaque changement de rôle ou de bot.`);
   }
   return warnings;
 }
@@ -112,7 +143,9 @@ export function withoutServer(cur: Settings, id: string): Settings {
   for (const r of Object.keys(roles) as RoleName[]) {
     if (roles[r].server === id) roles[r] = { ...roles[r], server: r === "main" ? servers[0].id : "" };
   }
-  return { ...cur, servers, roles };
+  // Un bot garde son modèle, demandé au serveur principal.
+  const bots = cur.bots.map((b) => (b.engine.kind === "model" && b.engine.server === id ? { ...b, engine: { ...b.engine, server: "" } } : b));
+  return { ...cur, servers, roles, bots };
 }
 
 /** Préfixe de l'id d'un agent CLI ajouté à la main (les préréglages ont l'id de leur programme). */

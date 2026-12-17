@@ -8,7 +8,8 @@ import { CopyButton, Markdown } from "./Markdown";
 import { QUOTABLE } from "./SelectionReply";
 import { ToolCard } from "./ToolCard";
 import { Pictures } from "./ToolImages";
-import { SpeakerBadge, useSpeakerOf } from "../../speaker";
+import { mentions } from "../../mentions";
+import { SpeakerBadge, useCitable, useSpeakerOf } from "../../speaker";
 
 /** Action sur un message, en icône sous celui-ci : son nom est dans l'infobulle. */
 function IconAction({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
@@ -25,6 +26,19 @@ function QuoteButton({ onClick }: { onClick: () => void }) {
     <IconAction label="Citer" title="Citer ce message dans ton prochain message (pour un passage seulement, sélectionne-le)" onClick={onClick}>
       <Quote />
     </IconAction>
+  );
+}
+
+/** Le texte d'un message, les bots cités dans leur couleur. */
+function Cited({ text }: { text: string }) {
+  return mentions(text, useCitable()).map((part, i) =>
+    part.cite ? (
+      <span key={i} className="cite" data-tint={part.cite.color}>
+        {part.text}
+      </span>
+    ) : (
+      part.text
+    ),
   );
 }
 
@@ -91,6 +105,7 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
 /** `reasoning` : réflexion qui précédait un outil, rattachée à sa carte. */
 export function BlockView({ block, last, reasoning }: { block: Block; last?: boolean; reasoning?: string }) {
   const actions = useContext(Actions);
+  const rewindable = block.kind === "user" && !block.origin && !!actions.canRewind?.(block);
   switch (block.kind) {
     case "user":
       return (
@@ -118,13 +133,13 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
             )}
             {block.text && (
               <div className="whitespace-pre-wrap selectable" {...{ [QUOTABLE]: "" }}>
-                {block.text}
+                <Cited text={block.text} />
               </div>
             )}
             <Pictures names={block.images ?? []} className="mt-2" rounded="rounded-sm" />
           </div>
           <div className="flex justify-end gap-1">
-            {!block.origin && actions.onReplay && (
+            {rewindable && actions.onReplay && (
               <IconAction
                 label="Rejouer"
                 title={
@@ -137,7 +152,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 <Refresh />
               </IconAction>
             )}
-            {!block.origin && actions.onEdit && (
+            {rewindable && actions.onEdit && (
               <IconAction
                 label="Modifier"
                 title={

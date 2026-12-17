@@ -11,9 +11,11 @@
 //!   événements relevés sur le vrai CLI) ;
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
-use crate::agent::{ask_permission_for, in_turn, say, Ctx};
+use crate::agent::{ask_permission_for, in_reply, Ctx};
 use crate::app_id;
+use crate::bots::Engine;
 use crate::images::Picture;
+use crate::rounds::Cue;
 use crate::terminal;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
@@ -39,6 +41,8 @@ static DISALLOWED_TOOLS: LazyLock<String> = LazyLock::new(|| {
     let servers = std::iter::once(&app_id::MCP_NAME).chain(app_id::SIBLING_MCP_NAMES);
     std::iter::once("AskUserQuestion".to_string()).chain(servers.map(|n| format!("mcp__{n}"))).collect::<Vec<_>>().join(",")
 });
+/// Tout ce que reçoit un bot sans clavier : de quoi lire le dossier et le web.
+const READING_TOOLS: [&str; 5] = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"];
 /// Taille maximale d'un résultat d'outil gardé pour l'affichage.
 const RESULT_CHARS: usize = 20_000;
 /// Ce que Willy garde de ce que le CLI écrit hors JSON (sortie d'erreur, lignes parasites), pour
@@ -50,33 +54,25 @@ const STDERR_GRACE: Duration = Duration::from_millis(500);
 /// Après une demande d'arrêt, temps laissé au CLI pour conclure avant de le tuer.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
-/// Un tour : le message de l'utilisateur, puis la réponse du CLI dans le fil.
-pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, message: Draft) {
-    in_turn(&ctx, turn(&ctx, &agent, message)).await
+/// Un tour : la réponse du CLI dans le fil.
+pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
+    in_reply(&ctx, turn(&ctx, &agent, cue)).await
 }
 
-async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
-    let Draft { text, attachments, sent_id } = message;
-    let store = &ctx.state.store;
-    let history = store.history(&ctx.session_id)?;
-    let prompt = prompt_text(&text, &attachments);
-    let user = Message { role: "user".into(), content: text.clone(), attachments, ..Default::default() };
-    let asked = say(ctx, &user, sent_id)?;
-    store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
+async fn turn(ctx: &Ctx, agent: &ExternalAgent, cue: Cue) -> Result<()> {
+    let opening = super::open(ctx, cue)?;
     // La conversation existe-t-elle déjà côté CLI ? Willy le note, mais c'est le CLI qui sait (elle a
     // pu s'ouvrir dans son terminal, ou se perdre) : s'il n'est pas d'accord, on recommence une fois
     // dans l'autre sens.
-    let memory = store.memory(&ctx.session_id, &ctx.bot)?;
+    let memory = ctx.state.store.memory(&ctx.session_id, &ctx.bot)?;
     let mut resume = memory.conversation.is_some();
     let mut seen = memory.seen;
     let conversation = memory.conversation.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let mut announced = None;
     for _ in 0..2 {
-        // La session a pu avancer sans lui : il en reçoit le compte rendu avant le message (ni
-        // enregistré ni affiché, comme la consigne de reprise du modèle local).
-        let relay = super::relay::relay(&ctx.settings, &history, seen);
-        let account = relay.as_ref().map(|r| r.text.as_str()).unwrap_or_default();
-        let talk = Talk { prompt: format!("{account}{prompt}"), conversation: &conversation, resume, asked };
+        // La session a pu avancer sans lui : il en reçoit le compte rendu avant le message.
+        let (prompt, relay) = opening.prompt(ctx, seen);
+        let talk = Talk { prompt, conversation: &conversation, resume, asked: opening.said };
         if let Some(relay) = relay.as_ref().filter(|r| announced != Some(r.messages)) {
             super::relay::announce(ctx, relay);
             announced = Some(relay.messages);
@@ -97,18 +93,8 @@ struct Talk<'a> {
     conversation: &'a str,
     /// La reprendre, au lieu de l'ouvrir.
     resume: bool,
-    /// Id du message de l'utilisateur dans la session.
+    /// Id du dernier message de la session que le CLI connaît une fois ceci envoyé.
     asked: i64,
-}
-
-/// Le message tel que le CLI le reçoit : les pièces jointes sont des chemins qu'il lit lui-même.
-pub(super) fn prompt_text(text: &str, attachments: &[String]) -> String {
-    if attachments.is_empty() {
-        return text.to_string();
-    }
-    let files = format!("Attached files and folders (read them first): {}", attachments.join(", "));
-    // Des fichiers sans un mot : le CLI les lit, puis demande quoi en faire.
-    if text.trim().is_empty() { files } else { format!("{text}\n\n{files}") }
 }
 
 /// Mode d'autorisation de Claude Code pour celui de la session Willy. Quand son mode lui dit de
@@ -146,6 +132,8 @@ pub enum Step {
 #[derive(Debug)]
 pub struct Ask {
     pub request_id: String,
+    /// Nom de l'outil chez le CLI.
+    pub own_name: String,
     /// Nom de l'outil tel que Willy l'affiche, titre et détail de la question.
     pub tool: String,
     pub title: String,
@@ -342,9 +330,10 @@ impl Translator {
         let input = request["input"].clone();
         let call = request["tool_use_id"].as_str().filter(|id| self.tools.contains_key(*id)).map(String::from);
         let parent = call.as_ref().and_then(|id| self.tools.get(id)).and_then(|(_, parent)| parent.clone());
-        let (tool, args) = translate_tool(&self.roots, request["tool_name"].as_str().unwrap_or_default(), &input);
+        let own_name = request["tool_name"].as_str().unwrap_or_default().to_string();
+        let (tool, args) = translate_tool(&self.roots, &own_name, &input);
         let (title, detail) = crate::tools::describe(&tool, &args);
-        vec![Step::Ask(Ask { request_id, tool, title, detail: crate::tools::clip(&detail, 4000), input, parent, call })]
+        vec![Step::Ask(Ask { request_id, own_name, tool, title, detail: crate::tools::clip(&detail, 4000), input, parent, call })]
     }
 
     fn result(&self, v: &Value) -> Result<(), String> {
@@ -462,8 +451,16 @@ async fn send(stdin: &mut ChildStdin, value: Value) -> Result<()> {
 
 /// La commande d'un tour : le CLI en mode JSON, lancé comme dans le terminal de l'utilisateur.
 async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: bool) -> Result<Command> {
-    let mode = permission_mode(&crate::agent::permission_mode(ctx));
-    let before = [
+    let bot = ctx.settings.known_bot(&ctx.bot)?;
+    let reading = READING_TOOLS.join(",");
+    // Sans clavier, le mode de la session ne compte pas : le CLI demande tout, voir `decide`.
+    let mode = if ctx.writes { permission_mode(&crate::agent::permission_mode(ctx)) } else { "default" };
+    let mut introduction = bot.introduction();
+    if cfg!(windows) {
+        // Un CLI en `.cmd` passe par cmd.exe, qui coupe un argument à la fin de sa ligne.
+        introduction = introduction.replace('\n', " ");
+    }
+    let mut before = vec![
         "-p",
         "--input-format",
         "stream-json",
@@ -478,7 +475,19 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: b
         mode,
         "--disallowedTools",
         DISALLOWED_TOOLS.as_str(),
+        "--append-system-prompt",
+        &introduction,
     ];
+    if !ctx.writes {
+        // Les autres outils n'existent pas pour lui, ni les serveurs MCP de l'utilisateur.
+        before.extend(["--tools", &reading, "--strict-mcp-config"]);
+    }
+    if let Engine::Cli { model, .. } = &bot.engine
+        && !model.trim().is_empty()
+    {
+        before.extend(["--model", model.trim()]);
+    }
+    let before: Vec<String> = before.into_iter().map(String::from).collect();
     let (found, conversation) = (agent.clone(), conversation.to_string());
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
     let program = tokio::task::spawn_blocking(move || super::program_with(&found, &conversation, resume, &before)).await??;
@@ -611,6 +620,10 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
 /// Réponse à une demande d'autorisation du CLI : l'outil déjà autorisé « toujours » passe, sinon
 /// la question est posée dans le fil (à l'utilisateur, et au superviseur s'il y en a un).
 async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
+    // Ses outils sont déjà limités à la lecture ; un CLI qui en aurait gardé d'autres ne s'en sert pas.
+    if !ctx.writes && !READING_TOOLS.contains(&ask.own_name.as_str()) {
+        return json!({ "behavior": "deny", "message": "Another bot holds the keyboard in this conversation: you can only read." });
+    }
     let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&ask.tool));
     let verdict = if always {
         Ok(())

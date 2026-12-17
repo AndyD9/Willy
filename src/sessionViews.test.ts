@@ -4,7 +4,7 @@ import { emptyView, type SessionView } from "./blocks";
 import { SessionViews } from "./sessionViews";
 
 const data = (over: Partial<SessionData> = {}): SessionData => ({
-  ...{ messages: [], live: [], seq: 0, queued: null, plan: [], pins: [], carried_files: [], running: false },
+  ...{ messages: [], live: [], seq: 0, queued: null, plan: [], pins: [], carried_files: [], running: false, bot: null },
   ...{ instructions: emptyView().instructions, usage: null, supervision: null },
   ...over,
 });
