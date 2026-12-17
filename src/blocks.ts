@@ -11,8 +11,8 @@ export interface PermissionAsk {
   resolved: boolean | null; // null = en attente
 }
 
-/** Qui a produit le bloc : un agent CLI (son id), ou le modèle local (null ou absent). */
-type Authored = { agent?: string | null };
+/** Le bot qui a produit le bloc ; absent quand il vient de Willy. */
+type Authored = { bot?: string };
 
 export type Block =
   | {
@@ -78,8 +78,6 @@ export interface SessionView {
   activity: Activity | null;
   /** Agent CLI qui pilote la session, s'il y en a un. */
   supervision: Supervision | null;
-  /** Moteur actuel de la session (agent CLI, ou null pour le modèle local) : l'auteur des blocs à venir. */
-  agent: string | null;
   /** Message qui partira à la fin du tour. */
   queued: Draft | null;
   /** Dernier événement du cœur compris dans ce fil. */
@@ -88,9 +86,9 @@ export interface SessionView {
   quiet: boolean;
 }
 
-/** Auteur d'un bloc de réponse (null : le modèle local, ou un bloc qui n'en a pas). */
+/** Le bot auteur d'un bloc (null : un bloc qui n'en a pas). */
 export function authorOf(block: Block): string | null {
-  return "agent" in block ? (block.agent ?? null) : null;
+  return "bot" in block ? (block.bot ?? null) : null;
 }
 
 export function emptyView(): SessionView {
@@ -106,7 +104,6 @@ export function emptyView(): SessionView {
     lastCompaction: null,
     activity: null,
     supervision: null,
-    agent: null,
     queued: null,
     seq: 0,
     quiet: false,
@@ -138,10 +135,10 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, usage, instructions, supervision, agent, queued, seq } = data;
+  const { messages, plan, pins, running, usage, instructions, supervision, queued, seq } = data;
   const view: SessionView = {
     ...emptyView(),
-    ...{ plan, pins, running, usage, instructions, supervision, agent, queued, seq },
+    ...{ plan, pins, running, usage, instructions, supervision, queued, seq },
     carriedFiles: data.carried_files,
   };
   for (const { parent, message: m } of messages) {
@@ -151,7 +148,7 @@ export function fromStored(data: SessionData): SessionView {
     } else if (m.role === "user") {
       if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin, images: m.images });
     } else if (m.role === "assistant") {
-      const by = m.agent ? { agent: m.agent } : {};
+      const by = m.bot ? { bot: m.bot } : {};
       if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false, ...by });
       for (const tc of m.tool_calls ?? []) list.push({ ...newTool(tc.id, tc.name, tc.arguments), ...by });
     } else if (m.role === "tool" && m.tool_call_id) {
@@ -238,9 +235,8 @@ function play(view: SessionView, env: AgentEnvelope) {
   trackActivity(view, env);
   const before = view.blocks.length;
   applyTo(view, list, env);
-  // Les blocs apparus pendant ce tour sont de l'agent CLI qui mène la session en ce moment.
-  if (!view.agent) return;
-  for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.agent = view.agent;
+  if (!env.bot) return;
+  for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.bot = env.bot;
 }
 
 function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
@@ -403,21 +399,23 @@ export function startTurn(view: SessionView, message: Draft) {
   view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
 }
 
-export type BlockGroup = { kind: "user" | "agent" | "plain"; agent: string | null; items: { block: Block; key: string | number }[] };
+export type BlockGroup = { kind: "user" | "bot" | "plain"; bot: string | null; items: { block: Block; key: string | number }[] };
 
 /**
  * Regroupe les blocs consécutifs d'un même auteur (texte, outils, erreurs) sous un seul en-tête :
- * un nouveau groupe commence quand le moteur de la conversation a changé.
+ * un nouveau groupe commence quand un autre bot parle. Un bloc sans auteur reste avec ses voisins.
  */
 export function groupBlocks(blocks: Block[]): BlockGroup[] {
   const groups: BlockGroup[] = [];
   blocks.forEach((block, i) => {
-    const kind = block.kind === "user" ? "user" : block.kind === "summary" ? "plain" : "agent";
+    const kind = block.kind === "user" ? "user" : block.kind === "summary" ? "plain" : "bot";
     const key = block.kind === "tool" ? block.id : i;
-    const agent = authorOf(block);
+    const bot = authorOf(block);
     const last = groups[groups.length - 1];
-    if (kind === "agent" && last?.kind === "agent" && last.agent === agent) last.items.push({ block, key });
-    else groups.push({ kind, agent, items: [{ block, key }] });
+    if (kind === "bot" && last?.kind === "bot" && (!bot || !last.bot || last.bot === bot)) {
+      last.items.push({ block, key });
+      last.bot ??= bot;
+    } else groups.push({ kind, bot, items: [{ block, key }] });
   });
   return groups;
 }

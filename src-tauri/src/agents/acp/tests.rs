@@ -206,11 +206,12 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
             let store = Store::open(&dir.join("t.db")).unwrap();
             let mut settings = test_settings();
             settings.agents.push(agent.clone());
+            settings.bots.push(crate::bots::Bot::for_agent(&agent));
             settings.permission_mode = "manual".into();
             store.save_settings(&settings).unwrap();
             let project = store.add_project(dir.to_str().unwrap()).unwrap();
             let session = store.create_session(&project.id).unwrap();
-            store.set_agent(&session.id, Some("faux"), None).unwrap();
+            store.choose_only(&session.id, "faux").unwrap();
             let f = Fixture { dir, state: Arc::new(AppState::new(store, std::env::temp_dir())), agent, session: session.id, events: Arc::default() };
             f.plays(prompt);
             f
@@ -227,6 +228,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
                 emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
                 state: self.state.clone(),
                 session_id: self.session.clone(),
+                bot: self.state.store.session(&self.session).unwrap().lead.unwrap(),
                 root: self.dir.clone(),
                 settings: self.state.store.settings().unwrap(),
                 cancel: CancellationToken::new(),
@@ -264,7 +266,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
 
         fn stored(&self) -> Vec<String> {
             let all = self.state.store.all_messages(&self.session).unwrap();
-            assert!(all.iter().all(|m| m.message.agent.as_deref() == Some("faux")), "chaque message porte son auteur");
+            assert!(all.iter().all(|m| m.message.bot.as_deref() == (m.message.role != "user").then_some("faux")), "chaque réponse porte son auteur");
             all.iter()
                 .map(|m| format!("{} {}{}", m.message.role, m.message.content, m.message.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))))
                 .collect()
@@ -288,7 +290,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            self.state.acp.close(&self.session);
+            self.state.acp.close(&self.session, None);
             std::fs::remove_dir_all(&self.dir).ok();
         }
     }
@@ -334,7 +336,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     async fn the_agent_reloads_its_conversation_or_is_told_everything() {
         let f = Fixture::new(READS);
         f.turn("Quel est le mot ?").await;
-        f.state.acp.close(&f.session);
+        f.state.acp.close(&f.session, None);
         f.events.lock().unwrap().clear();
         f.turn("Encore.").await;
         assert_eq!(f.methods()[3..], ["initialize", "session/load", "session/prompt"]);
@@ -342,7 +344,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         assert!(!f.seen().iter().any(|e| e.contains("rejouée") || e.starts_with("notice")), "{:?}", f.seen());
 
         // L'agent a oublié la conversation.
-        f.state.acp.close(&f.session);
+        f.state.acp.close(&f.session, None);
         std::fs::remove_file(f.dir.join("outils/known")).unwrap();
         f.turn("Et maintenant ?").await;
         assert_eq!(f.methods()[6..], ["initialize", "session/load", "session/new", "session/prompt"]);
@@ -413,8 +415,8 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     #[ignore]
     async fn real_gemini_answers_in_the_thread() {
         let mut f = Fixture::new("");
-        f.agent = crate::agents::presets().into_iter().find(|a| a.id == "gemini").unwrap();
-        f.agent.chat_args.extend(["-m".to_string(), "gemini-2.5-flash".to_string()]);
+        f.agent.command = "gemini".into();
+        f.agent.chat_args = ["--acp", "-m", "gemini-2.5-flash"].map(String::from).to_vec();
         std::fs::write(f.dir.join("mot.txt"), "pamplemousse\n").unwrap();
         f.turn("Lis le fichier mot.txt et réponds seulement par le mot qu'il contient.").await;
         let seen = f.seen();

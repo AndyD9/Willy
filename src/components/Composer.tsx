@@ -346,13 +346,13 @@ export function Composer({
           aria-label={`Message à ${speaker.name}`}
           className="block w-full min-h-14 resize-none bg-transparent outline-none px-2 py-2 text-sm placeholder:text-faint"
         />
-        {/* Pied : joindre, moteur, mode, contexte, puis l'envoi à droite. Étroit (canevas ouvert), le
-            moteur et le mode passent sur leur propre ligne, au-dessus. */}
+        {/* Pied : joindre, qui répond, mode, contexte, puis l'envoi à droite. Étroit (canevas ouvert), le
+            bot et le mode passent sur leur propre ligne, au-dessus. */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-10 rounded-md" onClick={attachFiles}>
             <Paperclip />
           </button>
-          <div className="order-first basis-full @md:order-none @md:basis-0 grow min-w-0 flex items-center gap-2">{footer}</div>
+          <div className="order-first basis-full @md:order-none @md:basis-0 grow min-w-0 flex flex-wrap @md:flex-nowrap items-center gap-2">{footer}</div>
           {running ? (
             <button title="Interrompre (Échap)" aria-label="Interrompre" className="btn btn-on size-10 px-0" onClick={onStop}>
               <Stop />

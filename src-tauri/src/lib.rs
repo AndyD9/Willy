@@ -3,6 +3,7 @@ mod agents;
 mod app_id;
 mod awake;
 mod batch;
+mod bots;
 mod browser;
 mod canvas;
 mod checkpoint;
@@ -196,6 +197,9 @@ pub fn run() {
             commands::agents::list_agents,
             commands::agents::agent_close,
             commands::agents::set_session_agent,
+            commands::bots::set_session_lead,
+            commands::bots::invite_bot,
+            commands::bots::dismiss_bot,
             commands::agents::agent_attach,
             commands::agents::agent_open,
             commands::canvas::canvas_list,

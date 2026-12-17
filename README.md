@@ -21,9 +21,9 @@ partent nulle part.
 - **Naviguer et dessiner.** Il ouvre des pages web, teste ton site, et dessine des maquettes que tu
   retouches à la souris.
 - **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic.
-- **Passer la main.** Une session peut être confiée à Claude Code, Gemini CLI ou Codex, sur ton
-  abonnement, puis revenir au modèle local. Tu peux aussi donner la même tâche à plusieurs et
-  garder le meilleur travail.
+- **Passer la main.** Une session peut être confiée à Claude Code ou Codex, sur ton abonnement ;
+  Claude Code répond dans le fil et rend la main au modèle local quand tu veux. Tu peux
+  aussi donner la même tâche aux deux et garder le meilleur travail.
 
 ### L'Assistant (Mac Apple Silicon, macOS 14 et plus)
 
@@ -64,7 +64,7 @@ Willy se met à jour tout seul : quand une nouvelle version sort, il te propose 
 
 - Le modèle tourne sur ta machine : tes fichiers et tes conversations ne sortent pas.
 - Tu choisis ce que Willy peut faire seul : tout te demander, ou le laisser modifier tes fichiers.
-- Les agents en ligne (Claude Code, Gemini CLI…) ne travaillent que si tu les choisis. Quand l'un
+- Les agents en ligne (Claude Code, Codex…) ne travaillent que si tu les choisis. Quand l'un
   reprend une conversation du modèle local, Willy te demande avant de la lui envoyer.
 
 ## Pour aller plus loin

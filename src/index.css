@@ -46,7 +46,6 @@
   --color-warn: #b45309;
   --color-bad: #c42b2b;
   /* Mode Yolo (autonome) */
-  --color-claude: #d97757;
   --color-yolo: #9333ea;
   --color-yolo-2: #db2777;
   --color-scroll: #d6d6d3;
@@ -113,6 +112,30 @@
   --color-part-messages: #f4f4f5;
   --color-part-summary: #a1a1aa;
   --color-part-system: #5e5e66;
+}
+
+/* Couleur d'un bot, par son nom dans bots.rs : sa tuile et ce qu'on y dessine, et l'encre qui se lit
+   sur le fond de l'app. */
+[data-tint="yellow"] {
+  --bot: #f2c230;
+  --bot-fg: #18181b;
+  --bot-ink: #7a5b00;
+}
+[data-tint="coral"] {
+  --bot: #d97757;
+  --bot-fg: #ffffff;
+  --bot-ink: #9a4326;
+}
+[data-tint="gray"] {
+  --bot: var(--color-raised);
+  --bot-fg: var(--color-fg);
+  --bot-ink: var(--color-muted);
+}
+:root[data-theme="dark"] [data-tint="yellow"] {
+  --bot-ink: #f2c230;
+}
+:root[data-theme="dark"] [data-tint="coral"] {
+  --bot-ink: #f0a086;
 }
 
 html,
@@ -330,6 +353,18 @@ select {
   /* Le W de Willy. */
   .brand {
     @apply flex items-center justify-center shrink-0 rounded-sm bg-brand text-brand-fg font-mono font-medium;
+  }
+  /* Le pictogramme d'un bot : sur une tuile de sa couleur, ou seul dans son encre. `--bot-cut` : ce
+     qui se découpe dans la silhouette. */
+  .bot-tile {
+    @apply flex items-center justify-center shrink-0;
+    --bot-cut: var(--bot);
+    background: var(--bot);
+    color: var(--bot-fg);
+  }
+  .bot-ink {
+    --bot-cut: var(--color-bg);
+    color: var(--bot-ink);
   }
   /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */
   .nav {

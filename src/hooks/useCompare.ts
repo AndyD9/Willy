@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, type Draft, type Engine, type Session } from "../api";
+import { api, type Draft, type Session } from "../api";
 import type { ConfirmOptions } from "../components/Confirm";
 
 interface Options {
   active: Session | null;
   ask: (o: ConfirmOptions) => Promise<boolean>;
   showError: (title: string, e: unknown) => Promise<void>;
-  /** Nom du moteur d'une session, pour les questions posées à l'utilisateur. */
-  engineName: (s: Session) => string;
+  /** Nom de qui mène une session, pour les questions posées à l'utilisateur. */
+  nameOf: (s: Session) => string;
   /** Les sessions du lot remplacent la session vide d'où la demande est partie. */
   adoptBatch: (batch: Session[], replaced: Session, first: Draft) => Promise<void>;
   /** Supprime une session sans poser de question. */
@@ -19,22 +19,22 @@ interface Options {
 export type Compare = ReturnType<typeof useCompare>;
 
 /**
- * Une demande, plusieurs moteurs : les moteurs choisis pour la prochaine demande d'une session
- * vide, le lancement du lot, et « Garder » (fusion de la branche d'une session dans le projet).
+ * Une demande, plusieurs bots : les bots choisis pour la prochaine demande d'une session vide,
+ * le lancement du lot, et « Garder » (fusion de la branche d'une session dans le projet).
  */
-export function useCompare({ active, ask, showError, engineName, adoptBatch, dropSession, onMerged }: Options) {
-  /** Moteurs sur lesquels partira la prochaine demande ; null : pas de comparaison préparée. */
-  const [engines, setEngines] = useState<Engine[] | null>(null);
+export function useCompare({ active, ask, showError, nameOf, adoptBatch, dropSession, onMerged }: Options) {
+  /** Bots chez qui partira la prochaine demande ; null : pas de comparaison préparée. */
+  const [bots, setBots] = useState<string[] | null>(null);
   // Une comparaison se prépare dans une session : en ouvrir une autre l'abandonne.
-  useEffect(() => setEngines(null), [active?.id]);
+  useEffect(() => setBots(null), [active?.id]);
 
-  /** Lance la demande sur les moteurs choisis. Renvoie false si rien n'est parti. */
+  /** Lance la demande chez les bots choisis. Renvoie false si rien n'est parti. */
   async function launch(text: string, attachments: string[]) {
-    if (!active || !engines) return false;
+    if (!active || !bots) return false;
     try {
       const message = { text, attachments, sent_id: crypto.randomUUID() };
-      await adoptBatch(await api.launchBatch(active.project_id, engines, message), active, message);
-      setEngines(null);
+      await adoptBatch(await api.launchBatch(active.project_id, bots, message), active, message);
+      setBots(null);
       return true;
     } catch (e) {
       await showError("Impossible de lancer la comparaison", e);
@@ -45,7 +45,7 @@ export function useCompare({ active, ask, showError, engineName, adoptBatch, dro
   /** Garde le travail de cette session, puis propose de supprimer les autres. Renvoie true si c'est fait. */
   async function keep(s: Session) {
     const ok = await ask({
-      title: `Garder le travail de ${engineName(s)} ?`,
+      title: `Garder le travail de ${nameOf(s)} ?`,
       message: `Son travail en cours est commité sur ${s.branch}, puis la branche est fusionnée dans la branche courante du projet. En cas de conflit, la fusion est annulée et rien ne change.`,
       confirmLabel: "Garder et fusionner",
     });
@@ -76,5 +76,5 @@ export function useCompare({ active, ask, showError, engineName, adoptBatch, dro
     return true;
   }
 
-  return { engines, setEngines, launch, keep };
+  return { bots, setBots, launch, keep };
 }

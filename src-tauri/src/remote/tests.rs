@@ -330,7 +330,7 @@ async fn a_phone_back_from_sleep_gets_only_what_it_missed() {
 
     let say = |text: &str| {
         let event = crate::types::AgentEvent::TextDelta { text: text.into() };
-        mac.state.feed.agent(&crate::types::EventEnvelope { session_id: mac.session.clone(), parent: None, event });
+        mac.state.feed.agent(&crate::types::EventEnvelope { session_id: mac.session.clone(), parent: None, bot: None, event });
     };
     say("pendant ");
     say("la veille");
@@ -365,10 +365,10 @@ async fn a_long_answer_takes_few_sends() {
     tokio::spawn(async move {
         for n in 0..300 {
             let event = crate::types::AgentEvent::TextDelta { text: format!("{n} ") };
-            state.feed.agent(&crate::types::EventEnvelope { session_id: session.clone(), parent: None, event });
+            state.feed.agent(&crate::types::EventEnvelope { session_id: session.clone(), parent: None, bot: None, event });
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        state.feed.agent(&crate::types::EventEnvelope { session_id: session, parent: None, event: crate::types::AgentEvent::AssistantEnd });
+        state.feed.agent(&crate::types::EventEnvelope { session_id: session, parent: None, bot: None, event: crate::types::AgentEvent::AssistantEnd });
     });
     let sends = read_until(&mut watch, |u| has(u, "assistant_end")).await;
     let text: String = events(&sends).iter().filter_map(|e| e["event"]["text"].as_str().map(str::to_string)).collect();

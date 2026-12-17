@@ -16,7 +16,8 @@ export function CompareDialog(p: {
   activeId: string;
   running: Set<string>;
   waiting: Set<string>;
-  speakerOf: (agent: string | null) => Speaker;
+  /** Qui mène cette session. */
+  speakerOf: (s: Session) => Speaker;
   onOpen: (s: Session) => void;
   onDiff: (s: Session) => void;
   onKeep: (s: Session) => void;
@@ -25,7 +26,7 @@ export function CompareDialog(p: {
   const [changes, setChanges] = useState<Record<string, Changes | null>>({});
   const [loading, setLoading] = useState(true);
   const ids = p.sessions.map((s) => s.id).join(" ");
-  // Relu quand un tour se termine : le travail d'un moteur vient de changer.
+  // Relu quand un tour se termine : le travail d'un bot vient de changer.
   const busy = p.sessions.filter((s) => p.running.has(s.id)).length;
 
   async function load() {
@@ -40,7 +41,7 @@ export function CompareDialog(p: {
 
   return (
     <Dialog
-      title="Comparer les moteurs"
+      title="Comparer les bots"
       icon={<Columns />}
       size="w-184 max-h-[88vh]"
       actions={
@@ -52,7 +53,7 @@ export function CompareDialog(p: {
     >
       <div className="overflow-y-auto">
         {p.sessions.map((s) => {
-          const speaker = p.speakerOf(s.agent);
+          const speaker = p.speakerOf(s);
           const total = changeTotals(changes[s.id]);
           const working = p.running.has(s.id);
           return (

@@ -10,9 +10,11 @@ interface Props {
   view: SessionView;
   session: Session;
   project: Project;
-  model: string;
+  /** Nom de qui la mène, et son IA (un modèle ou un agent CLI). */
+  lead: string;
+  ai: string;
   serverName: string;
-  /** La session est menée par cet agent CLI : il gère lui-même son contexte et son plan. */
+  /** Elle est menée par cet agent CLI : il gère lui-même son contexte et son plan. */
   agent?: string;
   onOpenSettings: () => void;
   onOpenChanges: () => void;
@@ -133,7 +135,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, model, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, lead, ai, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
   // Une suite de session montre aussi les fichiers modifiés dans celle qu'elle continue.
   const files = [...changedFiles(view.blocks, new Set(view.carriedFiles))];
   const done = view.plan.filter((i) => i.status === "completed").length;
@@ -150,7 +152,7 @@ export function SidePanel({ view, session, project, model, serverName, agent, on
           }
           title={agent ? "Sur ton abonnement, par son CLI" : serverName}
         >
-          {agent ?? <span className="font-mono text-xs">{model || "aucun modèle"}</span>}
+          {lead} <span className={`text-faint ${agent ? "" : "font-mono text-xs"}`}>· {ai || "aucun modèle"}</span>
         </Row>
         <Row icon={<Folder />} title={project.path}>
           {project.name} <span className="text-faint">· {shortPath(project.path)}</span>

@@ -14,41 +14,44 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, live: [], seq: 0, queued: null, plan: [], running, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null, agent: null };
+  return { messages, live: [], seq: 0, queued: null, plan: [], running, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null };
 }
 
 describe("auteur des réponses", () => {
   it("garde l'auteur de chaque réponse enregistrée, et signe celles du tour en cours", () => {
-    const view = fromStored({
-      ...stored([
-        { parent: null, message: { role: "user", content: "Salut", agent: "claude" } },
-        { parent: null, message: { role: "assistant", content: "Bonjour", agent: "claude" } },
+    const view = fromStored(
+      stored([
+        { parent: null, message: { role: "user", content: "Salut" } },
+        { parent: null, message: { role: "assistant", content: "Bonjour", bot: "leza" } },
         { parent: null, message: { role: "user", content: "Continue" } },
-        { parent: null, message: { role: "assistant", content: "Je reprends" } },
+        { parent: null, message: { role: "assistant", content: "Je reprends", bot: "zabrico" } },
       ]),
-      agent: null,
-    });
-    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null]);
-    // Le moteur redevient Claude Code : ses nouveaux blocs portent son nom, pas les anciens.
-    view.agent = "claude";
-    play(view, [
-      { type: "text_delta", text: "Me revoilà" },
-      { type: "error", message: "coupé" },
-    ]);
-    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null, "claude", "claude"]);
+    );
+    expect(view.blocks.map(authorOf)).toEqual([null, "leza", null, "zabrico"]);
+    // Chaque événement porte son bot : deux d'entre eux peuvent parler dans la même session.
+    const say = (bot: string | undefined, event: AgentEvent) => applyEvent(view, { seq: view.seq + 1, session_id: "s", parent: null, bot, event });
+    say("leza", { type: "text_delta", text: "Me revoilà" });
+    say("leza", { type: "assistant_end" } as AgentEvent);
+    say("zabrico", { type: "text_delta", text: "Moi aussi" });
+    say(undefined, { type: "error", message: "coupé" });
+    expect(view.blocks.slice(4).map(authorOf)).toEqual(["leza", "zabrico", null]);
   });
 
-  it("commence un nouveau groupe de réponses quand le moteur a changé", () => {
+  it("commence un nouveau groupe de réponses quand un autre bot parle", () => {
+    const said = (text: string, bot: string): Block => ({ kind: "assistant", text, reasoning: "", streaming: false, bot });
     const blocks: Block[] = [
       { kind: "user", text: "Salut", attachments: [] },
-      { kind: "assistant", text: "Bonjour", reasoning: "", streaming: false, agent: "claude" },
-      { kind: "notice", message: "note", agent: "claude" },
-      { kind: "assistant", text: "Je reprends", reasoning: "", streaming: false },
+      // Une note de Willy ne coupe pas les réponses en deux, et n'a pas d'en-tête à elle.
+      { kind: "notice", message: "compte rendu" },
+      said("Bonjour", "leza"),
+      { kind: "notice", message: "note" },
+      said("Suite", "leza"),
+      said("Je reprends", "zabrico"),
     ];
-    expect(groupBlocks(blocks).map((g) => [g.kind, g.agent, g.items.length])).toEqual([
+    expect(groupBlocks(blocks).map((g) => [g.kind, g.bot, g.items.length])).toEqual([
       ["user", null, 1],
-      ["agent", "claude", 2],
-      ["agent", null, 1],
+      ["bot", "leza", 4],
+      ["bot", "zabrico", 1],
     ]);
   });
 });

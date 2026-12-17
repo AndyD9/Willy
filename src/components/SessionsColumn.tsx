@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
-import { agentChats, agentName, clockOrAgo, dayGroup, formatWork } from "../appHelpers";
-import { AgentIcon } from "../speaker";
-import { Branch, Clock, Plus, Trash } from "./icons";
+import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Project, type Session, type Space } from "../api";
+import { clockOrAgo, dayGroup, formatWork } from "../appHelpers";
+import { botOf, leadName, LOCAL } from "../bots";
+import { BotFace } from "../speaker";
+import { Branch, Clock, Plus, Terminal, Trash } from "./icons";
 
 /** Filtre de la liste : tout, ou le dossier choisi dans la barre latérale. */
 export type SessionFilter = "all" | "folder";
@@ -22,11 +23,10 @@ interface Props {
   waiting: Set<string>;
   /** Sessions qui ont fini un tour que tu n'as pas encore vu. */
   unread: Set<string>;
+  bots: Bot[];
   agents: AgentInfo[];
   /** Conversations qui portent un objectif. */
   objectives: Set<string>;
-  /** Modèle local, montré au survol des sessions qu'il mène. */
-  model: string | undefined;
   /** Session dont le titre est en cours de modification. */
   renaming: string | null;
   onStartRename: (id: string) => void;
@@ -73,9 +73,10 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
   const isUnread = !active && p.unread.has(s.id);
   // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
   // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
-  const inChat = agentChats(p.agents, s.agent);
-  const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent && !inChat);
-  const engine = s.agent ? agentName(p.agents, s.agent) : (p.model ?? "Modèle local");
+  const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent);
+  // Dans l'Assistant, c'est Willy qui parle ; le bot du modèle local, lui, va de soi.
+  const lead = s.project_id === ASSISTANT_PROJECT ? "Willy" : leadName(s, p.bots, p.agents);
+  const guest = s.lead && s.lead !== LOCAL ? botOf(p.bots, s.lead) : null;
   const state = isWaiting
     ? "attend ta réponse"
     : isRunning
@@ -83,7 +84,7 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
       : s.supervisor && !s.supervision_off
         ? `pilotée par ${s.supervisor}`
         : clockOrAgo(s.updated_at);
-  const meta = [folderName, s.agent ? engine : null, state].filter(Boolean).join(" · ");
+  const meta = [folderName, s.agent || guest ? lead : null, state].filter(Boolean).join(" · ");
   const work = formatWork(s.work_ms);
 
   return (
@@ -93,7 +94,7 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
       aria-current={active ? "page" : undefined}
       onClick={() => p.onSelectSession(s)}
       onDoubleClick={() => p.onStartRename(s.id)}
-      title={`${engine}${work ? ` · ${work} de travail` : ""} · double-clic pour renommer`}
+      title={`${lead}${work ? ` · ${work} de travail` : ""} · double-clic pour renommer`}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -103,8 +104,10 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
       className={`group flex flex-col gap-1 px-3 py-2 rounded-md cursor-default ${active ? "bg-fg/7" : "hover:bg-fg/4"}`}
     >
       <div className="flex items-center gap-2 min-h-5">
-        {s.agent ? (
-          <AgentIcon agent={s.agent} tinted />
+        {guest ? (
+          <BotFace face={guest} tinted />
+        ) : s.agent ? (
+          <Terminal className="text-faint shrink-0" />
         ) : s.branch ? (
           <Branch className="text-faint shrink-0" />
         ) : (

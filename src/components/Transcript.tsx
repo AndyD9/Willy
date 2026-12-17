@@ -3,7 +3,7 @@
 // Les morceaux (outils, messages, Markdown, autorisations) sont dans transcript/.
 import { groupBlocks, type Block, type ToolBlock } from "../blocks";
 import { ListCheck } from "./icons";
-import { AgentHeader, BlockView } from "./transcript/Messages";
+import { BotHeader, BlockView } from "./transcript/Messages";
 import { attachReasoning, splitBrief, splitTurn } from "./transcript/steps";
 import { Fold, ReadGroup } from "./transcript/ToolCard";
 import { ToolImages } from "./transcript/ToolImages";
@@ -106,9 +106,9 @@ export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested
   return (
     <div className="space-y-6">
       {groups.map((g, i) =>
-        g.kind === "agent" ? (
+        g.kind === "bot" ? (
           <div key={g.items[0].key} className="space-y-2">
-            <AgentHeader agent={g.agent} />
+            <BotHeader bot={g.bot} />
             <div className="pl-10 space-y-4">
               <Turn items={g.items} live={!!running && i === groups.length - 1} isLast={isLast} />
             </div>

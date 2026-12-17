@@ -1,6 +1,6 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { api, type AgentInfo, type Draft, type EventEnvelope, type Session } from "../api";
-import { notify, projectsOf, restoredNote, sessionTitle, speakerName, turnEnded, turnSummary } from "../appHelpers";
+import { api, type Draft, type EventEnvelope, type Session } from "../api";
+import { notify, projectsOf, restoredNote, sessionTitle, turnEnded, turnSummary } from "../appHelpers";
 import { follow } from "../backend";
 import { lastUserBlock, startTurn, type SessionView, type UserBlock } from "../blocks";
 import type { SessionViews } from "../sessionViews";
@@ -10,7 +10,8 @@ interface Options {
   threads: SessionViews;
   rerender: () => void;
   sessionsRef: RefObject<Record<string, Session[]>>;
-  agentsRef: RefObject<AgentInfo[]>;
+  /** De qui vient un événement de cette session (`bot` : celui qu'il porte). */
+  nameOf: RefObject<(sessionId: string, bot: string | undefined) => string>;
   activeRef: RefObject<Session | null>;
   setUnread: Dispatch<SetStateAction<Set<string>>>;
   refreshSessions: (projectId: string) => Promise<void>;
@@ -27,7 +28,7 @@ export function useAgentEvents({
   threads,
   rerender,
   sessionsRef,
-  agentsRef,
+  nameOf,
   activeRef,
   setUnread,
   refreshSessions,
@@ -66,7 +67,7 @@ export function useAgentEvents({
       view.running = false;
       view.activity = null;
     }
-    view.blocks.push({ kind: "error", message: String(e), agent: view.agent });
+    view.blocks.push({ kind: "error", message: String(e) });
     rerender();
   }
 
@@ -77,7 +78,7 @@ export function useAgentEvents({
         const projects = () => projectsOf(sessionsRef.current, id);
         threads.receive(env, (view) => {
           const title = () => sessionTitle(sessionsRef.current, id);
-          const who = () => speakerName(sessionsRef.current, agentsRef.current, id);
+          const who = () => nameOf.current(id, env.bot);
           if (ev.type === "permission_request" && !document.hasFocus()) {
             notify(`${who()} attend ton accord`, `${title()} : ${ev.title}`);
           }
@@ -89,7 +90,7 @@ export function useAgentEvents({
         if (ev.type === "turn_end" && id === activeRef.current?.id) refreshChanges(id);
         if (ev.type === "title" || ev.type === "turn_end") for (const pid of projects()) refreshSessions(pid);
       }),
-    [threads, sessionsRef, agentsRef, activeRef, setUnread, refreshSessions, refreshChanges],
+    [threads, sessionsRef, nameOf, activeRef, setUnread, refreshSessions, refreshChanges],
   );
 
   // Ce qui a changé sans passer par cette fenêtre : session créée, renommée, changée de mode

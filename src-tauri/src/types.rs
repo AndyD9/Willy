@@ -31,7 +31,7 @@ impl Default for Server {
 }
 
 /// Le modèle et les options d'un rôle (agent principal, sous-agent, résumé…).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Role {
     /// Identifiant du serveur ; vide = celui de l'agent principal.
@@ -63,7 +63,7 @@ pub struct Roles {
     pub embed: Role,
 }
 
-/// Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) qui peut mener une session à
+/// Un agent en ligne de commande (Claude Code, Codex…) qui peut mener une session à
 /// la place de la boucle de Willy, dans un terminal. Voir `agents.rs`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -116,8 +116,10 @@ pub struct Settings {
     /// Serveur MCP local qui laisse un agent CLI piloter Willy (voir `supervise/`).
     pub supervise_enabled: bool,
     pub supervise_port: u16,
-    /// Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main.
+    /// Agents CLI : les préréglages, puis ceux ajoutés à la main.
     pub agents: Vec<ExternalAgent>,
+    /// Les bots : les préréglages, puis ceux de l'utilisateur (voir `bots.rs`).
+    pub bots: Vec<crate::bots::Bot>,
     /// Empêcher le Mac de s'endormir tant que Willy est ouvert (voir `awake.rs`).
     pub keep_awake: bool,
 }
@@ -137,6 +139,7 @@ impl Default for Settings {
             supervise_enabled: false,
             supervise_port: crate::app_id::DEFAULT_SUPERVISE_PORT,
             agents: crate::agents::presets(),
+            bots: crate::bots::presets(),
             keep_awake: false,
         }
     }
@@ -201,6 +204,7 @@ impl Settings {
                     None => s.agents.push(preset),
                 }
             }
+            crate::bots::complete(&mut s.bots);
             return s;
         }
         let str_of = |k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -293,16 +297,21 @@ impl Settings {
     }
 
     /// Reprend de `live` ce qui a été lu sur les serveurs (contexte, slots, contexte par rôle),
-    /// sans toucher aux autres réglages.
-    pub fn take_detected(&mut self, live: &Settings) {
+    /// sans toucher aux autres réglages. `bot` : celui du tour, dont le modèle tenait le rôle
+    /// principal (voir `for_bot`).
+    pub fn take_detected(&mut self, live: &Settings, bot: &str) {
         for from in &live.servers {
             if let Some(to) = self.servers.iter_mut().find(|x| x.id == from.id) {
                 (to.context_window, to.slots) = (from.context_window, from.slots);
             }
         }
         for role in RoleName::AGENTS {
-            self.role_mut(role).context_window = live.role(role).context_window;
-            self.role_mut(role).vision = live.role(role).vision;
+            let (window, vision) = (live.role(role).context_window, live.role(role).vision);
+            let own = role == RoleName::Main && self.bot_role_mut(bot).is_some();
+            let to = if own { self.bot_role_mut(bot) } else { Some(self.role_mut(role)) };
+            if let Some(to) = to {
+                (to.context_window, to.vision) = (window, vision);
+            }
         }
     }
 
@@ -418,10 +427,9 @@ pub struct Message {
     /// l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    /// Agent CLI qui menait la session quand ce message a été échangé (son id) ; absent pour le
-    /// modèle local. Sert à dire qui a répondu, et à savoir où le moteur a changé.
+    /// Le bot qui a écrit cette réponse (ou lancé cet outil). Absent des messages de l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    pub bot: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -514,11 +522,16 @@ pub struct Session {
     /// Temps de travail de l'agent dans la session (durée des tours, sans l'attente des
     /// autorisations), en millisecondes.
     pub work_ms: i64,
-    /// Agent CLI qui mène la session dans un terminal ; None = la boucle de Willy et le modèle local.
+    /// Le bot principal : il répond quand personne n'est cité. None quand la session appartient à
+    /// un agent en terminal (`agent`).
+    pub lead: Option<String>,
+    /// Les bots présents, dans l'ordre de leur arrivée.
+    pub bots: Vec<String>,
+    /// Agent CLI sans chat qui mène la session dans son terminal, à la place des bots.
     pub agent: Option<String>,
-    /// Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation.
+    /// Cet agent a déjà été lancé dans la session : le relancer reprend sa conversation.
     pub agent_started: bool,
-    /// Lot de la session : les sessions lancées ensemble sur la même demande, une par moteur,
+    /// Lot de la session : les sessions lancées ensemble sur la même demande, une par bot,
     /// portent le même (voir `batch.rs`).
     pub batch: Option<String>,
     /// Session dont celle-ci est la suite (« Continuer dans une nouvelle session »).
@@ -665,6 +678,9 @@ pub struct Stats {
 pub struct EventEnvelope {
     pub session_id: String,
     pub parent: Option<String>,
+    /// Le bot dont c'est le tour ; aucun pour ce qui se passe hors d'un tour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     pub event: AgentEvent,
 }
 
@@ -704,7 +720,7 @@ mod settings_tests {
         });
         let s = Settings::from_json(mine);
         let ids: Vec<&str> = s.agents.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "custom-aider", "codex", "gemini", "opencode"]);
+        assert_eq!(ids, ["claude", "custom-aider", "codex", "opencode"]);
         assert!(s.agent("claude").unwrap().keep_api_keys, "le réglage de l'utilisateur est gardé");
         // Enregistré avant que Willy sache converser avec lui dans le fil : il le sait maintenant.
         assert_eq!(s.agent("claude").unwrap().chat, crate::agents::chat::CLAUDE);

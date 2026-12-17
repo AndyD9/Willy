@@ -169,6 +169,7 @@ pub(super) fn emit_supervision(state: &Arc<AppState>, session_id: &str, by: Stri
     (state.emitter())(EventEnvelope {
         session_id: session_id.to_string(),
         parent: None,
+        bot: None,
         event: AgentEvent::Supervision { by, active },
     });
 }

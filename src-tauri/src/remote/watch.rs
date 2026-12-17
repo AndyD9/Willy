@@ -170,7 +170,7 @@ fn concerns(event: &Numbered, shown: Option<&str>, floor: u64) -> bool {
 /// Ajoute un morceau de texte au précédent du même fil, si rien d'autre n'est arrivé entre les deux
 /// dans ce fil. Plusieurs sous-agents écrivent en même temps : leurs morceaux se croisent.
 fn joined(out: &mut [Numbered], event: &Numbered) -> bool {
-    let Happening::Agent(EventEnvelope { session_id, parent, event }) = &event.what else { return false };
+    let Happening::Agent(EventEnvelope { session_id, parent, event, .. }) = &event.what else { return false };
     let before = out.iter_mut().rev().find_map(|e| match &mut e.what {
         Happening::Agent(env) if env.session_id == *session_id && env.parent == *parent => Some(&mut env.event),
         _ => None,
@@ -190,7 +190,7 @@ mod tests {
     use super::*;
 
     fn event(seq: u64, session: &str, parent: Option<&str>, event: AgentEvent) -> Numbered {
-        let env = EventEnvelope { session_id: session.into(), parent: parent.map(Into::into), event };
+        let env = EventEnvelope { session_id: session.into(), parent: parent.map(Into::into), bot: None, event };
         Numbered { seq, what: Happening::Agent(env) }
     }
 

@@ -22,7 +22,7 @@ interface Options {
 export type Sending = ReturnType<typeof useSending>;
 
 /**
- * L'envoi depuis la zone de saisie : message ordinaire, demande à plusieurs moteurs, ou nouvelle
+ * L'envoi depuis la zone de saisie : message ordinaire, demande à plusieurs bots, ou nouvelle
  * version d'un message déjà envoyé (la conversation reprend de là, ici ou dans une session neuve).
  */
 export function useSending({ active, views, composer, compare, sendTo, rewindAndSend, refreshSessions, selectSession, ask, showError }: Options) {
@@ -30,7 +30,7 @@ export function useSending({ active, views, composer, compare, sendTo, rewindAnd
 
   async function send(text: string, attachments: string[]) {
     if (!active) return;
-    if (compare.engines) {
+    if (compare.bots) {
       // Rien n'est parti : la demande revient dans la zone de saisie.
       if (!(await compare.launch(text, attachments))) fill(text, attachments);
       return;

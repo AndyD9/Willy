@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, ASSISTANT_PROJECT, type Draft, type Project, type Session } from "../api";
+import type { Lead } from "../bots";
 import { emptyView, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 import type { SessionViews } from "../sessionViews";
@@ -87,16 +88,17 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     if (active?.project_id === p.id) setActive(null);
   }
 
-  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
-  async function newSession(projectId: string, isolated = false, agent: string | null = null) {
+  /** `lead` : qui la mène, au lieu du bot du modèle local. */
+  async function newSession(projectId: string, isolated = false, lead: Lead | null = null) {
     let s: Session;
     try {
-      s = await api.createSession(projectId, isolated, agent);
+      s = await api.createSession(projectId, isolated, lead && "bot" in lead ? lead.bot : null);
+      if (lead && "agent" in lead) s = await api.setSessionAgent(s.id, lead.agent);
     } catch (e) {
       showError("Impossible de créer la session", e);
       return;
     }
-    views.current.set(s.id, { ...emptyView(), agent: s.agent });
+    views.current.set(s.id, emptyView());
     await refreshSessions(projectId);
     onSwitch();
     setActive(s);
@@ -130,7 +132,7 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
   }
 
   /**
-   * Une demande vient de partir sur plusieurs moteurs (`batch`, une session chacun) depuis la
+   * Une demande vient de partir chez plusieurs bots (`batch`, une session chacun) depuis la
    * session vide `replaced` : celle-ci disparaît, et la première du lot s'ouvre. Chaque fil
    * commence comme après un envoi ordinaire : la demande, et le tour en cours.
    */

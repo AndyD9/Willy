@@ -1,4 +1,4 @@
-//! Agents externes : des CLI (Claude Code, Codex, Gemini CLI, OpenCode…) qui mènent une session
+//! Agents externes : des CLI (Claude Code, Codex, OpenCode…) qui mènent une session
 //! à la place de la boucle de Willy, dans un terminal, avec le compte auquel l'utilisateur s'est
 //! connecté (jamais par l'API). Voir docs/PLAN-agents-externes.md.
 //!
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub const API_KEY_VARS: [&str; 5] =
     ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
 
-/// Dans les arguments d'un agent : remplacé par l'id de la session Willy.
+/// Dans les arguments d'un agent : remplacé par l'id de la conversation (un UUID).
 const SESSION: &str = "{session}";
 
 pub mod acp;
@@ -39,7 +39,7 @@ fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> External
     }
 }
 
-/// Les CLI que Willy connaît. Claude Code reçoit l'id de la session Willy : sa conversation se
+/// Les CLI que Willy connaît. Claude Code reçoit l'id de sa conversation : elle se
 /// reprend sans se mélanger avec celles des autres sessions du même dossier. Les autres
 /// reprennent la dernière conversation du dossier.
 pub fn presets() -> Vec<ExternalAgent> {
@@ -49,14 +49,14 @@ pub fn presets() -> Vec<ExternalAgent> {
             ..preset("claude", "Claude Code", &["--session-id", SESSION], &["--resume", SESSION])
         },
         preset("codex", "Codex", &[], &["resume", "--last"]),
-        ExternalAgent {
-            chat: acp::ACP.into(),
-            chat_args: vec!["--acp".into()],
-            ..preset("gemini", "Gemini CLI", &[], &["--resume", "latest"])
-        },
         preset("opencode", "OpenCode", &[], &["--continue"]),
     ]
 }
+
+/// Gemini CLI, qui répondait dans le fil par ACP. Il n'est plus proposé : Google en a coupé l'accès aux
+/// abonnements personnels et l'interdit par une app tierce. Les sessions qu'il a menées gardent
+/// leur bot (voir `store/members.rs`).
+pub const RETIRED: &str = "gemini";
 
 /// Extensions essayées pour trouver un programme (sous Windows, npm installe des `.cmd`).
 const EXTENSIONS: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat", ""] } else { &[""] };
@@ -182,15 +182,21 @@ fn shell_path() -> Option<String> {
 }
 
 /// La commande qui lance l'agent dans la session : une nouvelle conversation, ou la reprise de
-/// la sienne (`resume`). `before` : arguments placés avant ceux de l'agent.
-pub fn program(agent: &ExternalAgent, session_id: &str, resume: bool) -> Result<Program> {
-    program_with(agent, session_id, resume, &[])
+/// `conversation` (`resume`). `before` : arguments placés avant ceux de l'agent.
+pub fn program(agent: &ExternalAgent, conversation: &str, resume: bool) -> Result<Program> {
+    program_with(agent, conversation, resume, &[])
 }
 
-pub fn program_with(agent: &ExternalAgent, session_id: &str, resume: bool, before: &[&str]) -> Result<Program> {
+pub fn program_with(agent: &ExternalAgent, conversation: &str, resume: bool, before: &[&str]) -> Result<Program> {
     let own = if resume { &agent.resume_args } else { &agent.args };
     let args = before.iter().map(|a| a.to_string()).chain(own.iter().cloned());
-    launch(agent, args.map(|a| a.replace(SESSION, session_id)).collect())
+    launch(agent, args.map(|a| a.replace(SESSION, conversation)).collect())
+}
+
+/// Willy donne à l'agent l'id de sa conversation : il la reprend par cet id, dans le fil comme dans
+/// son terminal. Les autres reprennent la dernière du dossier.
+pub fn takes_conversation(agent: &ExternalAgent) -> bool {
+    agent.args.iter().any(|a| a.contains(SESSION))
 }
 
 /// Le programme de l'agent lancé pour converser dans le fil par ACP (`acp.rs`).
@@ -204,6 +210,18 @@ pub async fn chat_turn(ctx: crate::agent::Ctx, agent: ExternalAgent, message: cr
         acp::ACP => acp::run_turn(ctx, agent, message).await,
         _ => chat::run_turn(ctx, agent, message).await,
     }
+}
+
+/// Le message de l'utilisateur est parti chez le bot du tour, avec ce qu'il avait manqué : il connaît
+/// la session jusqu'ici. Ses réponses suivent, notées une à une par `record_own`.
+fn told(ctx: &crate::agent::Ctx, message: i64) -> Result<()> {
+    ctx.state.store.set_seen(&ctx.session_id, &ctx.bot, message)
+}
+
+/// Enregistre et annonce un message de l'agent CLI, qui le connaît forcément.
+fn record_own(ctx: &crate::agent::Ctx, parent: Option<&str>, message: &crate::types::Message, event: crate::types::AgentEvent) -> Result<()> {
+    let id = ctx.record(parent, message, event)?;
+    if parent.is_none() { told(ctx, id) } else { Ok(()) }
 }
 
 /// Un chemin donné par un agent CLI (absolu, le plus souvent), relatif au dossier de la session
@@ -521,7 +539,7 @@ mod tests {
     #[test]
     fn presets_resume_their_own_conversation() {
         let all = presets();
-        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["claude", "codex", "gemini", "opencode"]);
+        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["claude", "codex", "opencode"]);
         assert!(all.iter().all(|a| !a.keep_api_keys && !a.resume_args.is_empty()));
     }
 

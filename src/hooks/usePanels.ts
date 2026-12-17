@@ -2,7 +2,7 @@ import { useState } from "react";
 import { toRem } from "../resize";
 import { usePref } from "./usePref";
 
-type DialogName = "changes" | "docs" | "changelog" | "engines" | "compare" | "restore" | "summary";
+type DialogName = "changes" | "docs" | "changelog" | "bots" | "compare" | "restore" | "summary";
 export type Panels = ReturnType<typeof usePanels>;
 
 /** Colonnes, panneaux et fenêtres autour de la session ouverte : ce qui est affiché, et leur taille. */

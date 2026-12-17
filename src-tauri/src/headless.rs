@@ -268,6 +268,7 @@ async fn execute(args: Args, data: PathBuf) -> Result<Outcome> {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: cancel.clone(),

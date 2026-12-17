@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, ASSISTANT_PROJECT, type PermissionMode } from "./api";
-import { agentName, badgeCount, sessionStatus } from "./appHelpers";
+import { badgeCount, sessionStatus, speakerName } from "./appHelpers";
+import { botOf, leadChoices, leadName } from "./bots";
 import { APP_NAME } from "./appId";
 import { AppDialogs } from "./components/AppDialogs";
 import { CommandPalette } from "./components/CommandPalette";
@@ -42,7 +43,7 @@ import { useUpdates } from "./hooks/useUpdates";
 import { lazyNamed } from "./lazy";
 import { describeSession } from "./openSession";
 import { paletteActions } from "./paletteActions";
-import { SpeakerProvider, WILLY, type Speakers } from "./speaker";
+import { SpeakerProvider, speakerOfAgent, speakerOfBot, WILLY, type Speaker, type Speakers } from "./speaker";
 
 // Chargés à la première utilisation : xterm, réglages et canevas ne pèsent pas sur le démarrage.
 const SettingsPage = lazyNamed(() => import("./components/SettingsPage").then((m) => m.SettingsPage));
@@ -65,6 +66,11 @@ export default function App() {
   const store = useSessions({ views, threads, ask, showError, onSwitch: composer.stopEditing });
   const { projects, assistant, sessions, sessionsRef, active, activeRef, setActive, unread, setUnread, refreshSessions, selectSession, newSession } = store;
   const agents = useAgents({ activeRef, setUnread });
+  const bots = settings?.bots ?? [];
+  const leads = leadChoices(settings, agents.agents);
+  /** De qui vient une annonce : pour les écouteurs d'événements, qui ne sont pas réinstallés à chaque rendu. */
+  const nameOf = useRef((_sessionId: string, _bot: string | undefined) => WILLY.name);
+  nameOf.current = (sessionId, bot) => speakerName(sessions, bots, agents.agents, sessionId, bot);
   const updates = useUpdates(views, ask);
   /** La machine de l'Assistant, pour sa barre dans l'en-tête. */
   const machine = useMachine();
@@ -85,7 +91,7 @@ export default function App() {
     threads,
     rerender,
     sessionsRef,
-    agentsRef: agents.agentsRef,
+    nameOf,
     activeRef,
     setUnread,
     refreshSessions,
@@ -97,7 +103,7 @@ export default function App() {
     active,
     ask,
     showError,
-    engineName: (s) => (s.agent ? agentName(agents.agents, s.agent) : WILLY.name),
+    nameOf: (s) => leadName(s, bots, agents.agents),
     adoptBatch: store.adoptBatch,
     dropSession: store.dropSession,
     onMerged: () => active && refreshChanges(active.id),
@@ -143,9 +149,9 @@ export default function App() {
 
   const view = active ? views.current.get(active.id) : undefined;
   const open = describeSession(active, { project, view, settings, agents: agents.agents, sessions, inTerminal: engine.inTerminal });
-  /** Qui parle dans le fil : le moteur du moment, et l'auteur de chaque réponse passée. */
-  const speakerOf = (id: string | null) => (id ? { name: agentName(agents.agents, id), agent: id } : WILLY);
-  const speakers: Speakers = { current: speakerOf(active?.agent ?? null), of: speakerOf };
+  /** Qui parle dans le fil : celui qui mène la session, et l'auteur de chaque réponse passée. Dans l'Assistant, c'est Willy. */
+  const current: Speaker = chat || !open ? WILLY : open.lead ? speakerOfBot(open.lead) : speakerOfAgent(open.ai);
+  const speakers: Speakers = { current, of: (bot) => (chat || !bot ? current : speakerOfBot(botOf(bots, bot))) };
   const { running, waiting } = sessionStatus(views.current, agents.status);
   const model = settings?.roles.main.model || undefined;
 
@@ -218,7 +224,7 @@ export default function App() {
         projects={projects}
         sessions={sessions}
         attention={new Set([...waiting, ...unread])}
-        agents={agents.installed}
+        leads={leads}
         onHome={nav.goHome}
         onSessions={() => nav.showSessions("code")}
         onAssistant={() => nav.showSessions("assistant")}
@@ -275,9 +281,9 @@ export default function App() {
                 running={running}
                 waiting={waiting}
                 unread={unread}
+                bots={bots}
                 agents={agents.agents}
                 objectives={new Set(objectives.map((o) => o.session_id))}
-                model={model}
                 renaming={store.renaming}
                 onStartRename={store.setRenaming}
                 onRename={store.renameSession}
@@ -342,7 +348,8 @@ export default function App() {
                 view={coding.view}
                 session={coding.session}
                 project={coding.project}
-                model={settings.roles.main.model}
+                lead={speakers.current.name}
+                ai={coding.ai}
                 serverName={server.status?.name ?? ""}
                 agent={coding.agent?.name}
                 onOpenSettings={nav.openSettings}
@@ -436,7 +443,7 @@ export default function App() {
             space: nav.space,
             assistant: assistantOk,
             objectiveActive: objectives.some((o) => o.state === "active"),
-            installed: agents.installed,
+            leads,
             showTerminal: panels.showTerminal,
             showCanvas: panels.showCanvas,
             version: updates.version,

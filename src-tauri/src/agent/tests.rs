@@ -23,6 +23,7 @@ async fn full_turn_reads_a_file() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -59,6 +60,7 @@ async fn sub_agent_reports_back() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -98,6 +100,7 @@ async fn compaction_keeps_full_log_but_shortens_model_history() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings: test_settings(),
         cancel: CancellationToken::new(),
@@ -135,6 +138,7 @@ fn ctx_of(run: &Run) -> Ctx {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: run.state.clone(),
         session_id: run.session.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: run.dir.clone(),
         settings: run.state.store.settings().unwrap(),
         cancel: CancellationToken::new(),
@@ -169,6 +173,7 @@ async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attac
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -382,7 +387,7 @@ async fn sloppy_edit_flow_still_lands() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Modifie les fichiers.".into(), vec![]).await;
 
     let results: Vec<(bool, String)> = state.store.all_messages(&session.id).unwrap().into_iter()
@@ -426,7 +431,7 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
     let state = Arc::new(AppState::new(store, dir.clone()));
     let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
     let sink = events.clone();
-    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Regarde big.txt".into(), vec![]).await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
@@ -470,7 +475,7 @@ async fn a_model_that_reads_images_gets_the_picture_it_opens() {
     settings.roles.main.images = "on".into();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Que montre shot.png ?".into(), vec!["shot.png".into()]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -526,7 +531,7 @@ async fn real_model_reads_a_screenshot() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     run_turn(ctx, "Open shot.png with read_file and look at it. Which two buttons does the dialog offer? Answer with their two labels only.".into(), vec![]).await;
 
@@ -559,7 +564,7 @@ async fn real_model_uses_the_browser() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     let ask = "Open stock.html in the browser, click the button once, then tell me how many bananas the page shows and what colour its background is now.";
     run_turn(ctx, ask.into(), vec![]).await;
@@ -603,7 +608,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::LOCAL.into(), root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Répète salut".into(), vec![]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -638,6 +643,7 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -891,6 +897,7 @@ async fn real_model_uses_its_computer() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -955,6 +962,7 @@ async fn real_model_asks_for_internet() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1092,6 +1100,7 @@ async fn real_model_asks_for_a_folder() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::LOCAL.into(),
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1143,6 +1152,7 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
         emitter: Arc::new(|_| {}),
         state,
         session_id: session.id,
+        bot: crate::bots::LOCAL.into(),
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),

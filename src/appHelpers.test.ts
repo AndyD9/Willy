@@ -3,7 +3,6 @@ import type { Session } from "./api";
 import {
   clockOrAgo,
   dayGroup,
-  agentChats, agentName,
   badgeCount,
   batchOf,
   changeTotals,
@@ -20,9 +19,6 @@ import {
   restoredNote,
   sessionStatus,
   sessionTitle,
-  sharesHistory,
-  speakerName,
-  takeOverAgents,
   turnEnded,
   turnSummary,
 } from "./appHelpers";
@@ -142,6 +138,8 @@ const session = (id: string, project_id: string, title = id): Session => ({
   supervisor: null,
   supervision_off: false,
   work_ms: 0,
+  lead: "zabrico",
+  bots: ["zabrico"],
   agent: null,
   agent_started: false,
   batch: null,
@@ -236,35 +234,6 @@ describe("sessionStatus et badgeCount", () => {
     expect([...waiting]).toEqual(["b"]);
   });
 
-  it("nomme un agent CLI, ou donne son id s'il a disparu des réglages", () => {
-    const agents = [{ id: "claude", name: "Claude Code", found: true, chat: true }];
-    expect(agentName(agents, "claude")).toBe("Claude Code");
-    expect(agentName(agents, "custom-3")).toBe("custom-3");
-  });
-
-  it("nomme celui qui répond dans une session : Willy, ou l'agent CLI qui la mène", () => {
-    const agents = [{ id: "claude", name: "Claude Code", found: true, chat: true }];
-    const session = (id: string, agent: string | null) => ({ id, agent }) as Session;
-    const sessions = { p: [session("locale", null), session("cli", "claude")] };
-    expect(speakerName(sessions, agents, "locale")).toBe("Willy");
-    expect(speakerName(sessions, agents, "cli")).toBe("Claude Code");
-    expect(speakerName(sessions, agents, "inconnue")).toBe("Willy");
-  });
-
-  it("propose les agents qui peuvent prendre la conversation : tous si elle est vide, sinon le dernier à avoir répondu", () => {
-    const claude = { id: "claude", name: "Claude Code", found: true, chat: true };
-    const codex = { id: "codex", name: "Codex", found: true, chat: false };
-    const reply = (agent?: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, agent });
-    const user: Block = { kind: "user", text: "Salut", attachments: [] };
-    expect(takeOverAgents([], [claude, codex])).toEqual([claude, codex]);
-    // Claude Code a répondu en dernier (on vient de passer au modèle local sans rien lui demander).
-    expect(takeOverAgents([user, reply("claude"), user], [claude, codex])).toEqual([claude]);
-    // Le modèle local a continué : Willy sait le raconter à Claude Code, pas à un agent en terminal.
-    const afterLocal = [user, reply("claude"), user, reply()];
-    expect(takeOverAgents(afterLocal, [claude, codex])).toEqual([claude]);
-    expect(takeOverAgents([user, reply("codex")], [claude, codex])).toEqual([claude, codex]);
-  });
-
   it("retrouve les sessions lancées ensemble sur la même demande", () => {
     const s = (id: string, batch: string | null, created_at: number) => ({ id, project_id: "p", batch, created_at }) as Session;
     const sessions = { p: [s("c", "lot", 3), s("x", null, 2), s("a", "lot", 1), s("y", "autre", 0)] };
@@ -276,26 +245,6 @@ describe("sessionStatus et badgeCount", () => {
     const file = (added: number, removed: number) => ({ path: "f", status: "M", added, removed });
     expect(changeTotals({ branch: "b", base: "x", commits: 0, files: [file(3, 1), file(2, 0)] })).toEqual({ files: 2, added: 5, removed: 1 });
     expect(changeTotals(null)).toEqual({ files: 0, added: 0, removed: 0 });
-  });
-
-  it("prévient avant d'envoyer à un agent CLI une conversation qui a avancé sans lui", () => {
-    const reply = (agent?: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, agent });
-    const user: Block = { kind: "user", text: "Salut", attachments: [] };
-    expect(sharesHistory([], "claude")).toBe(false);
-    expect(sharesHistory([user, reply("claude")], "claude")).toBe(false);
-    expect(sharesHistory([user, reply()], "claude")).toBe(true);
-    expect(sharesHistory([user, reply("claude"), user, reply()], "claude")).toBe(true);
-  });
-
-  it("sait quels agents conversent dans le fil, et lesquels n'ont que leur terminal", () => {
-    const agents = [
-      { id: "claude", name: "Claude Code", found: true, chat: true },
-      { id: "codex", name: "Codex", found: true, chat: false },
-    ];
-    expect(agentChats(agents, "claude")).toBe(true);
-    expect(agentChats(agents, "codex")).toBe(false);
-    expect(agentChats(agents, "disparu")).toBe(false);
-    expect(agentChats(agents, null)).toBe(false);
   });
 
   it("compte une seule fois une session en attente et non lue", () => {

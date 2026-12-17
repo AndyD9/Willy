@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Willy — maquette des bots</title>
+    <!--
+      Maquette de docs/PLAN-bots.md (étape 0), avec le vrai CSS de l'app et des données inventées.
+      Avec `pnpm dev` : http://localhost:1420/docs/maquette-bots.html
+      Le fragment choisit l'écran : #session, #citer, #membres, #fiche, #salon, #superviseur. `?dark` : thème sombre.
+      À supprimer quand les vrais écrans existent.
+    -->
+    <link rel="stylesheet" href="/src/index.css" />
+    <style>
+      /* Une couleur par bot : tuile (bot, bot-fg), fond pâle et encre pour les noms cités. */
+      [data-bot="zabrico"] { --bot: #f2c230; --bot-fg: #18181b; --bot-soft: #fbf1cf; --bot-ink: #7a5b00; }
+      [data-bot="leza"] { --bot: #d97757; --bot-fg: #ffffff; --bot-soft: #fbebe5; --bot-ink: #9a4326; }
+      [data-bot="pelikan"] { --bot: #2f6fd0; --bot-fg: #ffffff; --bot-soft: #e8f0fc; --bot-ink: #1f5fbf; }
+      [data-bot="zandoli"] { --bot: #2f8a5b; --bot-fg: #ffffff; --bot-soft: #e6f4ec; --bot-ink: #1d6b43; }
+      [data-theme="dark"] [data-bot="zabrico"] { --bot-soft: rgb(242 194 48 / 0.16); --bot-ink: #f2c230; }
+      [data-theme="dark"] [data-bot="leza"] { --bot-soft: rgb(217 119 87 / 0.2); --bot-ink: #f0a086; }
+      [data-theme="dark"] [data-bot="pelikan"] { --bot-soft: rgb(59 130 246 / 0.2); --bot-ink: #8ab4f8; }
+      [data-theme="dark"] [data-bot="zandoli"] { --bot-soft: rgb(47 138 91 / 0.26); --bot-ink: #7fd6a6; }
+      .bot { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--bot); color: var(--bot-fg); }
+      .cite { display: inline-flex; align-items: center; height: 1.25rem; padding: 0 0.25rem; border-radius: 0.25rem; background: var(--bot-soft); color: var(--bot-ink); font-weight: 500; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      const svg = (d, c = "") =>
+        `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="icon ${c}" aria-hidden="true">${d}</svg>`;
+      const I = {
+        keyboard: '<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 6.75h.01M8 6.75h.01M11.5 6.75h.01M5 9.5h6"/>',
+        eye: '<path d="M1.5 8S4 3.75 8 3.75 14.5 8 14.5 8 12 12.25 8 12.25 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.75"/>',
+        plus: '<path d="M8 3v10M3 8h10"/>',
+        cross: '<path d="m4 4 8 8M12 4l-8 8"/>',
+        up: '<path d="M8 13V3M4 7l4-4 4 4"/>',
+        stop: '<rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"/>',
+        clip: '<path d="m13 7.5-5 5a3 3 0 0 1-4.5-4.5l5.5-5.5a2 2 0 0 1 3 3l-5.5 5.5a1 1 0 0 1-1.5-1.5l5-5"/>',
+        down: '<path d="m4 6 4 4 4-4"/>',
+        right: '<path d="m6 4 4 4-4 4"/>',
+        home: '<path d="m2.5 7.5 5.5-5 5.5 5V13h-4V9.5h-3V13h-4z"/>',
+        chat: '<path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"/>',
+        robot: '<rect x="2.5" y="5.5" width="11" height="8" rx="1.5"/><path d="M8 5.5V3M6 9h.01M10 9h.01"/>',
+        room: '<path d="M2 3h8v5.5H5.5L3.5 10.5v-2H2zM12 6h2v5.5h-1.5v2l-2-2H7V10.5"/>',
+        branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="4.5" r="1.5"/><path d="M4.5 5v6M11.5 6c0 3-7 2-7 5"/>',
+        file: '<path d="M4 2h5l3 3v9H4z M9 2v3h3"/>',
+        star: '<path d="m8 2 1.8 3.8 4.2.6-3 2.9.7 4.2L8 11.5l-3.7 2 .7-4.2-3-2.9 4.2-.6z"/>',
+        spark: '<path d="M8 2v3M8 11v3M2 8h3M11 8h3M3.8 3.8l2 2M10.2 10.2l2 2M12.2 3.8l-2 2M5.8 10.2l-2 2"/>',
+        check: '<path d="m3.5 8.5 3 3 6-7"/>',
+        more: '<path d="M4 8h.01M8 8h.01M12 8h.01"/>',
+      };
+      // Les quatre bots : silhouettes pleines sur une grille de 24, détails dans la couleur de la tuile.
+      const line = (w, d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      const FACES = {
+        zabrico: '<circle cx="11.5" cy="14.25" r="7.75"/><path d="M11.5 6.25C12 2.75 16 1 20.5 2 19.75 6 15.75 7.75 11.5 6.25z"/><path d="M7 14.25a4.5 4.5 0 0 1 4.5-4.5" fill="none" stroke="var(--bot)" stroke-width="1.75" stroke-linecap="round"/>',
+        leza: line(5, "M14.5 4.75C15.25 8.5 11.5 10 11.5 13.5") + line(2.5, "M11.5 13.5C11.5 18 16.5 17 16.5 20c0 1.75-2 2.25-3.25 1.5") + line(1.75, "M15 8.5l4-.75 1.25 2.75M12.5 8.5 8.75 6.5 7 8.75M12.5 13.5l4 .25 1 2.5M11 13.5l-4 .5-1 2.75"),
+        pelikan: line(4, "M8.25 6C4.5 9 9.5 12.5 6.5 20.5") + '<circle cx="8.5" cy="5.75" r="3.5"/><path d="M10.5 4.5 22.5 8.25C21 15 12.5 17 10.25 9z"/><circle cx="8.75" cy="5.25" r="1" fill="var(--bot)"/><path d="M11.5 7.5l10 1" stroke="var(--bot)" stroke-width="1.25" stroke-linecap="round"/>',
+        zandoli: '<path d="M9.5 12.5C7.5 18 10.5 22.5 15 22c4-.5 5.5-5.25 3.5-10.5z" opacity=".55"/><path d="M22.5 9C20.5 5.75 17.5 5 15.75 4.5 14 2.75 11.5 3.5 10.5 5.25 6 7.25 3 12.5 1.5 21c3.5-4.25 6.5-6.75 10.5-7.5l8.25-1.5c1.75-.25 2.75-1.5 2.25-3z"/><path d="M22 9.75l-6.5.75" stroke="var(--bot)" stroke-width="1.25" stroke-linecap="round"/><circle cx="14" cy="7" r="1.25" fill="var(--bot)"/>',
+      };
+      const BOTS = {
+        zabrico: { name: "Zabrico", ai: "qwen4-35b-a3b", where: "Sur ta machine", role: "Travaille en local, sans rien envoyer dehors." },
+        leza: { name: "Léza", ai: "Claude Code", where: "Abonnement Claude", role: "Écrit et corrige le code." },
+        pelikan: { name: "Pélikan", ai: "Codex", where: "Abonnement ChatGPT", role: "Relit et cherche ce qui manque." },
+        zandoli: { name: "Zandoli", ai: "Venice", where: "Payé à l'usage", role: "Donne un avis franc et des idées." },
+      };
+      const tile = (id, size = "size-8 rounded-md") => `<span class="bot ${size}" data-bot="${id}"><svg viewBox="0 0 24 24" fill="currentColor" class="${size.includes("size-6") ? "size-5" : size.includes("size-10") ? "size-8" : "size-6"}" aria-hidden="true">${FACES[id]}</svg></span>`;
+      const at = (id) => `<span class="cite" data-bot="${id}">@${BOTS[id].name}</span>`;
+
+      // ---------- fil ----------
+      const user = (html) => `<div class="flex justify-end"><div class="max-w-[85%] px-4 py-3 rounded-lg bg-raised text-sm leading-6">${html}</div></div>`;
+      const said = (id, note, html) => `
+        <div class="space-y-2">
+          <div class="flex items-center gap-3">${tile(id)}<span class="text-sm font-semibold">${BOTS[id].name}</span>${note}</div>
+          <div class="pl-11 space-y-4 text-sm leading-6">${html}</div>
+        </div>`;
+      const keys = `<span class="inline-flex items-center gap-1 text-xs text-muted" title="A le clavier : peut modifier les fichiers">${svg(I.keyboard)} clavier</span>`;
+      const reads = `<span class="inline-flex items-center gap-1 text-xs text-faint" title="Sans le clavier : lit et conseille">${svg(I.eye)} lecture</span>`;
+      const steps = (n) => `<button class="inline-flex items-center gap-2 h-6 text-xs text-muted hover:text-fg">${svg(I.right)} ${n}</button>`;
+      const code = (t) => `<code class="font-mono text-xs bg-raised rounded-sm px-1">${t}</code>`;
+      const changes = `
+        <div class="rounded-lg frame p-3">
+          <div class="flex items-center justify-between h-6"><span class="label">Modifications · 1 fichier</span><span class="font-mono text-xs"><span class="text-ok">+6</span> <span class="text-bad">−2</span></span></div>
+          <div class="flex items-center justify-between h-8 font-mono text-xs"><span>src/meteo/export.py</span><span class="h-1 w-12 rounded-full bg-ok"></span></div>
+        </div>`;
+
+      const thread = `
+        ${user(`${at("leza")} l'export CSV range le 29 décembre dans la mauvaise année. Tu corriges ? Ensuite ${at("pelikan")} tu relis le tout.`)}
+        ${said("leza", keys, `${steps("4 étapes · 2 fichiers lus")}
+          <p>L'export prenait le numéro de semaine ISO avec l'année du calendrier. J'utilise maintenant l'année ISO : le 29 décembre 2025 passe bien en semaine 1 de 2026.</p>
+          <p>${at("zabrico")} tu vois un cas que j'oublie ?</p>${changes}`)}
+        ${said("zabrico", reads, `${steps("2 étapes · 1 fichier lu")}
+          <p>Oui, les années à 53 semaines. 2026 en a une, et aucun test ne la couvre. ${at("leza")} ajoute-le dans ${code("tests/test_export.py")}.</p>`)}
+        ${said("leza", keys, `<p class="flex items-center gap-2 text-muted"><span class="mark bg-accent dot-pulse"></span>Écrit ${code("tests/test_export.py")}</p>`)}`;
+
+      // ---------- zone de saisie ----------
+      const member = (id, lead, sup) => `
+        <button class="h-10 pl-2 pr-2 @xl:pr-3 rounded-md flex items-center gap-2 text-xs ${lead ? "bg-raised text-fg font-medium" : "text-muted hover:bg-hover"}" title="${BOTS[id].name} · ${lead ? "a le clavier" : "lecture seule"}">
+          ${tile(id, "size-6 rounded-sm")}<span class="hidden @xl:inline">${BOTS[id].name}</span>${lead ? svg(I.keyboard) : ""}${sup ? svg(I.star, "text-accent-ink") : ""}
+        </button>`;
+      const composer = ({ text, members, lead, sup, running, over = "", round = "", mode = true }) => `
+        <div class="pr-3"><div class="relative w-full max-w-3xl mx-auto px-6 pb-6">
+          ${round}
+          <div class="relative">
+            ${over}
+            <div class="@container rounded-xl frame frame-line-strong bg-bg p-2">
+              <div class="min-h-14 px-2 py-2 text-sm">${text}</div>
+              <div class="flex items-center gap-2">
+                <button class="btn-icon size-10 rounded-md" aria-label="Joindre des fichiers">${svg(I.clip)}</button>
+                <div class="flex items-center gap-1 min-w-0" aria-label="Bots de la conversation">
+                  ${members.map((m) => member(m, m === lead, m === sup)).join("")}
+                  <button class="btn-icon size-10 rounded-md" aria-label="Inviter un bot" title="Inviter un bot">${svg(I.plus)}</button>
+                </div>
+                ${mode ? `<button class="ctl hidden @md:flex items-center gap-2 ml-auto">Auto ${svg(I.down)}</button>` : '<span class="ml-auto"></span>'}
+                <button class="btn ${running ? "btn-on" : "btn-primary"} size-10 px-0 ${mode ? "ml-auto @md:ml-0" : ""}" aria-label="${running ? "Interrompre" : "Envoyer"}">${svg(running ? I.stop : I.up)}</button>
+              </div>
+            </div>
+          </div>
+        </div></div>`;
+      const hint = (t) => `<span class="text-faint">${t}</span>`;
+      const round = `
+        <div class="flex items-center gap-2 h-10 px-2 text-xs text-muted">
+          ${tile("leza", "size-6 rounded-sm")}<span class="text-fg font-medium whitespace-nowrap">Léza<span class="hidden sm:inline"> travaille</span></span>
+          ${svg(I.right, "text-faint")}${tile("pelikan", "size-6 rounded-sm")}<span class="whitespace-nowrap"><span class="hidden sm:inline">ensuite </span>Pélikan</span>
+          <span class="ml-auto font-mono text-faint whitespace-nowrap" title="Réponses déclenchées par des bots depuis ton message">2 / 6 entre bots</span>
+        </div>`;
+
+      const mentionMenu = `
+        <div class="absolute bottom-full left-0 mb-2 w-full menu p-1 z-20">
+          <div class="label px-3 pt-2 pb-1">Bots</div>
+          ${["leza", "pelikan", "zabrico"].map((id, i) => `
+            <button class="w-full flex items-center gap-3 h-10 px-2 rounded-sm text-left ${i === 0 ? "bg-hover" : "hover:bg-hover"}">
+              ${tile(id, "size-6 rounded-sm")}<span class="text-sm font-medium">${BOTS[id].name}</span>
+              <span class="text-xs text-muted truncate">${BOTS[id].role}</span>
+              ${i === 0 ? `<span class="ml-auto text-xs text-muted flex items-center gap-1">${svg(I.keyboard)} clavier</span>` : ""}
+            </button>`).join("")}
+          <button class="w-full flex items-center gap-3 h-10 px-2 rounded-sm text-left hover:bg-hover">
+            <span class="size-6 flex items-center justify-center rounded-sm bg-raised">${svg(I.room)}</span><span class="text-sm font-medium">tous</span><span class="text-xs text-muted">Les 3 bots répondent, l'un après l'autre</span>
+          </button>
+          <div class="sep"></div>
+          <div class="label px-3 pt-1 pb-1">Fichiers</div>
+          ${["src/meteo/export.py", "tests/test_export.py"].map((f) => `<button class="w-full flex items-center gap-3 h-8 px-3 rounded-sm text-left text-xs font-mono text-muted hover:bg-hover">${svg(I.file)} ${f}</button>`).join("")}
+        </div>`;
+
+      const row = (id, state, action) => `
+        <div class="flex items-center gap-3 min-h-14 px-2 rounded-sm">
+          ${tile(id)}
+          <div class="min-w-0 flex-1"><div class="text-sm font-medium">${BOTS[id].name}</div><div class="text-xs text-muted truncate">${state}</div></div>
+          ${action}
+        </div>`;
+      const remove = `<button class="btn-icon" aria-label="Retirer de la conversation" title="Retirer de la conversation">${svg(I.cross)}</button>`;
+      const give = `<button class="btn btn-sm" aria-label="Donner le clavier">${svg(I.keyboard)}<span class="sm:hidden">Clavier</span><span class="hidden sm:inline">Donner le clavier</span></button>`;
+      const membersMenu = `
+        <div class="absolute bottom-full left-0 mb-2 w-full max-w-lg menu p-1 z-20">
+          <div class="label px-3 pt-2 pb-1">Dans la conversation</div>
+          ${row("leza", "Modifie les fichiers · Claude Code", `<span class="inline-flex items-center gap-1 h-8 px-3 text-xs text-muted">${svg(I.keyboard)} A le clavier</span>`)}
+          ${row("zabrico", "Lit et conseille · qwen4-35b-a3b", give + remove)}
+          ${row("pelikan", "Lit et conseille · Codex", give + remove)}
+          <div class="sep"></div>
+          <div class="label px-3 pt-1 pb-1">Inviter</div>
+          ${row("zandoli", "Venice · payé à l'usage", `<button class="btn btn-sm">${svg(I.plus)} Inviter</button>`)}
+          <p class="px-3 pt-1 pb-2 text-xs text-muted">Un bot en ligne reçoit le compte rendu de la conversation : elle sort de ta machine.</p>
+        </div>`;
+
+      // ---------- salon ----------
+      const proposal = `
+        <div class="card p-2">
+          <div class="p-2 space-y-3">
+            <div class="label">Session proposée</div>
+            <div><div class="text-base font-semibold">Export CSV par morceaux</div>
+            <p class="text-sm text-muted">Écrire ligne par ligne au lieu de tout garder en mémoire, puis mesurer sur un an de relevés.</p></div>
+            <div class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted">
+              <span class="flex items-center gap-2">${svg(I.keyboard)} ${tile("leza", "size-6 rounded-sm")} Léza écrit</span>
+              <span class="flex items-center gap-2">${svg(I.eye)} ${tile("pelikan", "size-6 rounded-sm")} Pélikan relit</span>
+              <span class="flex items-center gap-2">${svg(I.branch)} Sur sa propre branche</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-2">
+            <button class="btn btn-primary">Lancer la session</button><button class="btn">Modifier</button><button class="btn btn-ghost">Ignorer</button>
+          </div>
+        </div>`;
+      const done = `
+        <button class="w-full flex items-center gap-3 px-3 py-2 rounded-lg frame bg-panel text-left hover:bg-hover">
+          <span class="tile tile-g size-8 rounded-sm">${svg(I.check)}</span>
+          <span class="min-w-0 flex-1"><span class="block text-sm font-medium truncate">Semaine ISO dans l'export</span><span class="block text-xs text-muted truncate">Terminée par Léza, relue par Pélikan · 2 fichiers, 16 tests passent</span></span>
+          ${svg(I.right, "text-faint")}
+        </button>`;
+      const salon = `
+        ${done}
+        ${user(`${at("leza")} ${at("pelikan")} l'export d'une année entière met le Mac à genoux. Une idée ?`)}
+        ${said("leza", "", `<p>Tous les relevés sont chargés avant d'écrire la première ligne. Il suffit d'écrire au fur et à mesure : la mémoire ne dépend plus de la durée demandée.</p>`)}
+        ${said("pelikan", "", `<p>D'accord avec Léza. Garde l'ordre des colonnes actuel, des tableurs s'appuient dessus. Je propose d'en faire une session.</p>${proposal}`)}`;
+
+      const live = `
+        <div class="card p-2">
+          <div class="p-2 space-y-3">
+            <div class="flex items-center justify-between gap-3"><span class="label">Session lancée par Pélikan</span><span class="pill pill-y">En cours</span></div>
+            <div><div class="text-base font-semibold">Export CSV par morceaux</div><p class="text-sm text-muted">Léza écrit, Zabrico relit. Étape 2 sur 4 : mesurer la mémoire.</p></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-2"><button class="btn">Ouvrir</button><button class="btn btn-ghost">Reprendre la main</button><span class="ml-auto px-2 font-mono text-xs text-faint">1 / 5 lancements</span></div>
+        </div>`;
+      const asks = `
+        <div class="card p-2">
+          <div class="p-2 space-y-2"><div class="label">Accord demandé · Export CSV par morceaux</div><pre class="font-mono text-xs leading-5 whitespace-pre-wrap">python -m pytest tests/test_export.py</pre></div>
+          <div class="flex flex-wrap gap-2 pt-2"><button class="btn btn-primary">Autoriser</button><button class="btn">Refuser</button></div>
+        </div>`;
+      const supervised = `
+        ${user(`${at("pelikan")} occupe-toi de l'export qui prend toute la mémoire, je reviens ce soir.`)}
+        ${said("pelikan", `<span class="inline-flex items-center gap-1 text-xs text-muted">${svg(I.star)} superviseur</span>`, `<p>Je le confie à Léza, sur une branche à part. Zabrico relira avant que je te fasse le bilan.</p>${live}${asks}`)}`;
+
+      // ---------- fiche ----------
+      const setting = (label, help, control) => `
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 min-h-14 py-2"><div class="flex-1 min-w-48"><div class="text-sm font-medium">${label}</div>${help ? `<div class="text-xs text-muted">${help}</div>` : ""}</div><div class="w-full @xl:w-72">${control}</div></div>`;
+      const select = (v) => `<button class="field flex items-center justify-between text-left">${v} ${svg(I.down, "text-faint")}</button>`;
+      const fiche = `
+        <div class="@container max-w-3xl mx-auto w-full px-6 py-6 space-y-6">
+          <div><h2 class="text-lg font-semibold">Bots</h2><p class="text-sm text-muted">Chaque bot a son IA et son rôle. Invite-les dans une session ou dans le salon d'un projet.</p></div>
+          <div class="grid grid-cols-1 @md:grid-cols-2 gap-2">
+            ${Object.entries(BOTS).map(([id, b]) => `
+              <button class="flex items-center gap-3 p-3 rounded-lg frame text-left ${id === "leza" ? "frame-fg" : "hover:bg-hover"}" ${id === "leza" ? 'aria-current="true"' : ""}>
+                ${tile(id, "size-10 rounded-md")}<span class="min-w-0"><span class="block text-sm font-semibold">${b.name}</span><span class="block text-xs text-muted truncate">${b.ai} · ${b.where}</span></span>
+              </button>`).join("")}
+          </div>
+          <div class="rounded-2xl frame frame-edge px-4 py-2 rules">
+            ${setting("Nom", "C'est aussi ce que tu tapes après @", `<div class="field flex items-center">Léza</div>`)}
+            ${setting("IA", "Connectée sur ton abonnement Claude", select("Claude Code"))}
+            ${setting("Modèle", "", select("Celui de Claude Code"))}
+            <div class="py-3 space-y-2"><div class="text-sm font-medium">Rôle</div>
+              <div class="rounded-md border border-line-strong px-3 py-2 text-sm leading-6">Tu écris et corriges le code. Va au plus simple, garde le style du projet et lance les tests avant de dire que c'est fini. Si un choix engage la suite, demande l'avis d'un autre bot avant de le faire.</div>
+              <div class="text-xs text-muted">Envoyé à Léza au début de chaque conversation.</div></div>
+            <div class="flex items-center justify-between min-h-14 gap-3"><span class="pill pill-g">IA connectée</span><button class="btn btn-sm">Essayer</button></div>
+          </div>
+        </div>`;
+
+      // ---------- cadre ----------
+      const nav = (icon, label, count, on) => `<button class="nav" ${on ? 'aria-current="page"' : ""}>${svg(I[icon])}<span class="flex-1">${label}</span>${count ? `<span class="font-mono text-xs text-faint">${count}</span>` : ""}</button>`;
+      const sidebar = (scene) => `
+        <aside class="hidden lg:flex w-64 shrink-0 flex-col gap-1 p-3">
+          <div class="flex items-center gap-3 h-10 px-2 mb-3"><span class="brand size-8 rounded-md text-xs">W</span><span class="font-semibold text-base">Willy</span></div>
+          ${nav("home", "Accueil")}${nav("chat", "Sessions", 4, ["session", "citer", "membres"].includes(scene))}${nav("robot", "Assistant", 3)}
+          <div class="px-3 pt-6 pb-1 text-xs text-faint">Dossiers</div>
+          <button class="nav"><span class="size-4 flex items-center justify-center"><span class="mark bg-accent"></span></span><span class="flex-1">meteo-cli</span></button>
+          <button class="nav pl-10" ${scene === "salon" ? 'aria-current="page"' : ""}>${svg(I.room)}<span class="flex-1">Salon</span>${scene === "salon" ? "" : '<span class="mark bg-fg" title="Nouveau message"></span>'}</button>
+          <button class="nav"><span class="size-4 flex items-center justify-center"><span class="mark bg-info"></span></span><span class="flex-1">notes-recherche</span></button>
+          <div class="px-3 pt-6 pb-1 text-xs text-faint">Outils</div>
+          ${nav("spark", "Bots", 4, scene === "fiche")}
+        </aside>`;
+      const header = (title, tags) => `
+        <header class="shrink-0 flex items-center gap-3 min-h-14 px-4 py-2 rule-b"><h1 class="text-base font-semibold truncate">${title}</h1>${tags}<button class="btn-icon size-10 rounded-md ml-auto" aria-label="Plus d'actions">${svg(I.more)}</button></header>`;
+      const tag = (html) => `<span class="hidden sm:inline-flex items-center gap-2 h-6 px-2 rounded-sm frame font-mono text-xs text-muted whitespace-nowrap">${html}</span>`;
+      const flow = (html) => `<div class="flex-1 min-h-0 overflow-y-scroll flex flex-col-reverse"><div class="max-w-3xl w-full mx-auto px-6 py-6 space-y-6 mb-auto">${html}</div></div>`;
+
+      const all = ["zabrico", "leza", "pelikan"];
+      const sessionHead = header("Semaine ISO dans l'export", tag('<span class="mark bg-accent"></span>meteo-cli') + tag(`${svg(I.branch)}willy/semaine-iso`));
+      const SCENES = {
+        session: ["Session à trois", () => sessionHead + flow(thread) + composer({ text: hint("Ton message passera avant Pélikan"), members: all, lead: "leza", running: true, round })],
+        citer: ["Citer avec @", () => sessionHead + flow(thread) + composer({ text: `<span>@</span><span class="inline-block w-px h-4 align-middle bg-fg"></span>`, members: all, lead: "leza", over: mentionMenu })],
+        membres: ["Gérer les bots", () => sessionHead + flow(thread) + composer({ text: hint("Demande quelque chose à Léza, ou @ pour citer un bot"), members: all, lead: "leza", over: membersMenu })],
+        fiche: ["Fiche d'un bot", () => `<div class="flex-1 min-h-0 overflow-auto">${fiche}</div>`],
+        salon: ["Salon du projet", () => header("Salon", tag('<span class="mark bg-accent"></span>meteo-cli')) + flow(salon) + composer({ text: hint("Parle à tes bots de meteo-cli, @ pour en citer un"), members: ["leza", "pelikan", "zabrico", "zandoli"], mode: false })],
+        superviseur: ["Bot superviseur", () => header("Salon", tag('<span class="mark bg-accent"></span>meteo-cli') + tag(`${svg(I.star)}Pélikan supervise`)) + flow(supervised) + composer({ text: hint("Parle à tes bots de meteo-cli, @ pour en citer un"), members: ["leza", "pelikan", "zabrico", "zandoli"], sup: "pelikan", mode: false })],
+      };
+
+      const root = document.documentElement;
+      if (new URLSearchParams(location.search).has("dark")) root.dataset.theme = "dark";
+      function draw() {
+        const scene = SCENES[location.hash.slice(1)] ? location.hash.slice(1) : "session";
+        document.getElementById("root").innerHTML = `
+          <div class="h-full flex flex-col">
+            <nav class="shrink-0 flex items-center gap-1 px-3 h-10 overflow-x-auto bg-fg text-bg text-xs" aria-label="Écrans de la maquette">
+              <span class="font-mono px-2 opacity-70">Maquette</span>
+              ${Object.entries(SCENES).map(([id, [label]]) => `<a href="#${id}" class="h-8 px-3 flex items-center rounded-sm whitespace-nowrap ${id === scene ? "bg-bg text-fg font-medium" : "hover:bg-bg/15"}">${label}</a>`).join("")}
+              <button id="theme" class="ml-auto h-8 px-3 rounded-sm whitespace-nowrap hover:bg-bg/15">Clair / sombre</button>
+            </nav>
+            <div class="flex-1 min-h-0 flex">${sidebar(scene)}
+              <main class="flex-1 min-w-0 flex flex-col m-3 lg:ml-0 rounded-xl frame frame-edge bg-bg overflow-hidden">${SCENES[scene][1]()}</main>
+            </div>
+          </div>`;
+        document.getElementById("theme").onclick = () => {
+          root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+        };
+      }
+      addEventListener("hashchange", draw);
+      draw();
+    </script>
+  </body>
+</html>

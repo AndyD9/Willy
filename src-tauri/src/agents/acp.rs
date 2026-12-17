@@ -1,9 +1,9 @@
 //! Conversation avec un agent CLI par l'Agent Client Protocol (ACP, https://agentclientprotocol.com),
 //! dans le fil de la session : JSON-RPC, une ligne par message, sur l'entrée et la sortie du CLI.
-//! C'est la route de Gemini CLI (`gemini --acp`) ; celle de Claude Code est dans `chat.rs`.
+//! C'est la route d'un CLI qui parle ce protocole (Gemini CLI, `gemini --acp`) ; celle de Claude Code est dans `chat.rs`.
 //!
 //! Le CLI met une dizaine de secondes à démarrer : son processus reste ouvert d'un tour à l'autre
-//! (`Connections`, un par session). Après un redémarrage de Willy, sa conversation est rechargée
+//! (`Connections`, un par bot et par session). Après un redémarrage de Willy, sa conversation est rechargée
 //! (`session/load`) ; s'il l'a perdue, il en ouvre une nouvelle et reçoit le compte rendu de tout
 //! ce qui s'est dit (`relay.rs`).
 //!
@@ -200,7 +200,7 @@ impl Translator {
     }
 
     /// Fin du tour : la réponse en cours est fermée, et un outil resté sans résultat (tour
-    /// arrêté, agent tué) en reçoit un, pour que la conversation reste lisible par un autre moteur.
+    /// arrêté, agent tué) en reçoit un, pour que la conversation reste lisible par un autre bot.
     pub fn finish(&mut self) -> Vec<Step> {
         let mut steps = self.flush();
         let mut open: Vec<(&String, &mut (String, bool))> = self.tools.iter_mut().filter(|(_, (_, done))| !done).collect();
@@ -305,29 +305,37 @@ fn option_for(options: &Value, allow: bool) -> Option<String> {
 
 // ---------- connexion ----------
 
-/// Les agents ouverts : un processus par session, gardé d'un tour à l'autre.
+/// Les agents ouverts : un processus par bot dans chaque session, gardé d'un tour à l'autre.
 #[derive(Default)]
-pub struct Connections(Mutex<HashMap<String, Arc<tokio::sync::Mutex<Connection>>>>);
+pub struct Connections(Mutex<HashMap<(String, String), Shared>>);
+
+type Shared = Arc<tokio::sync::Mutex<Connection>>;
+
+/// La session et le bot du tour.
+fn place(ctx: &Ctx) -> (String, String) {
+    (ctx.session_id.clone(), ctx.bot.clone())
+}
 
 impl Connections {
-    fn get(&self, session_id: &str) -> Option<Arc<tokio::sync::Mutex<Connection>>> {
-        self.0.lock().unwrap().get(session_id).cloned()
+    fn get(&self, ctx: &Ctx) -> Option<Shared> {
+        self.0.lock().unwrap().get(&place(ctx)).cloned()
     }
 
-    fn put(&self, session_id: &str, connection: Connection) -> Arc<tokio::sync::Mutex<Connection>> {
+    fn put(&self, ctx: &Ctx, connection: Connection) -> Shared {
         let shared = Arc::new(tokio::sync::Mutex::new(connection));
-        self.0.lock().unwrap().insert(session_id.to_string(), shared.clone());
+        self.0.lock().unwrap().insert(place(ctx), shared.clone());
         shared
     }
 
-    /// Ferme l'agent de la session : son processus s'arrête (dès la fin du tour en cours).
-    pub fn close(&self, session_id: &str) {
-        self.0.lock().unwrap().remove(session_id);
+    /// Ferme les agents de la session, ou celui d'un seul bot : leur processus s'arrête (dès la fin
+    /// du tour en cours).
+    pub fn close(&self, session_id: &str, bot: Option<&str>) {
+        self.0.lock().unwrap().retain(|(s, b), _| s != session_id || bot.is_some_and(|bot| bot != b));
     }
 }
 
 pub struct Connection {
-    /// Agent qui tourne (une session peut en changer).
+    /// Agent qui tourne (un bot peut en changer dans les réglages).
     agent: String,
     /// Tué quand la connexion est lâchée.
     child: Child,
@@ -409,14 +417,9 @@ fn rpc_error(error: &Value) -> String {
     error["data"]["details"].as_str().or_else(|| error["message"].as_str()).unwrap_or("erreur inconnue").to_string()
 }
 
-/// Clé du réglage où Willy garde l'id de la conversation que l'agent tient pour cette session.
-fn session_key(session_id: &str, agent: &str) -> String {
-    format!("agent_session:{session_id}:{agent}")
-}
-
-/// Lance l'agent et ouvre sa conversation. Le booléen dit s'il se souvient de la conversation
-/// de cette session (rechargée) ; sinon elle est nouvelle pour lui.
-async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<(Connection, bool)> {
+/// Lance l'agent et ouvre sa conversation : celle qu'il tenait pour cette session, ou une neuve
+/// (dont il ne sait alors rien, voir `Store::set_conversation`).
+async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
     let found = agent.clone();
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
     let program = tokio::task::spawn_blocking(move || super::chat_program(&found)).await??;
@@ -468,30 +471,30 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<(Connection, bool)> {
         bail!("{name} parle une autre version d'ACP ({}) que Willy ({PROTOCOL}).", hello["protocolVersion"]);
     }
     let cwd = ctx.root.to_string_lossy().to_string();
-    let key = session_key(&ctx.session_id, &agent.id);
+    let store = &ctx.state.store;
     let mut opened = None;
-    if let Some(saved) = ctx.state.store.kv_get(&key)?.filter(|_| hello["agentCapabilities"]["loadSession"] == true) {
+    if let Some(saved) = store.memory(&ctx.session_id, &ctx.bot)?.conversation.filter(|_| hello["agentCapabilities"]["loadSession"] == true) {
         let id = conn.call("session/load", json!({ "sessionId": saved, "cwd": cwd, "mcpServers": [] })).await?;
         // Il a pu la perdre (conversation effacée de son côté) : une nouvelle prendra sa place.
         if let Ok(result) = conn.answer(id, OPEN, name).await {
             conn.session = saved;
-            opened = Some((result, true));
+            opened = Some(result);
         }
     }
-    let (result, remembers) = match opened {
+    let result = match opened {
         Some(opened) => opened,
         None => {
             let id = conn.call("session/new", json!({ "cwd": cwd, "mcpServers": [] })).await?;
             let result = conn.answer(id, OPEN, name).await.map_err(|e| anyhow!(login_hint(agent, &format!("{e:#}"))))?;
             conn.session = result["sessionId"].as_str().ok_or_else(|| anyhow!("{name} n'a pas ouvert de conversation."))?.to_string();
-            ctx.state.store.kv_set(&key, &conn.session)?;
-            (result, false)
+            store.set_conversation(&ctx.session_id, &ctx.bot, &conn.session)?;
+            result
         }
     };
     let modes = &result["modes"];
     conn.modes = modes["availableModes"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect();
     conn.mode = modes["currentModeId"].as_str().map(String::from);
-    Ok((conn, remembers))
+    Ok(conn)
 }
 
 /// Une erreur d'ouverture, avec la marche à suivre quand l'agent demande une connexion.
@@ -513,13 +516,12 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
     let store = &ctx.state.store;
     let history = store.history(&ctx.session_id)?;
     let mut prompt = super::chat::prompt_text(&text, &attachments);
-    let user =
-        Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
-    say(ctx, &user, sent_id)?;
+    let user = Message { role: "user".into(), content: text.clone(), attachments, ..Default::default() };
+    let said = say(ctx, &user, sent_id)?;
     store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
 
-    // L'agent déjà ouvert pour cette session, s'il tourne encore ; sinon il est lancé.
-    let mut shared = ctx.state.acp.get(&ctx.session_id);
+    // L'agent déjà ouvert pour ce bot, s'il tourne encore ; sinon il est lancé.
+    let mut shared = ctx.state.acp.get(ctx);
     let usable = match &shared {
         Some(open) => {
             let mut conn = open.lock().await;
@@ -530,48 +532,40 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
     if !usable {
         shared = None;
     }
-    let (shared, remembers) = match shared {
-        Some(shared) => (shared, true),
+    let shared = match shared {
+        Some(shared) => shared,
         None => {
-            let (conn, remembers) = tokio::select! {
+            let conn = tokio::select! {
                 opened = open(ctx, agent) => opened?,
                 _ = ctx.cancel.cancelled() => bail!("interrompu"),
             };
-            (ctx.state.acp.put(&ctx.session_id, conn), remembers)
+            ctx.state.acp.put(ctx, conn)
         }
     };
     let mut conn = shared.lock().await;
 
     // Ce qu'il a manqué : la suite de la conversation menée sans lui, ou toute la conversation
-    // s'il ne s'en souvient plus (ni enregistré ni affiché).
-    let relay = if remembers { super::relay::relay(&history, &agent.id, true) } else { super::relay::whole(&history) };
-    if let Some(relay) = relay {
+    // s'il a dû en ouvrir une neuve (ni enregistré ni affiché).
+    if let Some(relay) = super::relay::relay(&ctx.settings, &history, store.memory(&ctx.session_id, &ctx.bot)?.seen) {
         prompt.insert_str(0, &relay.text);
-        let message = format!(
-            "{} reçoit avec ton message un compte rendu de ce qui s'est passé sans lui ({} messages).",
-            agent.name, relay.messages
-        );
-        ctx.emit(None, AgentEvent::Notice { message });
+        super::relay::announce(ctx, &relay);
     }
 
-    let outcome = converse(ctx, agent, &mut conn, &prompt).await;
+    let outcome = converse(ctx, agent, &mut conn, &prompt, said).await;
     if !conn.alive() {
-        ctx.state.acp.close(&ctx.session_id);
+        ctx.state.acp.close(&ctx.session_id, Some(&ctx.bot));
     }
     outcome
 }
 
-fn apply(ctx: &Ctx, agent: &ExternalAgent, steps: Vec<Step>) -> Result<()> {
+fn apply(ctx: &Ctx, steps: Vec<Step>) -> Result<()> {
     for step in steps {
         match step {
             Step::Emit(event) => ctx.emit(None, event),
             Step::Keep(pictures) => {
                 crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
             }
-            Step::Store(mut message, event) => {
-                message.agent = Some(agent.id.clone());
-                ctx.record(None, &message, event)?;
-            }
+            Step::Store(message, event) => super::record_own(ctx, None, &message, event)?,
             Step::Plan(items) => {
                 ctx.state.store.set_plan(&ctx.session_id, &items)?;
                 ctx.emit(None, AgentEvent::Plan { items });
@@ -581,8 +575,9 @@ fn apply(ctx: &Ctx, agent: &ExternalAgent, steps: Vec<Step>) -> Result<()> {
     Ok(())
 }
 
-/// Envoie la demande et suit la réponse de l'agent jusqu'à la fin du tour.
-async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, prompt: &str) -> Result<()> {
+/// Envoie la demande (le message `said` de la session) et suit la réponse de l'agent jusqu'à la fin
+/// du tour.
+async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, prompt: &str, said: i64) -> Result<()> {
     let name = &agent.name;
     // Le mode de la session Willy, si l'agent le propose et n'y est pas déjà.
     let mode = mode_for(&crate::agent::permission_mode(ctx));
@@ -596,6 +591,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
 
     let content = json!([{ "type": "text", "text": prompt }]);
     let asked = conn.call("session/prompt", json!({ "sessionId": conn.session, "prompt": content })).await?;
+    super::told(ctx, said)?;
     let mut translator = Translator::new(&ctx.root);
     let mut stopping = false;
     let stopped = loop {
@@ -618,11 +614,11 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
             break result;
         }
         match message["method"].as_str() {
-            Some("session/update") => apply(ctx, agent, translator.update(&message["params"]["update"]))?,
+            Some("session/update") => apply(ctx, translator.update(&message["params"]["update"]))?,
             Some("session/request_permission") => {
                 let params = &message["params"];
                 let (steps, tool, title, detail) = translator.asked(&params["toolCall"]);
-                apply(ctx, agent, steps)?;
+                apply(ctx, steps)?;
                 let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&tool));
                 let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
                 let allowed = always || ask_permission_for(ctx, None, call, &tool, title, detail).await.is_ok();
@@ -635,7 +631,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
             _ => conn.refuse(&message).await?,
         }
     };
-    apply(ctx, agent, translator.finish())?;
+    apply(ctx, translator.finish())?;
     if ctx.cancel.is_cancelled() {
         bail!("interrompu");
     }

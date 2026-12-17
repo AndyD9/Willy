@@ -1,9 +1,11 @@
 // Les actions de la palette de commandes (⌘K), selon ce qui est ouvert.
-import type { AgentInfo, Project, Space } from "./api";
+import type { Project, Space } from "./api";
+import type { Lead, LeadChoice } from "./bots";
 import { MOD } from "./components/Kbd";
 import type { PaletteAction } from "./components/CommandPalette";
 import { Book, Branch, Chat as ChatIcon, Clock, Diff, Folder, Frames, Gear, ListCheck, Pencil, Plus, Refresh, Stop, Terminal as TermIcon } from "./components/icons";
 import type { OpenSession } from "./openSession";
+import { BotFace } from "./speaker";
 
 interface Options {
   open: OpenSession | null;
@@ -13,13 +15,13 @@ interface Options {
   assistant: boolean;
   /** Un objectif de l'Assistant est en cours. */
   objectiveActive: boolean;
-  /** Agents CLI trouvés sur le poste. */
-  installed: AgentInfo[];
+  /** Qui peut mener une nouvelle session, à part le bot du modèle local. */
+  leads: LeadChoice[];
   showTerminal: boolean;
   showCanvas: boolean;
   version: string;
   run: {
-    newSession: (projectId: string, isolated?: boolean, agent?: string | null) => void;
+    newSession: (projectId: string, isolated?: boolean, lead?: Lead) => void;
     newChat: () => void;
     newObjective: () => void;
     stopAll: () => void;
@@ -34,7 +36,7 @@ interface Options {
   };
 }
 
-export function paletteActions({ open, projects, space, assistant, objectiveActive, installed, showTerminal, showCanvas, version, run }: Options): PaletteAction[] {
+export function paletteActions({ open, projects, space, assistant, objectiveActive, leads, showTerminal, showCanvas, version, run }: Options): PaletteAction[] {
   const actions: PaletteAction[] = [];
   const here = (open && !open.chat ? open.project : undefined) ?? projects[0];
   if (assistant) {
@@ -47,12 +49,12 @@ export function paletteActions({ open, projects, space, assistant, objectiveActi
   if (here) {
     actions.push({ id: "new", label: `Nouvelle session dans ${here.name}`, icon: <Plus />, hint: space === "code" ? `${MOD}N` : undefined, run: () => run.newSession(here.id) });
     if (here.is_git) actions.push({ id: "new-iso", label: `Nouvelle session isolée dans ${here.name}`, icon: <Branch />, run: () => run.newSession(here.id, true) });
-    for (const a of installed)
+    for (const l of leads)
       actions.push({
-        id: `new-agent-${a.id}`,
-        label: `Nouvelle session avec ${a.name} dans ${here.name}`,
-        icon: <TermIcon />,
-        run: () => run.newSession(here.id, here.is_git, a.id),
+        id: `new-with-${l.name}`,
+        label: `Nouvelle session avec ${l.name} dans ${here.name}`,
+        icon: l.face ? <BotFace face={l.face} tinted /> : <TermIcon />,
+        run: () => run.newSession(here.id, here.is_git, l.lead),
       });
   }
   for (const p of projects)

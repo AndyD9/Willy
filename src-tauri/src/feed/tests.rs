@@ -1,7 +1,7 @@
 use super::*;
 
 fn env(event: AgentEvent) -> EventEnvelope {
-    EventEnvelope { session_id: "s".into(), parent: None, event }
+    EventEnvelope { session_id: "s".into(), parent: None, bot: None, event }
 }
 
 fn text(t: &str) -> EventEnvelope {

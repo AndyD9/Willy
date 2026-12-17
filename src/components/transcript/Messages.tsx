@@ -185,11 +185,11 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
 }
 
 /**
- * En-tête des réponses d'un même auteur (Willy, ou l'agent CLI `agent`), pour les distinguer des
- * messages de l'utilisateur et les unes des autres quand le moteur a changé.
+ * En-tête des réponses d'un même bot, pour les distinguer des messages de l'utilisateur et de celles
+ * des autres bots.
  */
-export function AgentHeader({ agent }: { agent: string | null }) {
-  const speaker = useSpeakerOf(agent);
+export function BotHeader({ bot }: { bot: string | null }) {
+  const speaker = useSpeakerOf(bot);
   return (
     <div className="flex items-center gap-3">
       <SpeakerBadge speaker={speaker} />

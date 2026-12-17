@@ -334,6 +334,7 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
     let next = store.create_session(&old.project_id)?;
     let seed = || -> Result<()> {
         store.add_message(&next.id, None, &compact::handoff_message(&summary, &compact::facts_text(&facts), history.len()))?;
+        store.copy_bots(&old.id, &next.id)?;
         store.set_plan(&next.id, &facts.plan)?;
         store.set_pins(&next.id, &facts.pins)?;
         store.set_carried_files(&next.id, &facts.files_changed)?;

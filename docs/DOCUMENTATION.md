@@ -260,13 +260,21 @@ commande et affiche sa sortie, pour examiner la machine) :
 cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
 ```
 
-## Choisir qui travaille : le modèle local ou un agent CLI
+## Choisir qui répond : les bots
 
-Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
-la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
-OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
-quand le projet est un dépôt git. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui l'embarque,
-quand il n'est pas dans le PATH ou que son installation npm est incomplète.
+Un **bot** est une voix avec un nom, une couleur et un pictogramme, reliée à une IA :
+
+| Bot | IA |
+|---|---|
+| **Zabrico** | le modèle local, par la boucle de Willy |
+| **Léza** | Claude, par Claude Code, sur ton abonnement |
+
+Une nouvelle session est menée par Zabrico. Le menu sous la zone de saisie propose les modèles
+locaux, Léza si Claude Code est installé, et, tant que la session est vide, les agents CLI qui n'ont
+que leur terminal (Codex, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
+une copie isolée quand le projet est un dépôt git. Chaque réponse garde le nom de son bot. Dans
+l'Assistant, c'est toujours Willy qui répond. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui
+l'embarque, quand il n'est pas dans le PATH ou que son installation npm est incomplète.
 
 L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
@@ -277,36 +285,32 @@ Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, 
 comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
 le borne pas au dossier de la session.
 
-**Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
+**Léza répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
 mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
 toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
 continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
 le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
-`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Claude Code mène.
+`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Léza mène.
 
-**Changer de moteur en cours de conversation** : entre deux tours, choisis un modèle local dans le
-même menu et il reprend la conversation où Claude Code l'a laissée, avec tout ce qui a été lu et
-fait. Chaque réponse garde le nom et la pastille de celui qui l'a écrite.
+**Changer de bot en cours de conversation** : entre deux tours, choisis un modèle local dans le même
+menu et Zabrico reprend la conversation où Léza l'a laissée, avec tout ce qui a été lu et fait.
 
-Dans l'autre sens, Claude Code peut prendre une conversation commencée ou continuée par le modèle
-local. Il garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message,
-Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils
-appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
+Dans l'autre sens, Léza peut prendre une conversation commencée ou continuée par Zabrico. Claude Code
+garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
+envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils appelés, les
+fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
 
-**Comparer plusieurs moteurs** : dans une session encore vide d'un projet git, « Comparer » (sous la
-zone de saisie) envoie ta prochaine demande en même temps aux moteurs que tu choisis (le modèle
-local, Claude Code, Gemini CLI), chacun dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
-ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le travail de la session
-choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
-et propose de supprimer les autres.
+**Comparer plusieurs bots** : dans une session encore vide d'un projet git, « Comparer » (sous la
+zone de saisie) envoie ta prochaine demande en même temps aux bots que tu choisis, chacun dans sa
+session isolée, sur sa propre branche. « Comparer N bots », en haut de la session, montre ensuite ce
+que chacun a modifié et en combien de temps. « Garder » commite le travail de la session choisie,
+fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change) et propose
+de supprimer les autres.
 
-**Gemini CLI** répond lui aussi dans le fil, par l'Agent Client Protocol (`gemini --acp`) : mêmes
-cartes, mêmes demandes d'autorisation, mêmes bascules et comparaisons que Claude Code. Son premier
-message met une dizaine de secondes à partir, le temps que le CLI démarre ; Willy le garde ensuite
-ouvert pour la session. **Pas encore essayé avec un vrai compte Gemini** : vérifié avec un faux
-agent et le démarrage du vrai CLI seulement.
+**Gemini CLI** n'est plus proposé : Google en a coupé l'accès aux abonnements personnels, et
+l'interdit par une app tierce. Une conversation qu'il a déjà menée garde son bot.
 
-Changer de moteur, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
+Changer de bot, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
 pas encore dans la fenêtre de Willy.
 
 **Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
@@ -347,9 +351,9 @@ src/                     Interface React + Tailwind
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
-                         ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
-                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
-                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages : sections à gauche,
+                         ComposerFooter (qui répond, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
+                         CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
                          ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie),
                          AppDialogs (toutes les fenêtres), NoSession (aucune session ouverte)
@@ -367,10 +371,12 @@ src-tauri/src/           Cœur en Rust
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
                          événements de Willy, ses demandes d'autorisation
-  agents/acp.rs          Gemini CLI dans le fil : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
-                         la sortie du CLI), un processus gardé ouvert par session
-  agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
-  batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
+  bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
+                         que chacun en sait de son côté : store/members.rs
+  agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
+                         la sortie du CLI), un processus gardé ouvert par bot et par session
+  agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
+  batch.rs               Une demande chez plusieurs bots : une session isolée par bot, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session, d'où que vienne la demande ; message en attente
                          pendant un tour

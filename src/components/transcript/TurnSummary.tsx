@@ -51,9 +51,9 @@ export function ChangesCard({ tools }: { tools: ToolBlock[] }) {
   const added = rows.reduce((n, r) => n + r.added, 0);
   const removed = rows.reduce((n, r) => n + r.removed, 0);
   return (
-    <section aria-label="Fichiers modifiés pendant ce tour" className="rounded-xl frame p-2">
+    <section aria-label="Fichiers modifiés pendant ce tour" className="@container rounded-xl frame p-2">
       <div className="flex items-center gap-2 h-8 px-2">
-        <h3 className="label flex-1">
+        <h3 className="label flex-1 truncate">
           Modifications · {rows.length} fichier{rows.length > 1 ? "s" : ""}
         </h3>
         <span className="font-mono text-xs" title="D'après les écritures de ce tour">
@@ -69,7 +69,7 @@ export function ChangesCard({ tools }: { tools: ToolBlock[] }) {
           className="w-full flex items-center gap-3 h-10 px-2 rounded-md text-left hover:bg-hover disabled:hover:bg-transparent"
         >
           <span className="flex-1 min-w-0 font-mono text-xs truncate">{r.path}</span>
-          <span className="flex gap-1 w-24 shrink-0" aria-hidden="true">
+          <span className="hidden @sm:flex gap-1 w-24 shrink-0" aria-hidden="true">
             {r.added > 0 && <span className="h-1 rounded-full bg-ok" style={{ width: `${(r.added / max) * 100}%` }} />}
             {r.removed > 0 && <span className="h-1 rounded-full bg-bad" style={{ width: `${(r.removed / max) * 100}%` }} />}
           </span>

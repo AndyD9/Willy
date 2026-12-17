@@ -207,11 +207,12 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
             let store = Store::open(&dir.join("t.db")).unwrap();
             let mut settings = test_settings();
             settings.agents.push(agent.clone());
+            settings.bots.push(crate::bots::Bot::for_agent(&agent));
             settings.permission_mode = "manual".into();
             store.save_settings(&settings).unwrap();
             let project = store.add_project(dir.to_str().unwrap()).unwrap();
             let session = store.create_session(&project.id).unwrap();
-            store.set_agent(&session.id, Some("faux"), None).unwrap();
+            store.choose_only(&session.id, "faux").unwrap();
             let state = Arc::new(AppState::new(store, dir.clone()));
             Fixture { dir, state, agent, session: session.id, events: Arc::default() }
         }
@@ -243,6 +244,7 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
                 emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
                 state: self.state.clone(),
                 session_id: self.session.clone(),
+                bot: self.state.store.session(&self.session).unwrap().lead.unwrap(),
                 root: self.dir.clone(),
                 settings: self.state.store.settings().unwrap(),
                 cancel: CancellationToken::new(),
@@ -320,7 +322,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         assert_eq!(roles, ["user", "assistant", "assistant", "tool", "assistant"]);
         assert_eq!(stored[2].message.tool_calls[0].name, "read_file");
         let session = f.state.store.session(&f.session).unwrap();
-        assert!(session.agent_started);
+        let conversation = f.state.store.memory(&f.session, "faux").unwrap().conversation.unwrap();
         assert_eq!(session.title, "Quel est le mot ?");
         assert!(!f.state.is_running(&f.session));
         assert!(f.log("input.log").contains(r#""content":"Quel est le mot ?""#), "{}", f.log("input.log"));
@@ -328,11 +330,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.turn("Encore").await;
         let args = f.log("args.log");
         let (first, second) = args.trim().split_once('\n').unwrap();
-        assert!(first.starts_with("-p --input-format stream-json") && first.ends_with(&format!("--session-id {}", f.session)), "{first}");
+        assert!(first.starts_with("-p --input-format stream-json") && first.ends_with(&format!("--session-id {conversation}")), "{first}");
         assert!(first.contains("--permission-prompt-tool stdio --permission-mode default"), "{first}");
         // Ni questions à choix, ni outils de l'app elle-même.
         assert!(first.contains(&format!("--disallowedTools AskUserQuestion,mcp__{} ", app_id::MCP_NAME)), "{first}");
-        assert!(second.ends_with(&format!("--resume {}", f.session)), "{second}");
+        assert!(second.ends_with(&format!("--resume {conversation}")), "{second}");
         assert_eq!(f.seen().iter().filter(|e| e.starts_with("Error")).count(), 0, "{:?}", f.seen());
     }
 
@@ -357,7 +359,7 @@ echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est pamplemousse."}'
 "#;
 
-    /// Changer de moteur en cours de conversation : le modèle local reprend ce que l'agent CLI a
+    /// Changer de bot en cours de conversation : le modèle local reprend ce que l'agent CLI a
     /// fait, sous la forme que son serveur attend, prévenu que ce n'était pas lui.
     #[tokio::test]
     async fn the_local_model_takes_over_the_conversation() {
@@ -365,15 +367,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let f = Fixture::new(READS_TWICE);
         f.turn("Quel est le mot ?").await;
         let stored = f.state.store.all_messages(&f.session).unwrap();
-        assert!(stored.iter().all(|m| m.message.agent.as_deref() == Some("faux")), "chaque message porte son auteur");
-        assert_eq!(f.state.store.last_message_agent(&f.session).unwrap().as_deref(), Some("faux"));
+        let signed = |m: &StoredMessage| m.message.bot.as_deref() == (m.message.role != "user").then_some("faux");
+        assert!(stored.iter().all(signed), "chaque réponse porte son auteur");
 
         // L'utilisateur passe au modèle local.
         let mock = MockLlm::start(|_: &Value, _| Reply::text("Je continue.")).await;
         let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
-        settings.agents.push(f.agent.clone());
+        settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_agent(&f.session, None, None).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
         crate::agent::run_turn(f.ctx(), "Continue sans lui.".into(), vec![]).await;
 
         let last_request = || mock.requests.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().clone();
@@ -395,9 +397,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let sent = last_request();
         assert!(sent.iter().filter(|m| m["role"] == "user").all(|m| !m["content"].as_str().unwrap().contains("another agent")), "{sent:#?}");
         let stored = f.state.store.all_messages(&f.session).unwrap();
-        assert_eq!(stored.last().unwrap().message.agent, None);
+        assert_eq!(stored.last().unwrap().message.bot.as_deref(), Some(crate::bots::LOCAL));
         assert_eq!(stored.last().unwrap().message.content, "Je continue.");
-        assert_eq!(f.state.store.last_message_agent(&f.session).unwrap(), None);
     }
 
     /// L'autre sens : l'agent CLI prend une conversation que le modèle local a menée. Son message
@@ -407,15 +408,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let f = Fixture::new(READS_A_FILE);
         let store = &f.state.store;
         // La session a commencé avec le modèle local, puis l'utilisateur la confie au CLI.
-        store.set_agent(&f.session, None, None).unwrap();
+        store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
         f.local_turn("Écris le lexer", "Voilà le lexer.", "lexer.rs", "x");
-        store.set_agent(&f.session, Some("faux"), None).unwrap();
+        store.set_lead(&f.session, "faux").unwrap();
         f.turn("Relis ce qu'il a fait.").await;
 
         let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
         let heard = heard["message"]["content"].as_str().unwrap();
         assert!(heard.starts_with("[Willy] You are taking over a conversation"), "{heard}");
-        for expected in ["User: Écris le lexer", "Assistant: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
+        for expected in ["User: Écris le lexer", "Zabrico: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
             assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
         }
         assert!(heard.ends_with("The user's message:\n\nRelis ce qu'il a fait."), "{heard}");
@@ -441,9 +442,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         std::fs::write(f.dir.join("notes.txt"), "pamplemousse\n").unwrap();
         f.turn("Quel est le mot ?").await;
         let mut settings = test_settings();
-        settings.agents.push(f.agent.clone());
+        settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_agent(&f.session, None, None).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::LOCAL).unwrap();
         crate::agent::run_turn(f.ctx(), "Quel mot l'autre agent a-t-il trouvé ? Réponds par ce seul mot.".into(), vec![]).await;
         let seen = f.seen();
         assert_eq!(seen.iter().filter(|e| e.starts_with("Error")).count(), 0, "{seen:#?}");
@@ -451,9 +452,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let answer = &stored.last().unwrap().message;
         for m in &stored {
             let calls: Vec<&str> = m.message.tool_calls.iter().map(|t| t.name.as_str()).collect();
-            println!("{:?} {} {calls:?} {}", m.message.agent, m.message.role, m.message.content.chars().take(100).collect::<String>());
+            println!("{:?} {} {calls:?} {}", m.message.bot, m.message.role, m.message.content.chars().take(100).collect::<String>());
         }
-        assert_eq!((answer.role.as_str(), answer.agent.as_deref()), ("assistant", None));
+        assert_eq!((answer.role.as_str(), answer.bot.as_deref()), ("assistant", Some(crate::bots::LOCAL)));
         assert!(answer.content.to_lowercase().contains("pamplemousse"), "{}", answer.content);
     }
 
@@ -546,7 +547,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let logged_out = seen.iter().any(|e| e.contains("n'est pas connecté"));
         let answered = seen.iter().any(|e| e.starts_with("text ")) && !seen.iter().any(|e| e.starts_with("Error"));
         assert!(logged_out || answered, "{seen:?}");
-        assert!(f.state.store.session(&f.session).unwrap().agent_started);
+        assert!(f.state.store.memory(&f.session, "faux").unwrap().conversation.is_some());
     }
 
     /// Le vrai Claude Code prend une conversation menée par le modèle local : ce qu'il sait de la

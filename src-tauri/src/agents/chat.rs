@@ -4,8 +4,8 @@
 //! d'autorisation avec les mêmes cartes que pour le modèle local.
 //!
 //! Un processus par tour : `claude -p --input-format stream-json --output-format stream-json`,
-//! avec `--session-id` puis `--resume` sur l'id de la session Willy. La même conversation se
-//! reprend donc aussi dans le terminal (`agents.rs`).
+//! avec `--session-id` puis `--resume` sur l'id de la conversation du bot (`store/members.rs`). La
+//! même conversation se reprend donc aussi dans le terminal (`agents.rs`).
 //!
 //! - `Translator` : un événement JSON du CLI → ce que Willy en fait (pur, testé sur des
 //!   événements relevés sur le vrai CLI) ;
@@ -57,34 +57,48 @@ pub async fn run_turn(ctx: Ctx, agent: ExternalAgent, message: Draft) {
 
 async fn turn(ctx: &Ctx, agent: &ExternalAgent, message: Draft) -> Result<()> {
     let Draft { text, attachments, sent_id } = message;
-    // La conversation a pu avancer sans lui, avec le modèle local : il en reçoit le compte rendu
-    // avant le message (ni enregistré ni affiché, comme la consigne de reprise du modèle local).
-    let known = ctx.state.store.session(&ctx.session_id)?.agent_started;
-    let relay = super::relay::relay(&ctx.state.store.history(&ctx.session_id)?, &agent.id, known);
-    let mut prompt = prompt_text(&text, &attachments);
-    let user =
-        Message { role: "user".into(), content: text.clone(), attachments, agent: Some(agent.id.clone()), ..Default::default() };
-    say(ctx, &user, sent_id)?;
-    ctx.state.store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
-    if let Some(relay) = relay {
-        prompt.insert_str(0, &relay.text);
-        let message = format!(
-            "{} reçoit avec ton message un compte rendu de ce qui s'est passé sans lui ({} messages).",
-            agent.name, relay.messages
-        );
-        ctx.emit(None, AgentEvent::Notice { message });
-    }
-    // La conversation existe-t-elle déjà côté CLI ? Willy le note, mais c'est le CLI qui sait
-    // (une conversation créée dans son terminal, ou un premier tour qui a échoué) : s'il n'est
-    // pas d'accord, on recommence une fois dans l'autre sens.
-    let mut resume = ctx.state.store.session(&ctx.session_id)?.agent_started;
-    if converse(ctx, agent, &prompt, resume).await? == Outcome::WrongStart {
-        resume = !resume;
-        if converse(ctx, agent, &prompt, resume).await? == Outcome::WrongStart {
-            bail!("{} n'a pas pu ouvrir la conversation de cette session.", agent.name);
+    let store = &ctx.state.store;
+    let history = store.history(&ctx.session_id)?;
+    let prompt = prompt_text(&text, &attachments);
+    let user = Message { role: "user".into(), content: text.clone(), attachments, ..Default::default() };
+    let asked = say(ctx, &user, sent_id)?;
+    store.maybe_set_title(&ctx.session_id, &text, &user.attachments)?;
+    // La conversation existe-t-elle déjà côté CLI ? Willy le note, mais c'est le CLI qui sait (elle a
+    // pu s'ouvrir dans son terminal, ou se perdre) : s'il n'est pas d'accord, on recommence une fois
+    // dans l'autre sens.
+    let memory = store.memory(&ctx.session_id, &ctx.bot)?;
+    let mut resume = memory.conversation.is_some();
+    let mut seen = memory.seen;
+    let conversation = memory.conversation.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let mut announced = None;
+    for _ in 0..2 {
+        // La session a pu avancer sans lui : il en reçoit le compte rendu avant le message (ni
+        // enregistré ni affiché, comme la consigne de reprise du modèle local).
+        let relay = super::relay::relay(&ctx.settings, &history, seen);
+        let account = relay.as_ref().map(|r| r.text.as_str()).unwrap_or_default();
+        let talk = Talk { prompt: format!("{account}{prompt}"), conversation: &conversation, resume, asked };
+        if let Some(relay) = relay.as_ref().filter(|r| announced != Some(r.messages)) {
+            super::relay::announce(ctx, relay);
+            announced = Some(relay.messages);
         }
+        if converse(ctx, agent, &talk).await? == Outcome::Done {
+            return Ok(());
+        }
+        resume = !resume;
+        // Une conversation neuve ne se souvient de rien.
+        seen = seen.filter(|_| resume);
     }
-    Ok(())
+    bail!("{} n'a pas pu ouvrir la conversation de cette session.", agent.name)
+}
+
+/// Ce qu'un tour envoie au CLI, et dans quelle conversation.
+struct Talk<'a> {
+    prompt: String,
+    conversation: &'a str,
+    /// La reprendre, au lieu de l'ouvrir.
+    resume: bool,
+    /// Id du message de l'utilisateur dans la session.
+    asked: i64,
 }
 
 /// Le message tel que le CLI le reçoit : les pièces jointes sont des chemins qu'il lit lui-même.
@@ -103,6 +117,7 @@ fn permission_mode(willy_mode: &str) -> &'static str {
     match willy_mode {
         "auto" => "acceptEdits",
         "full" | "yolo" => "bypassPermissions",
+        // Les versions récentes l'appellent « manual » et acceptent encore ce nom, seul connu des autres.
         _ => "default",
     }
 }
@@ -446,7 +461,7 @@ async fn send(stdin: &mut ChildStdin, value: Value) -> Result<()> {
 }
 
 /// La commande d'un tour : le CLI en mode JSON, lancé comme dans le terminal de l'utilisateur.
-async fn command(ctx: &Ctx, agent: &ExternalAgent, resume: bool) -> Result<Command> {
+async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: bool) -> Result<Command> {
     let mode = permission_mode(&crate::agent::permission_mode(ctx));
     let before = [
         "-p",
@@ -464,9 +479,9 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, resume: bool) -> Result<Comma
         "--disallowedTools",
         DISALLOWED_TOOLS.as_str(),
     ];
-    let (found, sid) = (agent.clone(), ctx.session_id.clone());
+    let (found, conversation) = (agent.clone(), conversation.to_string());
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
-    let program = tokio::task::spawn_blocking(move || super::program_with(&found, &sid, resume, &before)).await??;
+    let program = tokio::task::spawn_blocking(move || super::program_with(&found, &conversation, resume, &before)).await??;
     let argv = terminal::argv(&program);
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
@@ -499,17 +514,17 @@ pub(super) fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHand
 }
 
 /// Applique une étape du traducteur. Renvoie le résultat du tour quand c'est la dernière.
-async fn apply(ctx: &Ctx, agent: &ExternalAgent, stdin: &mut ChildStdin, step: Step) -> Result<Option<Result<(), String>>> {
+async fn apply(ctx: &Ctx, talk: &Talk<'_>, stdin: &mut ChildStdin, step: Step) -> Result<Option<Result<(), String>>> {
     match step {
-        Step::Started => ctx.state.store.set_agent_started(&ctx.session_id)?,
+        Step::Started => {
+            ctx.state.store.set_conversation(&ctx.session_id, &ctx.bot, talk.conversation)?;
+            super::told(ctx, talk.asked)?;
+        }
         Step::Emit(parent, event) => ctx.emit(parent.as_deref(), event),
         Step::Keep(pictures) => {
             crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &pictures);
         }
-        Step::Store(parent, mut message, event) => {
-            message.agent = Some(agent.id.clone());
-            ctx.record(parent.as_deref(), &message, event)?;
-        }
+        Step::Store(parent, message, event) => super::record_own(ctx, parent.as_deref(), &message, event)?,
         Step::Plan(items) => {
             ctx.state.store.set_plan(&ctx.session_id, &items)?;
             ctx.emit(None, AgentEvent::Plan { items });
@@ -528,13 +543,13 @@ async fn apply(ctx: &Ctx, agent: &ExternalAgent, stdin: &mut ChildStdin, step: S
 }
 
 /// Lance le CLI pour un tour, lui envoie le message et suit sa réponse jusqu'au résultat.
-async fn converse(ctx: &Ctx, agent: &ExternalAgent, prompt: &str, resume: bool) -> Result<Outcome> {
-    let mut child =
-        command(ctx, agent, resume).await?.spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
+async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<Outcome> {
+    let mut command = command(ctx, agent, talk.conversation, talk.resume).await?;
+    let mut child = command.spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("entrée du CLI indisponible"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie du CLI indisponible"))?;
     let (errors, mut reading) = collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);
-    send(&mut stdin, json!({ "type": "user", "message": { "role": "user", "content": prompt } })).await?;
+    send(&mut stdin, json!({ "type": "user", "message": { "role": "user", "content": talk.prompt } })).await?;
 
     let mut lines = BufReader::new(stdout).lines();
     let mut translator = Translator::new(&ctx.root, &agent.name);
@@ -562,7 +577,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, prompt: &str, resume: bool) 
             continue;
         };
         for step in translator.read(&event) {
-            if let Some(result) = apply(ctx, agent, &mut stdin, step).await? {
+            if let Some(result) = apply(ctx, talk, &mut stdin, step).await? {
                 finished = Some(result);
             }
         }

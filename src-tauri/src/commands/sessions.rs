@@ -16,34 +16,34 @@ pub(crate) fn list_sessions(state: S, project_id: String) -> Result<Vec<Session>
 }
 
 /// `isolated` : la session travaille dans son propre worktree git, sur sa propre branche.
-/// `agent` : elle est menée par cet agent CLI au lieu de la boucle de Willy.
+/// `bot` : elle est menée par ce bot au lieu de celui du modèle local.
 #[tauri::command]
 pub(crate) async fn create_session(
     state: S<'_>,
     project_id: String,
     isolated: bool,
-    agent: Option<String>,
+    bot: Option<String>,
 ) -> Result<Session, String> {
-    // L'agent est vérifié avant de créer la session (et son worktree).
-    let agent = agent.map(|a| super::agents::known(&state, &a)).transpose()?;
-    let mut session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
-    if let Some(agent) = agent {
-        session = super::agents::assign(&state, &session, &agent)?;
-        state.signal("sessions", &project_id);
-    }
-    Ok(session)
+    let Some(bot) = bot else {
+        return crate::runner::create_session(&state, &project_id, isolated).await.map_err(e);
+    };
+    // Le bot est vérifié avant de créer la session (et son worktree).
+    let settings = state.store.settings().map_err(e)?;
+    crate::runner::check_bot(&settings, &bot).map_err(e)?;
+    let session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
+    state.store.choose_only(&session.id, &bot).map_err(e)?;
+    super::bots::renewed(&state, &session.id)
 }
 
-/// Lance la même demande sur plusieurs moteurs (null = le modèle local), une session isolée par
-/// moteur : voir `batch.rs`.
+/// Lance la même demande chez plusieurs bots, une session isolée par bot : voir `batch.rs`.
 #[tauri::command]
 pub(crate) async fn launch_batch(
     state: S<'_>,
     project_id: String,
-    engines: Vec<Option<String>>,
+    bots: Vec<String>,
     message: Draft,
 ) -> Result<Vec<Session>, String> {
-    crate::batch::launch(&state, &project_id, engines, message).await.map_err(e)
+    crate::batch::launch(&state, &project_id, bots, message).await.map_err(e)
 }
 
 /// Garde le travail d'une session isolée : fusionne sa branche dans la branche courante du projet.
@@ -63,7 +63,7 @@ pub(crate) async fn delete_session(
     if let Some(term) = state.agent_runs.remove(&id) {
         terms.close(&term);
     }
-    state.acp.close(&id);
+    state.acp.close(&id, None);
     let session = state.store.session(&id).map_err(e)?;
     if let Some(wt) = session.worktree.clone() {
         let project = state.store.project(&session.project_id).map_err(e)?;
@@ -160,8 +160,6 @@ pub(crate) struct SessionData {
     usage: Option<ContextUsage>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
-    /// Moteur actuel de la session : un agent CLI, ou le modèle local (None).
-    agent: Option<String>,
 }
 
 #[tauri::command]
@@ -186,7 +184,6 @@ pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<Se
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(state, id, &root, &settings).ok(),
         supervision: crate::supervise::supervision_of(state, id),
-        agent: state.store.session(id)?.agent,
     })
 }
 
@@ -294,6 +291,7 @@ mod tests {
             emitter: state.emitter(),
             state: state.clone(),
             session_id: id.clone(),
+            bot: crate::bots::LOCAL.into(),
             root: dir.clone(),
             settings: Settings::default(),
             cancel: Default::default(),

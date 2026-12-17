@@ -5,7 +5,7 @@ import { SessionViews } from "./sessionViews";
 
 const data = (over: Partial<SessionData> = {}): SessionData => ({
   ...{ messages: [], live: [], seq: 0, queued: null, plan: [], pins: [], carried_files: [], running: false },
-  ...{ instructions: emptyView().instructions, usage: null, supervision: null, agent: null },
+  ...{ instructions: emptyView().instructions, usage: null, supervision: null },
   ...over,
 });
 const env = (seq: number, event: AgentEvent) => ({ seq, session_id: "s", parent: null, event });

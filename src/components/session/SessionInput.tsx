@@ -1,5 +1,5 @@
 import { api } from "../../api";
-import { takeOverAgents } from "../../appHelpers";
+import { aiOf, LOCAL, readyBots, terminalAgents } from "../../bots";
 import { pendingPermission, userBlocksAfter } from "../../blocks";
 import { Composer } from "../Composer";
 import { ComposerFooter } from "../ComposerFooter";
@@ -16,7 +16,7 @@ type Props = Pick<
 /** Le bas de la session : plan, serveurs lancés, bandeaux, puis la zone de saisie et son pied. */
 export function SessionInput(p: Props) {
   const { open, server, engine, compare, composer, sending, panels, nav, showError } = p;
-  const { session, view, project, chat, agent } = open;
+  const { session, view, project, chat, lead, agent } = open;
   const { settings } = server;
   const { editing } = composer;
   const noModel = settings && !settings.roles.main.model ? "Aucun modèle trouvé : vérifie ton serveur dans les réglages." : null;
@@ -74,20 +74,24 @@ export function SessionInput(p: Props) {
               mode={open.mode}
               // La jauge mesure le contexte du modèle local, pas celui d'un agent CLI.
               usage={agent ? null : view.usage}
-              // L'Assistant reste au modèle local : les agents CLI travaillent dans un dossier.
-              agents={view.running || chat ? [] : takeOverAgents(view.blocks, p.agents.installed)}
-              agent={agent ? { id: agent.id, name: agent.name, onTerminal: () => engine.setInTerminal(session.id, true) } : undefined}
+              lead={lead && lead.id !== LOCAL ? lead : null}
+              // L'Assistant reste au modèle local : les autres bots travaillent dans un dossier.
+              bots={chat ? [] : readyBots(settings, p.agents.agents).filter((b) => b.id !== LOCAL)}
+              aiOf={(bot) => aiOf(bot, settings, p.agents.agents)}
+              // Un agent en terminal ne peut prendre qu'une conversation encore vide.
+              terminals={chat || !open.empty ? [] : terminalAgents(p.agents.agents)}
+              onTerminal={agent ? () => engine.setInTerminal(session.id, true) : undefined}
               running={view.running}
               chat={chat}
               compare={
                 open.canCompare
                   ? {
-                      names: compare.engines && compare.engines.map((e) => p.speakers.of(e).name),
-                      onOpen: () => panels.openDialog("engines"),
+                      names: compare.bots && compare.bots.map((e) => p.speakers.of(e).name),
+                      onOpen: () => panels.openDialog("bots"),
                     }
                   : undefined
               }
-              onAgent={engine.setAgent}
+              onLead={engine.setLead}
               onModel={engine.setLocalModel}
               onMode={engine.setMode}
             />

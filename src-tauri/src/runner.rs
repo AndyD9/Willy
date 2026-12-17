@@ -2,27 +2,59 @@
 //! superviseur (`supervise/`) passent par ici, pour que leurs tours se déroulent pareil.
 
 use crate::agent;
+use crate::bots::Bot;
 use crate::state::AppState;
 use crate::types::*;
 use crate::worktree;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Prépare un tour du modèle local et marque la session comme occupée. Refusé dans une session
-/// menée par un agent CLI : ni résumé, ni plan, ni message du superviseur n'y ont de sens.
+/// Prépare un tour du bot principal par la boucle de Willy, et marque la session comme occupée.
 pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
     let settings = state.store.settings()?;
-    if let Some(agent) = state.store.session(session_id)?.agent {
-        let name = settings.agent(&agent).map_or(agent.as_str(), |a| a.name.as_str());
-        bail!("Cette session est menée par {name}, pas par le modèle local.");
+    let lead = model_lead(state, session_id, &settings)?;
+    start_model(state, session_id, settings, &lead)
+}
+
+/// Le bot principal, s'il passe par la boucle de Willy. Refusé quand il passe par un agent CLI : ni
+/// résumé, ni plan, ni message du superviseur n'y ont de sens.
+fn model_lead(state: &AppState, session_id: &str, settings: &Settings) -> Result<Bot> {
+    let lead = lead(state, session_id, settings)?;
+    if lead.cli().is_some() {
+        bail!("Cette session est menée par {}, pas par un modèle de Willy.", lead.name);
     }
-    if settings.endpoint(RoleName::Main).model.trim().is_empty() {
-        bail!("Aucun modèle choisi : ouvre les réglages.");
+    Ok(lead)
+}
+
+/// Le bot qui mène la session. Aucun quand elle appartient à un agent en terminal.
+fn lead(state: &AppState, session_id: &str, settings: &Settings) -> Result<Bot> {
+    let session = state.store.session(session_id)?;
+    let Some(lead) = session.lead else {
+        let id = session.agent.unwrap_or_default();
+        bail!("{} ne se pilote que dans son terminal.", settings.agent(&id).map_or(id.as_str(), |a| a.name.as_str()));
+    };
+    settings.known_bot(&lead).cloned()
+}
+
+/// Un bot à qui il manque de quoi répondre (modèle, agent CLI) le dit avant que son tour commence.
+pub fn check_bot(settings: &Settings, id: &str) -> Result<()> {
+    let bot = settings.known_bot(id)?;
+    match bot.cli() {
+        Some(agent) => chat_agent(settings, agent).map(|_| ()),
+        None if settings.clone().for_bot(id).endpoint(RoleName::Main).model.trim().is_empty() => {
+            bail!("Aucun modèle choisi pour {} : ouvre les réglages.", bot.name)
+        }
+        None => Ok(()),
     }
-    begin(state, session_id, settings)
+}
+
+/// Un tour d'un bot à modèle.
+fn start_model(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot) -> Result<agent::Ctx> {
+    check_bot(&settings, &bot.id)?;
+    begin(state, session_id, settings.for_bot(&bot.id), bot)
 }
 
 /// Envoie un message de l'utilisateur, d'où qu'il l'ait écrit : il lance un tour si la session est
@@ -80,32 +112,39 @@ pub fn not_started(state: &Arc<AppState>, session_id: &str, message: String) {
 
 /// Un événement de la session hors de tout tour.
 fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
-    (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, event });
+    (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, bot: None, event });
 }
 
-/// Lance le tour d'un message : par le modèle local, ou par l'agent CLI qui mène la session, dans
-/// le même fil.
+/// Lance le tour d'un message : le bot principal répond, par la boucle de Willy ou par son agent CLI,
+/// dans le même fil.
 fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<()> {
-    let Some(agent_id) = state.store.session(session_id)?.agent else {
-        let ctx = start(state, session_id)?;
+    let settings = state.store.settings()?;
+    let bot = lead(state, session_id, &settings)?;
+    if state.agent_runs.has(session_id) {
+        bail!("Un terminal de cette session est ouvert sur la même conversation : ferme-le pour continuer ici.");
+    }
+    let Some(agent_id) = bot.cli() else {
+        let ctx = start_model(state, session_id, settings, &bot)?;
         spawn(ctx, |ctx| agent::run_turn_as(ctx, message, None));
         return Ok(());
     };
-    let settings = state.store.settings()?;
-    let agent = settings.agent(&agent_id).cloned().ok_or_else(|| anyhow::anyhow!("agent inconnu : {agent_id}"))?;
-    if agent.chat.is_empty() {
-        bail!("{} ne se pilote que dans son terminal.", agent.name);
-    }
-    if state.agent_runs.has(session_id) {
-        bail!("{} tourne dans son terminal pour cette session : ferme-le pour continuer ici.", agent.name);
-    }
-    let ctx = begin(state, session_id, settings)?;
+    let agent = chat_agent(&settings, agent_id)?.clone();
+    let ctx = begin(state, session_id, settings, &bot)?;
     tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, message));
     Ok(())
 }
 
-/// Le contexte d'un tour, la session marquée comme occupée.
-fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings) -> Result<agent::Ctx> {
+/// L'agent CLI `id`, s'il sait converser dans le fil.
+fn chat_agent<'a>(settings: &'a Settings, id: &str) -> Result<&'a ExternalAgent> {
+    let agent = settings.agent(id).ok_or_else(|| anyhow!("agent inconnu : {id}"))?;
+    if agent.chat.is_empty() {
+        bail!("{} ne se pilote que dans son terminal.", agent.name);
+    }
+    Ok(agent)
+}
+
+/// Le contexte d'un tour de ce bot, la session marquée comme occupée.
+fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot) -> Result<agent::Ctx> {
     let root = state.store.session_root(session_id)?;
     let cancel = CancellationToken::new();
     // Un seul tour à la fois : le jeton du tour en cours n'est jamais remplacé.
@@ -123,6 +162,7 @@ fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings) -> Result<
         emitter: state.emitter(),
         state: state.clone(),
         session_id: session_id.to_string(),
+        bot: bot.id.clone(),
         root,
         settings,
         cancel,
@@ -151,10 +191,8 @@ pub const DEFAULT_SUPERVISOR: &str = "le superviseur";
 /// attend dans la file de recadrage, glissé au modèle avant son étape suivante. Renvoie true
 /// si un tour a été lancé.
 pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String) -> Result<bool> {
-    // Une session menée par un agent CLI n'a pas de superviseur : rien à mettre en file.
-    if let Some(agent) = state.store.session(session_id)?.agent {
-        bail!("Cette session est menée par un agent CLI ({agent}), pas par le modèle local.");
-    }
+    // Un bot qui passe par un agent CLI n'a pas de superviseur : rien à mettre en file.
+    model_lead(state, session_id, &state.store.settings()?)?;
     let queued = state.session(session_id, |s| {
         if s.running.is_some() {
             s.steer.push(text.clone());
@@ -228,7 +266,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
 
-    /// Une session menée par un agent CLI n'a pas de tour du modèle local : ni l'interface ni le
+    /// Une session menée par un bot en CLI n'a pas de tour du modèle local : ni l'interface ni le
     /// superviseur ne peuvent en lancer un.
     #[test]
     fn a_session_run_by_a_cli_agent_refuses_local_turns() {
@@ -239,13 +277,17 @@ mod tests {
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let local = store.create_session(&project.id).unwrap();
         let cli = store.create_session(&project.id).unwrap();
-        store.set_agent(&cli.id, Some("claude"), Some("Claude Code")).unwrap();
+        store.set_lead(&cli.id, crate::bots::CLAUDE).unwrap();
+        let terminal = store.create_session(&project.id).unwrap();
+        store.set_terminal_agent(&terminal.id, "codex", "Codex").unwrap();
         let state = Arc::new(AppState::new(store, dir.clone()));
         assert!(start(&state, &local.id).is_ok());
         let err = format!("{:#}", start(&state, &cli.id).err().unwrap());
-        assert!(err.contains("menée par Claude Code"), "{err}");
+        assert!(err.contains("menée par Léza"), "{err}");
         assert!(!state.is_running(&cli.id));
         assert!(supervisor_message(&state, &cli.id, "au travail".into()).is_err());
+        let err = format!("{:#}", send(&state, &terminal.id, "bonjour".into()).err().unwrap());
+        assert!(err.contains("Codex ne se pilote que dans son terminal"), "{err}");
         // Son CLI tourne dans le terminal : un message dans le fil arriverait à une seconde
         // instance de la même conversation.
         state.agent_runs.start(&cli.id, "t1");

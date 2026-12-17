@@ -1,7 +1,7 @@
 // Terminal de l'agent CLI d'une session, à la place du fil et du champ de saisie : la seule vue
 // d'un agent qui ne sait pas converser dans le fil, la seconde pour les autres (`onBackToChat`).
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { api, type AgentStatus, type Session } from "../api";
+import { api, type AgentStatus, type Bot, type Session } from "../api";
 import { bind, decode, dispose, entryFor, mount, stop, type TermEntry } from "../terminals";
 import { Chat, Refresh, Terminal as TermIcon } from "./icons";
 
@@ -28,14 +28,14 @@ function agentTerm(sessionId: string) {
 }
 
 /** Lance le CLI : une nouvelle conversation, ou la reprise de la sienne. */
-async function launch(sessionId: string, e: TermEntry, resume: boolean, onStarted: () => void) {
+async function launch(sessionId: string, bot: Bot | null, e: TermEntry, resume: boolean, onStarted: () => void) {
   if (e.starting) return;
   e.starting = true;
   setPhase(sessionId, "loading");
   stop(e);
   e.term.reset();
   try {
-    bind(e, await api.agentOpen(sessionId, e.term.cols, e.term.rows, resume));
+    bind(e, await api.agentOpen(sessionId, bot?.id ?? null, e.term.cols, e.term.rows, resume));
     launched.add(sessionId);
     setPhase(sessionId, "running");
     onStarted();
@@ -50,7 +50,7 @@ async function launch(sessionId: string, e: TermEntry, resume: boolean, onStarte
  * À l'affichage : retrouve le CLI déjà en route, ou lance celui d'une session neuve. `resume` :
  * reprendre aussi d'office une conversation commencée (on arrive du fil pour la continuer ici).
  */
-async function connect(session: Session, e: TermEntry, resume: boolean, onStarted: () => void) {
+async function connect({ session, bot, started }: Props, e: TermEntry, resume: boolean, onStarted: () => void) {
   if (e.id) return setPhase(session.id, "running");
   if (e.starting) return;
   e.starting = true;
@@ -64,9 +64,9 @@ async function connect(session: Session, e: TermEntry, resume: boolean, onStarte
     bind(e, attached.id);
     return setPhase(session.id, "running");
   }
-  const started = session.agent_started || launched.has(session.id);
-  if (started && !resume) return setPhase(session.id, "stopped");
-  await launch(session.id, e, started, onStarted);
+  const known = started || launched.has(session.id);
+  if (known && !resume) return setPhase(session.id, "stopped");
+  await launch(session.id, bot, e, known, onStarted);
 }
 
 /** Ferme le terminal de l'agent d'une session supprimée (son CLI est arrêté par le backend). */
@@ -84,8 +84,12 @@ const STATUS_LABEL: Record<AgentStatus, string> = {
 
 interface Props {
   session: Session;
+  /** Le bot dont on ouvre l'agent CLI ; null : l'agent en terminal de la session. */
+  bot: Bot | null;
   /** Nom de l'agent (Claude Code, Codex…). */
   name: string;
+  /** L'agent a déjà une conversation ici : la relancer la reprend. */
+  started: boolean;
   status: AgentStatus | undefined;
   /** Le CLI vient d'être lancé : la session a changé (déjà lancée, dernière activité). */
   onStarted: () => void;
@@ -96,20 +100,21 @@ interface Props {
   onBackToChat?: () => void;
 }
 
-export function AgentTerminal({ session, name, status, onStarted, onBackToChat }: Props) {
+export function AgentTerminal(p: Props) {
+  const { session, bot, name, status, onStarted, onBackToChat } = p;
   const box = useRef<HTMLDivElement>(null);
   const phase = useSyncExternalStore(subscribe, () => phases.get(session.id) ?? "loading");
-  const started = session.agent_started || launched.has(session.id);
+  const started = p.started || launched.has(session.id);
 
   useEffect(() => {
     const e = agentTerm(session.id);
     const unmount = mount(e, box.current!);
-    connect(session, e, !!onBackToChat, onStarted);
+    connect(p, e, !!onBackToChat, onStarted);
     return unmount;
     // La session est relue après le lancement : seul son id compte ici.
   }, [session.id]);
 
-  const run = (resume: boolean) => launch(session.id, agentTerm(session.id), resume, onStarted);
+  const run = (resume: boolean) => launch(session.id, bot, agentTerm(session.id), resume, onStarted);
   const back = onBackToChat && (
     <button
       className="btn btn-sm"

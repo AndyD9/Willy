@@ -1,56 +1,65 @@
-import type { AgentInfo, ContextUsage, PermissionMode, Settings } from "../api";
+import type { AgentInfo, Bot, ContextUsage, PermissionMode, Settings } from "../api";
 import { formatTokens } from "../appHelpers";
+import type { Lead } from "../bots";
 import { Columns, Terminal } from "./icons";
 import { ModeSelect } from "./ModeSelect";
 import { SelectBox } from "./SelectBox";
 
-/** Valeur du sélecteur de moteur pour un agent CLI (les autres valeurs sont des modèles locaux). */
+/** Valeurs du sélecteur pour un bot et pour un agent en terminal (les autres sont des modèles locaux). */
+const BOT = "bot:";
 const AGENT = "agent:";
 
 /**
- * Sous la zone de saisie : moteur de la conversation (un modèle local, ou un agent CLI sur
- * l'abonnement), mode d'autorisation de la session, occupation du contexte. Le moteur se change
- * aussi en cours de conversation, entre deux tours.
+ * Sous la zone de saisie : qui répond (le modèle local, ou un autre bot), mode d'autorisation de la
+ * session, occupation du contexte. On change de bot aussi en cours de conversation, entre deux tours.
  */
 export function ComposerFooter(p: {
   settings: Settings;
   models: string[];
   mode: PermissionMode;
   usage: ContextUsage | null | undefined;
-  /** Agents CLI qui peuvent prendre la conversation maintenant (hors celui qui la mène déjà). */
-  agents: AgentInfo[];
-  /** La conversation est menée par cet agent CLI. `onTerminal` : il a un terminal à ouvrir. */
-  agent?: { id: string; name: string; onTerminal?: () => void };
-  /** Un tour est en cours : le moteur ne change pas maintenant. */
+  /** Le bot qui mène la conversation ; null : celui du modèle local. */
+  lead: Bot | null;
+  /** Les autres bots qui peuvent la prendre. */
+  bots: Bot[];
+  /** L'IA d'un bot, pour la nommer à côté de lui. */
+  aiOf: (bot: Bot) => string;
+  /** Agents CLI qui peuvent la prendre dans leur terminal. */
+  terminals: AgentInfo[];
+  /** Ouvrir le terminal de celui qui la mène, s'il en a un. */
+  onTerminal?: () => void;
+  /** Un tour est en cours : qui répond ne change pas maintenant. */
   running: boolean;
   /** Conversation de l'Assistant : ses outils agissent dans sa machine, sans autorisation à demander. */
   chat?: boolean;
   /**
-   * La demande peut partir sur plusieurs moteurs à la fois (session encore vide, dépôt git).
-   * `names` : les moteurs déjà choisis pour la prochaine demande.
+   * La demande peut partir chez plusieurs bots à la fois (session encore vide, dépôt git).
+   * `names` : les bots déjà choisis pour la prochaine demande.
    */
   compare?: { names: string[] | null; onOpen: () => void };
-  /** Choisir ce modèle local (et lui rendre la conversation si un agent CLI la menait). */
+  /** Choisir ce modèle local (et lui rendre la conversation si un autre la menait). */
   onModel: (model: string) => void;
-  /** Confier la conversation à cet agent CLI. */
-  onAgent: (id: string) => void;
+  /** Confier la conversation à ce bot, ou à cet agent dans son terminal. */
+  onLead: (lead: Lead) => void;
   onMode: (mode: PermissionMode) => void;
 }) {
-  const { settings, models, mode, usage } = p;
+  const { settings, models, mode, usage, lead } = p;
   const local = settings.roles.main.model;
-  const agents = p.agent ? [{ id: p.agent.id, name: p.agent.name }, ...p.agents.filter((a) => a.id !== p.agent!.id)] : p.agents;
+  // Celui qui la mène reste dans la liste, même si son IA n'est plus là.
+  const bots = lead && !p.bots.some((b) => b.id === lead.id) ? [lead, ...p.bots] : p.bots;
   return (
     <>
       <SelectBox
-        title="Moteur de la conversation : un modèle local, ou un agent CLI sur ton abonnement. Il se change entre deux tours."
-        aria-label="Moteur de la conversation"
-        box="min-w-0 shrink max-w-48"
-        className={`ctl ${p.agent ? "" : "font-mono"}`}
-        value={p.agent ? AGENT + p.agent.id : local}
-        disabled={(p.running && !!p.agent) || !!p.compare?.names}
+        title="Qui répond : le modèle local, ou un autre bot sur ton abonnement. Il se change entre deux tours."
+        aria-label="Qui répond"
+        box="min-w-32 shrink max-w-48"
+        className={`ctl ${lead ? "" : "font-mono"}`}
+        value={lead ? BOT + lead.id : local}
+        disabled={(p.running && (!!lead || bots.length > 0)) || !!p.compare?.names}
         onChange={(e) => {
           const v = e.target.value;
-          if (v.startsWith(AGENT)) p.onAgent(v.slice(AGENT.length));
+          if (v.startsWith(BOT)) p.onLead({ bot: v.slice(BOT.length) });
+          else if (v.startsWith(AGENT)) p.onLead({ agent: v.slice(AGENT.length) });
           else p.onModel(v);
         }}
       >
@@ -60,9 +69,18 @@ export function ComposerFooter(p: {
             <option key={m}>{m}</option>
           ))}
         </optgroup>
-        {agents.length > 0 && (
-          <optgroup label="Agent CLI (abonnement)">
-            {agents.map((a) => (
+        {bots.length > 0 && (
+          <optgroup label="Bots">
+            {bots.map((b) => (
+              <option key={b.id} value={BOT + b.id}>
+                {b.name} · {p.aiOf(b)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {p.terminals.length > 0 && (
+          <optgroup label="Dans un terminal">
+            {p.terminals.map((a) => (
               <option key={a.id} value={AGENT + a.id}>
                 {a.name}
               </option>
@@ -76,8 +94,8 @@ export function ComposerFooter(p: {
           aria-pressed={!!p.compare.names}
           title={
             p.compare.names
-              ? "Ta prochaine demande part chez chacun de ces moteurs, dans une session isolée par moteur"
-              : "Lancer la même demande sur plusieurs moteurs, puis garder le meilleur travail"
+              ? "Ta prochaine demande part chez chacun de ces bots, dans une session isolée par bot"
+              : "Lancer la même demande chez plusieurs bots, puis garder le meilleur travail"
           }
           onClick={p.compare.onOpen}
         >
@@ -85,12 +103,12 @@ export function ComposerFooter(p: {
           <span className="truncate">{p.compare.names ? p.compare.names.join(" + ") : "Comparer"}</span>
         </button>
       )}
-      {p.agent?.onTerminal && (
+      {p.onTerminal && lead && (
         <button
           className="ctl flex items-center gap-2"
-          title={`Continuer cette conversation dans le terminal de ${p.agent.name}`}
+          title={`Continuer cette conversation dans le terminal de ${p.aiOf(lead)}`}
           disabled={p.running}
-          onClick={p.agent.onTerminal}
+          onClick={p.onTerminal}
         >
           <Terminal /> Terminal
         </button>

@@ -48,11 +48,27 @@ export interface Settings {
   supervise_port: number;
   /** Empêcher le Mac de s'endormir tant que Willy est ouvert. */
   keep_awake: boolean;
-  /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
+  /** Agents CLI : les préréglages, puis ceux ajoutés à la main. Un bot peut parler par l'un d'eux. */
   agents: ExternalAgent[];
+  bots: Bot[];
 }
 
-/** Un agent en ligne de commande qui peut mener une session dans un terminal, à la place du modèle local. */
+/** Une voix nommée, reliée à une IA (voir src-tauri/src/bots.rs). */
+export interface Bot {
+  id: string;
+  name: string;
+  /** Couleur (`data-tint`, index.css) et pictogramme (speaker.tsx), par leur nom. */
+  color: string;
+  icon: string;
+  /** Ce qu'il sait faire et comment il travaille, écrit pour lui. */
+  card: string;
+  engine: BotEngine;
+}
+
+/** Un modèle (vide : celui de l'agent principal), par la boucle de Willy, ou un agent CLI des réglages. */
+export type BotEngine = ({ kind: "model" } & Role) | { kind: "cli"; agent: string; model: string };
+
+/** Un agent en ligne de commande : un bot parle par lui, ou il mène une session dans son terminal. */
 export interface ExternalAgent {
   id: string;
   name: string;
@@ -198,18 +214,19 @@ export interface Session {
   supervision_off: boolean;
   /** Temps de travail de l'agent (durée des tours, sans l'attente des autorisations), en ms. */
   work_ms: number;
-  /** Agent CLI qui mène la session dans un terminal ; null = le modèle local. */
+  /** Bot qui répond quand personne n'est cité ; null : un agent CLI mène la session dans son terminal. */
+  lead: string | null;
+  /** Les bots présents, celui qui la mène compris, dans l'ordre de leur arrivée. */
+  bots: string[];
+  /** Agent CLI sans chat qui mène la session dans son terminal, à la place des bots. */
   agent: string | null;
-  /** Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation. */
+  /** Cet agent a déjà été lancé dans la session : le relancer reprend sa conversation. */
   agent_started: boolean;
   /** Lot de la session : les sessions lancées ensemble sur la même demande portent le même. */
   batch: string | null;
   /** Session dont celle-ci est la suite. */
   continued_from: string | null;
 }
-
-/** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
-export type Engine = string | null;
 
 /** Fichier ouvert dans l'éditeur. */
 export interface OpenedFile {
@@ -250,8 +267,8 @@ export interface Message {
   is_summary?: boolean;
   /** Message du superviseur (nom de l'agent CLI). */
   origin?: string;
-  /** Agent CLI qui menait la session à ce moment-là ; absent pour le modèle local. */
-  agent?: string;
+  /** Bot qui l'a écrit ; absent pour l'utilisateur. */
+  bot?: string;
 }
 
 export interface StoredMessage {
@@ -342,8 +359,6 @@ export interface SessionData {
   instructions: Instructions;
   usage: ContextUsage | null;
   supervision: Supervision | null;
-  /** Moteur actuel de la session : un agent CLI, ou le modèle local (null). */
-  agent: string | null;
 }
 
 /** Agent CLI qui pilote une session ; `active` = false quand l'utilisateur a repris la main. */
@@ -408,6 +423,8 @@ export type Outcome = "done" | "failed" | "stopped";
 export interface AgentEnvelope {
   session_id: string;
   parent: string | null;
+  /** Bot dont c'est le tour ; absent hors d'un tour. */
+  bot?: string;
   event: AgentEvent;
 }
 
@@ -495,21 +512,23 @@ export const api = {
   addProject: (path: string) => call<Project>("add_project", { path }),
   removeProject: (id: string) => call<void>("remove_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
-  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
-  createSession: (projectId: string, isolated: boolean, agent: string | null = null) =>
-    call<Session>("create_session", { projectId, isolated, agent }),
+  /** `bot` : la session est menée par ce bot au lieu de celui du modèle local. */
+  createSession: (projectId: string, isolated: boolean, bot: string | null = null) =>
+    call<Session>("create_session", { projectId, isolated, bot }),
   listAgents: () => call<AgentInfo[]>("list_agents"),
-  /**
-   * Change le moteur d'une session : un agent CLI (conversation vide, ou dont il a échangé le
-   * dernier message), ou le modèle local (null), qui reprend la conversation où elle en est.
-   */
-  setSessionAgent: (id: string, agent: string | null) => call<Session>("set_session_agent", { id, agent }),
+  /** Ce bot mène désormais la session, entre deux tours ; il y entre s'il n'y était pas. */
+  setSessionLead: (id: string, bot: string) => call<Session>("set_session_lead", { id, bot }),
+  /** Confie une session encore vide à un agent CLI qui n'a que son terminal. */
+  setSessionAgent: (id: string, agent: string) => call<Session>("set_session_agent", { id, agent }),
   /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */
   agentAttach: (sessionId: string) =>
     call<{ id: string; replay: string; status: AgentStatus } | null>("agent_attach", { sessionId }),
-  /** Lance le CLI de la session (`resume` : reprendre sa conversation) et renvoie l'id de son terminal. */
-  agentOpen: (sessionId: string, cols: number, rows: number, resume: boolean) =>
-    call<string>("agent_open", { sessionId, cols, rows, resume }),
+  /**
+   * Lance le CLI de ce bot (ou l'agent en terminal de la session : null) et renvoie l'id de son
+   * terminal. `resume` : reprendre sa conversation.
+   */
+  agentOpen: (sessionId: string, bot: string | null, cols: number, rows: number, resume: boolean) =>
+    call<string>("agent_open", { sessionId, bot, cols, rows, resume }),
   /** Arrête le CLI qui tourne dans le terminal de la session. */
   agentClose: (sessionId: string) => call<void>("agent_close", { sessionId }),
   compactSession: (sessionId: string) => call<void>("compact_session", { sessionId }),
@@ -540,9 +559,9 @@ export const api = {
     call<string>("skill_import", { projectId, global, path }),
   skillRemove: (projectId: string | null, dir: string) => call<void>("skill_remove", { projectId, dir }),
   sessionChanges: (id: string) => call<Changes | null>("session_changes", { id }),
-  /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
-  launchBatch: (projectId: string, engines: Engine[], message: Draft) =>
-    call<Session[]>("launch_batch", { projectId, engines, message }),
+  /** Lance la même demande chez plusieurs bots, une session isolée par bot. */
+  launchBatch: (projectId: string, bots: string[], message: Draft) =>
+    call<Session[]>("launch_batch", { projectId, bots, message }),
   /** Fusionne la branche d'une session isolée dans la branche courante du projet. */
   keepSession: (id: string) => call<Kept>("keep_session", { id }),
   sessionDiff: (id: string) => call<string>("session_diff", { id }),

@@ -1,4 +1,5 @@
-import { agentName } from "../../appHelpers";
+import { leadName } from "../../bots";
+import { authorOf } from "../../blocks";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
 import { lazyNamed } from "../../lazy";
 import { Branch, Columns, ListCheck, Search } from "../icons";
@@ -17,25 +18,24 @@ const RECENT = 4;
 /** L'écran de la session ouverte : en-tête, fil (ou terminal de l'agent CLI) et zone de saisie. */
 export function SessionPane(p: SessionProps & { machine: Machine }) {
   const { open, agents, engine } = p;
-  const { session, agent } = open;
+  const { session, view, lead, agent } = open;
   const scroll = useStickToBottom(session.id);
   return (
     <>
       <Header {...p} />
       <div className="flex-1 min-h-0 flex flex-col">
-        {agent && agents.agents.length === 0 ? (
-          // Les agents ne sont pas encore lus : on ne sait pas s'il faut le fil ou le terminal.
-          <div className="flex-1" />
-        ) : agent && open.inTerminal ? (
+        {agent && open.inTerminal ? (
           <AgentTerminal
             session={session}
-            name={agent.name}
+            bot={lead}
+            name={open.ai}
+            started={lead ? view.blocks.some((b) => authorOf(b) === lead.id) : session.agent_started}
             status={agents.status[session.id]}
             onStarted={() => {
               p.refreshSessions(session.project_id);
               p.refreshChanges(session.id);
             }}
-            onBackToChat={agent.chat ? () => engine.setInTerminal(session.id, false) : undefined}
+            onBackToChat={lead ? () => engine.setInTerminal(session.id, false) : undefined}
           />
         ) : (
           <>
@@ -50,7 +50,7 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
                       .filter((s) => s.id !== session.id)
                       .sort((a, b) => b.updated_at - a.updated_at)
                       .slice(0, RECENT)}
-                    engineOf={(s) => (s.agent ? agentName(agents.agents, s.agent) : "modèle local")}
+                    leadOf={(s) => (open.chat ? "Willy" : leadName(s, p.server.settings?.bots ?? [], agents.agents))}
                     onSelectSession={p.selectSession}
                     chat={open.chat}
                   />
@@ -64,8 +64,8 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
   );
 }
 
-function Header({ open, machine, server, changes, panels, nav, dot, listToggle, terminalToggle, onRename }: SessionProps & { machine: Machine }) {
-  const { session, project, agent } = open;
+function Header({ open, machine, speakers, changes, panels, nav, dot, listToggle, terminalToggle, onRename }: SessionProps & { machine: Machine }) {
+  const { session, project } = open;
   if (open.chat)
     return (
       <>
@@ -86,7 +86,8 @@ function Header({ open, machine, server, changes, panels, nav, dot, listToggle, 
       session={session}
       project={project}
       changes={changes}
-      engine={agent?.name ?? (server.settings?.roles.main.model || "Modèle local")}
+      speaker={speakers.current}
+      ai={open.ai || "aucun modèle"}
       showCanvas={panels.showCanvas}
       showPanel={panels.showPanel}
       compared={open.batch.length}
@@ -106,7 +107,7 @@ function startActions({ open, composer, panels, newSession }: SessionProps): Sta
   if (open.chat) return [];
   const actions: StartAction[] = [];
   if (!open.agent) actions.push({ label: "/plan", icon: <ListCheck />, mono: true, run: () => composer.fill("/plan ") });
-  if (open.canCompare) actions.push({ label: "Comparer des moteurs", icon: <Columns />, run: () => panels.openDialog("engines") });
+  if (open.canCompare) actions.push({ label: "Comparer des bots", icon: <Columns />, run: () => panels.openDialog("bots") });
   if (project.is_git) actions.push({ label: "Session isolée", icon: <Branch />, run: () => newSession(project.id, true) });
   actions.push({ label: "Chercher", icon: <Search />, run: () => panels.setPalette(true) });
   return actions;

@@ -1,13 +1,13 @@
-//! Le relais : ce qu'un agent CLI doit savoir quand il prend (ou reprend) une conversation qui a
-//! avancé sans lui, avec le modèle local. Il garde sa propre conversation et ne voit pas celle de
+//! Le relais : ce qu'un bot en CLI doit savoir quand il prend (ou reprend) une conversation qui a
+//! avancé sans lui, avec d'autres bots. Il garde sa propre conversation et ne voit pas celle de
 //! Willy : son prochain message commence donc par un compte rendu de ce qu'il a manqué.
 //!
 //! Le compte rendu est fabriqué sans modèle, à partir des messages enregistrés : les demandes de
-//! l'utilisateur, les réponses, une ligne par appel d'outil, les fichiers modifiés. L'agent a le
+//! l'utilisateur, les réponses de chacun, une ligne par appel d'outil, les fichiers modifiés. L'agent a le
 //! dossier sous la main pour le détail. Pas de résumé à attendre, et la bascule marche même quand
 //! le serveur du modèle local est arrêté.
 
-use crate::types::Message;
+use crate::types::{Message, Settings};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
@@ -25,13 +25,13 @@ pub struct Relay {
     pub messages: usize,
 }
 
-/// Le relais pour l'agent `agent`, d'après l'historique de la session (sans le message qui vient
-/// d'arriver). None quand il n'a rien manqué. `known` : il a déjà participé à cette conversation,
-/// même si ses messages ne sont plus dans l'historique (résumés depuis).
-pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
-    // Ce qu'il connaît : tout jusqu'au dernier message échangé avec lui.
-    let seen = history.iter().rposition(|m| m.agent.as_deref() == Some(agent)).map_or(0, |i| i + 1);
-    let missed = &history[seen..];
+/// Le relais pour un bot, d'après l'historique de la session (sans le message qui vient d'arriver).
+/// `seen` : le dernier message qu'il connaît ; None s'il n'a aucun souvenir de cette conversation.
+/// None quand il n'a rien manqué.
+pub fn relay(settings: &Settings, history: &[Message], seen: Option<i64>) -> Option<Relay> {
+    // Un résumé vaut pour les messages qu'il couvre, pas pour la date où il a été écrit.
+    let last = |m: &Message| m.summary_until.or(m.db_id).unwrap_or(0);
+    let missed: Vec<&Message> = history.iter().filter(|m| seen.is_none_or(|seen| last(m) > seen)).collect();
     if missed.is_empty() {
         return None;
     }
@@ -40,7 +40,7 @@ pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
     let mut summary = None;
     let mut entries: Vec<String> = Vec::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
-    for m in missed {
+    for m in &missed {
         if m.is_summary == Some(true) {
             summary = Some(m.content.clone());
             continue;
@@ -49,7 +49,8 @@ pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
             "user" => entries.push(format!("User: {}", crate::tools::clip(&m.content, USER_CHARS))),
             "assistant" => {
                 if !m.content.trim().is_empty() {
-                    entries.push(format!("Assistant: {}", crate::tools::clip(m.content.trim(), REPLY_CHARS)));
+                    let name = m.bot.as_deref().map_or("Assistant", |b| settings.bot_name(b));
+                    entries.push(format!("{name}: {}", crate::tools::clip(m.content.trim(), REPLY_CHARS)));
                 }
                 for call in &m.tool_calls {
                     let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
@@ -76,10 +77,10 @@ pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
         size += entry.len();
         kept += 1;
     }
-    let mut text = String::from(if seen == 0 && !known {
-        "[Willy] You are taking over a conversation that started without you, with another model. What happened so far:\n\n"
+    let mut text = String::from(if seen.is_none() {
+        "[Willy] You are taking over a conversation that started without you. What happened so far:\n\n"
     } else {
-        "[Willy] Since your last message, this conversation continued without you, with another model. What happened meanwhile:\n\n"
+        "[Willy] Since your last message, this conversation continued without you. What happened meanwhile:\n\n"
     });
     if let Some(summary) = summary {
         text.push_str(&summary);
@@ -100,10 +101,14 @@ pub fn relay(history: &[Message], agent: &str, known: bool) -> Option<Relay> {
     Some(Relay { text, messages: missed.len() })
 }
 
-/// Le compte rendu de toute la conversation, pour un agent qui n'en a aucun souvenir.
-pub fn whole(history: &[Message]) -> Option<Relay> {
-    // Un id qu'aucun message ne porte : rien n'est tenu pour connu.
-    relay(history, "\0", false)
+/// Dit dans le fil que le bot du tour reçoit ce compte rendu.
+pub fn announce(ctx: &crate::agent::Ctx, relay: &Relay) {
+    let message = format!(
+        "{} reçoit avec ton message un compte rendu de ce qui s'est passé sans lui ({} messages).",
+        ctx.settings.bot_name(&ctx.bot),
+        relay.messages
+    );
+    ctx.emit(None, crate::types::AgentEvent::Notice { message });
 }
 
 /// Un appel d'outil en une ligne : son nom, ce sur quoi il porte, et s'il a échoué.
@@ -135,18 +140,25 @@ mod tests {
             ..Default::default()
         }
     }
-    fn by(agent: &str, m: Message) -> Message {
-        Message { agent: Some(agent.into()), ..m }
+    fn by(bot: &str, m: Message) -> Message {
+        Message { bot: Some(bot.into()), ..m }
+    }
+    /// L'historique tel que la base le rend : chaque message a son id, à partir de 1.
+    fn relay(mut history: Vec<Message>, seen: Option<i64>) -> Option<Relay> {
+        for (i, m) in history.iter_mut().enumerate() {
+            m.db_id.get_or_insert(i as i64 + 1);
+        }
+        super::relay(&Settings::default(), &history, seen)
     }
 
     /// L'agent reçoit ce qui s'est passé depuis son dernier message, pas ce qu'il sait déjà.
     #[test]
     fn the_relay_covers_what_the_agent_missed() {
         let history = vec![
-            by("claude", user("Trouve le bug")),
-            by("claude", said("C'est dans parse.rs.")),
+            user("Trouve le bug"),
+            by("leza", said("C'est dans parse.rs.")),
             user("Corrige-le"),
-            said("Je corrige."),
+            by("zabrico", said("Je corrige.")),
             call("t1", "edit_file", r#"{"path":"src/parse.rs","old_string":"a","new_string":"b"}"#),
             Message::tool_result("t1", "edit_file", "ok".into(), false),
             call("t2", "bash", r#"{"command":"cargo test\necho fin"}"#),
@@ -155,14 +167,14 @@ mod tests {
             Message::tool_result("t3", "edit_file", "old_string introuvable".into(), true),
             said("Un test échoue encore."),
         ];
-        let relay = relay(&history, "claude", true).unwrap();
+        let relay = relay(history, Some(2)).unwrap();
         assert_eq!(relay.messages, 9);
         let text = &relay.text;
         assert!(text.starts_with("[Willy] Since your last message"), "{text}");
         assert!(!text.contains("Trouve le bug") && !text.contains("C'est dans parse.rs"), "{text}");
         for expected in [
             "User: Corrige-le",
-            "Assistant: Je corrige.",
+            "Zabrico: Je corrige.",
             "  → edit_file src/parse.rs\n",
             "  → bash cargo test (failed)",
             "  → edit_file src/lexer.rs (failed)",
@@ -177,21 +189,26 @@ mod tests {
 
     #[test]
     fn an_agent_that_missed_nothing_gets_no_relay() {
-        let history = vec![by("claude", user("Bonjour")), by("claude", said("Bonjour."))];
-        assert!(relay(&history, "claude", true).is_none());
-        assert!(relay(&[], "claude", false).is_none());
+        let history = vec![user("Bonjour"), by("leza", said("Bonjour."))];
+        assert!(relay(history, Some(2)).is_none());
+        assert!(relay(vec![], None).is_none());
     }
 
     /// Un agent qui n'a jamais participé reçoit toute la conversation, résumé de Willy compris.
     #[test]
     fn a_newcomer_gets_the_whole_conversation_and_its_summary() {
         let summary = crate::compact::summary_message("Le projet est un analyseur.", "", 40, Some(7));
-        let history = vec![summary, user("Ajoute les tests"), by("codex", said("Fait."))];
-        // Ses propres messages ont pu être résumés depuis : il n'est pas un nouveau venu pour autant.
-        assert!(super::relay(&history, "claude", true).unwrap().text.starts_with("[Willy] Since your last message"));
-        let relay = relay(&history, "claude", false).unwrap();
+        let history = vec![
+            Message { db_id: Some(10), ..summary },
+            Message { db_id: Some(8), ..user("Ajoute les tests") },
+            Message { db_id: Some(9), ..by("pelikan", said("Fait.")) },
+        ];
+        // Il connaît ce que le résumé couvre : seule la suite lui manque, même écrite avant ce résumé.
+        let rest = relay(history.clone(), Some(7)).unwrap();
+        assert!(rest.text.starts_with("[Willy] Since your last message") && !rest.text.contains("analyseur"), "{}", rest.text);
+        let relay = relay(history, None).unwrap();
         assert!(relay.text.starts_with("[Willy] You are taking over"), "{}", relay.text);
-        assert!(relay.text.contains("Le projet est un analyseur.") && relay.text.contains("Assistant: Fait."), "{}", relay.text);
+        assert!(relay.text.contains("Le projet est un analyseur.") && relay.text.contains("pelikan: Fait."), "{}", relay.text);
     }
 
     /// Une longue suite est coupée par le début : la fin, la plus utile, reste entière.
@@ -202,7 +219,7 @@ mod tests {
             history.push(said(&format!("Étape {i} : {}", "x".repeat(400))));
         }
         history.push(user("Dernière demande"));
-        let relay = relay(&history, "claude", false).unwrap();
+        let relay = relay(history, None).unwrap();
         assert!(relay.text.len() < RELAY_CHARS + 1_000, "{}", relay.text.len());
         assert!(relay.text.contains("earlier entries omitted") && !relay.text.contains("Première demande"));
         assert!(relay.text.contains("Étape 199") && relay.text.contains("User: Dernière demande"));

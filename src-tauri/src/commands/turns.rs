@@ -87,6 +87,7 @@ pub(crate) fn fork_session(state: S, session_id: String, expected: String, back:
     let next = store.create_session(&old.project_id).map_err(e)?;
     let seed = || -> anyhow::Result<()> {
         store.copy_messages_before(&session_id, &next.id, m.db_id.unwrap_or(0))?;
+        store.copy_bots(&session_id, &next.id)?;
         store.set_pins(&next.id, &store.pins(&session_id)?)?;
         store.set_carried_files(&next.id, &store.carried_files(&session_id)?)?;
         store.set_continued_from(&next.id, &session_id)?;

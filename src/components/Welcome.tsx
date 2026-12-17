@@ -110,8 +110,8 @@ export function SessionStart(p: {
   actions: StartAction[];
   /** Sessions récentes du même dossier, la plus récente d'abord. */
   recent: Session[];
-  /** Qui mène cette session (« modèle local », « Claude Code »…). */
-  engineOf: (s: Session) => string;
+  /** Nom de qui mène cette session. */
+  leadOf: (s: Session) => string;
   onSelectSession: (s: Session) => void;
   /** Conversation de l'Assistant : on y parle de conversations, pas de sessions. */
   chat?: boolean;
@@ -157,7 +157,7 @@ export function SessionStart(p: {
               >
                 <span className="line-clamp-2">{s.title}</span>
                 <span className="mt-auto flex justify-between gap-2 font-mono text-faint">
-                  <span className="truncate">{p.engineOf(s)}</span>
+                  <span className="truncate">{p.leadOf(s)}</span>
                   <span className="shrink-0">{ago(s.updated_at)}</span>
                 </span>
               </button>

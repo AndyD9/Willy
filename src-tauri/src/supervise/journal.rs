@@ -298,7 +298,7 @@ mod tests {
     use super::*;
 
     fn env(event: AgentEvent) -> EventEnvelope {
-        EventEnvelope { session_id: "s".into(), parent: None, event }
+        EventEnvelope { session_id: "s".into(), parent: None, bot: None, event }
     }
 
     /// Ce qui rend la main à un superviseur qui attend.

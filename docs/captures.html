@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #bots, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -19,12 +19,13 @@
       const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, lead: "zabrico", bots: ["zabrico"], agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
       });
       const sessions = {
         meteo: [
           sess("cache", "meteo", "Cache des prévisions", 2 * MIN, { branch: "willy/cache-previsions", worktree: "/Users/demo/.willy/worktrees/cache", base: "a41c9e2", work_ms: 194000 }),
           sess("arrondi", "meteo", "Arrondi des températures", DAY + 2 * MIN),
+          sess("relecture", "meteo", "Relecture du client réseau", 2 * DAY, { lead: "leza", bots: ["zabrico", "leza"], work_ms: 88000 }),
           sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
         ],
         notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
@@ -34,7 +35,8 @@
           sess("velos", "assistant", "Vélos cargo d'occasion près de Lyon", 3 * HOUR),
         ],
       };
-      const m = (message, parent = null) => ({ parent, message });
+      /** Un message en base ; une réponse est signée Zabrico, sauf si elle dit qui l'a écrite. */
+      const m = (message, parent = null) => ({ parent, message: message.role === "user" ? message : { bot: "zabrico", ...message } });
       // Un objectif : la conversation « velos », réveillée chaque matin.
       const sec = (ms) => Math.floor(ms / 1000);
       const today = new Date(now);
@@ -62,7 +64,7 @@
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
         menus: {
-          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, supervision: null, agent: null,
+          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, supervision: null,
           messages: [
             m({ role: "user", content: "Propose-moi des menus pour la semaine, végétariens, rapides le soir. On est deux." }),
             m({ role: "assistant", content: "Voici une semaine simple, chaque soir en moins de 30 minutes :\n\n| Jour | Dîner |\n|---|---|\n| Lundi | Curry de pois chiches, riz basmati |\n| Mardi | Pâtes au pesto, tomates rôties |\n| Mercredi | Omelette aux herbes, salade de lentilles |\n| Jeudi | Tacos aux haricots noirs |\n| Vendredi | Risotto aux champignons |\n\nJe te fais la liste de courses ?" }),
@@ -91,7 +93,7 @@
             m({ role: "assistant", content: "En bref : les prévisions passent par un cache disque de 10 minutes par ville.\nLes 14 tests passent, dont 4 nouveaux pour le cache.\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
           ],
           plan: todos.map((content) => ({ content, status: "completed" })),
-          running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), supervision: null, agent: null,
+          running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), supervision: null,
         },
         export: {
           messages: [
@@ -104,7 +106,7 @@
               call("x4", "edit_file", { path: "src/meteo/export.py", old_string: "", new_string: "" }),
             ] }),
           ],
-          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(3400, 2900), supervision: null, agent: null,
+          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(3400, 2900), supervision: null,
         },
         arrondi: {
           messages: [
@@ -115,10 +117,23 @@
             m({ role: "tool", tool_call_id: "s1", content: "Page: Prévisions\nURL: http://localhost:8000/previsions\nViewport: 1280×800\n\n[image image/png]", images: ["capture.png"] }),
             m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
           ],
-          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), supervision: null, agent: null,
+          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), supervision: null,
         },
       };
-      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null, agent: null });
+      data.relecture = {
+        messages: [
+          m({ role: "user", content: "Le client réseau échoue parfois sans rien dire. Trouve pourquoi." }),
+          m({ role: "assistant", content: "Je lis le client.", tool_calls: [call("q1", "read_file", { path: "src/meteo/client.py" })] }), ok("q1", lines(1, 64)),
+          m({ role: "assistant", content: "`fetch_forecast` attrape toutes les exceptions et renvoie une liste vide : une panne du réseau ressemble à une ville sans prévisions." }),
+          m({ role: "user", content: "Corrige-le, avec un test." }),
+          m({ role: "assistant", bot: "leza", content: "Je ne rattrape plus que les erreurs attendues.", tool_calls: [
+            call("q2", "edit_file", { path: "src/meteo/client.py", old_string: "except Exception:", new_string: "except requests.Timeout:" }), call("q3", "bash", { command: "uv run pytest -q" }),
+          ] }), ok("q2"), ok("q3", "15 passed in 0.40s"),
+          m({ role: "assistant", bot: "leza", content: "C'est corrigé : un délai dépassé relance l'appel une fois, toute autre erreur remonte avec son message. Les 15 tests passent." }),
+        ],
+        plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null,
+      };
+      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null });
       /** Données d'une session, créées vides à la première lecture. */
       const dataOf = (id) => (data[id] ??= empty());
       /** Messages de l'utilisateur d'une session (hors résumés), avec leur place dans le journal. */
@@ -131,6 +146,7 @@
         "pyproject.toml": '[project]\nname = "meteo-cli"\nversion = "0.3.1"\n',
         "src/meteo/format.py": "def celsius(t: float) -> str:\n    return f\"{t:.1f} °C\"\n",
       };
+      const sessionOf = (id) => Object.values(sessions).flat().find((x) => x.id === id);
       const projectOf = (id) => Object.keys(sessions).find((p) => sessions[p].some((x) => x.id === id));
       const added = (path, lines) => [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => "+" + l)];
       const diff = [
@@ -153,7 +169,11 @@
         supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true,
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
-      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("gemini", "Gemini CLI", "gemini", "acp"), cli("opencode", "OpenCode", "opencode")];
+      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("opencode", "OpenCode", "opencode")];
+      settings.bots = [
+        { id: "zabrico", name: "Zabrico", color: "yellow", icon: "apricot", card: "Tu travailles en local.", engine: { kind: "model", ...role("") } },
+        { id: "leza", name: "Léza", color: "coral", icon: "gecko", card: "Tu écris et corriges le code.", engine: { kind: "cli", agent: "claude", model: "" } },
+      ];
       const connector = (name, transport, state, tools, extra = {}) => ({
         name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
         remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
@@ -224,7 +244,7 @@
         ],
         list_sessions: (a) => sessions[a.projectId] ?? [],
         assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
-        list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: a.id !== "opencode", chat: a.chat !== "" })),
+        list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: true, chat: a.chat !== "" })),
         // Les messages en base, ce qui ne l'est pas encore, et le dernier numéro d'événement : comme le cœur.
         get_session_data: (a) => {
           const t = turns[a.id];
@@ -243,7 +263,9 @@
           phonesChanged({ asking: null });
         },
         phone_remove: (a) => phonesChanged({ phones: phones.phones.filter((p) => p.key !== a.key) }),
-        create_session: (a) => { const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        create_session: (a) => { const lead = a.bot ?? "zabrico"; const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0, { lead, bots: [lead] }); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        set_session_lead: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: a.bot, agent: null, bots: [...new Set([...x.bots, a.bot])] }); return structuredClone(x); },
+        set_session_agent: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: null, agent: a.agent, bots: [], title: settings.agents.find((g) => g.id === a.agent).name }); return structuredClone(x); },
         set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
         // Un tour simulé (voir `runTurn`), ou la file d'attente pendant un tour.
         send_message: (a) => {
@@ -446,7 +468,7 @@
       // --- Scènes : quelques clics et évènements, comme le ferait l'utilisateur et le backend.
       const signal = (event, payload) => (handlers[event] ?? []).forEach((id) => window["_" + id]({ event, id, payload }));
       function emit(session_id, event) {
-        const env = { session_id, parent: null, event };
+        const env = { session_id, parent: null, bot: sessionOf(session_id)?.lead ?? undefined, event };
         // Ce qu'une fenêtre rechargée en plein tour doit retrouver (src-tauri/src/feed/live.rs).
         const live = turns[session_id]?.live;
         if (live && ["text_delta", "permission_request"].includes(event.type)) live.push(env);
@@ -456,7 +478,7 @@
       }
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       /** Enregistre un message et l'annonce, d'un seul geste. */
-      const record = (id, message, event) => { dataOf(id).messages.push(m(message)); emit(id, event); };
+      const record = (id, message, event) => { dataOf(id).messages.push(m(message.role === "user" ? message : { bot: sessionOf(id)?.lead, ...message })); emit(id, event); };
       /** Demande l'accord pour ce geste, et attend la réponse. */
       async function askFor(id, request) {
         const request_id = "ask" + Date.now();
@@ -531,6 +553,8 @@
         telephone: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Téléphone"); await click("Ajouter un téléphone"); },
         // Le téléphone a lu le code : la question remplace le QR code.
         "telephone-demande": async () => { await scenes.telephone(); phonesChanged({ inviting: false, asking: { key: "k3", name: "iPhone de Léa", number: "482 913" } }); },
+        // Deux bots se sont relayés dans la même session.
+        bots: async () => { await click("Relecture du client réseau"); },
         servers: async () => { await click("Arrondi des températures"); },
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {

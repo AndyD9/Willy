@@ -42,20 +42,31 @@ pub struct Ctx {
     pub emitter: Arc<dyn Fn(EventEnvelope) + Send + Sync>,
     pub state: Arc<AppState>,
     pub session_id: String,
+    /// Le bot dont c'est le tour.
+    pub bot: String,
     pub root: PathBuf,
+    /// Réglages du tour : le rôle principal y est le modèle du bot (voir `Settings::for_bot`).
     pub settings: Settings,
     pub cancel: CancellationToken,
 }
 
 impl Ctx {
     pub(crate) fn emit(&self, parent: Option<&str>, event: AgentEvent) {
-        (self.emitter)(EventEnvelope { session_id: self.session_id.clone(), parent: parent.map(String::from), event });
+        (self.emitter)(EventEnvelope {
+            session_id: self.session_id.clone(),
+            parent: parent.map(String::from),
+            bot: Some(self.bot.clone()),
+            event,
+        });
     }
 
-    /// Enregistre un message et l'annonce (voir `AppState::recorded`). Renvoie son id.
+    /// Enregistre un message, signé du bot s'il ne vient pas de l'utilisateur, et l'annonce (voir
+    /// `AppState::recorded`). Renvoie son id.
     pub(crate) fn record(&self, parent: Option<&str>, message: &Message, event: AgentEvent) -> Result<i64> {
+        let bot = (message.role != "user").then(|| self.bot.clone());
+        let message = Message { bot, ..message.clone() };
         self.state.recorded(|| {
-            let id = self.state.store.add_message(&self.session_id, parent, message)?;
+            let id = self.state.store.add_message(&self.session_id, parent, &message)?;
             self.emit(parent, event);
             Ok(id)
         })
@@ -104,7 +115,7 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
     if changed {
         // Les réglages ont pu être modifiés depuis le début du tour : on n'y reporte que ce qui a été lu.
         let saved = ctx.state.store.settings().and_then(|mut s| {
-            s.take_detected(&ctx.settings);
+            s.take_detected(&ctx.settings, &ctx.bot);
             ctx.state.store.save_settings(&s)
         });
         if let Err(e) = saved {
@@ -225,7 +236,7 @@ async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
     say(ctx, &user, sent_id)?;
     title_session(ctx, &user)?;
     let mut history = ctx.state.store.history(&ctx.session_id)?;
-    let handoff = handoff_note(&ctx.settings, &history);
+    let handoff = handoff_note(ctx, &history);
     if let Some(last) = history.last_mut() {
         if permission_mode(ctx) == "yolo" && !assistant {
             last.content.push_str(AUTONOMOUS_NOTE);
@@ -235,12 +246,12 @@ async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
     main_turn(ctx, &mut history, &text).await
 }
 
-/// Consigne ajoutée (sans être enregistrée) au premier message que le modèle local reçoit après
-/// un agent CLI : la conversation qui précède n'est pas la sienne, ni ses outils.
-pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<String> {
+/// Consigne ajoutée (sans être enregistrée) au premier message qu'un bot à modèle reçoit après
+/// un autre : la conversation qui précède n'est pas la sienne, ni ses outils.
+pub(crate) fn handoff_note(ctx: &Ctx, history: &[Message]) -> Option<String> {
     // Le dernier message est celui qui vient d'arriver ; celui d'avant dit qui menait jusque-là.
-    let before = history.iter().rev().nth(1)?.agent.as_deref()?;
-    let name = settings.agent(before).map_or(before, |a| a.name.as_str());
+    let before = history.iter().rev().nth(1)?.bot.as_deref().filter(|by| *by != ctx.bot)?;
+    let name = ctx.settings.bot_name(before);
     Some(format!(
         "\n\n[Willy] Until now this conversation was handled by another agent ({name}), with its own tools. You take \
          over from here. Use only the tools you have been given, even if earlier messages call others, and read a \

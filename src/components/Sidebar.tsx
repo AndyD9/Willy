@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
+import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
+import { BotFace } from "../speaker";
 import { APP_NAME } from "../appId";
 import { isMac, MOD } from "./Kbd";
 import { FOLDER_DOTS } from "./SessionsColumn";
@@ -53,8 +55,8 @@ interface Props {
   sessions: Record<string, Session[]>;
   /** Sessions qui attendent l'utilisateur (accord, réponse, tour pas encore vu). */
   attention: Set<string>;
-  /** Agents CLI installés, proposés pour une nouvelle session. */
-  agents: AgentInfo[];
+  /** Qui peut mener une nouvelle session, à part le bot du modèle local. */
+  leads: LeadChoice[];
   onHome: () => void;
   onSessions: () => void;
   onAssistant: () => void;
@@ -62,8 +64,8 @@ interface Props {
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
   onRevealProject: (p: Project) => void;
-  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
-  onNewSession: (projectId: string, isolated: boolean, agent?: string) => void;
+  /** `lead` : qui la mène, au lieu du bot du modèle local. */
+  onNewSession: (projectId: string, isolated: boolean, lead?: Lead) => void;
   onTool: (tab: ToolTab) => void;
   onOpenSettings: () => void;
   onRetryServer: () => void;
@@ -86,41 +88,63 @@ const COLLAPSED_KEY = "willy.sidebar.collapsed";
 /** Carte de la barre latérale (serveur) : tuile arrondie à 8 à 8 px du bord, d'où 16. */
 const CARD = "flex items-center gap-3 w-full p-2 rounded-xl frame frame-edge bg-bg text-left hover:frame-line-strong";
 
-/** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un agent CLI. */
-function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agents: AgentInfo[]; onPick: (isolated: boolean, agent?: string) => void; onClose: () => void }) {
-  const item = "w-full text-left px-3 py-2 rounded-sm hover:bg-hover";
+/** Écart entre la barre et son menu, et entre le menu et le bas de la fenêtre. */
+const MENU_GAP = 8;
+
+/**
+ * Menu ouvert à droite de la ligne qui le contient. Placé par rapport à la fenêtre : la barre, qui
+ * défile, couperait ce qui en dépasse. Trop bas, il remonte pour rester entier.
+ */
+function SideMenu({ className, onClose, children }: { className: string; onClose: () => void; children: ReactNode }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = menu.current!;
+    const row = el.parentElement!.getBoundingClientRect();
+    el.style.left = `${row.right + MENU_GAP}px`;
+    el.style.top = `${Math.max(MENU_GAP, Math.min(row.top, window.innerHeight - el.offsetHeight - MENU_GAP))}px`;
+  });
   return (
     <>
       <div className="fixed inset-0 z-30" onClick={onClose} />
-      <div role="menu" className="absolute left-full top-0 ml-2 z-40 w-64 menu p-1">
-        <button role="menuitem" className={item} onClick={() => onPick(false)}>
-          <div className="flex items-center gap-2 text-sm">
-            <Chat /> Dans le dossier
-          </div>
-          <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
-        </button>
-        {proj.is_git && (
-          <button role="menuitem" className={item} onClick={() => onPick(true)}>
-            <div className="flex items-center gap-2 text-sm">
-              <Branch /> Isolée (worktree git)
-            </div>
-            <div className="text-xs text-faint mt-1 pl-6">Copie séparée sur sa propre branche, sans toucher à ton dossier.</div>
-          </button>
-        )}
-        {agents.length > 0 && <div className="sep" />}
-        {agents.map((a) => (
-          <button
-            key={a.id}
-            role="menuitem"
-            className="menu-item"
-            title={`${a.name} ${a.chat ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""}, avec ton abonnement`}
-            onClick={() => onPick(proj.is_git, a.id)}
-          >
-            <Terminal /> Avec {a.name}
-          </button>
-        ))}
+      <div ref={menu} role="menu" className={`fixed z-40 menu p-1 ${className}`}>
+        {children}
       </div>
     </>
+  );
+}
+
+/** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un autre bot. */
+function NewSessionMenu({ proj, leads, onPick, onClose }: { proj: Project; leads: LeadChoice[]; onPick: (isolated: boolean, lead?: Lead) => void; onClose: () => void }) {
+  const item = "w-full text-left px-3 py-2 rounded-sm hover:bg-hover";
+  return (
+    <SideMenu className="w-64" onClose={onClose}>
+      <button role="menuitem" className={item} onClick={() => onPick(false)}>
+        <div className="flex items-center gap-2 text-sm">
+          <Chat /> Dans le dossier
+        </div>
+        <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
+      </button>
+      {proj.is_git && (
+        <button role="menuitem" className={item} onClick={() => onPick(true)}>
+          <div className="flex items-center gap-2 text-sm">
+            <Branch /> Isolée (worktree git)
+          </div>
+          <div className="text-xs text-faint mt-1 pl-6">Copie séparée sur sa propre branche, sans toucher à ton dossier.</div>
+        </button>
+      )}
+      {leads.length > 0 && <div className="sep" />}
+      {leads.map((l) => (
+        <button
+          key={l.name}
+          role="menuitem"
+          className="menu-item"
+          title={`${l.name} ${l.face ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""}, avec ton abonnement`}
+          onClick={() => onPick(proj.is_git, l.lead)}
+        >
+          {l.face ? <BotFace face={l.face} tinted /> : <Terminal />} Avec {l.name}
+        </button>
+      ))}
+    </SideMenu>
   );
 }
 
@@ -144,12 +168,12 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
     return () => window.removeEventListener("keydown", onKey, true);
   }, [menu]);
 
-  const pick = (isolated: boolean, agent?: string) => {
+  const pick = (isolated: boolean, lead?: Lead) => {
     setMenu(null);
-    p.onNewSession(proj.id, isolated, agent);
+    p.onNewSession(proj.id, isolated, lead);
   };
   const newSession = () =>
-    proj.is_git || p.agents.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
+    proj.is_git || p.leads.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
 
   return (
     <div className="group relative">
@@ -183,8 +207,8 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
           <button
             title="Nouvelle session"
             aria-label={`Nouvelle session dans ${proj.name}`}
-            aria-haspopup={proj.is_git || p.agents.length > 0 ? "menu" : undefined}
-            aria-expanded={proj.is_git || p.agents.length > 0 ? menu === "new" : undefined}
+            aria-haspopup={proj.is_git || p.leads.length > 0 ? "menu" : undefined}
+            aria-expanded={proj.is_git || p.leads.length > 0 ? menu === "new" : undefined}
             className="btn-icon"
             onClick={newSession}
           >
@@ -192,34 +216,31 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
           </button>
         </div>
       )}
-      {menu === "new" && <NewSessionMenu proj={proj} agents={p.agents} onPick={pick} onClose={() => setMenu(null)} />}
+      {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} onClose={() => setMenu(null)} />}
       {menu === "more" && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-          <div role="menu" className="absolute left-full top-0 ml-2 z-40 w-56 menu p-1">
-            <button
-              role="menuitem"
-              className="menu-item"
-              onClick={() => {
-                setMenu(null);
-                p.onRevealProject(proj);
-              }}
-            >
-              <Eye /> Afficher dans le Finder
-            </button>
-            <div className="sep" />
-            <button
-              role="menuitem"
-              className="menu-item text-bad hover:bg-bad/10"
-              onClick={() => {
-                setMenu(null);
-                p.onRemoveProject(proj);
-              }}
-            >
-              <Trash /> Retirer de Willy…
-            </button>
-          </div>
-        </>
+        <SideMenu className="w-56" onClose={() => setMenu(null)}>
+          <button
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setMenu(null);
+              p.onRevealProject(proj);
+            }}
+          >
+            <Eye /> Afficher dans le Finder
+          </button>
+          <div className="sep" />
+          <button
+            role="menuitem"
+            className="menu-item text-bad hover:bg-bad/10"
+            onClick={() => {
+              setMenu(null);
+              p.onRemoveProject(proj);
+            }}
+          >
+            <Trash /> Retirer de Willy…
+          </button>
+        </SideMenu>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api, type AgentInfo, type PermissionMode, type Project, type Session, type Settings } from "../api";
-import { agentName, sharesHistory } from "../appHelpers";
+import { agentName, botOf, cliOf, LOCAL, sharesHistory, type Lead } from "../bots";
 import type { SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 
@@ -20,9 +20,9 @@ interface Options {
 
 export type EngineActions = ReturnType<typeof useEngine>;
 
-/** Qui mène la session ouverte, et avec quelle liberté : modèle local ou agent CLI, mode d'autorisation. */
+/** Qui mène la session ouverte, et avec quelle liberté : son bot, le modèle local, le mode d'autorisation. */
 export function useEngine({ active, setActive, projects, settings, setSettings, updateSettings, agents, views, refreshSessions, ask, showError }: Options) {
-  /** Sessions d'un agent qui converse dans le fil, mais qu'on regarde en ce moment dans son terminal. */
+  /** Sessions dont on regarde en ce moment le bot dans le terminal de son agent CLI, au lieu du fil. */
   const [inTerminal, setInTerminalIds] = useState<Set<string>>(new Set());
   const setInTerminal = (id: string, on: boolean) =>
     setInTerminalIds((cur) => {
@@ -54,41 +54,38 @@ export function useEngine({ active, setActive, projects, settings, setSettings, 
   }
 
   /**
-   * Change le moteur de la conversation ouverte, entre deux tours. Un agent CLI répond dans le fil
-   * s'il sait y converser, sinon son terminal remplace le fil ; le modèle local (null) reprend la
-   * conversation où elle en est. Renvoie false si le moteur n'a pas changé.
+   * Change qui mène la conversation ouverte, entre deux tours : un bot, qui la reprend où elle en est,
+   * ou (si elle est vide) un agent CLI, dont le terminal remplace le fil. Faux si rien n'a changé.
    */
-  async function setAgent(agent: string | null) {
+  async function setLead(lead: Lead) {
     if (!active) return false;
     const view = views.current.get(active.id);
-    if (agent && view && sharesHistory(view.blocks, agent)) {
-      const name = agentName(agents, agent);
+    const bot = "bot" in lead ? botOf(settings?.bots ?? [], lead.bot) : null;
+    if (bot && view && sharesHistory(view.blocks, bot)) {
       const ok = await ask({
-        title: `Confier cette conversation à ${name} ?`,
-        message: `${name} n'a pas vu ce qui s'est passé ici sans lui. Avec ton prochain message, Willy lui enverra un compte rendu : tes demandes, les réponses et la liste des fichiers modifiés. Cela part chez son fournisseur, sur ton abonnement.`,
-        confirmLabel: `Confier à ${name}`,
+        title: `Confier cette conversation à ${bot.name} ?`,
+        message: `${bot.name} n'a pas vu ce qui s'est passé ici sans lui. Avec ton prochain message, Willy lui enverra un compte rendu : tes demandes, les réponses et la liste des fichiers modifiés. Cela part chez le fournisseur de ${agentName(agents, cliOf(bot) ?? "")}, sur ton abonnement.`,
+        confirmLabel: `Confier à ${bot.name}`,
       });
       if (!ok) return false;
     }
     try {
-      const s = await api.setSessionAgent(active.id, agent);
-      const v = views.current.get(s.id);
-      if (v) v.agent = s.agent;
+      const s = "bot" in lead ? await api.setSessionLead(active.id, lead.bot) : await api.setSessionAgent(active.id, lead.agent);
       setInTerminal(s.id, false);
       setActive((cur) => (cur && cur.id === s.id ? s : cur));
       refreshSessions(s.project_id);
       return true;
     } catch (e) {
-      showError("Impossible de changer de moteur", e);
+      showError("Impossible de changer qui répond ici", e);
       return false;
     }
   }
 
-  /** Choisit un modèle local ; si un agent CLI menait la conversation, elle lui revient d'abord. */
+  /** Choisit le modèle local ; si un autre menait la conversation, elle revient d'abord au bot de ce modèle. */
   async function setLocalModel(model: string) {
-    if (!settings || (active?.agent && !(await setAgent(null)))) return;
+    if (!settings || (active && active.lead !== LOCAL && !(await setLead({ bot: LOCAL })))) return;
     updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
   }
 
-  return { inTerminal, setInTerminal, setMode, setModeOf, setAgent, setLocalModel };
+  return { inTerminal, setInTerminal, setMode, setModeOf, setLead, setLocalModel };
 }
