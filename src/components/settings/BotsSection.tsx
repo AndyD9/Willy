@@ -210,7 +210,7 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
           />
         </Row>
       ) : (
-        <Row label="Modèle" desc={`Vide : celui de ${ai}.`}>
+        <Row label="Modèle" desc={engine.agent === "codex" ? `Vide : celui de ${ai}, ou à défaut celui que ton compte propose.` : `Vide : celui de ${ai}.`}>
           <CommitInput
             aria-label="Modèle du bot"
             width="lg"

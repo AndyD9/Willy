@@ -172,7 +172,7 @@
         supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, default_bot: "zabrico",
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
-      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("codex", "Codex", "codex"), cli("opencode", "OpenCode", "opencode")];
+      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("codex", "Codex", "codex", "codex"), cli("opencode", "OpenCode", "opencode")];
       settings.bots = [
         { id: "zabrico", name: "Zabrico", color: "yellow", icon: "apricot", card: "Tu fais les tâches courantes, vite et simplement.", engine: { kind: "model", ...role("") }, retired: false },
         { id: "leza", name: "Léza", color: "coral", icon: "gecko", card: "Tu écris et corriges le code.", engine: { kind: "cli", agent: "claude", model: "" }, retired: false },

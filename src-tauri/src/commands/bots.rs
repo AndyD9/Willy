@@ -51,6 +51,6 @@ pub(crate) fn dismiss_bot(state: S, id: String, bot: String) -> Result<Session, 
     at_rest(&state, &id)?;
     state.store.dismiss(&id, &bot).map_err(e)?;
     // Son processus s'arrête : il rechargera sa conversation s'il revient.
-    state.acp.close(&id, Some(&bot));
+    state.connections.close(&id, Some(&bot));
     renewed(&state, &id)
 }

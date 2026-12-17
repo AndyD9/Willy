@@ -81,11 +81,11 @@ pub struct ExternalAgent {
     /// pour que le CLI passe par l'abonnement de l'utilisateur et pas par l'API.
     pub keep_api_keys: bool,
     /// Protocole par lequel Willy converse avec le CLI sans terminal, dans le fil de la session :
-    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`) ou "acp" (Agent Client
-    /// Protocol, voir `agents/acp.rs`). Vide = terminal seulement.
+    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`), "codex" (voir `agents/codex.rs`) ou
+    /// "acp" (Agent Client Protocol, voir `agents/acp.rs`). Vide = terminal seulement.
     pub chat: String,
     /// Arguments qui lancent le CLI dans ce protocole, quand ce ne sont pas ceux du terminal
-    /// (`--acp` pour Gemini CLI).
+    /// (`app-server` pour Codex).
     pub chat_args: Vec<String>,
 }
 
@@ -736,6 +736,8 @@ mod settings_tests {
         assert!(s.agent("claude").unwrap().keep_api_keys, "le réglage de l'utilisateur est gardé");
         // Enregistré avant que Willy sache converser avec lui dans le fil : il le sait maintenant.
         assert_eq!(s.agent("claude").unwrap().chat, crate::agents::chat::CLAUDE);
+        let codex = s.agent("codex").unwrap();
+        assert_eq!((codex.chat.as_str(), codex.chat_args.as_slice()), (crate::agents::codex::CODEX, &["app-server".to_string()][..]));
         assert_eq!(s.agent("custom-aider").unwrap().chat, "");
         assert!(s.agent("inconnu").is_none());
     }

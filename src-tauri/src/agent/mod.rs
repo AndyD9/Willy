@@ -30,7 +30,7 @@ pub use context::run_continue;
 pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
 pub(crate) use step_loop::agent_loop;
 use context::*;
-pub(crate) use dispatch::{always_allowed, ask_permission_for, permission_mode};
+pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
 use dispatch::*;
 use prompt::*;
 

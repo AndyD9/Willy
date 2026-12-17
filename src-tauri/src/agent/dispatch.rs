@@ -430,7 +430,7 @@ pub(crate) fn permission_mode(ctx: &Ctx) -> String {
 }
 
 /// Les modes où rien ne se demande.
-fn acts_alone(ctx: &Ctx) -> bool {
+pub(crate) fn acts_alone(ctx: &Ctx) -> bool {
     matches!(permission_mode(ctx).as_str(), "full" | "yolo")
 }
 

@@ -13,8 +13,12 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::io::AsyncReadExt;
+use tokio::process::{ChildStderr, Command};
+use tokio::task::JoinHandle;
 
 /// Variables qui feraient passer un CLI par l'API (facturée à l'usage) au lieu de l'abonnement.
 pub const API_KEY_VARS: [&str; 5] =
@@ -25,7 +29,12 @@ const SESSION: &str = "{session}";
 
 pub mod acp;
 pub mod chat;
+pub mod codex;
+#[cfg(all(test, unix))]
+mod fake;
 pub mod relay;
+mod reply;
+pub mod rpc;
 
 fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> ExternalAgent {
     let list = |a: &[&str]| a.iter().map(|x| x.to_string()).collect();
@@ -50,7 +59,11 @@ pub fn presets() -> Vec<ExternalAgent> {
             chat: chat::CLAUDE.into(),
             ..preset("claude", "Claude Code", &["--session-id", SESSION], &["--resume", SESSION])
         },
-        preset("codex", "Codex", &[], &["resume", "--last"]),
+        ExternalAgent {
+            chat: codex::CODEX.into(),
+            chat_args: vec!["app-server".into()],
+            ..preset("codex", "Codex", &[], &["resume", "--last"])
+        },
         preset("opencode", "OpenCode", &[], &["--continue"]),
     ]
 }
@@ -195,13 +208,22 @@ pub fn program_with(agent: &ExternalAgent, conversation: &str, resume: bool, bef
     launch(agent, args.map(|a| a.replace(SESSION, conversation)).collect())
 }
 
+/// Le terminal de l'agent, sur la conversation que son bot tient dans le fil. Codex choisit l'id de la
+/// sienne : ses arguments ordinaires, qui reprennent la dernière du dossier, pourraient en ouvrir une autre.
+pub fn same_conversation(agent: &ExternalAgent, conversation: &str) -> Result<Program> {
+    if agent.chat == codex::CODEX {
+        return launch(agent, vec!["resume".into(), conversation.into()]);
+    }
+    program(agent, conversation, true)
+}
+
 /// Willy donne à l'agent l'id de sa conversation : il la reprend par cet id, dans le fil comme dans
-/// son terminal. Les autres reprennent la dernière du dossier.
+/// son terminal. Les autres reprennent la dernière du dossier (voir `same_conversation` pour Codex).
 pub fn takes_conversation(agent: &ExternalAgent) -> bool {
     agent.args.iter().any(|a| a.contains(SESSION))
 }
 
-/// Le programme de l'agent lancé pour converser dans le fil par ACP (`acp.rs`).
+/// Le programme de l'agent lancé pour converser dans le fil sur une connexion gardée ouverte (`rpc.rs`).
 pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
     launch(agent, agent.chat_args.clone())
 }
@@ -210,6 +232,7 @@ pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
 pub async fn chat_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
     match agent.chat.as_str() {
         acp::ACP => acp::run_turn(ctx, agent, cue).await,
+        codex::CODEX => codex::run_turn(ctx, agent, cue).await,
         _ => chat::run_turn(ctx, agent, cue).await,
     }
 }
@@ -286,14 +309,64 @@ fn record_own(ctx: &Ctx, parent: Option<&str>, message: &Message, event: AgentEv
     if parent.is_none() { told(ctx, id) } else { Ok(()) }
 }
 
+/// Le dossier de la session, tel que Willy le connaît et tel que le système le résout : un CLI donne
+/// des chemins absolus, sous l'une ou l'autre forme.
+fn roots(root: &Path) -> Vec<PathBuf> {
+    let resolved = root.canonicalize().ok().filter(|real| real != root);
+    std::iter::once(root.to_path_buf()).chain(resolved).collect()
+}
+
 /// Un chemin donné par un agent CLI (absolu, le plus souvent), relatif au dossier de la session
-/// quand il s'y trouve. `roots` : ce dossier tel que Willy le connaît et tel que le système le résout.
+/// quand il s'y trouve (`roots`).
 pub(crate) fn relative_to(roots: &[PathBuf], raw: &str) -> String {
     match roots.iter().find_map(|root| Path::new(raw).strip_prefix(root).ok()) {
         Some(rel) if rel.as_os_str().is_empty() => ".".to_string(),
         Some(rel) => rel.to_string_lossy().to_string(),
         None => raw.to_string(),
     }
+}
+
+/// Le processus d'un CLI qui converse avec Willy, lancé comme dans le terminal de l'utilisateur ; tué
+/// quand il est lâché.
+fn command(program: &Program, root: &Path) -> Command {
+    let argv = crate::terminal::argv(program);
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    for key in &program.unset {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
+/// Ce que Willy garde de ce qu'un CLI écrit hors protocole, pour dire pourquoi il s'est arrêté ; et ce
+/// qu'il en montre.
+const KEPT_BYTES: usize = 16_000;
+const SHOWN_CHARS: usize = 600;
+/// Tailles maximales d'un résultat d'outil gardé pour l'affichage, et du détail d'une demande d'accord.
+const RESULT_CHARS: usize = 20_000;
+const DETAIL_CHARS: usize = 4_000;
+
+/// La fin de ce qu'un CLI a écrit avant de s'arrêter.
+fn last_words(said: &str) -> &str {
+    let said = said.trim();
+    said.char_indices().rev().nth(SHOWN_CHARS - 1).map_or(said, |(i, _)| &said[i..])
+}
+
+/// Lit la sortie d'erreur au fur et à mesure (un sous-processus du CLI peut la garder ouverte
+/// après lui) et en garde le début.
+fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
+    let kept: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let sink = kept.clone();
+    let reading = tokio::spawn(async move {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+            let mut all = sink.lock().unwrap();
+            if all.len() < KEPT_BYTES {
+                all.extend_from_slice(&chunk[..n]);
+            }
+        }
+    });
+    (kept, reading)
 }
 
 fn launch(agent: &ExternalAgent, args: Vec<String>) -> Result<Program> {
@@ -615,6 +688,10 @@ mod tests {
         assert_eq!((fresh.program.as_str(), fresh.args.as_slice()), ("sh", &["--session-id".to_string(), "1234".into()][..]));
         assert_eq!(fresh.unset, API_KEY_VARS);
         assert_eq!(program(&agent, "1234", true).unwrap().args, ["--resume", "1234"]);
+        // Codex reprend la conversation de son bot, pas la dernière du dossier.
+        assert_eq!(same_conversation(&agent, "1234").unwrap().args, ["--resume", "1234"]);
+        let codex = ExternalAgent { chat: codex::CODEX.into(), resume_args: vec!["resume".into(), "--last".into()], ..agent.clone() };
+        assert_eq!(same_conversation(&codex, "1234").unwrap().args, ["resume", "1234"]);
         agent.keep_api_keys = true;
         assert!(program(&agent, "1234", false).unwrap().unset.is_empty());
         agent.command = "willy-programme-qui-n-existe-pas".into();

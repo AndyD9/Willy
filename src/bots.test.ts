@@ -6,7 +6,8 @@ import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, lead
 import { botList, leza, zabrico } from "./bots.test-data";
 
 const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true };
-const codex: AgentInfo = { id: "codex", name: "Codex", found: true, chat: false };
+const codex: AgentInfo = { id: "codex", name: "Codex", found: true, chat: true };
+const opencode: AgentInfo = { id: "opencode", name: "OpenCode", found: true, chat: false };
 const server = (id: string, name: string, base_url: string) => ({ id, name, base_url }) as Server;
 const servers = [server("a", "llama.cpp", "http://localhost:8080/v1"), server("v", "Venice", "https://api.venice.ai/api/v1")];
 const settings = (model: string, over: Partial<Settings> = {}) => ({ roles: { main: { model, server: "" } }, servers, bots: botList, default_bot: "zabrico", ...over }) as unknown as Settings;
@@ -29,7 +30,9 @@ describe("les bots", () => {
     const why = (bot: Bot, model: string, agents: AgentInfo[]) => whyMissing(bot, settings(model), agents);
     expect(why(leza, "qwen", [claude])).toBeNull();
     expect(why(leza, "qwen", [{ ...claude, found: false }])).toBe("Claude Code n'est pas installé");
-    expect(why(pelikan, "qwen", [codex])).toBe("Codex ne répond pas encore dans le fil");
+    expect(why(pelikan, "qwen", [codex])).toBeNull();
+    const alone: Bot = { ...pelikan, engine: { kind: "cli", agent: "opencode", model: "" } };
+    expect(why(alone, "qwen", [opencode])).toBe("OpenCode ne répond pas encore dans le fil");
     expect(why(zabrico, "", [])).toContain("Aucun modèle");
   });
 
@@ -76,9 +79,9 @@ describe("les bots", () => {
   });
 
   it("se choisissent pour une nouvelle session, avec les agents qui n'ont que leur terminal", () => {
-    expect(leadChoices(settings("qwen"), [claude, codex]).map((l) => [l.name, l.lead])).toEqual([
+    expect(leadChoices(settings("qwen"), [claude, opencode]).map((l) => [l.name, l.lead])).toEqual([
       ["Léza", { bot: "leza" }],
-      ["Codex", { agent: "codex" }],
+      ["OpenCode", { agent: "opencode" }],
     ]);
     expect(leadChoices(settings("qwen", { default_bot: "leza" }), [claude]).map((l) => l.name)).toEqual(["Zabrico"]);
   });
@@ -89,7 +92,7 @@ describe("qui mène, qui parle", () => {
 
   it("nomme le bot d'une session, ou l'agent de son terminal", () => {
     expect(leadName(session("a", {}), botList, [])).toBe("Zabrico");
-    expect(leadName(session("b", { lead: null, agent: "codex" }), botList, [codex])).toBe("Codex");
+    expect(leadName(session("b", { lead: null, agent: "opencode" }), botList, [opencode])).toBe("OpenCode");
   });
 
   it("signe une annonce de celui qui parle ; dans l'Assistant, c'est Willy", () => {

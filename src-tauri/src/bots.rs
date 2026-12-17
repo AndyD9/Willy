@@ -68,6 +68,14 @@ impl Bot {
         }
     }
 
+    /// Le modèle que l'utilisateur impose à son agent CLI ; None = celui de l'agent.
+    pub fn cli_model(&self) -> Option<&str> {
+        match &self.engine {
+            Engine::Cli { model, .. } => Some(model.trim()).filter(|m| !m.is_empty()),
+            Engine::Model(_) => None,
+        }
+    }
+
     /// Sa fiche, telle qu'elle lui est donnée avec ses consignes ; None si elle est vide.
     pub fn card_note(&self) -> Option<String> {
         let card = self.card.trim();

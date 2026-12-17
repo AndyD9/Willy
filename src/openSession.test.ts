@@ -9,8 +9,8 @@ const project = { id: "p", name: "meteo", path: "/meteo", is_git: true } as Proj
 const session = (over: Partial<Session> = {}) => ({ id: "s", project_id: "p", title: "T", lead: "zabrico", bots: ["zabrico"], agent: null, batch: null, permission_mode: null, ...over }) as Session;
 const settings = { roles: { main: { model: "qwen" } }, permission_mode: "auto", bots: botList } as unknown as Settings;
 const claude = { id: "claude", name: "Claude Code", found: true, chat: true } as AgentInfo;
-const codex = { id: "codex", name: "Codex", found: true, chat: false } as AgentInfo;
-const around = { project, view: emptyView(), settings, agents: [claude, codex], sessions: {}, inTerminal: new Set<string>() };
+const opencode = { id: "opencode", name: "OpenCode", found: true, chat: false } as AgentInfo;
+const around = { project, view: emptyView(), settings, agents: [claude, opencode], sessions: {}, inTerminal: new Set<string>() };
 
 describe("session ouverte", () => {
   it("n'existe qu'avec son projet et son fil", () => {
@@ -26,12 +26,12 @@ describe("session ouverte", () => {
 
   it("se compare vide, dans un dépôt git, avec deux bots qui peuvent répondre", () => {
     expect(describeSession(session(), around)?.canCompare).toBe(true);
-    expect(describeSession(session(), { ...around, agents: [codex] })?.canCompare).toBe(false);
+    expect(describeSession(session(), { ...around, agents: [opencode] })?.canCompare).toBe(false);
     expect(describeSession(session(), { ...around, project: { ...project, is_git: false } })?.canCompare).toBe(false);
   });
 
   it("montre le terminal d'un agent qui n'a que lui, ou celui d'un bot sur demande", () => {
-    expect(describeSession(session({ lead: null, agent: "codex" }), around)?.inTerminal).toBe(true);
+    expect(describeSession(session({ lead: null, agent: "opencode" }), around)?.inTerminal).toBe(true);
     expect(describeSession(session({ lead: "leza" }), around)?.inTerminal).toBe(false);
     expect(describeSession(session({ lead: "leza" }), { ...around, inTerminal: new Set(["s"]) })?.inTerminal).toBe(true);
     // Le bot d'un modèle n'a pas de terminal.
@@ -41,7 +41,7 @@ describe("session ouverte", () => {
   it("dit qui la mène et avec quelle IA", () => {
     expect(describeSession(session(), around)).toMatchObject({ lead: { name: "Zabrico" }, ai: "qwen", agent: null });
     expect(describeSession(session({ lead: "leza" }), around)).toMatchObject({ lead: { name: "Léza" }, ai: "Claude Code", agent: { name: "Léza" } });
-    expect(describeSession(session({ lead: null, agent: "codex" }), around)).toMatchObject({ lead: null, ai: "Codex", agent: { name: "Codex" } });
+    expect(describeSession(session({ lead: null, agent: "opencode" }), around)).toMatchObject({ lead: null, ai: "OpenCode", agent: { name: "OpenCode" } });
   });
 });
 

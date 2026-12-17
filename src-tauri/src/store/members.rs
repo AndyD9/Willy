@@ -146,9 +146,10 @@ impl Store {
         let mut settings = self.settings()?;
         let known = (settings.bots.len(), settings.agents.len());
         for (session, agent, started) in old {
-            // Un agent qui n'a que son terminal garde sa session.
+            // Seuls Claude Code et Gemini CLI répondaient alors dans le fil ; un autre agent garde sa session
+            // en terminal, même s'il a appris à y répondre depuis.
             if let Some(a) = &agent
-                && settings.agent(a).is_none_or(|a| a.chat.is_empty())
+                && (!["claude", crate::agents::RETIRED].contains(&a.as_str()) || settings.agent(a).is_none_or(|a| a.chat.is_empty()))
             {
                 continue;
             }

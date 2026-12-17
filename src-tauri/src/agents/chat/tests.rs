@@ -477,7 +477,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let mut settings = f.state.store.settings().unwrap();
         let bot = settings.bots.iter_mut().find(|b| b.id == "faux").unwrap();
         bot.card = "Tu relis le code.".into();
-        bot.engine = Engine::Cli { agent: "faux".into(), model: "petit".into() };
+        bot.engine = crate::bots::Engine::Cli { agent: "faux".into(), model: "petit".into() };
         f.state.store.save_settings(&settings).unwrap();
         f.turn("Quel est le mot ?").await;
         let args = f.log("args.log");

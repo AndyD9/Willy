@@ -13,21 +13,17 @@
 
 use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
 use crate::app_id;
-use crate::bots::Engine;
 use crate::images::Picture;
 use crate::rounds::Cue;
-use crate::terminal;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, ChildStdin, Command};
-use tokio::task::JoinHandle;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, Command};
 
 /// Valeur de `ExternalAgent::chat` pour le protocole de Claude Code.
 pub const CLAUDE: &str = "claude";
@@ -43,12 +39,6 @@ static DISALLOWED_TOOLS: LazyLock<String> = LazyLock::new(|| {
 });
 /// Tout ce que reçoit un bot sans clavier : de quoi lire le dossier et le web.
 const READING_TOOLS: [&str; 5] = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"];
-/// Taille maximale d'un résultat d'outil gardé pour l'affichage.
-const RESULT_CHARS: usize = 20_000;
-/// Ce que Willy garde de ce que le CLI écrit hors JSON (sortie d'erreur, lignes parasites), pour
-/// dire pourquoi il s'est arrêté ; et ce qu'il en montre.
-const KEPT_BYTES: usize = 16_000;
-const SHOWN_CHARS: usize = 600;
 /// Temps laissé à la sortie d'erreur pour se fermer une fois le CLI terminé.
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 /// Après une demande d'arrêt, temps laissé au CLI pour conclure avant de le tuer.
@@ -147,8 +137,7 @@ pub struct Ask {
 
 /// Traduit les événements d'un tour. `name` : nom de l'agent, pour les messages.
 pub struct Translator {
-    /// Dossier de la session, tel que Willy le connaît et tel que le système le résout (le CLI
-    /// donne des chemins absolus, parfois sous l'une ou l'autre forme).
+    /// Voir `super::roots`.
     roots: Vec<PathBuf>,
     name: String,
     pub started: bool,
@@ -181,10 +170,8 @@ fn already_shown(streamed: &mut String, block: &str) -> bool {
 
 impl Translator {
     pub fn new(root: &Path, name: &str) -> Self {
-        let mut roots = vec![root.to_path_buf()];
-        roots.extend(root.canonicalize().ok().filter(|real| real != root));
         Translator {
-            roots,
+            roots: super::roots(root),
             name: name.to_string(),
             started: false,
             auth_failed: false,
@@ -306,7 +293,7 @@ impl Translator {
                 continue;
             }
             let id = block["tool_use_id"].as_str().unwrap_or_default();
-            let text = crate::tools::clip(&result_text(&block["content"]), RESULT_CHARS);
+            let text = crate::tools::clip(&result_text(&block["content"]), super::RESULT_CHARS);
             let is_error = block["is_error"].as_bool().unwrap_or(false);
             let name = self.tools.get(id).map(|(name, _)| name.clone()).unwrap_or_default();
             let pictures = result_pictures(&block["content"]);
@@ -333,7 +320,7 @@ impl Translator {
         let own_name = request["tool_name"].as_str().unwrap_or_default().to_string();
         let (tool, args) = translate_tool(&self.roots, &own_name, &input);
         let (title, detail) = crate::tools::describe(&tool, &args);
-        vec![Step::Ask(Ask { request_id, own_name, tool, title, detail: crate::tools::clip(&detail, 4000), input, parent, call })]
+        vec![Step::Ask(Ask { request_id, own_name, tool, title, detail: crate::tools::clip(&detail, super::DETAIL_CHARS), input, parent, call })]
     }
 
     fn result(&self, v: &Value) -> Result<(), String> {
@@ -482,44 +469,14 @@ async fn command(ctx: &Ctx, agent: &ExternalAgent, conversation: &str, resume: b
         // Les autres outils n'existent pas pour lui, ni les serveurs MCP de l'utilisateur.
         before.extend(["--tools", &reading, "--strict-mcp-config"]);
     }
-    if let Engine::Cli { model, .. } = &bot.engine
-        && !model.trim().is_empty()
-    {
-        before.extend(["--model", model.trim()]);
+    if let Some(model) = bot.cli_model() {
+        before.extend(["--model", model]);
     }
     let before: Vec<String> = before.into_iter().map(String::from).collect();
     let (found, conversation) = (agent.clone(), conversation.to_string());
     // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
     let program = tokio::task::spawn_blocking(move || super::program_with(&found, &conversation, resume, &before)).await??;
-    let argv = terminal::argv(&program);
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .current_dir(&ctx.root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    for key in &program.unset {
-        cmd.env_remove(key);
-    }
-    Ok(cmd)
-}
-
-/// Lit la sortie d'erreur au fur et à mesure (un sous-processus du CLI peut la garder ouverte
-/// après lui) et en garde le début.
-pub(super) fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
-    let kept: Arc<Mutex<Vec<u8>>> = Arc::default();
-    let sink = kept.clone();
-    let reading = tokio::spawn(async move {
-        let mut chunk = [0u8; 4096];
-        while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
-            let mut all = sink.lock().unwrap();
-            if all.len() < KEPT_BYTES {
-                all.extend_from_slice(&chunk[..n]);
-            }
-        }
-    });
-    (kept, reading)
+    Ok(super::command(&program, &ctx.root))
 }
 
 /// Applique une étape du traducteur. Renvoie le résultat du tour quand c'est la dernière.
@@ -557,7 +514,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
     let mut child = command.spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("entrée du CLI indisponible"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie du CLI indisponible"))?;
-    let (errors, mut reading) = collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);
+    let (errors, mut reading) = super::collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);
     send(&mut stdin, json!({ "type": "user", "message": { "role": "user", "content": talk.prompt } })).await?;
 
     let mut lines = BufReader::new(stdout).lines();
@@ -579,7 +536,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
         };
         let Some(line) = line else { break };
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
-            if noise.len() < KEPT_BYTES {
+            if noise.len() < super::KEPT_BYTES {
                 noise.push_str(&line);
                 noise.push('\n');
             }
@@ -610,9 +567,7 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
         Some(Ok(())) => Ok(Outcome::Done),
         Some(Err(message)) => bail!(message),
         None => {
-            let said = said.trim();
-            let tail = said.char_indices().rev().nth(SHOWN_CHARS - 1).map_or(said, |(i, _)| &said[i..]);
-            bail!("{} s'est arrêté sans répondre. {tail}", agent.name)
+            bail!("{} s'est arrêté sans répondre. {}", agent.name, super::last_words(&said))
         }
     }
 }

@@ -3,7 +3,8 @@
 Plan du 17 décembre 2026. **État** : plan et maquette (`docs/maquette-bots.html`) validés par
 l'utilisateur, étapes 1 (socle) et 2 (plusieurs bots dans une session) codées et essayées
 avec le vrai Claude Code et Qwen4 (`real_bots_work_together`), puis dans une vraie fenêtre. L'app iPhone (`plusieurs-ecrans`) est fusionnée dans cette branche et nomme
-les bots. Étape 3 à faire. Écart avec le plan :
+les bots. Étape 3 (Codex) codée et essayée avec le vrai Codex 0.177 sur un abonnement ChatGPT Go
+(`real_codex_reads_then_writes`). Étape 4 à faire. Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée
@@ -18,7 +19,7 @@ loin dans ce plan, « Léza » ou « Pélikan » veut dire « un bot sur Claude 
 |---|---|---|---|
 | **Zabrico** | modèle local | boucle de Willy | rien |
 | **Léza** | Claude | Claude Code, déjà dans le fil | abonnement |
-| **Pélikan** | ChatGPT | Codex, à brancher (0.177.4 marche et il est connecté) | abonnement |
+| **Pélikan** | ChatGPT | Codex | abonnement |
 | **Zandoli** | Venice, Refuseless ou autre | boucle de Willy sur un serveur en ligne au format OpenAI | clé, à l'usage |
 
 ### Tes décisions (17 décembre 2026)
@@ -30,7 +31,7 @@ loin dans ce plan, « Léza » ou « Pélikan » veut dire « un bot sur Claude 
 5. Ordre : d'abord les bots dans une session, le salon ensuite.
 6. Pas de Gemini : un fournisseur en ligne avec une clé à la place (Venice, Refuseless…), seule exception à « jamais l'API ».
 7. **Les noms et les IA du premier message étaient des exemples** : un bot peut être derrière n'importe quel fournisseur.
-8. **Les quatre bots de l'exemple sont fournis d'office** : Zabrico et Zandoli sur le modèle de l'agent principal, Léza sur Claude Code, Pélikan sur Codex (muet jusqu'à l'étape 3, et l'interface le dit).
+8. **Les quatre bots de l'exemple sont fournis d'office** : Zabrico et Zandoli sur le modèle de l'agent principal, Léza sur Claude Code, Pélikan sur Codex.
 
 ### Choix que je propose (à corriger si besoin)
 
@@ -102,6 +103,12 @@ N'importe quel bot pourra le choisir, à côté de Claude Code.
 - **`agents/codex.rs` (nouveau)** : `codex app-server` sur stdio (`thread/start`, `thread/resume`, `turn/start`, `turn/interrupt`, éléments au fil de l'eau, demandes d'accord). Le transport JSON-RPC d'`acp.rs` est extrait dans `agents/rpc.rs` et partagé.
 - Première action : générer le schéma avec `codex app-server generate-json-schema`. Les noms exacts des demandes d'accord viennent d'un résumé, pas du schéma. La commande est marquée expérimentale : version contrôlée, message clair si elle ne convient pas.
 - Modes : Manuel et Auto → `workspace-write` avec demandes, Complet et Yolo → accès complet, sans clavier → `read-only`.
+
+**Fait**, avec ces précisions :
+- En Manuel et en Auto, Codex demande tout (`untrusted`) et c'est Willy qui répond : les fichiers gardés et les suppressions se demandent aussi en Auto.
+- Sans clavier, il ne demande rien (`never`), et ses serveurs MCP, extensions et crochets sont coupés à l'ouverture de la conversation : changer le clavier de main la rouvre.
+- Le modèle réglé dans Codex peut manquer à l'abonnement (`gpt-5.6-sol` sur ChatGPT Go) : Willy prend alors celui que le compte recommande (`model/list`).
+- Pas fait : afficher ce qui reste de l'abonnement (`account/rateLimits/read`), et proposer la liste des modèles dans les réglages.
 
 ### 4. Fournisseurs en ligne avec une clé
 

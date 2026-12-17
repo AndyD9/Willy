@@ -63,7 +63,7 @@ pub(crate) async fn delete_session(
     if let Some(term) = state.agent_runs.remove(&id) {
         terms.close(&term);
     }
-    state.acp.close(&id, None);
+    state.connections.close(&id, None);
     let session = state.store.session(&id).map_err(e)?;
     if let Some(wt) = session.worktree.clone() {
         let project = state.store.project(&session.project_id).map_err(e)?;

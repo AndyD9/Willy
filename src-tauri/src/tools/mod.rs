@@ -224,6 +224,8 @@ pub fn describe(name: &str, args: &Value) -> (String, String) {
             let everywhere = if args["replace_all"].as_bool() == Some(true) { " (partout où ce texte apparaît)" } else { "" };
             (format!("Modifier {path}{everywhere}"), d)
         }
+        "delete_file" => (format!("Supprimer {path}"), String::new()),
+        "move_file" => (args["to"].as_str().map_or(format!("Déplacer {path}"), |to| format!("Déplacer {path} vers {to}")), String::new()),
         "bash" => ("Exécuter une commande".into(), args["command"].as_str().unwrap_or("").to_string()),
         other => (other.to_string(), args.to_string()),
     }

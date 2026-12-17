@@ -101,8 +101,8 @@ pub struct AppState {
     pub servers: crate::servers::Servers,
     /// CLI des agents en route dans un terminal, un par session.
     pub agent_runs: crate::agents::Runs,
-    /// Agents CLI ouverts par ACP, un processus par session (voir `agents/acp.rs`).
-    pub acp: crate::agents::acp::Connections,
+    /// Agents CLI dont le processus reste ouvert d'un tour à l'autre (voir `agents/rpc.rs`).
+    pub connections: crate::agents::rpc::Connections,
     /// La machine de l'Assistant (voir `machine.rs`).
     pub machine: crate::machine::Machine,
     /// Les objectifs de l'Assistant et leurs réveils (voir `objectives.rs`).
@@ -131,7 +131,7 @@ impl AppState {
             designs: Default::default(),
             servers: Default::default(),
             agent_runs: crate::agents::Runs::default(),
-            acp: Default::default(),
+            connections: Default::default(),
             machine: Default::default(),
             objectives: Default::default(),
             remote: Default::default(),

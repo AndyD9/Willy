@@ -281,20 +281,19 @@ choisis. Aucun nom n'est lié à une IA, et plusieurs bots peuvent partager la m
 |---|---|---|
 | un modèle d'un serveur chez toi (llama.cpp, Ollama…) | la boucle de Willy | reste chez toi |
 | un modèle d'un serveur en ligne au format OpenAI (Venice, OpenRouter…), avec ta clé | la boucle de Willy | part chez ce fournisseur |
-| un agent CLI : Claude Code | ton abonnement | part chez son fournisseur |
+| un agent CLI : Claude Code ou Codex (ChatGPT) | ton abonnement | part chez son fournisseur |
 
 Willy en fournit quatre pour commencer, chacun avec son rôle : **Zabrico** (tâches courantes) et
 **Zandoli** (avis franc, idées) sur le modèle de l'agent principal, **Léza** (écrit le code) sur Claude
-Code, **Pélikan** (relit) sur Codex. Codex ne répond pas encore dans le fil : en attendant, Pélikan ne
-peut être invité qu'avec une autre IA. Réglages → **Bots** change leur IA, en ajoute, en retire et
-choisit le **bot par défaut**.
+Code, **Pélikan** (relit) sur Codex, donc sur ton compte ChatGPT. Réglages → **Bots** change leur IA, en
+ajoute, en retire et choisit le **bot par défaut**.
 Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles**. « Chez toi » se
 lit dans l'adresse du serveur : ta machine, ton réseau local ou un réseau privé (Tailscale).
 
 Une nouvelle session est menée par le bot par défaut. La barre sous la zone de saisie montre les bots de la
 conversation ; un clic ouvre leur menu : inviter (ceux dont l'IA est là), retirer, donner
 le clavier, choisir le modèle de l'agent principal, et, tant que la session est vide, la confier à un agent CLI qui
-n'a que son terminal (Codex, OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
+n'a que son terminal (OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
 une copie isolée quand le projet est un dépôt git. Chaque réponse garde le nom de son bot. Dans
 l'Assistant, c'est toujours Willy qui répond, avec le modèle de l'agent principal, quelle que soit l'IA
 des bots. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui
@@ -303,9 +302,10 @@ l'embarque, quand il n'est pas dans le PATH ou que son installation npm est inco
 Un agent CLI passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
-un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
+un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login` ;
+`codex login`).
 
-Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, avec tes droits,
+Willy ne confine pas Claude Code : il lit, écrit et lance ses commandes lui-même, avec tes droits,
 comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
 le borne pas au dossier de la session.
 
@@ -315,6 +315,18 @@ toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sou
 continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
 le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
 `/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant qu'il mène.
+
+**Un bot sur Codex répond aussi dans le fil**, par `codex app-server`, avec le même bouton **Terminal**.
+- **Modèle** : celui réglé dans Codex si ton compte le propose, sinon celui que ton compte recommande (Willy
+  le dit au début de la conversation). Les abonnements ChatGPT n'ont pas tous les mêmes ; Réglages →
+  **Bots** en impose un autre.
+- **Accords** : en Manuel, il demande avant chaque modification et chaque commande ; en Auto, il modifie seul
+  les fichiers ordinaires du projet, mais demande pour une commande, une suppression ou un fichier
+  sensible. Ses commandes tournent dans son bac à sable, limité au dossier de la session et sans
+  réseau : en sortir se demande à part. En Complet et en Yolo, il n'a plus de bac à sable et ne demande rien.
+- **Sans le clavier** : bac à sable en lecture seule, sans ses connecteurs ni ses extensions. Quand tu lui donnes
+  le clavier, sa conversation est rouverte avec.
+- La commande est marquée expérimentale par OpenAI. Essayée pour de vrai avec la version 0.177.
 
 **Plusieurs bots dans une session** : cite-les avec `@` (`@Léza corrige ce bug, @Zabrico relis`,
 `@tous`). Ils répondent l'un après l'autre, dans l'ordre où tu les cites, et chacun lit ce que les
@@ -335,8 +347,8 @@ absent l'invite.
 **Changer le clavier de main** : entre deux tours, donne-le à un bot à modèle et il reprend la
 conversation où l'autre l'a laissée, avec tout ce qui a été lu et fait.
 
-Dans l'autre sens, un bot sur Claude Code peut rejoindre une conversation commencée ou continuée sans
-lui. Claude Code garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
+Dans l'autre sens, un bot sur un agent CLI peut rejoindre une conversation commencée ou continuée sans
+lui. L'agent garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
 envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils appelés, les
 fichiers modifiés), et de même à chaque fois que d'autres ont parlé entre-temps.
 
@@ -356,7 +368,7 @@ l'interdit par une app tierce. Une conversation qu'il a déjà menée garde son 
 Plusieurs bots dans une session ont été essayés avec le vrai Claude Code et Qwen4 sur llama.cpp, sans
 la fenêtre de Willy. Changer de bot, comparer et garder n'ont été vérifiés que par les tests.
 
-**Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
+**OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
 place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
 une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
@@ -429,6 +441,10 @@ src-tauri/src/           Cœur en Rust
   rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
+  agents/codex.rs        Codex dans le fil : `codex app-server`, ses éléments et ses demandes d'accord, le modèle que le
+                         compte accepte
+  agents/rpc.rs          Processus gardé ouvert et JSON-RPC, partagés par acp.rs et codex.rs ; agents/reply.rs : leur
+                         réponse dans le fil
   agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
   batch.rs               Une demande chez plusieurs bots : une session isolée par bot, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)

@@ -52,7 +52,7 @@ pub(crate) fn set_session_agent(state: S, id: String, agent: String) -> Result<S
             agent.name
         ));
     }
-    state.acp.close(&id, None);
+    state.connections.close(&id, None);
     let branch = state.store.session(&id).map_err(e)?.branch;
     let title = agents::session_title(&agent, branch.as_deref());
     state.store.set_terminal_agent(&id, &agent.id, &title).map_err(e)?;
@@ -126,21 +126,29 @@ pub(crate) async fn agent_open(
         None => session.agent,
     };
     let agent = known(&state, &agent_id.ok_or("Aucun agent CLI à ouvrir dans un terminal ici.")?)?;
-    let (conversation, resume) = match bot.filter(|_| agents::takes_conversation(&agent)) {
-        Some(bot) => match state.store.memory(&session_id, &bot).map_err(e)?.conversation {
-            Some(conversation) => (conversation, true),
-            None => {
-                let new = uuid::Uuid::new_v4().to_string();
-                state.store.set_conversation(&session_id, &bot, &new).map_err(e)?;
-                (new, false)
-            }
-        },
-        None => (session_id.clone(), resume),
+    let saved = match &bot {
+        Some(bot) => state.store.memory(&session_id, bot).map_err(e)?.conversation,
+        None => None,
+    };
+    let known = saved.is_some();
+    let (conversation, resume) = match (saved, &bot) {
+        (Some(conversation), _) => (conversation, true),
+        (None, Some(bot)) if agents::takes_conversation(&agent) => {
+            let new = uuid::Uuid::new_v4().to_string();
+            state.store.set_conversation(&session_id, bot, &new).map_err(e)?;
+            (new, false)
+        }
+        // Il n'a encore rien dit ici : la dernière conversation du dossier n'est pas la sienne.
+        (None, Some(_)) => (session_id.clone(), false),
+        (None, None) => (session_id.clone(), resume),
     };
     let name = agent.name.clone();
     let root = state.store.session_root(&session_id).map_err(e)?;
     // Trouver le programme peut interroger le shell de connexion : hors du fil de l'interface.
-    let program = tauri::async_runtime::spawn_blocking(move || agents::program(&agent, &conversation, resume))
+    let program = tauri::async_runtime::spawn_blocking(move || match known {
+        true => agents::same_conversation(&agent, &conversation),
+        false => agents::program(&agent, &conversation, resume),
+    })
         .await
         .map_err(e)?
         .map_err(e)?;
@@ -148,6 +156,8 @@ pub(crate) async fn agent_open(
     if state.is_running(&session_id) {
         return Err(format!("{name} répond dans le fil de cette session : attends la fin du tour, ou arrête-le."));
     }
+    // Le terminal fait avancer la conversation : au retour dans le fil, elle sera relue.
+    state.connections.close(&session_id, None);
     let (terms, runs) = (app.state::<Terminals>(), &state.agent_runs);
     let id = terminal::new_id();
     if let Some(old) = runs.start(&session_id, &id) {
