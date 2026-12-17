@@ -31,4 +31,8 @@ describe("grille de 4px", () => {
   it("une liste se sépare avec `rules`, qui n'ajoute pas de hauteur", () => {
     expect(find(new RegExp(`${START}divide-[xy]${END}`, "g"))).toEqual([]);
   });
+
+  it("un menu déroulant passe par SelectBox, qui garde ses marges dans WebKit", () => {
+    expect(find(/<select\b/g)).toEqual(["./components/SelectBox.tsx : <select"]);
+  });
 });

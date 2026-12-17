@@ -18,7 +18,8 @@ Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
 retouche comme le ferait Willy). `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
-Chrome).
+Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
+exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
 Pour une app installable (`Willy.app` et `.dmg`, Apple Silicon, signature ad hoc) :
 
@@ -404,7 +405,8 @@ Points propres aux modèles locaux :
 Grille de 4 px, en rem, avec une échelle courte : écarts de 4, 8, 12, 16, 24 ou 32 px ; contrôles de 24, 32
 ou 40 px ; ligne de réglage de 56 px. Un trait de 1 px ne prend jamais de place : `frame`, `rule-*`, `rules`
 et `sep` (`src/index.css`) remplacent `border` et `divide` sur tout ce qui s'ajuste à son contenu.
-`src/spacing.test.ts` refuse les classes hors échelle.
+`src/spacing.test.ts` refuse les classes hors échelle. Un menu déroulant passe par `SelectBox` : WebKit
+ignore les marges d'un `<select>` nu.
 
 ## Fonctions
 

@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { PermissionMode } from "../api";
 import { MODES } from "../appHelpers";
+import { SelectBox } from "./SelectBox";
 
 /** Étoile à quatre branches. */
 function Star({ className, style }: { className: string; style?: CSSProperties }) {
@@ -29,10 +30,10 @@ function Sparkles() {
 export function ModeSelect({ mode, onMode, label = "Mode d'autorisation de la session" }: { mode: PermissionMode; onMode: (mode: PermissionMode) => void; label?: string }) {
   return (
     <span className="relative flex">
-      <select
+      <SelectBox
         title={`${MODES.find((m) => m.value === mode)?.hint} (pour cette session)`}
         aria-label={label}
-        className={`h-10 px-3 rounded-md text-xs font-medium ${
+        className={`h-10 rounded-md text-xs font-medium ${
           mode === "full" ? "bg-warn/10 text-warn" : mode === "yolo" ? "bg-yolo/10 text-yolo" : "bg-raised text-muted hover:text-fg"
         }`}
         value={mode}
@@ -43,7 +44,7 @@ export function ModeSelect({ mode, onMode, label = "Mode d'autorisation de la se
             {m.label}
           </option>
         ))}
-      </select>
+      </SelectBox>
       {mode === "yolo" && <Sparkles />}
     </span>
   );

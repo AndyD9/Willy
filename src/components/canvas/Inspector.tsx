@@ -2,6 +2,7 @@
 // retouche, ses calques (l'arbre de sa page) et les propriétés de l'élément choisi.
 import { useRef, useState, type ReactNode } from "react";
 import type { CanvasFrame } from "../../api";
+import { SelectBox } from "../SelectBox";
 import { SECTIONS, shown, toHex, type Field, type LayerNode, type Picked } from "./retouch";
 import type { Box } from "./geometry";
 
@@ -60,12 +61,12 @@ function Input({ value, onCommit, label, mono = true }: { value: string; onCommi
 function FieldRow({ field, value, onStyle }: { field: Field; value: string; onStyle: (key: string, typed: string) => void }) {
   const control =
     field.kind === "select" ? (
-      <select aria-label={field.label} className="field min-w-0 px-1" value={value} onChange={(e) => onStyle(field.key, e.target.value)}>
+      <SelectBox compact aria-label={field.label} box="min-w-0" className="field" value={value} onChange={(e) => onStyle(field.key, e.target.value)}>
         {!field.options!.includes(value) && <option>{value}</option>}
         {field.options!.map((o) => (
           <option key={o}>{o}</option>
         ))}
-      </select>
+      </SelectBox>
     ) : field.kind === "color" ? (
       <span className="flex items-center gap-1 min-w-0">
         <input

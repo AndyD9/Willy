@@ -34,7 +34,7 @@ function ToolImage({ name, load, rounded }: { name: string; load: (name: string)
   if (!url) return <div className={`h-40 w-64 max-w-full ${rounded} frame bg-bg`} aria-label="Image en cours de lecture" />;
   return (
     <>
-      <button className={`block max-w-full ${rounded} frame bg-bg hover:frame-line-strong`} title="Agrandir" onClick={() => setZoom(true)}>
+      <button className={`block max-w-full overflow-hidden ${rounded} frame bg-bg hover:frame-line-strong`} title="Agrandir" onClick={() => setZoom(true)}>
         <img src={url} alt="Image de la session" className="block max-w-full max-h-80" />
       </button>
       {zoom && (

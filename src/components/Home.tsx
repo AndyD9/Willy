@@ -5,6 +5,7 @@ import type { ServerStatus } from "../hooks/useServer";
 import { ModeSelect } from "./ModeSelect";
 import { Kbd, MOD } from "./Kbd";
 import { FOLDER_TILES } from "./SessionsColumn";
+import { SelectBox } from "./SelectBox";
 import { ArrowRight, Check, Folder, Plus, Refresh, Spinner } from "./icons";
 
 /** Ligne libellé / valeur d'une carte. */
@@ -66,21 +67,20 @@ function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { 
         />
         <div className="flex items-center gap-2 px-2 pb-2">
           {project ? (
-            <label className="relative flex items-center">
-              <span className="sr-only">Dossier</span>
-              <Folder className="absolute left-3 text-faint pointer-events-none" />
-              <select
-                value={project.id}
-                onChange={(e) => setPid(e.target.value)}
-                className="ctl pl-8 font-medium"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SelectBox
+              aria-label="Dossier"
+              icon={<Folder />}
+              box="min-w-0 max-w-64"
+              className="ctl font-medium"
+              value={project.id}
+              onChange={(e) => setPid(e.target.value)}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </SelectBox>
           ) : (
             <button className="btn" onClick={onAddProject}>
               <Plus /> Ajouter un dossier
