@@ -11,7 +11,7 @@
 //!   événements relevés sur le vrai CLI) ;
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
-use crate::agent::{ask_permission_for, in_reply, Ctx};
+use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
 use crate::app_id;
 use crate::bots::Engine;
 use crate::images::Picture;
@@ -399,7 +399,7 @@ fn translate_tool(roots: &[PathBuf], name: &str, input: &Value) -> (String, Valu
         "Write" => ("write_file", json!({ "path": path("file_path"), "content": input["content"] })),
         "Edit" => (
             "edit_file",
-            json!({ "path": path("file_path"), "old_string": input["old_string"], "new_string": input["new_string"] }),
+            json!({ "path": path("file_path"), "old_string": input["old_string"], "new_string": input["new_string"], "replace_all": input["replace_all"] }),
         ),
         "Bash" => ("bash", json!({ "command": input["command"] })),
         "Grep" => ("grep", json!({ "pattern": input["pattern"], "path": path("path") })),
@@ -624,11 +624,15 @@ async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
     if !ctx.writes && !READING_TOOLS.contains(&ask.own_name.as_str()) {
         return json!({ "behavior": "deny", "message": "Another bot holds the keyboard in this conversation: you can only read." });
     }
-    let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&ask.tool));
-    let verdict = if always {
+    // Claude Code écrit lui-même, où il veut : le chemin d'origine dit où.
+    let written = match ask.tool.as_str() {
+        "write_file" | "edit_file" => ask.input["file_path"].as_str().map(|p| ctx.root.join(p)),
+        _ => None,
+    };
+    let verdict = if always_allowed(ctx, &ask.tool, written.as_deref()) {
         Ok(())
     } else {
-        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone()).await
+        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone(), written.as_deref()).await
     };
     match verdict {
         Ok(()) => json!({ "behavior": "allow", "updatedInput": ask.input }),

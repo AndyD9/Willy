@@ -92,7 +92,7 @@ interface Props {
 
 const COLLAPSED_KEY = "willy.sidebar.collapsed";
 
-/** Carte de la barre latérale (serveur) : tuile arrondie à 4, à 8 px du bord, d'où 12. */
+/** Carte de la barre latérale (serveur) : tuile `md`, à 8 px du bord, d'où `xl`. */
 const CARD = "flex items-center gap-3 w-full p-2 rounded-xl frame frame-edge bg-bg text-left hover:frame-line-strong";
 
 /** Écart entre la barre et son menu, et entre le menu et le bas de la fenêtre. */
@@ -430,7 +430,7 @@ export function Sidebar(p: Props) {
             className="flex-1 min-w-0 flex items-center gap-2 p-1 rounded-md text-left hover:bg-fg/4"
             title={p.version ? `Willy ${p.version} : voir les nouveautés` : "Modèle de l'agent principal"}
           >
-            <span className="flex items-center justify-center size-8 shrink-0 rounded-full border border-edge bg-bg text-faint">
+            <span className="flex items-center justify-center size-8 shrink-0 text-faint">
               <Chip />
             </span>
             {!collapsed && (

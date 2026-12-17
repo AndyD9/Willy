@@ -496,9 +496,7 @@ pub async fn stop_all(state: &Arc<AppState>) -> Result<()> {
     });
     let chats = state.store.sessions(crate::store::ASSISTANT_PROJECT).map(|l| l.into_iter().map(|s| s.id)).into_iter().flatten();
     for id in sessions.into_iter().chain(chats) {
-        if let Some(cancel) = state.session(&id, |s| s.running.clone()) {
-            cancel.cancel();
-        }
+        crate::runner::halt(state, &id);
     }
     if state.machine.status(&state.data_dir).state == "running" {
         crate::machine::Machine::pause(state).await?;

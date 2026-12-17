@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Pour lire le QR code affiché par Willy sur ton Mac.</string>
+  <key>NSFaceIDUsageDescription</key>
+  <string>Pour vérifier que c'est bien toi avant de lancer une commande sur ton Mac.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Pour joindre ton Mac sans passer par Internet quand il est sur le même réseau.</string>
+</dict>
+</plist>

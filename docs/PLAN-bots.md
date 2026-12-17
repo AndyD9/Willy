@@ -2,7 +2,8 @@
 
 Plan du 17 décembre 2026. **État** : plan et maquette (`docs/maquette-bots.html`) validés par
 l'utilisateur, étapes 1 (socle) et 2 (plusieurs bots dans une session) codées et essayées
-avec le vrai Claude Code et Qwen4 (`real_bots_work_together`), pas encore dans la fenêtre de Willy. Étape 3 à faire. Écart avec le plan :
+avec le vrai Claude Code et Qwen4 (`real_bots_work_together`), puis dans une vraie fenêtre. L'app iPhone (`plusieurs-ecrans`) est fusionnée dans cette branche et nomme
+les bots. Étape 3 à faire. Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée

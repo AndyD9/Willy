@@ -15,7 +15,7 @@ name = "willy_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [workspace]
-members = ["../remote"]
+members = ["../remote", "../mobile/src-tauri"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

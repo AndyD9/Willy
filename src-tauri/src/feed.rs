@@ -178,6 +178,16 @@ impl Feed {
         self.inner.lock().unwrap().live.get(session)?.open_call(parent)
     }
 
+    /// Dernier outil lancé par le fil principal : son nom et ses arguments.
+    pub fn doing(&self, session: &str) -> Option<(String, String)> {
+        self.inner.lock().unwrap().live.get(session)?.doing.clone()
+    }
+
+    /// Comment le dernier tour s'est fini, et l'erreur qui l'a arrêté.
+    pub fn ending(&self, session: &str) -> (Option<Outcome>, Option<String>) {
+        self.inner.lock().unwrap().live.get(session).map(Live::ending).unwrap_or_default()
+    }
+
     /// L'erreur du dernier tour ne concerne plus le fil (message retiré).
     pub fn clear_error(&self, session: &str) {
         if let Some(live) = self.inner.lock().unwrap().live.get_mut(session) {

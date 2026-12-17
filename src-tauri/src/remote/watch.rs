@@ -143,7 +143,8 @@ impl Teller<'_> {
 /// Ce que le téléphone a besoin de savoir, les morceaux d'un même texte réunis.
 fn gathered(events: Vec<Numbered>, shown: Option<&str>, floor: u64) -> Vec<Numbered> {
     let mut out: Vec<Numbered> = Vec::new();
-    for event in events.into_iter().filter(|e| concerns(e, shown, floor)) {
+    for mut event in events.into_iter().filter(|e| concerns(e, shown, floor)) {
+        lighten(&mut event, shown);
         if !joined(&mut out, &event) {
             out.push(event);
         }
@@ -155,7 +156,8 @@ fn concerns(event: &Numbered, shown: Option<&str>, floor: u64) -> bool {
     match &event.what {
         Happening::Signal { name, .. } => SIGNALS.contains(&name.as_str()),
         Happening::Agent(env) if shown == Some(env.session_id.as_str()) => event.seq > floor,
-        // L'état d'une session : au travail, en attente d'un accord, finie ; et son titre.
+        // L'état d'une session : ce qu'elle fait, en attente d'un accord, finie ; et son titre.
+        Happening::Agent(env) if env.parent.is_none() && matches!(env.event, AgentEvent::ToolCall { .. }) => true,
         Happening::Agent(env) => matches!(
             env.event,
             AgentEvent::TurnStart
@@ -164,6 +166,16 @@ fn concerns(event: &Numbered, shown: Option<&str>, floor: u64) -> bool {
                 | AgentEvent::PermissionResolved { .. }
                 | AgentEvent::Title { .. }
         ),
+    }
+}
+
+/// D'une session qui n'est pas à l'écran, un outil ne dit que ce qu'il fait.
+fn lighten(event: &mut Numbered, shown: Option<&str>) {
+    if let Happening::Agent(env) = &mut event.what
+        && shown != Some(env.session_id.as_str())
+        && let AgentEvent::ToolCall { arguments, .. } = &mut env.event
+    {
+        *arguments = super::recent::brief(arguments);
     }
 }
 

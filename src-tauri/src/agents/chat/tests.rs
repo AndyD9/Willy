@@ -520,7 +520,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.turn("Écris la note").await;
         answered.await.unwrap();
         let seen = f.seen();
-        assert!(seen.iter().any(|e| e.contains("PermissionRequest") && e.contains("Écrire note.txt")), "{seen:?}");
+        assert!(seen.iter().any(|e| e.contains("Écrire note.txt\"") && e.contains("ordinary: true")), "{seen:?}");
         assert!(seen.iter().any(|e| e.contains("PermissionResolved") && e.contains("allowed: true")), "{seen:?}");
         assert!(seen.contains(&"result écrit false".to_string()), "{seen:?}");
         let reply = f.log("input.log").lines().last().unwrap().to_string();
@@ -548,6 +548,16 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let asked = f.seen().iter().filter(|e| e.contains("PermissionRequest")).count();
         assert_eq!(asked, 1, "{:?}", f.seen());
         assert_eq!(f.seen().iter().filter(|e| *e == "result écrit false").count(), 2);
+
+        // Hors du projet, Claude Code écrirait sans que Willy l'en empêche : la question le dit, et
+        // « toujours » n'y suffit pas.
+        let f = Fixture::new(&WRITES_A_FILE.replace("note.txt", "/etc/ailleurs"));
+        f.state.session(&f.session, |s| s.always_allowed.insert("write_file".into()));
+        let answered = f.answer(Verdict::Deny);
+        f.turn("Écris la note").await;
+        answered.await.unwrap();
+        let seen = f.seen();
+        assert!(seen.iter().any(|e| e.contains("Écrire /etc/ailleurs (hors du projet)") && e.contains("ordinary: false")), "{seen:?}");
     }
 
     /// Willy croit la conversation neuve alors que le CLI la connaît déjà (ouverte dans son

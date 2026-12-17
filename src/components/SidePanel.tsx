@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { Project, Session, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
-import { approxTokens, formatWork } from "../appHelpers";
+import { approxTokens } from "../appHelpers";
+import { formatWork } from "../time";
 import { HOME_DIR } from "../appId";
 import { Steps } from "./PlanPanel";
 import { Branch, Clock, Cross, FileIcon, Folder, Gear, Laptop, Note, Pin, Reply } from "./icons";

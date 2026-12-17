@@ -30,6 +30,21 @@ const TOOL_LABELS: Record<string, string> = {
   server_start: "Serveur",
   server_stop: "Arrêt du serveur",
   server_logs: "Sortie du serveur",
+  canvas_frame: "Dessin d'un cadre",
+  canvas_look: "Regard sur le canevas",
+  canvas_remove: "Retrait d'un cadre",
+  computer_look: "Regard sur l'écran",
+  computer_click: "Clic à l'écran",
+  computer_type: "Saisie à l'écran",
+  computer_key: "Touches",
+  computer_scroll: "Défilement",
+  computer_drag: "Glisser à l'écran",
+  objective_log: "Journal de l'objectif",
+  objective_done: "Fin de l'objectif",
+  schedule_wake: "Réveil programmé",
+  tool_search: "Recherche d'outils",
+  web_search: "Recherche sur le web",
+  web_fetch: "Page web",
 };
 
 /** Nom d'un outil dans le fil ; celui d'un connecteur se lit « connecteur · outil ». */
@@ -49,7 +64,21 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
     case "find_files":
       return str(a.pattern);
     case "search_docs":
+    case "tool_search":
+    case "web_search":
       return str(a.query);
+    case "web_fetch":
+      return str(a.url);
+    case "canvas_frame":
+    case "canvas_look":
+    case "canvas_remove":
+      return str(a.id);
+    case "computer_type":
+      return str(a.text);
+    case "computer_key":
+      return str(a.keys);
+    case "schedule_wake":
+      return str(a.note);
     case "grep":
       return `${str(a.pattern)}${a.path ? `  dans ${str(a.path)}` : ""}`;
     case "bash":

@@ -1,0 +1,107 @@
+/* Le téléphone reprend les couleurs, les arrondis et la grille de 4px de l'app du Mac. Ce qui change :
+   un texte courant à 16px, et des zones à toucher d'au moins 44px (h-11, h-12 et h-14). */
+@import "../../src/index.css";
+@source "../../src/components/transcript/Markdown.tsx";
+@source "../../src/speaker.tsx";
+
+@theme static {
+  /* Feuille qui monte du bas : en sombre, elle doit se détacher du fond assombri. */
+  --color-sheet: #f5f5f4;
+  --color-bad-soft: #fbecec;
+  --color-on: #15803d; /* interrupteur allumé, sous un bouton blanc */
+}
+:root[data-theme="dark"] {
+  --color-sheet: #26262a;
+  --color-bad-soft: rgb(248 113 113 / 0.14);
+}
+
+body {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+button {
+  touch-action: manipulation;
+}
+/* iOS montre la sienne par-dessus le texte : celle de l'app du Mac prendrait de la place. */
+::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bords sûrs de l'écran : l'encoche en haut, la barre d'accueil en bas. */
+@utility pt-safe {
+  padding-top: max(1rem, env(safe-area-inset-top));
+}
+@utility pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@layer components {
+  .tap {
+    @apply flex items-center justify-center gap-2 h-12 px-4 rounded-md frame frame-line-strong bg-bg font-semibold
+      whitespace-nowrap disabled:opacity-50;
+  }
+  .tap-ink {
+    @apply bg-fg text-bg outline-none;
+  }
+  .tap-sm {
+    @apply h-11 text-sm;
+  }
+  .square {
+    @apply flex items-center justify-center size-11 shrink-0 rounded-md disabled:opacity-50;
+  }
+  /* Carte : arrondi `xl` dehors, 8px de marge, `md` dedans. */
+  .box {
+    @apply rounded-xl p-2 frame frame-edge bg-bg;
+  }
+  .ask {
+    @apply rounded-xl p-2 frame frame-accent-line bg-accent-soft;
+  }
+  .title {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  .command {
+    @apply p-3 rounded-md frame bg-bg font-mono text-sm whitespace-pre-wrap wrap-anywhere;
+  }
+}
+
+/* Réponses du modèle : plus grandes que dans la fenêtre du Mac. */
+.md code,
+.md table {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.md h2,
+.md h3 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.md table {
+  display: block;
+  overflow-x: auto;
+}
+/* Copier un bloc de code : sans survol, le bouton reste visible, et se touche. */
+.md pre + button {
+  height: 2.75rem;
+  min-width: 2.75rem;
+  justify-content: center;
+  border-radius: var(--radius-lg);
+  top: 0;
+  right: 0;
+  opacity: 1;
+}
+
+/* L'appareil photo est sous la page : elle devient transparente, sauf le texte et les boutons. */
+[data-viewfinder] {
+  background: #18181b;
+}
+[data-camera] :is(body, #root > div, [data-viewfinder]) {
+  background: transparent;
+}
+[data-camera] main > :first-child {
+  background: var(--color-canvas);
+  border-radius: var(--radius-xl);
+  padding: 1rem;
+  margin-top: 1rem;
+}

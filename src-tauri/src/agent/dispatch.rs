@@ -344,9 +344,12 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                         args["path"].as_str().unwrap_or_default()
                     );
                 }
-            if needs_permission(ctx, name) {
+            let written = target.as_deref().filter(|_| tools::access(name) == Access::Edit);
+            let guard = written.and_then(|path| tools::guarded(&ctx.root, path));
+            if guard.is_some() && !acts_alone(ctx) || needs_permission(ctx, name) {
                 let (title, detail) = tools::describe(name, &args);
-                ask_permission(ctx, parent, name, title, detail).await?;
+                let call = ctx.state.feed.open_call(&ctx.session_id, parent);
+                ask_permission_for(ctx, parent, call, name, title, detail, written).await?;
             }
             match (&target, name) {
                 (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)),
@@ -426,6 +429,11 @@ pub(crate) fn permission_mode(ctx: &Ctx) -> String {
         .unwrap_or_else(|| "manual".into())
 }
 
+/// Les modes où rien ne se demande.
+fn acts_alone(ctx: &Ctx) -> bool {
+    matches!(permission_mode(ctx).as_str(), "full" | "yolo")
+}
+
 pub(super) fn needs_permission_for(ctx: &Ctx, name: &str, access: Access) -> bool {
     let mode = permission_mode(ctx);
     let ask = !matches!((mode.as_str(), access), (_, Access::Read) | ("full" | "yolo", _) | ("auto", Access::Edit));
@@ -455,11 +463,18 @@ fn refused(ctx: &Ctx, decision: &Decision) -> anyhow::Error {
 pub(crate) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, title: String, detail: String) -> Result<()> {
     // Dans un fil, la boucle de Willy ne lance qu'un outil à la fois : c'est lui qui demande.
     let call = ctx.state.feed.open_call(&ctx.session_id, parent);
-    ask_permission_for(ctx, parent, call, tool, title, detail).await
+    ask_permission_for(ctx, parent, call, tool, title, detail, None).await
+}
+
+/// L'utilisateur a-t-il répondu « toujours » pour cet outil d'un agent CLI ? Ne vaut jamais pour
+/// l'écriture (`written`) d'un fichier gardé (voir `tools::guarded`).
+pub(crate) fn always_allowed(ctx: &Ctx, tool: &str, written: Option<&std::path::Path>) -> bool {
+    written.and_then(|path| tools::guarded(&ctx.root, path)).is_none()
+        && ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(tool))
 }
 
 /// La même, quand on sait quel appel (`call`) la demande : un agent CLI peut en avoir plusieurs en
-/// route.
+/// route. `written` : le fichier à modifier, si ce n'est que cela.
 pub(crate) async fn ask_permission_for(
     ctx: &Ctx,
     parent: Option<&str>,
@@ -467,7 +482,12 @@ pub(crate) async fn ask_permission_for(
     tool: &str,
     title: String,
     detail: String,
+    written: Option<&std::path::Path>,
 ) -> Result<()> {
+    let guard = written.and_then(|path| tools::guarded(&ctx.root, path));
+    let title = guard.map_or(title.clone(), |why| format!("{title} ({why})"));
+    // Une demande sans détail ne dit pas ce qui changerait.
+    let ordinary = written.is_some() && guard.is_none() && !detail.trim().is_empty();
     if !ctx.state.interactive {
         ctx.emit(parent, AgentEvent::Notice { message: format!("Refusé sans utilisateur pour répondre : {title}") });
         return Err(refused(ctx, &Decision::default()));
@@ -477,7 +497,7 @@ pub(crate) async fn ask_permission_for(
     ctx.state.pending.lock().unwrap().insert(request_id.clone(), tx);
     ctx.emit(
         parent,
-        AgentEvent::PermissionRequest { request_id: request_id.clone(), call, tool: tool.into(), title: title.clone(), detail },
+        AgentEvent::PermissionRequest { request_id: request_id.clone(), call, tool: tool.into(), title: title.clone(), detail, ordinary },
     );
     let asked = std::time::Instant::now();
     let decision = tokio::select! {

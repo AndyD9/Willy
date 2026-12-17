@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Phone, type PhoneInvite, type PhonesInfo } from "../../api";
 import { APP_NAME } from "../../appId";
-import { since } from "../../appHelpers";
+import { since } from "../../time";
 import { follow } from "../../backend";
 import { useConfirm } from "../Confirm";
 import { Buttons, Group, Note, Row, Value } from "./fields";

@@ -22,7 +22,7 @@ function ago(t: number) {
 /**
  * Le contexte de la session ouverte, en bas de la barre latérale : la part utilisée et sa jauge par
  * poste (le détail au survol), la distance au résumé automatique, et les deux façons de faire de la
- * place. Arrondi 12 ; le bouton Compacter, arrondi 4, à 8 px du coin.
+ * place. Arrondi `xl` ; le bouton Compacter, `md`, à 8 px du coin.
  */
 export function ContextCard({
   usage,

@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
 import {
   awaitsYou,
-  clockOrAgo,
-  dayGroup,
   badgeCount,
   batchOf,
-  changeTotals,
   formatTokens,
-  formatWork,
   hostOf,
   locateFile,
   projectsOf,
@@ -23,6 +19,8 @@ import {
   turnEnded,
   turnSummary,
 } from "./appHelpers";
+import { changeTotals } from "./diff";
+import { clockOrAgo, dayGroup, formatWork } from "./time";
 import { emptyView, type Block, type SessionView } from "./blocks";
 
 const user = (text: string): Block => ({ kind: "user", text, attachments: [] });

@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import type { PermissionMode, Project, Session } from "../api";
-import { formatTokens, formatWork, since } from "../appHelpers";
+import { formatTokens } from "../appHelpers";
+import { formatWork, since } from "../time";
 import type { ServerStatus } from "../hooks/useServer";
 import { ModeSelect } from "./ModeSelect";
 import { Kbd, MOD } from "./Kbd";
@@ -67,7 +68,7 @@ function Launcher({ projects, initial, defaultMode, who, onLaunch, onAddProject 
         <h2 className="text-xl font-semibold tracking-tight">Sur quoi on travaille ?</h2>
         <p className="mt-1 text-sm text-muted">Choisis un dossier, décris la tâche. {who.name} s'en charge{who.ai && `, avec ${who.ai} (${who.where})`}.</p>
       </div>
-      {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (arrondi 4 dans 12). */}
+      {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (`md` dans `xl`). */}
       <div className="rule-t bg-panel">
         <textarea
           rows={3}
@@ -167,7 +168,7 @@ export function Home(p: {
                       key={proj.id}
                       onClick={() => p.onOpenFolder(proj.id)}
                       title={proj.path}
-                      className="flex flex-col gap-3 p-3 rounded-xl frame bg-panel text-left hover:frame-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
+                      className="flex flex-col gap-3 p-3 rounded-lg frame bg-panel text-left hover:frame-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className={`tile rounded-sm ${FOLDER_TILES[i % FOLDER_TILES.length]}`}>
@@ -249,7 +250,7 @@ export function Home(p: {
                 <span className="text-sm font-medium">Contexte</span>
                 <span className="text-xl font-semibold tracking-tight">{formatTokens(server.contextWindow)}</span>
               </div>
-              {/* À 8 px des bords : arrondi 4 dans la carte à 12. */}
+              {/* À 8 px des bords : `md` dans la carte `xl`. */}
               <div className="-mx-2 -mb-2 mt-2 flex flex-col gap-2">
                 <button className="btn btn-primary" disabled={server.checking} onClick={p.onTestServer}>
                   {server.checking ? <Spinner /> : server.ok ? <Check /> : <Refresh />}
@@ -261,7 +262,7 @@ export function Home(p: {
               </div>
             </section>
           )}
-          {/* Touches à 12 px du bord droit : arrondi 2 dans la carte à 12. */}
+          {/* Touches à 12 px du bord droit : `sm` dans la carte `xl`. */}
           <section className="card pt-4 pl-4 pr-3 pb-3 flex flex-col gap-2">
             <h2 className="text-base font-semibold mb-1">Raccourcis</h2>
             {[

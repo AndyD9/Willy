@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
 import type { Changes, Project, Session } from "../api";
-import { changeTotals, since } from "../appHelpers";
+import { changeTotals } from "../diff";
+import { since } from "../time";
 import { BotFace, type Speaker } from "../speaker";
 import { Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
 
@@ -16,7 +17,7 @@ export function Tag({ children, title }: { children: ReactNode; title?: string }
 
 /**
  * Barre du haut du panneau : le bouton de la liste, le titre, puis ce qui suit. Boutons de 40 px
- * à 8 px des bords : arrondi 4, pour le panneau arrondi à 12. Sert aussi à déplacer la fenêtre.
+ * à 8 px des bords : arrondi `md`, pour le panneau `xl`. Sert aussi à déplacer la fenêtre.
  */
 export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title: string; children?: ReactNode }) {
   return (

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** Bandeau au-dessus de la zone de saisie. Arrondis imbriqués : boutons `btn-sm` (2) à 8 px du bord, d'où 10 ;
+/** Bandeau au-dessus de la zone de saisie. Arrondis imbriqués : boutons `btn-sm` (`sm`) à 8 px du bord, d'où `lg` ;
  *  les textes (span) prennent 4 px de plus. */
 export function Banner({ tone, children }: { tone: "ask" | "bad" | "plain"; children: ReactNode }) {
   const cls =

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Project, type Session } from "../api";
-import { ago } from "../appHelpers";
 import { fold } from "../mentions";
+import { ago } from "../time";
 import { Branch, Chat, FileIcon, Search } from "./icons";
 import { Kbd } from "./Kbd";
 
@@ -126,7 +126,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         className="w-full max-w-2xl h-fit max-h-[60vh] flex flex-col rounded-xl ring ring-edge bg-bg shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* Arrondis imbriqués (palette à 12) : entrées à 4, à 8 px des bords. */}
+        {/* Arrondis imbriqués (palette `xl`) : entrées `md`, à 8 px des bords. */}
         <div className="flex items-center gap-3 pl-4 pr-2 h-12 shrink-0 rule-b">
           <Search className="text-faint size-5" />
           <input

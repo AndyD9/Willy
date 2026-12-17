@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { files } from "../appHelpers";
-import { DiffLines, parseDiff } from "./ChangesDialog";
+import { parseDiff } from "../diff";
+import { DiffLines } from "./ChangesDialog";
 import { Dialog } from "./Dialog";
 import { FileIcon, Spinner } from "./icons";
 

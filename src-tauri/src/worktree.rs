@@ -18,9 +18,14 @@ fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> R
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(crate::tools::CREATE_NO_WINDOW);
     }
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
+    // Ce que la configuration du dépôt ferait lancer pour une simple lecture. Un diff passé par un
+    // autre programme ne se lirait d'ailleurs pas.
+    cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false"]);
+    match args.split_first() {
+        Some((&"diff", rest)) => cmd.args(["diff", "--no-ext-diff"]).args(rest),
+        _ => cmd.args(args),
+    };
+    cmd
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .context("impossible de lancer git")

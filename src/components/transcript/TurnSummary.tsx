@@ -31,7 +31,7 @@ export function BriefLead({ title, detail }: { title: string; detail: string }) 
 
 /**
  * Les fichiers écrits pendant le tour, avec une barre des lignes ajoutées et retirées ; un clic
- * ouvre le diff. Carte arrondie à 12, lignes arrondies à 4, à 8 px du bord.
+ * ouvre le diff. Carte `xl`, lignes `md`, à 8 px du bord.
  */
 export function ChangesCard({ tools }: { tools: ToolBlock[] }) {
   const { onOpenFile } = useContext(Actions);

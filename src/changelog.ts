@@ -8,7 +8,7 @@ export const UPCOMING: string[] = [
   "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
   "Menus déroulants redessinés : sur l'accueil, l'icône du dossier ne passe plus sous son nom.",
   "Réglages → Système : garder le Mac éveillé tant que Willy est ouvert, et ouvrir Willy à la connexion.",
-  "Des arrondis plus discrets dans toute l'interface.",
+  "Des arrondis plus discrets et accordés entre eux dans toute l'interface : plus de bouton presque carré dans une carte ronde, ni de pastille en gélule.",
   "Fil bien plus calme : ce que fait l'agent entre deux phrases tient sur une ligne grise à déplier, sans cadres, points ni icônes. Les sous-agents aussi.",
   "Réponses plus lisibles : les titres se distinguent du texte, et une étape ratée dit pourquoi en une phrase au lieu de coller un rapport coupé.",
   "Une longue adresse dans un message ou une consigne ne sort plus de son cadre.",
@@ -22,6 +22,10 @@ export const UPCOMING: string[] = [
   "Barre latérale : les menus d'un dossier (nouvelle session, retirer) s'affichent de nouveau en entier.",
   "Gemini CLI n'est plus proposé : Google en a coupé l'accès aux abonnements personnels. Les conversations qu'il a menées restent.",
   "Une session qui travaille sans que tu l'aies ouverte se voit dans la liste, et te prévient quand elle attend ton accord. Les notifications disent si un tour est terminé, a échoué ou s'est arrêté.",
+  "Même en mode Auto, Willy demande avant de modifier un fichier qui peut lancer des commandes : réglages de git, serveurs MCP du projet, crochets.",
+  "Demandes d'autorisation : les caractères invisibles se voient, et une modification hors du projet est signalée.",
+  "Arrêt d'urgence : un message en attente ne relance plus un tour juste après.",
+  "Dans le fil, chaque outil a un nom lisible : écran de la machine, canevas, objectifs et réveils compris.",
 ];
 
 /**

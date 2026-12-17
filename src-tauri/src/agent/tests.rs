@@ -1213,6 +1213,42 @@ async fn starting_a_server_needs_the_same_permission_as_a_command() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// En mode Auto, les fichiers du projet s'écrivent seuls ; pas ceux que Willy ou git exécuteraient.
+#[tokio::test]
+async fn a_file_that_runs_commands_is_not_written_alone() {
+    let (mut ctx, _, dir) = tool_ctx(temp_state(false), "auto");
+    let asked: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+    let (seen, st) = (asked.clone(), ctx.state.clone());
+    ctx.emitter = Arc::new(move |e| {
+        if let AgentEvent::PermissionRequest { request_id, title, ordinary, .. } = &e.event {
+            seen.lock().unwrap().push((title.clone(), *ordinary));
+            let _ = st.pending.lock().unwrap().remove(request_id).unwrap().send(crate::state::Decision::from_user(Verdict::Deny));
+        }
+    });
+    let write = |path: &str| json!({ "path": path, "content": "{}" });
+    call(&ctx, "write_file", write("a.json")).await.unwrap();
+    assert!(asked.lock().unwrap().is_empty());
+    call(&ctx, "write_file", write(".mcp.json")).await.unwrap_err();
+    assert!(!dir.join(".mcp.json").exists());
+    // « Toujours », donné pour un fichier ordinaire, ne vaut pas pour celui-là.
+    ctx.state.session(&ctx.session_id, |s| s.always_allowed.insert("write_file".into()));
+    call(&ctx, "write_file", write(".git/config")).await.unwrap_err();
+    let mut settings = ctx.state.store.settings().unwrap();
+    settings.permission_mode = "manual".into();
+    ctx.state.store.save_settings(&settings).unwrap();
+    ctx.state.session(&ctx.session_id, |s| s.always_allowed.clear());
+    call(&ctx, "write_file", write("b.json")).await.unwrap_err();
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            ("Écrire .mcp.json (peut lancer des commandes)".to_string(), false),
+            ("Écrire .git/config (peut lancer des commandes)".to_string(), false),
+            ("Écrire b.json".to_string(), true),
+        ]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn a_design_frame_is_drawn_then_edited_and_the_canvas_follows() {
     let (ctx, signals, dir) = tool_ctx(temp_state(false), "full");

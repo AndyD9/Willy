@@ -116,8 +116,8 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           {block.origin && <span className="text-xs text-faint">Superviseur · {block.origin}</span>}
           {/* Ta bulle, à droite, à l'encre ; celle d'un superviseur reste claire. */}
           <div
-            // Pièces jointes et images arrondies à 2, à 12 px du bord.
-            className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
+            // Pièces jointes et images `sm`, à 12 px du bord.
+            className={`max-w-[85%] p-3 text-sm rounded-lg rounded-br-sm ${
               block.origin ? "frame frame-line-strong bg-panel" : "bg-raised text-fg"
             }`}
           >

@@ -145,9 +145,9 @@ Conception et suite : [docs/PLAN-superviseur.md](PLAN-superviseur.md).
 
 ## Willy depuis un téléphone
 
-En préparation ([plan](PLAN-mobile.md)) : le Mac sait répondre, l'app mobile n'existe pas encore. La
-section Réglages → **Téléphone** ne se montre donc que dans une version de développement, et une
-version publiée n'écoute rien.
+En préparation ([plan](PLAN-mobile.md)) : l'app du téléphone existe (`mobile/`), mais n'a tourné que dans
+une fenêtre, sur un Mac. La section Réglages → **Téléphone** ne se montre donc que dans une version de
+développement, et une version publiée n'écoute rien.
 
 - **Ajouter** : le Mac affiche un QR code valable deux minutes et une seule fois, puis demande de
   confirmer le téléphone qui l'a lu. Sans téléphone ajouté, rien n'écoute.
@@ -158,7 +158,19 @@ version publiée n'écoute rien.
   « toujours ». Ni terminal, ni réglages, ni connecteurs, ni secrets, ni suppression, ni mode.
 - **Retirer** un téléphone coupe sa liaison aussitôt.
 
-Pour l'essayer sans téléphone, avec le lien de « Copier le lien » :
+- **Hors liaison**, l'app montre le dernier état connu et son heure. Un message écrit attend le retour du
+  Mac et ne part qu'une fois ; un accord ne se donne qu'en direct.
+- **Face ID** avant d'autoriser quoi que ce soit, sauf la modification d'un fichier ordinaire du projet :
+  c'est le Mac qui le dit. Une longue demande se lit jusqu'en bas avant de pouvoir être autorisée.
+
+L'app dans une fenêtre, sur le Mac, à relier avec « Copier le lien » (pas de Face ID ni d'appareil photo) :
+
+```bash
+pnpm mobile:tauri dev
+```
+
+Ses écrans seuls, avec un Mac simulé : `pnpm mobile:dev`, puis `http://localhost:1450/apercu.html` (le
+fragment choisit la scène : `#calme`, `#coupe`, `#seul`, `#nombre`, `#refuse`). Et la liaison seule, en ligne de commande :
 
 ```bash
 cd src-tauri && cargo run -p willy-remote --example phone -- /tmp/faux-telephone 'willy://telephone/…'
@@ -363,6 +375,8 @@ src/                     Interface React + Tailwind
   backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
   sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
+  visible.ts             Montre les caractères invisibles d'une demande d'accord
+  time.ts, diff.ts       Dates et durées en clair ; lecture d'un diff (repris par l'app du téléphone)
   appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
@@ -391,6 +405,13 @@ src/                     Interface React + Tailwind
                          AppDialogs (toutes les fenêtres), NoSession (aucune session ouverte)
   components/canvas/     Canevas de design : CanvasPanel (plan, cadres, zoom), geometry.ts (vue, ajustement),
                          Inspector (cadre, calques, propriétés), useRetouch et retouch.ts (retouche d'un cadre)
+mobile/                  L'app du téléphone
+  src/                   Ses écrans : phone.ts (le seul lien avec Rust) · state.ts et known.ts (ce qu'on sait du Mac, messages
+                         en attente) · words.ts (ce que l'app dit) ; le fil, les types et les couleurs viennent de src/
+  apercu.html            Les écrans dans un navigateur, avec un Mac simulé
+  src-tauri/src/         line.rs (liaison tenue ouverte, refaite quand elle tombe) · shelf.rs (clé, Mac, dernier
+                         état connu) · face.rs (Face ID)
+remote/                  Liaison entre le Mac et un téléphone : messages, appairage, côté téléphone
 src-tauri/src/           Cœur en Rust
   app_id.rs              Identité de l'app : identifiant, nom, ~/.willy, trousseau, ports par défaut, nom MCP.
                          Un fork la change ici, dans src/appId.ts et tauri.conf.json (un test les compare)
@@ -419,7 +440,7 @@ src-tauri/src/           Cœur en Rust
   objectives.rs          Objectifs de l'Assistant : réveils, budget du jour, journal de bord, arrêt d'urgence
   remote/                Liaison avec un téléphone, côté Mac : mod.rs (téléphones connus, ajout, allumage)
                          · link.rs (une liaison) · commands.rs (commandes permises) · watch.rs (ce qu'il
-                         voit passer). Les messages et le côté téléphone sont dans remote/, à la racine
+                         voit passer) · recent.rs (son accueil). Les messages et le côté téléphone sont dans remote/, à la racine
   supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
                          (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
                          (événements condensés de chaque session)
@@ -429,7 +450,7 @@ src-tauri/src/           Cœur en Rust
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
-  tools/                 mod.rs (définitions, exécution) · fs.rs (read_file, list_dir, find_files, grep,
+  tools/                 mod.rs (définitions, exécution) · guard.rs (fichiers à ne pas écrire sans demander) · fs.rs (read_file, list_dir, find_files, grep,
                          write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
   index/                 Index des documents : extract.rs (texte, PDF, DOCX, extraits) · embed.rs · sources.rs
@@ -550,6 +571,8 @@ ignore les marges d'un `<select>` nu.
 - **Laisser Willy travailler seul** : Réglages → **Système**. « Garder ce Mac éveillé » l'empêche de
   s'endormir tant que Willy est ouvert (l'écran peut s'éteindre ; un portable fermé s'endort quand
   même). « Ouvrir Willy à la connexion » le relance après un redémarrage, une fois ta session ouverte.
+- **Fichiers qui lancent des commandes** : même en mode Auto, ou après « Toujours », Willy demande avant
+  d'écrire dans `.git`, `.mcp.json`, `.claude`, `.willy`, `.husky`, ou hors du projet en suivant un lien.
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
 - **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.

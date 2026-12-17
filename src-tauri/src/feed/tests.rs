@@ -10,7 +10,7 @@ fn text(t: &str) -> EventEnvelope {
 
 fn ask(id: &str) -> EventEnvelope {
     let (tool, title, detail) = ("bash".into(), "Exécuter une commande".into(), "cargo test".into());
-    env(AgentEvent::PermissionRequest { request_id: id.into(), call: Some("c1".into()), tool, title, detail })
+    env(AgentEvent::PermissionRequest { request_id: id.into(), call: Some("c1".into()), tool, title, detail, ordinary: false })
 }
 
 /// Ce qu'un client a reçu : le numéro, et le texte ou le genre.

@@ -17,8 +17,9 @@ pub mod protocol;
 pub mod wire;
 
 pub use iroh;
-use iroh::endpoint::{BindError, presets};
+use iroh::endpoint::{BindError, QuicTransportConfig, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, TransportAddr};
+use std::time::Duration;
 
 /// Nom du protocole, présenté à l'ouverture de la liaison. Le numéro de version est dans `Hello` :
 /// deux versions qui ne s'entendent pas peuvent ainsi dire laquelle mettre à jour.
@@ -33,6 +34,10 @@ pub enum Reach {
     ThisMachine,
 }
 
+/// Sans nouvelles pendant ce temps, l'autre est parti : trois battements d'iroh manqués (un toutes les
+/// 5 s). Au-delà, le téléphone montrerait comme en cours un travail qui ne l'est plus.
+const SILENCE: Duration = Duration::from_secs(15);
+
 /// Ouvre le point de liaison de cette clé. Le Mac y attend les téléphones, un téléphone s'en sert
 /// pour appeler.
 pub async fn bind(key: SecretKey, reach: Reach) -> Result<Endpoint, BindError> {
@@ -40,7 +45,9 @@ pub async fn bind(key: SecretKey, reach: Reach) -> Result<Endpoint, BindError> {
         Reach::Internet => Endpoint::builder(presets::N0),
         Reach::ThisMachine => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
     };
-    builder.secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await
+    let idle = SILENCE.try_into().expect("durée permise par QUIC");
+    let transport = QuicTransportConfig::builder().max_idle_timeout(Some(idle)).build();
+    builder.secret_key(key).alpns(vec![ALPN.to_vec()]).transport_config(transport).bind().await
 }
 
 /// Adresse d'un point de liaison ouvert sur cette machine (`Reach::ThisMachine`).

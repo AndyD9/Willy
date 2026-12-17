@@ -54,7 +54,7 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
               <button
                 key={b.id}
                 aria-pressed={b.id === bot?.id}
-                className={`flex items-center gap-3 p-3 rounded-xl frame text-left ${b.id === bot?.id ? "frame-fg" : "frame-edge hover:bg-hover"}`}
+                className={`flex items-center gap-3 p-3 rounded-lg frame text-left ${b.id === bot?.id ? "frame-fg" : "frame-edge hover:bg-hover"}`}
                 onClick={() => setChosen(b.id)}
               >
                 <BotTile face={b} size="lg" />
@@ -66,7 +66,7 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
                 </span>
               </button>
             ))}
-            <button className="flex items-center gap-3 p-3 min-h-16 rounded-xl frame frame-edge text-left text-sm text-muted hover:bg-hover hover:text-fg" onClick={add}>
+            <button className="flex items-center gap-3 p-3 min-h-16 rounded-lg frame frame-edge text-left text-sm text-muted hover:bg-hover hover:text-fg" onClick={add}>
               <span className="flex items-center justify-center size-10 shrink-0 rounded-md bg-raised">
                 <Plus />
               </span>
@@ -167,7 +167,7 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
               aria-pressed={bot.icon === i.value}
               aria-label={i.label}
               title={i.label}
-              className={`p-1 rounded-[0.5rem] ${bot.icon === i.value ? "frame frame-fg" : "hover:bg-hover"}`}
+              className={`p-1 rounded-group ${bot.icon === i.value ? "frame frame-fg" : "hover:bg-hover"}`}
               onClick={() => onChange({ icon: i.value })}
             >
               <BotTile face={{ color: bot.color, icon: i.value }} size="md" />

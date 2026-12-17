@@ -15,7 +15,7 @@
 //! - `Connection` : le processus, les demandes et leurs réponses ;
 //! - `turn` : un tour, de la demande au `stopReason`.
 
-use crate::agent::{ask_permission_for, in_reply, Ctx};
+use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
 use crate::images::Picture;
 use crate::rounds::Cue;
 use crate::terminal;
@@ -199,7 +199,12 @@ impl Translator {
     pub fn asked(&mut self, call: &Value) -> (Vec<Step>, String, String, String) {
         let steps = self.announce(call);
         let (name, args) = describe_tool(&self.roots, call);
-        let (title, detail) = crate::tools::describe(&name, &args);
+        let (mut title, detail) = crate::tools::describe(&name, &args);
+        match diffs(call).count() {
+            0 | 1 => {}
+            2 => title.push_str(" et un autre fichier"),
+            n => title.push_str(&format!(" et {} autres fichiers", n - 1)),
+        }
         (steps, name, title, crate::tools::clip(&detail, 4000))
     }
 
@@ -220,13 +225,26 @@ impl Translator {
     }
 }
 
+/// Les modifications de fichiers que contient un appel.
+fn diffs(call: &Value) -> impl Iterator<Item = &Value> {
+    call["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "diff")
+}
+
+/// Le seul fichier que l'appel modifie. À plusieurs, la carte n'en montre qu'un : ce n'est plus une
+/// modification qu'on relit d'un coup d'œil.
+fn written_file(call: &Value) -> Option<&str> {
+    let mut all = diffs(call);
+    let path = all.next()?["path"].as_str();
+    if call["kind"] == "edit" && all.next().is_none() { path } else { None }
+}
+
 /// Nom et arguments de l'outil dans le vocabulaire de Willy, d'après son genre (`kind`) : les
 /// mêmes cartes que pour le modèle local. Les chemins sont donnés relatifs au dossier de la session.
 fn describe_tool(roots: &[PathBuf], call: &Value) -> (String, Value) {
     let raw = &call["rawInput"];
     let title = call["title"].as_str().unwrap_or_default();
     let relative = |raw: &str| super::relative_to(roots, raw);
-    let diff = call["content"].as_array().into_iter().flatten().find(|c| c["type"] == "diff");
+    let diff = diffs(call).next();
     let path = diff
         .and_then(|d| d["path"].as_str())
         .or_else(|| call["locations"][0]["path"].as_str())
@@ -628,9 +646,11 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
                 let params = &message["params"];
                 let (steps, tool, title, detail) = translator.asked(&params["toolCall"]);
                 apply(ctx, steps)?;
-                let always = ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(&tool));
+                let written = written_file(&params["toolCall"]).map(|p| ctx.root.join(p));
                 let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
-                let allowed = ctx.writes && (always || ask_permission_for(ctx, None, call, &tool, title, detail).await.is_ok());
+                let allowed = ctx.writes
+                    && (always_allowed(ctx, &tool, written.as_deref())
+                        || ask_permission_for(ctx, None, call, &tool, title, detail, written.as_deref()).await.is_ok());
                 let outcome = match option_for(&params["options"], allowed) {
                     Some(option) if !ctx.cancel.is_cancelled() => json!({ "outcome": "selected", "optionId": option }),
                     _ => json!({ "outcome": "cancelled" }),

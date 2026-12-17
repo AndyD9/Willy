@@ -5,7 +5,7 @@ import { Search } from "./icons";
 /**
  * En-tête d'une page posée sur le panneau (accueil, réglages) : le fil d'Ariane et le titre, la
  * recherche (qui ouvre la palette), puis les actions de la page. Contrôles de 40 px à 8 px des
- * bords : arrondi 4 pour le panneau à 12. Sert aussi de zone de déplacement de la fenêtre.
+ * bords : arrondi `md` pour le panneau `xl`. Sert aussi de zone de déplacement de la fenêtre.
  */
 export function PageHeader({
   lead,
@@ -43,7 +43,7 @@ export function PageHeader({
         >
           <Search />
           <span className="flex-1 text-left truncate">Chercher sessions, dossiers, fichiers…</span>
-          <Kbd className="h-8 px-2">{MOD}K</Kbd>
+          <Kbd className="bg-transparent">{MOD}K</Kbd>
         </button>
       )}
       {children}

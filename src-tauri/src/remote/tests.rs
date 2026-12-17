@@ -293,8 +293,8 @@ async fn a_phone_leads_a_whole_turn() {
 
     let listed = call.run(Command::ListSessions { project_id: mac.project.clone() }).await.unwrap();
     assert_eq!(listed[0]["id"], mac.session.as_str());
-    let message = Command::SendMessage { session_id: mac.session.clone(), text: "Dis bonjour.".into(), sent_id: Some("m1".into()) };
-    assert_eq!(call.run(message).await.unwrap(), true);
+    let message = Command::SendMessage { session_id: mac.session.clone(), text: "Dis bonjour.".into(), sent_id: "m1".into() };
+    assert_eq!(call.run(message.clone()).await.unwrap(), true);
 
     // Pas encore à l'écran : la demande d'accord arrive quand même, entière, mais pas le fil.
     let before = read_until(&mut watch, |u| has(u, "permission_request")).await;
@@ -306,6 +306,10 @@ async fn a_phone_leads_a_whole_turn() {
     let opened = read_until(&mut watch, |u| matches!(u, Update::Session { .. })).await;
     let Some(Update::Session { data, .. }) = opened.last() else { unreachable!() };
     assert_eq!(data["messages"][0]["message"]["content"], "Dis bonjour.");
+    // Le téléphone n'a pas eu la réponse et renvoie son message : il ne part pas deux fois.
+    assert_eq!(call.run(message).await.unwrap(), true);
+    assert_eq!(mac.state.store.all_messages(&mac.session).unwrap().iter().filter(|m| m.message.role == "user").count(), 1);
+    assert!(mac.state.session(&mac.session, |s| s.queued.is_none()));
     assert_eq!(data["running"], true);
 
     let request_id = asked["event"]["request_id"].as_str().unwrap().to_string();
@@ -350,6 +354,55 @@ async fn a_phone_back_from_sleep_gets_only_what_it_missed() {
     // Une session qui n'existe plus ne coupe pas le suivi.
     let (mut watch, _shown) = call.watch(None, Some("supprimée".into())).await.unwrap();
     read_until(&mut watch, |u| matches!(u, Update::Unreadable { .. })).await;
+}
+
+/// Ce que montre l'accueil : le Mac, ce qui tourne, ce qui est fini. Puis « Tout arrêter ».
+#[tokio::test(flavor = "multi_thread")]
+async fn home_tells_what_runs_and_stops_it_all() {
+    let mock = MockLlm::start(|_, n| {
+        if n == 0 { Reply::text("**En bref** : c'est fait.") } else { Reply::call("bash", json!({"command": "sleep 60", "timeout": 60})) }
+    })
+    .await;
+    let mac = Mac::new(&mock).await;
+    let phone = Phone::new().await;
+    let call = mac.add(&phone).await;
+    let mut status = call.run(Command::MacStatus).await.unwrap();
+    let bots = status.as_object_mut().unwrap().remove("bots").unwrap();
+    assert_eq!(bots[0], json!({"id": "zabrico", "name": "Zabrico", "color": "yellow", "icon": "apricot"}));
+    // Le faux serveur de modèles n'en annonce aucun.
+    assert_eq!(status, json!({"model": "mock", "ready": false, "permission_mode": "manual"}));
+    assert_eq!(call.run(Command::Recent { since: i64::MAX }).await.unwrap(), json!([]));
+
+    let say = |text: &str| Command::SendMessage { session_id: mac.session.clone(), text: text.into(), sent_id: text.into() };
+    let recent = async || call.run(Command::Recent { since: 0 }).await.unwrap()[0].clone();
+    call.run(say("Vas-y.")).await.unwrap();
+    until("la fin du tour", || !mac.state.is_running(&mac.session)).await;
+    let done = recent().await;
+    assert_eq!((&done["running"], &done["outcome"], &done["said"]), (&json!(false), &json!("done"), &json!("**En bref** : c'est fait.")));
+    assert!(mac.dir.ends_with(done["project"].as_str().unwrap()));
+
+    let (mut watch, _shown) = call.watch(None, None).await.unwrap();
+    call.run(say("Et maintenant ?")).await.unwrap();
+    let started = read_until(&mut watch, |u| has(u, "permission_request")).await;
+    assert!(events(&started).iter().any(|e| e["event"]["type"] == "tool_call"), "ce qu'elle fait se voit sans l'ouvrir");
+    assert_eq!(call.run(say("Puis ceci.")).await.unwrap(), false, "attend la fin du tour");
+    let busy = recent().await;
+    assert_eq!((&busy["running"], &busy["doing"]["tool"], &busy["said"]), (&json!(true), &json!("bash"), &Value::Null));
+
+    call.run(Command::StopAll).await.unwrap();
+    until("l'arrêt", || !mac.state.is_running(&mac.session)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!mac.state.is_running(&mac.session), "le message en attente ne relance rien");
+    assert_eq!(recent().await["outcome"], "stopped");
+
+    // Willy fermé en plein tour : une question sans réponse, et personne pour dire comment ça a fini.
+    let store = &mac.state.store;
+    let project = store.projects().unwrap().remove(0);
+    let [cut, empty] = [(), ()].map(|()| store.create_session(&project.id).unwrap().id);
+    store.add_message(&cut, None, &crate::types::Message::user("Vas-y.".into())).unwrap();
+    let all = call.run(Command::Recent { since: 0 }).await.unwrap();
+    let outcome = |id: &str| all.as_array().unwrap().iter().find(|r| r["session"]["id"] == *id).unwrap()["outcome"].clone();
+    assert_eq!((outcome(&cut), outcome(&empty)), (json!("stopped"), Value::Null));
 }
 
 /// Beaucoup de texte d'un coup : il arrive entier, en peu d'envois.

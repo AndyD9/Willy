@@ -72,14 +72,16 @@
   --text-2xl--line-height: 2.5rem;
 
   --radius-*: initial;
-  /* Arrondis sobres : 2, 4, 6, 10 et 12 px. Imbriqués : extérieur = intérieur + marge
-     (menu rounded-menu p-1, entrées rounded-sm ; carte du fil rounded-lg p-2, blocs rounded-sm ;
+  /* Arrondis sobres et proches les uns des autres : 4, 6, 8, 10, 12 et 14 px. Rien n'est carré, et seuls
+     les ronds (points, interrupteurs, jauges) sont en gélule. Imbriqués : extérieur = intérieur + marge
+     (menu rounded-menu p-1, entrées rounded-sm ; groupe rounded-group p-1, boutons rounded-md ; carte du fil rounded-lg p-2, blocs rounded-sm ;
      carte rounded-xl p-2, tuile rounded-md). */
-  --radius-sm: 0.125rem;
-  --radius-md: 0.25rem;
-  --radius-menu: 0.375rem;
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.75rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-menu: 0.5rem;
+  --radius-group: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 0.875rem;
   --radius-full: 9999px;
 }
 
@@ -358,7 +360,7 @@ select {
   }
   /* Pastille d'état, avec son point. Couleur : pill-y (jaune), pill-g (vert), pill-r (rouge). */
   .pill {
-    @apply inline-flex items-center gap-2 h-6 px-3 rounded-full bg-raised text-xs font-medium text-muted whitespace-nowrap
+    @apply inline-flex items-center gap-2 h-6 px-2 rounded-sm bg-raised text-xs font-medium text-muted whitespace-nowrap
       before:size-2 before:rounded-full before:bg-current before:content-[''];
   }
   .pill-y {

@@ -100,14 +100,20 @@ pub enum Command {
     SessionDiff { id: String },
     ObjectivesList,
     MachineStatus,
+    /// Le modèle répond-il, et avec quelle autorisation travaille une session neuve. À lire : rien ici
+    /// ne se change à distance.
+    MacStatus,
+    /// Les sessions au travail, les objectifs en cours, et les sessions où il s'est passé quelque
+    /// chose depuis `since` (millisecondes depuis 1970). Réponse : une liste de `Recent`.
+    Recent { since: i64 },
     // Agir.
     CreateSession { project_id: String, isolated: bool },
     /// Du texte seulement : une pièce jointe est un chemin du Mac, lu sans demander.
     SendMessage {
         session_id: String,
         text: String,
-        #[serde(default)]
-        sent_id: Option<String>,
+        /// Donné par le téléphone. Le même message reçu deux fois ne part qu'une.
+        sent_id: String,
     },
     CancelTurn { session_id: String },
     /// Oui ou non, pour cette fois : « toujours » ne se donne que sur le Mac. Répond `false` si la
@@ -121,7 +127,8 @@ pub enum Command {
     ObjectiveSetState { session_id: String, value: ObjectiveState },
     ObjectiveWakeNow { session_id: String },
     ObjectiveSeen { session_id: String },
-    ObjectivesStopAll,
+    /// Arrête tous les tours et met les objectifs et la machine en pause.
+    StopAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +144,53 @@ pub enum ObjectiveState {
 pub enum Answer {
     Ok(Value),
     Error(String),
+}
+
+/// Un bot, tel que le téléphone le montre à côté de ses réponses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BotFace {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: String,
+}
+
+/// Réponse à `MacStatus`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacStatus {
+    /// Modèle de l'agent principal ; vide si aucun n'est choisi.
+    pub model: String,
+    /// Son serveur répond.
+    pub ready: bool,
+    /// Mode d'autorisation d'une session neuve : `manual`, `auto` ou `full`.
+    pub permission_mode: String,
+    /// Tous les bots, ceux mis de côté compris : leurs réponses gardent leur nom.
+    pub bots: Vec<BotFace>,
+}
+
+/// Une session, vue de l'accueil du téléphone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recent {
+    /// `Session` dans src/api.ts.
+    pub session: Value,
+    /// Nom du projet.
+    pub project: String,
+    pub running: bool,
+    /// Dernier outil lancé par le tour en cours.
+    pub doing: Option<Doing>,
+    /// Comment le dernier tour s'est fini ; rien si c'était avant le lancement de Willy.
+    pub outcome: Option<String>,
+    /// Erreur qui a arrêté le dernier tour.
+    pub error: Option<String>,
+    /// La dernière réponse, si rien n'a été écrit après elle. Longue, elle perd son milieu.
+    pub said: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Doing {
+    pub tool: String,
+    /// Ses arguments en JSON, les textes longs coupés : de quoi dire ce qu'il fait, pas l'approuver.
+    pub arguments: String,
 }
 
 /// Où en est le téléphone : le lancement de Willy qu'il suivait, et le dernier numéro reçu.

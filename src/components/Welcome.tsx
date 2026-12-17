@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Session } from "../api";
-import { ago } from "../appHelpers";
+import { ago } from "../time";
 import { Chat, Clock } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
 import type { Objective } from "./objectives/objectivesApi";

@@ -303,7 +303,7 @@ export function Composer({
   const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
 
   // Une carte dans la colonne de lecture (pr-3 : la piste de défilement réservée du fil). Ses
-  // contrôles, arrondis à 4, sont à 8 px de son bord : arrondi 12.
+  // contrôles, arrondis `md`, sont à 8 px de son bord : arrondi `xl`.
   return (
     <div className="pr-3">
     <div className="relative max-w-3xl mx-auto px-6 pb-6">

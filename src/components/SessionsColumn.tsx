@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Project, type Session, type Space } from "../api";
-import { awaitsYou, clockOrAgo, dayGroup, formatWork } from "../appHelpers";
+import { awaitsYou } from "../appHelpers";
 import { botOf, leadName } from "../bots";
+import { clockOrAgo, dayGroup, formatWork } from "../time";
 import { BotFace } from "../speaker";
 import { Dots } from "./Dots";
 import { Branch, Clock, Plus, Terminal, Trash } from "./icons";
@@ -119,7 +120,7 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
         ) : (
           <span className={`flex-1 min-w-0 text-sm truncate ${active || isUnread ? "font-semibold" : "font-medium"}`}>{s.title}</span>
         )}
-        {isWaiting && <span className="shrink-0 h-5 px-2 rounded-full bg-accent-soft text-accent-ink text-xs font-medium leading-5">À toi</span>}
+        {isWaiting && <span className="shrink-0 h-5 px-2 rounded-sm bg-accent-soft text-accent-ink text-xs font-medium leading-5">À toi</span>}
         <button
           title="Supprimer la session"
           aria-label={`Supprimer « ${s.title} »`}
@@ -143,8 +144,8 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
 
 /**
  * Liste des sessions (ou des conversations de l'Assistant), à plat dans le panneau : le bouton de
- * nouvelle session, puis les sessions groupées par jour. Marge de 8 : bouton et lignes arrondis à 4,
- * pour le panneau arrondi à 12.
+ * nouvelle session, puis les sessions groupées par jour. Marge de 8 : bouton et lignes arrondis `md`,
+ * pour le panneau arrondi `xl`.
  */
 export function SessionsColumn(p: Props) {
   const chat = p.space === "assistant";

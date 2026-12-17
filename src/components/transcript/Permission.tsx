@@ -1,7 +1,7 @@
 import { api } from "../../api";
 import type { ToolBlock } from "../../blocks";
 import { Dots } from "../Dots";
-import { Kbd, MOD } from "../Kbd";
+import { MOD } from "../Kbd";
 import { toolLabel } from "./tools";
 import { useSpeaker } from "../../speaker";
 
@@ -27,10 +27,10 @@ export function DiffView({ text }: { text: string }) {
   );
 }
 
-/** Touche posée dans un bouton, à 4 px de son bord : droite, pour un bouton arrondi à 4 au plus. */
-const KEY = "h-6 rounded-none";
+/** Raccourci écrit dans un bouton : sans fond, il n'a pas de coins à accorder à ceux du bouton. */
+const KEY = "font-mono text-xs text-faint";
 
-/** Une demande d'autorisation, détachée du fil. Arrondi 12 : blocs et boutons à 4, à 8 px du bord. */
+/** Une demande d'autorisation, détachée du fil. Arrondi `xl` : blocs et boutons `md`, à 8 px du bord. */
 export function PermissionCard({ tool }: { tool: ToolBlock }) {
   const p = tool.permission!;
   const speaker = useSpeaker();
@@ -65,14 +65,14 @@ export function PermissionButtons({ requestId, toolName, rounded = "rounded-md" 
         Autoriser <kbd className="font-mono opacity-60">↵</kbd>
       </button>
       <button
-        className={`btn h-8 pr-1 text-fg ${rounded}`}
+        className={`btn h-8 text-fg ${rounded}`}
         title={`Ne plus demander pour « ${toolLabel(toolName)} » dans cette session`}
         onClick={() => api.respondPermission(requestId, "always")}
       >
-        Toujours dans cette session <Kbd className={KEY}>{MOD}↵</Kbd>
+        Toujours dans cette session <kbd className={KEY}>{MOD}↵</kbd>
       </button>
-      <button className={`btn btn-ghost h-8 pr-1 ml-auto hover:text-bad ${rounded}`} onClick={() => api.respondPermission(requestId, "deny")}>
-        Refuser <Kbd className={KEY}>Échap</Kbd>
+      <button className={`btn btn-ghost h-8 ml-auto hover:text-bad ${rounded}`} onClick={() => api.respondPermission(requestId, "deny")}>
+        Refuser <kbd className={KEY}>Échap</kbd>
       </button>
     </div>
   );
