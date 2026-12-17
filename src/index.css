@@ -72,13 +72,14 @@
   --text-2xl--line-height: 2.5rem;
 
   --radius-*: initial;
-  /* Arrondis sobres : 4, 8, 12, 16 et 20 px. Imbriqués : extérieur = intérieur + marge
-     (menu p-1 rounded-md, entrées rounded-sm ; carte rounded-xl p-2, tuile rounded-md). */
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.25rem;
+  /* Arrondis sobres : 2, 4, 6, 10 et 12 px. Imbriqués : extérieur = intérieur + marge
+     (menu rounded-menu p-1, entrées rounded-sm ; carte du fil rounded-lg p-2, blocs rounded-sm ;
+     carte rounded-xl p-2, tuile rounded-md). */
+  --radius-sm: 0.125rem;
+  --radius-md: 0.25rem;
+  --radius-menu: 0.375rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
   --radius-full: 9999px;
 }
 
@@ -339,7 +340,7 @@ select {
   }
   /* Menu ou liste flottante. */
   .menu {
-    @apply rounded-md ring ring-line-strong bg-bg shadow-xl;
+    @apply rounded-menu ring ring-line-strong bg-bg shadow-xl;
   }
   /* Menu de la zone de saisie, posé sur sa carte : au-dessus, ou en dessous quand elle est en haut. */
   .over-composer {
@@ -404,6 +405,10 @@ select {
     background: var(--bot-soft);
     color: var(--bot-ink);
   }
+  /* Texte brut (consigne, commande, réflexion…) : une adresse trop longue se coupe au lieu de sortir de sa carte. */
+  .whitespace-pre-wrap {
+    overflow-wrap: anywhere;
+  }
   /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */
   .nav {
     @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
@@ -413,7 +418,7 @@ select {
   }
   /* Choix en piste : quelques options côte à côte, la choisie en relief. 40px de haut en tout. */
   .seg {
-    @apply inline-flex p-1 rounded-md bg-raised;
+    @apply inline-flex p-1 rounded-menu bg-raised;
   }
   .seg-item {
     @apply inline-flex items-center justify-center h-8 px-3 rounded-sm text-sm text-muted whitespace-nowrap hover:text-fg
@@ -431,25 +436,27 @@ select {
     overflow-wrap: anywhere;
   }
   .md > * + * {
-    margin-top: 0.5rem;
+    margin-top: 0.75rem;
   }
-  .md h1,
-  .md h2,
-  .md h3 {
-    font-weight: 500;
+  /* Un titre tient à ce qui le suit : plus d'air au-dessus qu'en dessous. */
+  .md > :is(h1, h2, h3, h4) {
+    font-weight: 600;
     letter-spacing: -0.01em;
+  }
+  .md > * + :is(h1, h2) {
+    margin-top: 1.5rem;
+  }
+  .md > * + :is(h3, h4) {
     margin-top: 1rem;
   }
-  .md h1 {
+  .md > :is(h1, h2, h3, h4) + * {
+    margin-top: 0.25rem;
+  }
+  .md > :is(h1, h2, h3, h4) + :is(div, table) {
+    margin-top: 0.5rem;
+  }
+  .md > :is(h1, h2) {
     font-size: 1rem;
-    line-height: 1.5rem;
-  }
-  .md h2 {
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-  }
-  .md h3 {
-    font-size: 0.875rem;
     line-height: 1.5rem;
   }
   .md ul {
@@ -530,6 +537,9 @@ select {
 /* Utilitaire (et non simple classe) pour servir aussi avec une variante : before:dot-pulse. */
 @utility dot-pulse {
   animation: pulse-dot 1.2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 @keyframes spin {
   to {

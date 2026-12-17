@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Project, type Session, type Space } from "../api";
-import { clockOrAgo, dayGroup, formatWork } from "../appHelpers";
+import { awaitsYou, clockOrAgo, dayGroup, formatWork } from "../appHelpers";
 import { botOf, leadName } from "../bots";
 import { BotFace } from "../speaker";
+import { Dots } from "./Dots";
 import { Branch, Clock, Plus, Terminal, Trash } from "./icons";
 
 /** Filtre de la liste : tout, ou le dossier choisi dans la barre latérale. */
@@ -73,9 +74,7 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
   const active = s.id === p.activeSession;
   const isRunning = p.running.has(s.id);
   const isUnread = !active && p.unread.has(s.id);
-  // Un CLI qui a fini d'écrire attend qu'on lui réponde : même marque qu'une demande d'accord.
-  // Dans son terminal, un agent qui s'arrête attend une réponse ; dans le fil, il a fini.
-  const isWaiting = p.waiting.has(s.id) || (isUnread && !!s.agent);
+  const isWaiting = p.waiting.has(s.id) || (!active && awaitsYou(s, p.waiting, p.unread));
   // Dans l'Assistant, c'est Willy qui parle ; le bot par défaut, lui, va de soi.
   const lead = s.project_id === ASSISTANT_PROJECT ? "Willy" : leadName(s, p.bots, p.agents);
   const guest = s.lead && s.lead !== p.usual && s.project_id !== ASSISTANT_PROJECT ? botOf(p.bots, s.lead) : null;
@@ -135,7 +134,7 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
         </button>
       </div>
       <span className="flex items-center gap-2 font-mono text-xs text-faint truncate">
-        {isRunning && <span className="mark bg-accent dot-pulse" />}
+        {(isWaiting || isRunning) && <Dots size="small" tone={isWaiting ? "waiting" : "working"} />}
         <span className="truncate">{meta}</span>
       </span>
     </div>
@@ -144,8 +143,8 @@ function SessionRow({ s, p, folderName }: { s: Session; p: Props; folderName: st
 
 /**
  * Liste des sessions (ou des conversations de l'Assistant), à plat dans le panneau : le bouton de
- * nouvelle session, puis les sessions groupées par jour. Marge de 8 : bouton et lignes arrondis à 8,
- * pour le panneau arrondi à 16.
+ * nouvelle session, puis les sessions groupées par jour. Marge de 8 : bouton et lignes arrondis à 4,
+ * pour le panneau arrondi à 12.
  */
 export function SessionsColumn(p: Props) {
   const chat = p.space === "assistant";

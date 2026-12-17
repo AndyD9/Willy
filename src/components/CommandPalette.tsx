@@ -126,7 +126,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
         className="w-full max-w-2xl h-fit max-h-[60vh] flex flex-col rounded-xl ring ring-edge bg-bg shadow-2xl overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* Arrondis imbriqués (palette à 16) : touches à 12 px des bords, entrées à 12 avec 4 de marge, icônes à 4 avec 8. */}
+        {/* Arrondis imbriqués (palette à 12) : entrées à 4, à 8 px des bords. */}
         <div className="flex items-center gap-3 pl-4 pr-2 h-12 shrink-0 rule-b">
           <Search className="text-faint size-5" />
           <input
@@ -154,7 +154,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
           />
           <Kbd className="h-6">Échap</Kbd>
         </div>
-        <div ref={list} role="listbox" className="overflow-y-auto p-1">
+        <div ref={list} role="listbox" className="overflow-y-auto p-2">
           {items.length === 0 && <div className="px-3 py-3 text-sm text-faint">Aucun résultat.</div>}
           {items.map((it, i) => (
             <div key={it.id}>
@@ -166,7 +166,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
                 role="option"
                 aria-selected={i === selected}
                 tabIndex={-1}
-                className={`w-full flex items-center gap-3 px-2 h-12 rounded-lg text-left text-sm ${
+                className={`w-full flex items-center gap-3 px-2 h-12 rounded-md text-left text-sm ${
                   i === selected ? "bg-accent-soft shadow-[inset_0_0_0_1px_var(--color-accent-line)] font-medium" : ""
                 }`}
               >

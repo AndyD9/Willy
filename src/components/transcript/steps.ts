@@ -4,22 +4,33 @@ import type { Block, ToolBlock } from "../../blocks";
 
 const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n > 1 ? many : one}`);
 
-/** « 4 fichiers lus, 2 recherches, 3 commandes » : ce que des outils ont fait, par sorte. */
-export function toolParts(tools: ToolBlock[]): string[] {
+/** « 2 modifications », « 3 commandes »… : ce que des outils ont fait, par sorte, le plus parlant d'abord. */
+function toolParts(tools: ToolBlock[]): string[] {
   const count = (...names: string[]) => tools.filter((t) => names.includes(t.name)).length;
   const known = ["read_file", "find_files", "grep", "search_docs", "list_dir", "bash", "edit_file", "write_file", "task", "todo_write"];
   return [
+    plural(count("edit_file", "write_file"), "modification", "modifications"),
+    plural(count("bash"), "commande", "commandes"),
+    plural(count("task"), "sous-agent", "sous-agents"),
     plural(count("read_file"), "fichier lu", "fichiers lus"),
     plural(count("find_files", "grep", "search_docs"), "recherche", "recherches"),
-    plural(count("list_dir"), "dossier parcouru", "dossiers parcourus"),
-    plural(count("bash"), "commande", "commandes"),
-    plural(count("edit_file", "write_file"), "modification", "modifications"),
-    plural(count("task"), "sous-agent", "sous-agents"),
     plural(tools.filter((t) => t.name.startsWith("browser_")).length, "action dans le navigateur", "actions dans le navigateur"),
     plural(tools.filter((t) => t.name.startsWith("server_")).length, "action sur un serveur", "actions sur un serveur"),
     plural(tools.filter((t) => t.name.startsWith("mcp__")).length, "appel de connecteur", "appels de connecteur"),
+    plural(count("list_dir"), "dossier parcouru", "dossiers parcourus"),
     plural(tools.filter((t) => !known.includes(t.name) && !/^(mcp__|browser_|server_)/.test(t.name)).length, "autre outil", "autres outils"),
   ].filter((p): p is string => p != null);
+}
+
+/** Sortes d'actions nommées sur une ligne : au-delà, elle ne se lit plus d'un coup d'œil. */
+const MAX_PARTS = 3;
+
+/** « 2 modifications, 3 commandes, 4 fichiers lus… » */
+export function toolsLabel(tools: ToolBlock[]) {
+  const parts = toolParts(tools);
+  // Le plan a son panneau : il n'est nommé que s'il n'y a rien d'autre.
+  if (parts.length === 0) return "Plan mis à jour";
+  return parts.slice(0, MAX_PARTS).join(", ") + (parts.length > MAX_PARTS ? "…" : "");
 }
 
 /**
@@ -36,24 +47,48 @@ export function splitTurn<T extends { block: Block }>(items: T[]): { steps: T[];
   return { steps, shown: items.slice(cut) };
 }
 
+/** Une action, avec la réflexion qui la précédait. */
+export type ActionItem<T> = Omit<T, "block"> & { block: ToolBlock; reasoning?: string };
+export type Row<T> = { kind: "actions"; key: string; items: ActionItem<T>[]; thinking: string } | { kind: "one"; item: T & { reasoning?: string } };
+
 /**
- * Rattache une réflexion sans texte à l'outil qui la suit, au lieu de lui laisser sa ligne : le bloc
- * disparaît et l'outil porte la réflexion. Une réflexion en cours, ou que rien ne suit, reste un bloc.
+ * Réunit les actions qui se suivent : tout outil entre deux phrases, avec les réflexions qui les
+ * accompagnent (`thinking` : la dernière, que rien ne suit). Restent à part un sous-agent, qui a sa
+ * ligne, et une demande d'autorisation, qui a sa carte.
  */
-export function attachReasoning<T extends { block: Block }>(items: T[]): (T & { reasoning?: string })[] {
-  const out: (T & { reasoning?: string })[] = [];
-  let carried: string[] = [];
-  items.forEach((item, i) => {
+export function clusterActions<T extends { block: Block; key: string | number }>(items: T[]): Row<T>[] {
+  const rows: Row<T>[] = [];
+  let actions: ActionItem<T>[] = [];
+  let thoughts: T[] = [];
+  /** Les réflexions en attente, réunies pour ce qui les suit. */
+  const take = () => {
+    const text = thoughts.map((t) => (t.block.kind === "assistant" ? t.block.reasoning.trim() : "")).join("\n\n");
+    thoughts = [];
+    return text;
+  };
+  const flush = () => {
+    if (actions.length > 0) rows.push({ kind: "actions", key: `actions ${actions[0].block.id}`, items: actions, thinking: take() });
+    else rows.push(...thoughts.splice(0).map((item) => ({ kind: "one" as const, item })));
+    actions = [];
+  };
+  for (const item of items) {
     const b = item.block;
-    const alone = b.kind === "assistant" && !b.streaming && !b.text.trim() && b.reasoning.trim();
-    if (alone && items[i + 1]?.block.kind === "tool") {
-      carried.push(b.reasoning.trim());
-      return;
+    if (b.kind === "assistant" && !b.text.trim()) {
+      if (b.reasoning.trim()) thoughts.push(item);
+    } else if (b.kind === "tool" && b.name !== "task" && b.permission?.resolved !== null) {
+      const reasoning = take();
+      actions.push({ ...item, block: b, ...(reasoning && { reasoning }) });
+    } else if (b.kind === "tool") {
+      const reasoning = take();
+      flush();
+      rows.push({ kind: "one", item: reasoning ? { ...item, reasoning } : item });
+    } else {
+      flush();
+      rows.push({ kind: "one", item });
     }
-    out.push(carried.length ? { ...item, reasoning: carried.join("\n\n") } : item);
-    carried = [];
-  });
-  return out;
+  }
+  flush();
+  return rows;
 }
 
 /** « En bref : … » en tête d'une réponse (le prompt le demande pour les réponses longues). */
@@ -74,30 +109,6 @@ export function splitBrief(text: string): { title: string; detail: string; rest:
   const title = first.replace(/(\*\*|__)\s*$/, "").trim();
   if (!title) return null;
   return { title, detail: more.join("\n").trim(), rest: end < 0 ? "" : body.slice(end).trim() };
-}
-
-/** Lignes qu'une lecture a rendues (« 98-108 »), d'après les numéros de ligne de son résultat. */
-export function readLines(result: string | null): string {
-  const nums = [...(result ?? "").matchAll(/^ *(\d+)\t/gm)].map((m) => m[1]);
-  if (nums.length === 0) return "—";
-  return nums.length === 1 ? nums[0] : `${nums[0]}-${nums[nums.length - 1]}`;
-}
-
-/** Les fichiers lus d'un tour, dans l'ordre, avec les lignes rendues. Les lectures en erreur n'y sont pas. */
-export function filesRead(tools: ToolBlock[]): { id: string; path: string; lines: string }[] {
-  return tools
-    .filter((t) => t.name === "read_file" && t.status === "done" && !t.isError)
-    .map((t) => {
-      let path = "";
-      try {
-        const a = JSON.parse(t.args);
-        if (typeof a?.path === "string") path = a.path;
-      } catch {
-        /* arguments illisibles : la lecture est sautée */
-      }
-      return { id: t.id, path, lines: readLines(t.result) };
-    })
-    .filter((r) => r.path);
 }
 
 /** Nombre de lignes d'un texte écrit par un outil (sans compter le saut de ligne final). */

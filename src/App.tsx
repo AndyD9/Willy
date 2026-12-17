@@ -227,7 +227,9 @@ export default function App() {
         folder={nav.filter === "folder" ? nav.folder : null}
         projects={projects}
         sessions={sessions}
-        attention={new Set([...waiting, ...unread])}
+        waiting={waiting}
+        unread={unread}
+        running={running}
         leads={leads}
         onHome={nav.goHome}
         onSessions={() => nav.showSessions("code")}

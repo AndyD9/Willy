@@ -70,19 +70,25 @@ export function goesOut(bot: Bot, settings: Settings | null) {
   return server ? !isHome(server) : cliOf(bot) !== null;
 }
 
+const SUBSCRIPTION = "ton abonnement";
+
 /** Par où passe un bot, en deux mots : c'est ce qui dit où partent les conversations, et qui paie. */
 export function whereOf(bot: Bot, settings: Settings | null) {
-  if (cliOf(bot) !== null) return "ton abonnement";
+  if (cliOf(bot) !== null) return SUBSCRIPTION;
   const server = serverOfBot(bot, settings);
   return server && !isHome(server) ? `en ligne, ${server.name}` : "chez toi";
 }
 
-/** Les bots qui peuvent répondre maintenant : un modèle est choisi, ou leur agent CLI est installé. */
-export function readyBots(settings: Settings | null, agents: AgentInfo[]): Bot[] {
-  return activeBots(settings).filter((b) => {
-    const cli = cliOf(b);
-    return cli === null ? !!aiOf(b, settings, agents) : agents.some((a) => a.id === cli && a.found && a.chat);
-  });
+/** Les bots qui peuvent répondre maintenant. */
+export const readyBots = (settings: Settings | null, agents: AgentInfo[]) => activeBots(settings).filter((b) => whyMissing(b, settings, agents) === null);
+
+/** Pourquoi ce bot ne peut pas répondre ; null s'il le peut. */
+export function whyMissing(bot: Bot, settings: Settings | null, agents: AgentInfo[]): string | null {
+  const cli = cliOf(bot);
+  if (cli === null) return aiOf(bot, settings, agents) ? null : "Aucun modèle choisi dans les réglages";
+  const agent = agents.find((a) => a.id === cli);
+  if (!agent?.found) return `${agentName(agents, cli)} n'est pas installé`;
+  return agent.chat ? null : `${agent.name} ne répond pas encore dans le fil`;
 }
 
 /** Les agents CLI installés qui n'ont que leur terminal : aucun bot ne parle par eux. */
@@ -92,6 +98,8 @@ export const terminalAgents = (agents: AgentInfo[]) => agents.filter((a) => a.fo
 export interface LeadChoice {
   name: string;
   face: Bot | null;
+  /** Par où il passe (voir `whereOf`). */
+  where: string;
   lead: Lead;
 }
 
@@ -99,8 +107,8 @@ export interface LeadChoice {
 export function leadChoices(settings: Settings | null, agents: AgentInfo[]): LeadChoice[] {
   const usual = defaultBot(settings).id;
   return [
-    ...readyBots(settings, agents).filter((b) => b.id !== usual).map((b) => ({ name: b.name, face: b, lead: { bot: b.id } })),
-    ...terminalAgents(agents).map((a) => ({ name: a.name, face: null, lead: { agent: a.id } })),
+    ...readyBots(settings, agents).filter((b) => b.id !== usual).map((b) => ({ name: b.name, face: b, where: whereOf(b, settings), lead: { bot: b.id } })),
+    ...terminalAgents(agents).map((a) => ({ name: a.name, face: null, where: SUBSCRIPTION, lead: { agent: a.id } })),
   ];
 }
 

@@ -1,45 +1,20 @@
-// Le fil d'une session : blocs regroupés par auteur, lectures successives résumées en une ligne,
-// étapes d'un tour fini repliées sous sa réponse.
+// Le fil d'une session : blocs regroupés par auteur, actions successives réunies en une ligne,
+// étapes d'un tour fini repliées avant sa réponse.
 // Les morceaux (outils, messages, Markdown, autorisations) sont dans transcript/.
 import { groupBlocks, type Block, type ToolBlock } from "../blocks";
-import { ListCheck } from "./icons";
 import { BotHeader, BlockView } from "./transcript/Messages";
-import { attachReasoning, splitBrief, splitTurn } from "./transcript/steps";
-import { Fold, ReadGroup } from "./transcript/ToolCard";
-import { ToolImages } from "./transcript/ToolImages";
-import { BriefLead, ChangesCard, FilesRead } from "./transcript/TurnSummary";
-import { READ_TOOLS } from "./transcript/tools";
+import { clusterActions, splitBrief, splitTurn } from "./transcript/steps";
+import { ActionsLine, StepsLine } from "./transcript/ActionLines";
+import { BriefLead, ChangesCard } from "./transcript/TurnSummary";
 
-/** `reasoning` : réflexion sans texte qui précédait ce bloc (un outil), rattachée à lui. */
-export type Item = { block: Block; key: string | number; reasoning?: string };
-type Row = { kind: "one"; item: Item } | { kind: "reads"; items: Item[] };
-
-function clusterReads(items: Item[]): Row[] {
-  const rows: Row[] = [];
-  let buf: Item[] = [];
-  const flush = () => {
-    if (buf.length >= 2) rows.push({ kind: "reads", items: buf });
-    else for (const item of buf) rows.push({ kind: "one", item });
-    buf = [];
-  };
-  for (const item of attachReasoning(items)) {
-    const b = item.block;
-    if (b.kind === "tool" && READ_TOOLS.has(b.name) && b.permission?.resolved !== null) buf.push(item);
-    else {
-      flush();
-      rows.push({ kind: "one", item });
-    }
-  }
-  flush();
-  return rows;
-}
+export type Item = { block: Block; key: string | number };
 
 function Rows({ items, isLast }: { items: Item[]; isLast?: (b: Block) => boolean }) {
   return (
     <>
-      {clusterReads(items).map((r) =>
-        r.kind === "reads" ? (
-          <ReadGroup key={r.items[0].key} items={r.items} />
+      {clusterActions(items).map((r) =>
+        r.kind === "actions" ? (
+          <ActionsLine key={r.key} items={r.items} thinking={r.thinking} />
         ) : (
           <BlockView key={r.item.key} block={r.item.block} last={isLast?.(r.item.block)} reasoning={r.item.reasoning} />
         ),
@@ -48,25 +23,19 @@ function Rows({ items, isLast }: { items: Item[]; isLast?: (b: Block) => boolean
   );
 }
 
-/** « 9 étapes · 6 commandes, 2 fichiers lus » : les étapes d'un tour fini, dépliables. Leurs images restent visibles. */
-function StepsFold({ items }: { items: Item[] }) {
-  const tools = items.map((i) => i.block).filter((b): b is ToolBlock => b.kind === "tool");
+/** Les étapes d'un tour fini. Sans phrase ni sous-agent entre elles, leur seule ligne d'actions suffit. */
+function Steps({ items, tools }: { items: Item[]; tools: ToolBlock[] }) {
+  if (clusterActions(items).length === 1) return <Rows items={items} />;
   return (
-    <Fold
-      icon={<ListCheck />}
-      label={`${tools.length} étape${tools.length > 1 ? "s" : ""}`}
-      tools={tools}
-      closed={<ToolImages names={tools.flatMap((t) => t.images)} />}
-    >
+    <StepsLine tools={tools}>
       <Rows items={items} />
-    </Fold>
+    </StepsLine>
   );
 }
 
 /**
  * Les réponses d'un auteur entre deux messages. Une fois le tour fini, ses étapes se replient ; la
- * réponse finale s'ouvre sur son « En bref » (s'il y en a un), et les fichiers modifiés puis lus
- * viennent sous elle.
+ * réponse finale s'ouvre sur son « En bref » (s'il y en a un), et les fichiers modifiés viennent sous elle.
  */
 function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (b: Block) => boolean }) {
   if (live) return <Rows items={items} isLast={isLast} />;
@@ -80,11 +49,10 @@ function Turn({ items, live, isLast }: { items: Item[]; live: boolean; isLast: (
   const tools = steps.map((i) => i.block).filter((b): b is ToolBlock => b.kind === "tool");
   return (
     <>
-      {steps.length > 0 && <StepsFold items={steps} />}
+      {steps.length > 0 && <Steps items={steps} tools={tools} />}
       {brief && <BriefLead title={brief.title} detail={brief.detail} />}
       <Rows items={visible} isLast={(b) => isLast(b === rest && answer ? answer : b)} />
       {steps.length > 0 && <ChangesCard tools={tools} />}
-      {steps.length > 0 && <FilesRead tools={tools} />}
     </>
   );
 }
@@ -97,7 +65,7 @@ export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested
   const isLast = (b: Block) => (b.kind === "user" ? b === lastUser : b.kind === "summary" ? b === lastSummary : b === lastBlock);
   if (nested)
     return (
-      <div className="space-y-2 text-sm">
+      <div className="space-y-3 text-sm">
         <Rows items={blocks.map((block, i) => ({ block, key: block.kind === "tool" ? block.id : i }))} />
       </div>
     );
@@ -109,7 +77,7 @@ export function BlockList({ blocks, nested, running }: { blocks: Block[]; nested
         g.kind === "bot" ? (
           <div key={g.items[0].key} className="space-y-2">
             <BotHeader bot={g.bot} />
-            <div className="pl-10 space-y-4">
+            <div className="pl-10 space-y-3">
               <Turn items={g.items} live={!!running && i === groups.length - 1} isLast={isLast} />
             </div>
           </div>

@@ -221,7 +221,7 @@ export function SidePanel({ view, session, project, lead, ai, serverName, agent,
                 <span className="h-4 flex items-center text-muted">
                   <Pin className="size-3" />
                 </span>
-                <span className="flex-1 min-w-0 line-clamp-3 whitespace-pre-wrap break-words text-muted">{pin}</span>
+                <span className="flex-1 min-w-0 line-clamp-3 whitespace-pre-wrap text-muted">{pin}</span>
                 <button
                   className="btn-icon btn-icon-sm -my-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                   title="Ne plus épingler"

@@ -271,8 +271,11 @@ choisis. Aucun nom n'est lié à une IA, et plusieurs bots peuvent partager la m
 | un modèle d'un serveur en ligne au format OpenAI (Venice, OpenRouter…), avec ta clé | la boucle de Willy | part chez ce fournisseur |
 | un agent CLI : Claude Code | ton abonnement | part chez son fournisseur |
 
-Willy en fournit deux pour commencer : **Zabrico**, sur le modèle de l'agent principal, et **Léza**, sur
-Claude Code. Réglages → **Bots** change leur IA, en ajoute, en retire et choisit le **bot par défaut**.
+Willy en fournit quatre pour commencer, chacun avec son rôle : **Zabrico** (tâches courantes) et
+**Zandoli** (avis franc, idées) sur le modèle de l'agent principal, **Léza** (écrit le code) sur Claude
+Code, **Pélikan** (relit) sur Codex. Codex ne répond pas encore dans le fil : en attendant, Pélikan ne
+peut être invité qu'avec une autre IA. Réglages → **Bots** change leur IA, en ajoute, en retire et
+choisit le **bot par défaut**.
 Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles**. « Chez toi » se
 lit dans l'adresse du serveur : ta machine, ton réseau local ou un réseau privé (Tailscale).
 
@@ -380,7 +383,7 @@ src/                     Interface React + Tailwind
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
-                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @), RoundLine (qui répond, qui suit), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
@@ -574,15 +577,16 @@ ignore les marges d'un `<select>` nu.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
   lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
-- **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
-  dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
-  sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
-  reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
-  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
+- **Fil lisible** : le texte au premier plan. Tout ce que l'agent fait entre deux phrases tient sur une
+  ligne grise, « 2 fichiers lus, 3 commandes », qui se déplie : chaque action, puis son détail. Un
+  sous-agent a sa ligne, repliée ; au clic, sa consigne, ses actions et son rapport. Une fois le tour
+  fini, ses étapes se replient toutes en une ligne au-dessus de la réponse. La réflexion du modèle se lit
+  dans ce détail, ou par une icône au survol d'une réponse. Seule une demande d'autorisation se détache
+  en carte ; elle est rappelée au-dessus de la saisie quand on ne la voit plus. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil. Sous les
   étapes repliées, une réponse longue s'ouvre sur « En bref : » et sa conclusion, marquée en tête
   avec un bouton pour la copier ; sous la réponse, les fichiers modifiés pendant le tour (lignes
-  ajoutées et retirées, un clic ouvre le diff), puis les fichiers lus, avec les lignes lues.
+  ajoutées et retirées, un clic ouvre le diff).
 - **Temps de travail** : au survol d'une session de la liste, sur l'Accueil et dans le panneau de la
   session (Environnement ; menu « ⋯ » de l'en-tête),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
@@ -596,7 +600,8 @@ ignore les marges d'un `<select>` nu.
   l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.
 - **Plan** : `/plan <tâche>` fait écrire un plan au modèle (outils en lecture seule), puis Willy exécute
   chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
-  étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
+  étape qui échoue est retentée une fois, puis Willy s'arrête, dit pourquoi en une phrase et demande
+  quoi faire ; le rapport complet reste dans le sous-agent. Les plans de 4 étapes ou plus
   sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
   note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et

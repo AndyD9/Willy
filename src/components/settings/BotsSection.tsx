@@ -2,12 +2,12 @@
 // combien de fois ils se répondent entre eux. N'importe quel bot passe par n'importe quelle IA.
 import { useEffect, useState } from "react";
 import { api, type AgentInfo, type Bot, type Settings } from "../../api";
-import { activeBots, aiOf, defaultBot, goesOut, readyBots, serverOfBot, whereOf } from "../../bots";
+import { activeBots, aiOf, defaultBot, goesOut, serverOfBot, whereOf, whyMissing } from "../../bots";
 import { canBeCited } from "../../mentions";
 import { BotTile, ICONS } from "../../speaker";
 import type { ConfirmOptions } from "../Confirm";
 import { Plus } from "../icons";
-import { CommitArea, CommitInput, Group, Row, Select, Stepper, Value } from "./fields";
+import { CommitArea, CommitInput, Group, Row, Select, Stepper } from "./fields";
 import { botChoice, COLORS, fromChoice, modelEngine, newBot, type Probe } from "./logic";
 import { ModelSelect } from "./ModelSelect";
 
@@ -28,7 +28,6 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
   const bots = activeBots(s);
   const usual = defaultBot(s);
   const [chosen, setChosen] = useState(usual.id);
-  const ready = readyBots(s, agents);
   const bot = bots.find((b) => b.id === chosen) ?? bots[0];
   const set = (id: string, patch: Partial<Bot>) => onChange({ bots: s.bots.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
   const add = () => {
@@ -83,7 +82,6 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
           settings={s}
           probes={probes}
           agents={agents}
-          ready={ready.some((b) => b.id === bot.id)}
           onChange={(patch) => set(bot.id, patch)}
           onTry={onTry}
           onRetire={bots.length > 1 ? () => retire(bot) : undefined}
@@ -111,13 +109,11 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
   );
 }
 
-function Card({ bot, settings: s, probes, agents, ready, onChange, onTry, onRetire }: {
+function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
   bot: Bot;
   settings: Settings;
   probes: Record<string, Probe>;
   agents: AgentInfo[];
-  /** Son IA est là : il peut répondre. */
-  ready: boolean;
   onChange: (patch: Partial<Bot>) => void;
   onTry?: (bot: string) => void;
   /** Absent pour le dernier bot : il en faut un. */
@@ -125,6 +121,7 @@ function Card({ bot, settings: s, probes, agents, ready, onChange, onTry, onReti
 }) {
   const { engine } = bot;
   const ai = aiOf(bot, s, agents);
+  const missing = whyMissing(bot, s, agents);
   const others = activeBots(s).filter((b) => b.id !== bot.id);
   return (
     <Group
@@ -137,7 +134,7 @@ function Card({ bot, settings: s, probes, agents, ready, onChange, onTry, onReti
             </button>
           )}
           {onTry && (
-            <button className="btn" disabled={!ready} title={ready ? `Ouvrir une session neuve avec ${bot.name}` : `${bot.name} ne peut pas répondre : son IA manque`} onClick={() => onTry(bot.id)}>
+            <button className="btn" disabled={!!missing} title={missing ?? `Ouvrir une session neuve avec ${bot.name}`} onClick={() => onTry(bot.id)}>
               Essayer
             </button>
           )}
@@ -170,7 +167,7 @@ function Card({ bot, settings: s, probes, agents, ready, onChange, onTry, onReti
               aria-pressed={bot.icon === i.value}
               aria-label={i.label}
               title={i.label}
-              className={`p-1 rounded-lg ${bot.icon === i.value ? "frame frame-fg" : "hover:bg-hover"}`}
+              className={`p-1 rounded-[0.5rem] ${bot.icon === i.value ? "frame frame-fg" : "hover:bg-hover"}`}
               onClick={() => onChange({ icon: i.value })}
             >
               <BotTile face={{ color: bot.color, icon: i.value }} size="md" />
@@ -180,11 +177,10 @@ function Card({ bot, settings: s, probes, agents, ready, onChange, onTry, onReti
       </Row>
       <Row
         label="IA"
-        desc={goesOut(bot, s) ? "En ligne : ce qu'il lit sort de chez toi." : `Chez toi, sur ${serverOfBot(bot, s)?.name}.`}
+        desc={missing ? <span className="text-warn">{missing}.</span> : goesOut(bot, s) ? "En ligne : ce qu'il lit sort de chez toi." : `Chez toi, sur ${serverOfBot(bot, s)?.name}.`}
         more="Un modèle de n'importe lequel de tes serveurs, ou un agent CLI sur ton abonnement. Pour un autre fournisseur (Venice, OpenRouter, Mistral…), ajoute d'abord son serveur et ta clé dans Modèles : toute API au format OpenAI convient."
       >
-        {engine.kind === "cli" && <Value tone={ready ? "ok" : "bad"}>{ready ? "Installé" : "Introuvable"}</Value>}
-        <Select
+                <Select
           label="IA du bot"
           width="lg"
           value={engine.kind === "cli" ? CLI + engine.agent : MODEL}

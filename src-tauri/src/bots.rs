@@ -121,13 +121,38 @@ pub fn presets() -> Vec<Bot> {
             engine: Engine::Cli { agent: "claude".into(), model: String::new() },
             retired: false,
         },
+        Bot {
+            id: "pelikan".into(),
+            name: "Pélikan".into(),
+            color: "blue".into(),
+            icon: "pelican".into(),
+            card: "Tu relis ce que les autres ont fait et tu cherches ce qui manque : cas oubliés, erreurs, tests absents. \
+                   Tu cites le fichier et la ligne."
+                .into(),
+            engine: Engine::Cli { agent: "codex".into(), model: String::new() },
+            retired: false,
+        },
+        Bot {
+            id: "zandoli".into(),
+            name: "Zandoli".into(),
+            color: "green".into(),
+            icon: "anole".into(),
+            card: "Tu donnes un avis franc et des idées auxquelles les autres n'ont pas pensé. Tu dis ce qui te gêne, et \
+                   ce que tu ferais à la place."
+                .into(),
+            engine: Engine::Model(Role::default()),
+            retired: false,
+        },
     ]
 }
 
-/// Ajoute à `bots` les préréglages qui lui manquent (apparus depuis son enregistrement).
+/// Ajoute à `bots` les préréglages qui lui manquent (apparus depuis son enregistrement), sauf ceux
+/// dont l'utilisateur a déjà donné le nom à un bot à lui : on ne saurait plus lequel est cité.
 pub fn complete(bots: &mut Vec<Bot>) {
     for preset in presets() {
-        if !bots.iter().any(|b| b.id == preset.id) {
+        let name = crate::text::fold(&preset.name);
+        let taken = |b: &Bot| b.id == preset.id || (!b.retired && crate::text::fold(b.name.trim()) == name);
+        if !bots.iter().any(taken) {
             bots.push(preset);
         }
     }
@@ -211,7 +236,7 @@ mod tests {
             }],
         });
         let s = Settings::from_json(saved);
-        assert_eq!(s.bots.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["leza", "zabrico"]);
+        assert_eq!(s.bots.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["leza", "zabrico", "pelikan", "zandoli"]);
         assert_eq!(s.bot_name("leza"), "Margouillat");
         assert_eq!(s.bot("leza").unwrap().cli(), Some("claude"));
         assert_eq!(s.bot_name("parti"), "parti");
@@ -241,10 +266,23 @@ mod tests {
         assert_eq!(s.for_bot(ZABRICO).endpoint(RoleName::Main).model, "local");
     }
 
+    /// Un bot créé par l'utilisateur sous le nom d'un préréglage garde ce nom pour lui seul.
+    #[test]
+    fn a_preset_does_not_take_a_name_already_used() {
+        let mine = Bot { id: "bot-1".into(), name: "zandoli ".into(), ..presets().remove(0) };
+        let mut bots = vec![mine];
+        complete(&mut bots);
+        assert_eq!(bots.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["bot-1", "zabrico", "leza", "pelikan"]);
+        bots[0].name = "Anolis".into();
+        complete(&mut bots);
+        assert_eq!(bots.last().unwrap().id, "zandoli");
+    }
+
     /// Aucun nom n'est lié à une IA : Zabrico peut passer par un CLI, et le bot par défaut se choisit.
     #[test]
     fn any_bot_can_lead_whatever_its_ai() {
         let mut s = Settings::default();
+        s.bots.truncate(2);
         assert_eq!((s.default_bot().id.as_str(), s.model_bot().id.as_str()), (ZABRICO, ZABRICO));
         s.bots[0].engine = Engine::Cli { agent: "claude".into(), model: String::new() };
         assert_eq!((s.default_bot().id.as_str(), s.model_bot().id.as_str()), (ZABRICO, WILLY));
@@ -256,7 +294,7 @@ mod tests {
         s.bots[1].retired = true;
         assert_eq!((s.default_bot().id.as_str(), s.bot_name(LEZA)), (ZABRICO, "Léza"));
         let again = Settings::from_json(serde_json::to_value(&s).unwrap());
-        assert_eq!(again.bots, s.bots);
+        assert_eq!(again.bots[..2], s.bots);
         s.bots[0].retired = true;
         assert_eq!(s.default_bot().id, WILLY);
     }

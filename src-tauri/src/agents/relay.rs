@@ -312,7 +312,7 @@ mod tests {
         assert!(rest.text.starts_with("[Willy] Since your last message") && !rest.text.contains("analyseur"), "{}", rest.text);
         let relay = relay(history, None).unwrap();
         assert!(relay.text.starts_with("[Willy] You are joining"), "{}", relay.text);
-        assert!(relay.text.contains("Le projet est un analyseur.") && relay.text.contains("pelikan: Fait."), "{}", relay.text);
+        assert!(relay.text.contains("Le projet est un analyseur.") && relay.text.contains("Pélikan: Fait."), "{}", relay.text);
     }
 
     /// Une longue suite est coupée par le début : la fin, la plus utile, reste entière.

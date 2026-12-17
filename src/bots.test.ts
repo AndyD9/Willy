@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Server, type Session, type Settings } from "./api";
 import { speakerName } from "./appHelpers";
 import type { Block } from "./blocks";
-import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, readyBots, sharesHistory, whereOf } from "./bots";
+import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, readyBots, sharesHistory, whereOf, whyMissing } from "./bots";
 import { botList, leza, zabrico } from "./bots.test-data";
 
 const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true };
@@ -22,6 +22,15 @@ describe("les bots", () => {
     expect(ids(readyBots(settings(""), [claude]))).toEqual(["leza"]);
     expect(ids(readyBots(settings("qwen"), [{ ...claude, found: false }]))).toEqual(["zabrico"]);
     expect(readyBots(null, [claude])).toEqual([]);
+  });
+
+  it("disent ce qui leur manque pour répondre", () => {
+    const pelikan: Bot = { ...leza, id: "pelikan", engine: { kind: "cli", agent: "codex", model: "" } };
+    const why = (bot: Bot, model: string, agents: AgentInfo[]) => whyMissing(bot, settings(model), agents);
+    expect(why(leza, "qwen", [claude])).toBeNull();
+    expect(why(leza, "qwen", [{ ...claude, found: false }])).toBe("Claude Code n'est pas installé");
+    expect(why(pelikan, "qwen", [codex])).toBe("Codex ne répond pas encore dans le fil");
+    expect(why(zabrico, "", [])).toContain("Aucun modèle");
   });
 
   it("nomment leur IA : le modèle des réglages, le leur, ou leur agent CLI", () => {

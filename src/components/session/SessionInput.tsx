@@ -1,5 +1,5 @@
 import { api, serverOf } from "../../api";
-import { activeBots, aiOf, botOf, goesOut, readyBots, serverOfBot, terminalAgents, whereOf } from "../../bots";
+import { activeBots, aiOf, botOf, goesOut, readyBots, serverOfBot, terminalAgents, whereOf, whyMissing } from "../../bots";
 import { lastUserBlock, pendingPermission, userBlocksAfter } from "../../blocks";
 import { Composer } from "../Composer";
 import { ComposerFooter } from "../ComposerFooter";
@@ -36,6 +36,7 @@ export function SessionInput(p: Props) {
         // Un agent en terminal ne peut prendre qu'une conversation encore vide.
         terminals: open.empty ? terminalAgents(p.agents.agents) : [],
         aiOf: (bot) => aiOf(bot, settings, p.agents.agents),
+        whyMissing: (bot) => whyMissing(bot, settings, p.agents.agents),
         whereOf: (bot) => whereOf(bot, settings),
         goesOut: (bot) => goesOut(bot, settings),
         models: server.models,

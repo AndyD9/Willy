@@ -1,9 +1,9 @@
 import { api } from "../../api";
 import type { ToolBlock } from "../../blocks";
+import { Dots } from "../Dots";
 import { Kbd, MOD } from "../Kbd";
-import { TOOL_LABELS } from "./tools";
+import { toolLabel } from "./tools";
 import { useSpeaker } from "../../speaker";
-import { PROMPT, type Level } from "./levels";
 
 /** Affiche un diff simple : lignes « - » en rouge, « + » en vert. */
 export function DiffView({ text }: { text: string }) {
@@ -27,18 +27,24 @@ export function DiffView({ text }: { text: string }) {
   );
 }
 
-/** `level` : arrondis des blocs et boutons, donnés par la carte de l'outil (arrondis imbriqués). */
-export function PermissionPrompt({ tool, level }: { tool: ToolBlock; level: Level }) {
+/** Touche posée dans un bouton, à 4 px de son bord : droite, pour un bouton arrondi à 4 au plus. */
+const KEY = "h-6 rounded-none";
+
+/** Une demande d'autorisation, détachée du fil. Arrondi 12 : blocs et boutons à 4, à 8 px du bord. */
+export function PermissionCard({ tool }: { tool: ToolBlock }) {
   const p = tool.permission!;
   const speaker = useSpeaker();
   const isDiff = tool.name === "edit_file";
   return (
-    <div id={`perm-${p.requestId}`} className="flex flex-col gap-3">
-      <div className="px-2 pt-1 text-sm font-medium">
-        {speaker.name} demande l'autorisation : <span className="font-mono">{p.title}</span>
+    <div id={`perm-${p.requestId}`} className="flex flex-col gap-3 p-2 rounded-xl frame frame-accent-line bg-accent-soft">
+      <div className="flex items-center gap-3 px-2 pt-1 text-sm font-medium">
+        <span className="flex-1 min-w-0 wrap-anywhere">
+          {speaker.name} demande l'autorisation : <span className="font-mono">{p.title}</span>
+        </span>
+        <Dots size="small" tone="waiting" />
       </div>
       {p.detail && (
-        <div className={`max-h-64 overflow-auto ${level.inner} bg-bg frame px-3 py-2`}>
+        <div className="max-h-64 overflow-auto rounded-md bg-bg frame px-3 py-2">
           {isDiff ? (
             <DiffView text={p.detail.trimEnd()} />
           ) : (
@@ -46,29 +52,27 @@ export function PermissionPrompt({ tool, level }: { tool: ToolBlock; level: Leve
           )}
         </div>
       )}
-      <PermissionButtons requestId={p.requestId} toolName={tool.name} level={level} />
+      <PermissionButtons requestId={p.requestId} toolName={tool.name} />
     </div>
   );
 }
 
-/** Autoriser / Toujours / Refuser, avec leurs raccourcis (gérés par l'application). */
-export function PermissionButtons({ requestId, toolName, level = PROMPT }: { requestId: string; toolName: string; level?: Level }) {
-  const label = TOOL_LABELS[toolName] ?? toolName;
-  const { inner: rounded, key } = level;
-  return (
+/** Autoriser / Toujours / Refuser, avec leurs raccourcis (gérés par l'application). `rounded` : leur arrondi, selon leur carte. */
+export function PermissionButtons({ requestId, toolName, rounded = "rounded-md" }: { requestId: string; toolName: string; rounded?: string }) {
+    return (
     <div className="flex flex-wrap items-center gap-2">
       <button className={`btn btn-primary h-8 px-4 ${rounded}`} onClick={() => api.respondPermission(requestId, "allow")}>
         Autoriser <kbd className="font-mono opacity-60">↵</kbd>
       </button>
       <button
         className={`btn h-8 pr-1 text-fg ${rounded}`}
-        title={`Ne plus demander pour « ${label} » dans cette session`}
+        title={`Ne plus demander pour « ${toolLabel(toolName)} » dans cette session`}
         onClick={() => api.respondPermission(requestId, "always")}
       >
-        Toujours dans cette session <Kbd className={key}>{MOD}↵</Kbd>
+        Toujours dans cette session <Kbd className={KEY}>{MOD}↵</Kbd>
       </button>
       <button className={`btn btn-ghost h-8 pr-1 ml-auto hover:text-bad ${rounded}`} onClick={() => api.respondPermission(requestId, "deny")}>
-        Refuser <Kbd className={key}>Échap</Kbd>
+        Refuser <Kbd className={KEY}>Échap</Kbd>
       </button>
     </div>
   );

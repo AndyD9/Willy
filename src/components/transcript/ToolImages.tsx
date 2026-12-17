@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Dialog } from "../Dialog";
 import { Actions } from "./actions";
-import { useLevel } from "./levels";
 
 const MIME: Record<string, string> = { jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
@@ -46,12 +45,6 @@ function ToolImage({ name, load, rounded }: { name: string; load: (name: string)
       )}
     </>
   );
-}
-
-/** Les images d'un résultat d'outil, visibles sans déplier la carte. Rien si l'option est éteinte. */
-export function ToolImages({ names }: { names: string[] }) {
-  const level = useLevel();
-  return <Pictures names={names} className={level.pad} rounded={level.inner} />;
 }
 
 /** Des images gardées par Willy, en vignettes qu'un clic agrandit (résultat d'outil, message de l'utilisateur). */

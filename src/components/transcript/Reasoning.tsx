@@ -1,7 +1,7 @@
-// La réflexion du modèle : une ligne « Réflexion » tant qu'elle est seule, sinon un petit bouton
-// sur la réponse ou l'outil qui la suit, pour ne pas lui donner une ligne à elle.
+// La réflexion du modèle : une ligne « Réflexion » quand elle est seule ou dans le détail des actions ;
+// celle d'une réponse s'ouvre par une icône sous elle, au survol.
 import { useState, type KeyboardEvent } from "react";
-import { Chevron, Spark } from "../icons";
+import { Chevron } from "../icons";
 
 export function ReasoningText({ text }: { text: string }) {
   return <div className="ml-2 pl-3 rule-l text-xs text-faint whitespace-pre-wrap selectable">{text}</div>;
@@ -18,24 +18,6 @@ export function ReasoningLine({ text, streaming }: { text: string; streaming: bo
       </button>
       {open && <ReasoningText text={text} />}
     </div>
-  );
-}
-
-/** Petit bouton qui montre ou cache la réflexion rattachée à une réponse ou à un outil. */
-export function ReasoningToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  return (
-    <button
-      className={`btn-icon btn-icon-sm ${open ? "text-fg" : "text-faint"}`}
-      title={open ? "Cacher la réflexion" : "Voir la réflexion"}
-      aria-label="Réflexion"
-      aria-expanded={open}
-      onClick={(e) => {
-        e.stopPropagation();
-        onToggle();
-      }}
-    >
-      <Spark />
-    </button>
   );
 }
 

@@ -1,12 +1,13 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState, type ReactNode } from "react";
 import type { Block } from "../../blocks";
-import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spinner } from "../icons";
-import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
+import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner } from "../icons";
+import { ReasoningLine, ReasoningText } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
 import { QUOTABLE } from "./SelectionReply";
-import { ToolCard } from "./ToolCard";
+import { PermissionCard } from "./Permission";
+import { SubAgent } from "./ActionLines";
 import { Pictures } from "./ToolImages";
 import { mentions } from "../../mentions";
 import { SpeakerBadge, useCitable, useSpeakerOf } from "../../speaker";
@@ -42,7 +43,7 @@ function Cited({ text }: { text: string }) {
   );
 }
 
-/** Réponse de l'agent : sa réflexion s'ouvre par un petit bouton à droite du texte, sans ligne à elle. */
+/** Réponse de l'agent. Réflexion, copie et citation : au survol, sous le texte. */
 function AssistantText({ text, reasoning, streaming }: { text: string; reasoning: string; streaming: boolean }) {
   const [thinking, setThinking] = useState(false);
   const { onQuote } = useContext(Actions);
@@ -53,15 +54,17 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
           <ReasoningText text={reasoning} />
         </div>
       )}
-      <div className="flex items-start gap-2">
-        <div className="md selectable flex-1 min-w-0" {...{ [QUOTABLE]: "" }}>
-          <Markdown text={text} />
-        </div>
-        {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
+      <div className="md selectable" {...{ [QUOTABLE]: "" }}>
+        <Markdown text={text} />
       </div>
       {!streaming && (
         // Posées sur le coin du texte, au survol : elles ne réservent aucune place sous la réponse.
         <div className="absolute right-0 bottom-0 flex gap-1 rounded-sm bg-bg opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
+          {reasoning && (
+            <IconAction label="Réflexion" title={thinking ? "Cacher la réflexion" : "Voir la réflexion"} onClick={() => setThinking(!thinking)}>
+              <Spark />
+            </IconAction>
+          )}
           <CopyButton get={() => text} />
           {onQuote && <QuoteButton onClick={() => onQuote(text)} />}
         </div>
@@ -113,7 +116,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
           {block.origin && <span className="text-xs text-faint">Superviseur · {block.origin}</span>}
           {/* Ta bulle, à droite, à l'encre ; celle d'un superviseur reste claire. */}
           <div
-            // Pièces jointes et images arrondies à 4, à 12 px du bord : 16.
+            // Pièces jointes et images arrondies à 2, à 12 px du bord.
             className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
               block.origin ? "frame frame-line-strong bg-panel" : "bg-raised text-fg"
             }`}
@@ -179,7 +182,8 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
         ) : null
       );
     case "tool":
-      return <ToolCard tool={block} reasoning={reasoning} />;
+      // Les autres outils sont réunis en une ligne (voir `clusterActions`).
+      return block.name === "task" ? <SubAgent tool={block} reasoning={reasoning} /> : <PermissionCard tool={block} />;
     case "summary":
       // Seul le dernier résumé est lu par le modèle : c'est le seul qui se corrige.
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;

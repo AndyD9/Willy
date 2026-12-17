@@ -29,6 +29,7 @@ loin dans ce plan, « Léza » ou « Pélikan » veut dire « un bot sur Claude 
 5. Ordre : d'abord les bots dans une session, le salon ensuite.
 6. Pas de Gemini : un fournisseur en ligne avec une clé à la place (Venice, Refuseless…), seule exception à « jamais l'API ».
 7. **Les noms et les IA du premier message étaient des exemples** : un bot peut être derrière n'importe quel fournisseur.
+8. **Les quatre bots de l'exemple sont fournis d'office** : Zabrico et Zandoli sur le modèle de l'agent principal, Léza sur Claude Code, Pélikan sur Codex (muet jusqu'à l'étape 3, et l'interface le dit).
 
 ### Choix que je propose (à corriger si besoin)
 

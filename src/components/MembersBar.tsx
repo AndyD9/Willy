@@ -2,7 +2,7 @@
 // ouvre le menu qui les invite, les retire et passe le clavier de l'un à l'autre.
 import { useRef, useState, type ReactNode } from "react";
 import type { AgentInfo, Bot } from "../api";
-import { cliOf, type Lead } from "../bots";
+import type { Lead } from "../bots";
 import { useDismiss } from "../hooks/useDismiss";
 import { BotTile } from "../speaker";
 import { Cross, Keyboard, Plus, Terminal } from "./icons";
@@ -14,12 +14,14 @@ export interface Members {
   present: Bot[];
   /** Ceux qu'on peut inviter. */
   others: Bot[];
-  /** Ceux dont l'IA manque (agent CLI pas installé, aucun modèle choisi). */
+  /** Ceux qui ne peuvent pas répondre (voir `whyMissing`, bots.ts). */
   missing: Bot[];
   /** Agents CLI qui peuvent prendre la conversation, encore vide, dans leur terminal. */
   terminals: AgentInfo[];
   /** L'IA d'un bot, pour la nommer à côté de lui. */
   aiOf: (bot: Bot) => string;
+  /** Pourquoi il ne peut pas répondre. */
+  whyMissing: (bot: Bot) => string | null;
   /** Par où il passe : chez toi, en ligne, ton abonnement. */
   whereOf: (bot: Bot) => string;
   /** Ce qu'il lit sort de chez l'utilisateur. */
@@ -131,7 +133,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
             </MemberRow>
           ))}
           {m.missing.map((b) => (
-            <MemberRow key={b.id} bot={b} off note={cliOf(b) !== null ? `${m.aiOf(b)} n'est pas installé` : "Aucun modèle choisi dans les réglages"} />
+            <MemberRow key={b.id} bot={b} off note={<span className="truncate">{m.whyMissing(b)}</span>} />
           ))}
           {online && <p className="px-3 pt-1 pb-2 text-xs text-muted">Un bot en ligne reçoit le compte rendu de la conversation : elle sort de ta machine.</p>}
         </>

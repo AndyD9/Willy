@@ -1,5 +1,4 @@
-// Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
-import { Book, Bot, Eye, FileIcon, Folder, Globe, ListCheck, Pencil, Search, Terminal } from "../icons";
+// Ce qu'on sait de chaque outil : libellé, résumé d'une ligne de ses arguments.
 
 export function parseArgs(raw: string): Record<string, unknown> {
   try {
@@ -12,7 +11,7 @@ export function parseArgs(raw: string): Record<string, unknown> {
 
 export const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
-export const TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<string, string> = {
   read_file: "Lecture",
   search_docs: "Documents",
   list_dir: "Dossier",
@@ -33,40 +32,11 @@ export const TOOL_LABELS: Record<string, string> = {
   server_logs: "Sortie du serveur",
 };
 
-export function toolIcon(name: string) {
-  switch (name) {
-    case "read_file":
-      return <FileIcon />;
-    case "list_dir":
-      return <Folder />;
-    case "find_files":
-    case "grep":
-    case "search_docs":
-      return <Search />;
-    case "write_file":
-    case "edit_file":
-      return <Pencil />;
-    case "bash":
-      return <Terminal />;
-    case "todo_write":
-      return <ListCheck />;
-    case "task":
-      return <Bot />;
-    case "skill":
-      return <Book />;
-    case "browser_open":
-    case "browser_click":
-    case "browser_type":
-    case "browser_look":
-      return <Eye />;
-    case "server_start":
-    case "server_stop":
-    case "server_logs":
-      return <Globe />;
-    default:
-      return <Terminal />;
-  }
-}
+/** Nom d'un outil dans le fil ; celui d'un connecteur se lit « connecteur · outil ». */
+export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name.replace(/^mcp__/, "").replace("__", " · ");
+
+/** « cd … && » en tête d'une commande : dit seulement où elle tourne. */
+const CD = /^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*/;
 
 export function toolSummary(name: string, a: Record<string, unknown>): string {
   switch (name) {
@@ -83,7 +53,7 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
     case "grep":
       return `${str(a.pattern)}${a.path ? `  dans ${str(a.path)}` : ""}`;
     case "bash":
-      return str(a.command).split("\n")[0];
+      return str(a.command).replace(CD, "").split("\n")[0];
     case "task":
       return str(a.description);
     case "skill":
@@ -117,6 +87,3 @@ export function editDiff(a: Record<string, unknown>) {
 
 /** Outils dont l'argument `path` désigne un fichier ou un dossier qu'on peut ouvrir. */
 export const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "list_dir"]);
-
-/** Outils de lecture : quand ils s'enchaînent, une seule ligne les résume. */
-export const READ_TOOLS = new Set(["read_file", "list_dir", "find_files", "grep", "search_docs"]);

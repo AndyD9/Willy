@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
 import {
+  awaitsYou,
   clockOrAgo,
   dayGroup,
   badgeCount,
@@ -29,6 +30,19 @@ const reply = (text: string): Block => ({ kind: "assistant", text, reasoning: ""
 
 it("dit comment un tour s'est terminé", () => {
   expect((["done", "failed", "stopped"] as const).map((o) => turnEnded("Willy", o))).toEqual(["Willy a terminé", "Willy a échoué", "Willy s'est arrêté"]);
+});
+
+describe("awaitsYou", () => {
+  it("distingue une session qui attend d'une réponse à lire", () => {
+    const s = (id: string, agent: string | null = null) => ({ id, agent }) as Session;
+    const asked = new Set(["a"]);
+    const unread = new Set(["b", "c"]);
+    expect(awaitsYou(s("a"), asked, unread)).toBe(true);
+    expect(awaitsYou(s("b"), asked, unread)).toBe(false);
+    // Un agent arrêté dans son terminal attend une réponse.
+    expect(awaitsYou(s("c", "opencode"), asked, unread)).toBe(true);
+    expect(awaitsYou(s("d", "opencode"), asked, unread)).toBe(false);
+  });
 });
 
 describe("turnSummary", () => {

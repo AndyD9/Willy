@@ -5,6 +5,8 @@ import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
 import { BotFace } from "../speaker";
 import { APP_NAME } from "../appId";
+import { awaitsYou } from "../appHelpers";
+import { Dots } from "./Dots";
 import { isMac, MOD } from "./Kbd";
 import { FOLDER_DOTS } from "./SessionsColumn";
 import {
@@ -54,8 +56,12 @@ interface Props {
   folder: string | null;
   projects: Project[];
   sessions: Record<string, Session[]>;
-  /** Sessions qui attendent l'utilisateur (accord, réponse, tour pas encore vu). */
-  attention: Set<string>;
+  /** Sessions où l'on demande un accord ou une réponse. */
+  waiting: Set<string>;
+  /** Sessions qui ont fini un tour pas encore vu. */
+  unread: Set<string>;
+  /** Sessions où quelqu'un travaille en ce moment. */
+  running: Set<string>;
   /** Qui peut mener une nouvelle session, à part le bot par défaut. */
   leads: LeadChoice[];
   onHome: () => void;
@@ -86,7 +92,7 @@ interface Props {
 
 const COLLAPSED_KEY = "willy.sidebar.collapsed";
 
-/** Carte de la barre latérale (serveur) : tuile arrondie à 8 à 8 px du bord, d'où 16. */
+/** Carte de la barre latérale (serveur) : tuile arrondie à 4, à 8 px du bord, d'où 12. */
 const CARD = "flex items-center gap-3 w-full p-2 rounded-xl frame frame-edge bg-bg text-left hover:frame-line-strong";
 
 /** Écart entre la barre et son menu, et entre le menu et le bas de la fenêtre. */
@@ -110,6 +116,9 @@ function SideMenu({ className, children }: { className: string; children: ReactN
     </div>
   );
 }
+
+/** Barre repliée : l'état d'une ligne se pose sous son icône. */
+const UNDER = "absolute inset-x-0 bottom-1 justify-center";
 
 /** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un autre bot. */
 function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadChoice[]; onPick: (isolated: boolean, lead?: Lead) => void }) {
@@ -136,7 +145,7 @@ function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadCho
           key={l.name}
           role="menuitem"
           className="menu-item"
-          title={`${l.name} ${l.face ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""}, avec ton abonnement`}
+          title={`${l.name} ${l.face ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""} · ${l.where}`}
           onClick={() => onPick(proj.is_git, l.lead)}
         >
           {l.face ? <BotFace face={l.face} tinted /> : <Terminal />} Avec {l.name}
@@ -146,11 +155,30 @@ function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadCho
   );
 }
 
+/**
+ * Ce qui se passe dans ces sessions : trois points verts quand l'une travaille, jaunes quand l'une
+ * attend l'utilisateur ; un point jaune fixe pour une réponse pas encore lue. Rien sinon.
+ */
+function Activity({ list, p, className = "" }: { list: Session[]; p: Props; className?: string }) {
+  const others = list.filter((s) => !awaitsYou(s, p.waiting, p.unread));
+  const waits = list.length - others.length;
+  const busy = others.filter((s) => p.running.has(s.id)).length;
+  const unread = others.some((s) => p.unread.has(s.id));
+  if (waits + busy === 0 && !unread) return null;
+  const sessions = (n: number) => (n === 1 ? "1 session" : `${n} sessions`);
+  const label = [waits > 0 && `${sessions(waits)} en attente de ta réponse`, busy > 0 && `${sessions(busy)} en cours`].filter(Boolean).join(", ");
+  return (
+    <span className={`flex items-center gap-1 ${className}`}>
+      {unread && <span role="img" className="mark bg-accent" aria-label="Une réponse à lire" title="Une réponse à lire" />}
+      {waits + busy > 0 && <Dots size="small" tone={waits > 0 ? "waiting" : "working"} label={label} />}
+    </span>
+  );
+}
+
 /** Un dossier de la section Dossiers : il filtre la liste des sessions ; au survol, ses actions. */
 function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; collapsed: boolean; dot: string }) {
   const [menu, setMenu] = useState<"new" | "more" | null>(null);
   const list = p.sessions[proj.id] ?? [];
-  const waiting = list.some((s) => p.attention.has(s.id));
   const current = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
 
   const row = useRef<HTMLDivElement>(null);
@@ -166,7 +194,7 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
   return (
     <div ref={row} className="group relative">
       <button
-        className="nav pr-16"
+        className="nav relative group-hover:pr-16 group-has-[:focus-visible]:pr-16 group-has-[[aria-expanded=true]]:pr-16"
         aria-current={current ? "page" : undefined}
         title={proj.path}
         onClick={() => {
@@ -176,9 +204,10 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
       >
         {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
         {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
+        {collapsed && <Activity list={list} p={p} className={UNDER} />}
         {!collapsed && (
-          <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:invisible group-has-[:focus-visible]:invisible">
-            {waiting && <span className="mark bg-accent dot-pulse" title="Une session attend ta réponse" />}
+          <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden group-has-[[aria-expanded=true]]:hidden">
+            <Activity list={list} p={p} />
             {list.length > 0 && list.length}
           </span>
         )}
@@ -276,12 +305,20 @@ export function Sidebar(p: Props) {
     setCollapsedState(v);
     localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
   };
-  const codeCount = p.projects.reduce((n, proj) => n + (p.sessions[proj.id]?.length ?? 0), 0);
-  const chatCount = p.sessions[ASSISTANT_PROJECT]?.length ?? 0;
+  const work = p.projects.flatMap((proj) => p.sessions[proj.id] ?? []);
+  const chats = p.sessions[ASSISTANT_PROJECT] ?? [];
   const inSessions = p.page === "sessions";
   const tool = p.page === "settings" && TOOLS.some((t) => t.tab === p.settingsTab) ? p.settingsTab : null;
   const label = (text: string) => !collapsed && <span className="flex-1 truncate">{text}</span>;
-  const count = (n: number) => !collapsed && n > 0 && <span className="font-mono text-xs text-faint font-normal">{n}</span>;
+  const count = (list: Session[]) =>
+    collapsed ? (
+      <Activity list={list} p={p} className={UNDER} />
+    ) : (
+      <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal">
+        <Activity list={list} p={p} />
+        {list.length > 0 && list.length}
+      </span>
+    );
   const heading = (text: string, action?: ReactNode) =>
     collapsed ? (
       <div className="sep my-1" />
@@ -328,25 +365,25 @@ export function Sidebar(p: Props) {
           {label("Accueil")}
         </button>
         <button
-          className="nav"
+          className="nav relative"
           aria-current={inSessions && p.space === "code" && !p.folder ? "page" : undefined}
           onClick={p.onSessions}
           title="Sessions : l'agent travaille dans tes dossiers"
         >
           <Chat className="text-faint" />
           {label("Sessions")}
-          {count(codeCount)}
+          {count(work)}
         </button>
         {p.assistant && (
           <button
-            className="nav"
+            className="nav relative"
             aria-current={inSessions && p.space === "assistant" ? "page" : undefined}
             onClick={p.onAssistant}
             title="Assistant : un chat pour le quotidien, l'agent travaille dans sa machine"
           >
             <Bot className="text-faint" />
             {label("Assistant")}
-            {count(chatCount)}
+            {count(chats)}
           </button>
         )}
 

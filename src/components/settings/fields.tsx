@@ -182,7 +182,7 @@ export function Stepper({
     </button>
   );
   return (
-    <div role="group" aria-label={label} className={`flex items-center p-1 rounded-md bg-raised ${disabled ? "opacity-50" : ""}`}>
+    <div role="group" aria-label={label} className={`flex items-center p-1 rounded-menu bg-raised ${disabled ? "opacity-50" : ""}`}>
       {step(-1, "moins", "−")}
       <span className="min-w-12 text-center font-mono text-xs" aria-live="polite">
         {value}

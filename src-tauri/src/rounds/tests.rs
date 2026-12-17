@@ -3,6 +3,7 @@ use crate::bots::presets;
 
 fn team() -> Vec<Bot> {
     let mut bots = presets();
+    bots.truncate(2);
     bots.push(Bot { id: "deux".into(), name: "Léza Deux".into(), ..bots[1].clone() });
     bots
 }

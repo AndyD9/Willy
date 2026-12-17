@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #membres, #citer, #fiche, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -172,10 +172,11 @@
         supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, default_bot: "zabrico",
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
-      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("opencode", "OpenCode", "opencode")];
+      settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("codex", "Codex", "codex"), cli("opencode", "OpenCode", "opencode")];
       settings.bots = [
         { id: "zabrico", name: "Zabrico", color: "yellow", icon: "apricot", card: "Tu fais les tâches courantes, vite et simplement.", engine: { kind: "model", ...role("") }, retired: false },
         { id: "leza", name: "Léza", color: "coral", icon: "gecko", card: "Tu écris et corriges le code.", engine: { kind: "cli", agent: "claude", model: "" }, retired: false },
+        { id: "pelikan", name: "Pélikan", color: "blue", icon: "pelican", card: "Tu relis ce que les autres ont fait et tu cherches ce qui manque.", engine: { kind: "cli", agent: "codex", model: "" }, retired: false },
         { id: "zandoli", name: "Zandoli", color: "green", icon: "anole", card: "Tu donnes un avis franc, et des idées.", engine: { kind: "model", ...role("grand-modele"), server: "venice" }, retired: false },
       ];
       const connector = (name, transport, state, tools, extra = {}) => ({
@@ -567,7 +568,7 @@
       const scenes = {
         reprise: async () => { await click("Export CSV par semaine"); },
         // Les étapes du tour sont repliées une fois qu'il est fini : la capture les montre dépliées.
-        session: async () => { await click("Cache des prévisions"); await click("10 étapes"); },
+        session: async () => { await click("Cache des prévisions"); await click("3 modifications, "); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
         assistant: async () => { await click("Menus de la semaine"); },
@@ -582,6 +583,37 @@
           emit("relecture", { type: "turn_start" });
           emit("relecture", { type: "round", queue: ["zabrico"], used: 2, max: 6 });
           emit("relecture", { type: "text_delta", text: "Bien vu : j'ajoute le cas dans `tests/test_client.py`." });
+          await wait(300);
+        },
+        // Un sous-agent au travail : sa consigne contient une adresse plus longue que la carte.
+        "sous-agent": async () => {
+          await click("Arrondi des températures");
+          const url = "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=" + ["temperature_2m", "apparent_temperature", "relative_humidity_2m", "is_day", "precipitation", "weather_code", "cloud_cover", "wind_speed_10m", "wind_direction_10m"].join(",");
+          turns.arrondi = { live: [], queued: null, bot: "zabrico", waiting: [] };
+          emit("arrondi", { type: "turn_start" });
+          emit("arrondi", { type: "tool_call", id: "sa1", name: "task", arguments: JSON.stringify({ description: "Étape 3 : tester en navigateur", prompt: "Vérifie les prévisions :\n- " + url + "\n- N'invente aucune donnée." }) });
+          await wait(300);
+        },
+        // Une étape ratée deux fois : la réponse dit pourquoi, le rapport complet est dans le sous-agent.
+        echec: async () => {
+          await click("Arrondi des températures");
+          turns.arrondi = { live: [], queued: null, bot: "zabrico", waiting: [] };
+          emit("arrondi", { type: "turn_start" });
+          const step = (id, description, content, is_error) => {
+            emit("arrondi", { type: "tool_call", id, name: "task", arguments: JSON.stringify({ description, prompt: "Fais cette étape." }) });
+            emit("arrondi", { type: "tool_result", id, content, is_error });
+          };
+          step("ec1", "Étape 3 : tester en navigateur", "Les deux colonnes sont arrondies.", false);
+          step("ec2", "Étape 4 : corriger les écarts", [
+            "Erreur : partiellement, la dernière série `polish.js` n'a pas pu être exécutée", "",
+            "## Ce que j'ai fait", "", "Les vérifications ont **toutes été relancées** avec le harnais existant (`playwright-core`).", "",
+            "### Vérifications relancées", "", "- **`run.js`** : pas de débordement en 375 px ni en 1440 px.", "- **`real.js`** : Paris par défaut, 24 h, 7 jours, ville introuvable.", "",
+            "### Fichiers modifiés", "", "1. `.tmp-test/net.js` : une apostrophe mal échappée, ligne 16.", "2. `.tmp-test/race.js` : nouveau test de réponses dans le désordre.", "",
+            "## Ce qui manque", "", "| Point | État |", "|---|---|", "| Bascule jour et nuit | pas vérifiée |", "| Flèche de vent | pas vérifiée |",
+          ].join("\n"), true);
+          emit("arrondi", { type: "text_delta", text: "En bref : l'étape 4 n'est pas terminée, malgré deux essais.\nPartiellement, la dernière série `polish.js` n'a pas pu être exécutée.\n\n**Étape 4** : Corriger les écarts et finaliser les vérifications. Son rapport complet est dans la ligne dépliable au-dessus.\n\nJe la réessaie autrement, je la modifie ou je la passe ?" });
+          emit("arrondi", { type: "assistant_end" });
+          endTurn("arrondi");
           await wait(300);
         },
         membres: async () => { await click("Relecture du client réseau"); document.querySelector("[aria-label^='Bots de la conversation']").click(); await wait(300); },

@@ -16,7 +16,7 @@ export function Tag({ children, title }: { children: ReactNode; title?: string }
 
 /**
  * Barre du haut du panneau : le bouton de la liste, le titre, puis ce qui suit. Boutons de 40 px
- * à 8 px des bords : arrondi 8, pour le panneau arrondi à 16. Sert aussi à déplacer la fenêtre.
+ * à 8 px des bords : arrondi 4, pour le panneau arrondi à 12. Sert aussi à déplacer la fenêtre.
  */
 export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title: string; children?: ReactNode }) {
   return (

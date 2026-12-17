@@ -91,7 +91,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
 
   return (
     <Dialog title={`Documents de ${project.name}`} icon={<Book />} onClose={onClose}>
-        {/* Marge de 8 : les contrôles et blocs arrondis à 8 tiennent dans le dialogue à 16 ; le texte a 8 de plus. */}
+        {/* Marge de 8 : les contrôles et blocs arrondis à 4 tiennent dans le dialogue à 12 ; le texte a 8 de plus. */}
         <div className="p-2 space-y-6 overflow-y-auto">
           <p className="px-2 pt-2 text-xs text-muted leading-5">
             Willy indexe les fichiers texte, PDF et DOCX de ce dossier et des sources ajoutées. L'agent y cherche avec

@@ -15,6 +15,12 @@ export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   },
 ];
 
+/**
+ * Cette session attend-elle l'utilisateur ? Oui si un accord ou une réponse est demandé, ou si un agent
+ * s'est arrêté dans son terminal (dans le fil, un tour fini est seulement à lire).
+ */
+export const awaitsYou = (s: Session, waiting: Set<string>, unread: Set<string>) => waiting.has(s.id) || (unread.has(s.id) && !!s.agent);
+
 export function hostOf(url: string) {
   try {
     return new URL(url).host;
