@@ -114,9 +114,9 @@ function isPlain(block: Block) {
   return block.kind === "summary" || block.kind === "report";
 }
 
-/** La session que cet appel d'outil propose : son id est en tête du résultat (`room::propose`). Null sinon. */
+/** La session que cet appel d'outil propose ou lance : l'id de la proposition est en tête du résultat (`Proposal::told`). Null sinon. */
 export function proposedBy(block: Block): string | null {
-  if (block.kind !== "tool" || block.name !== "propose_session") return null;
+  if (block.kind !== "tool" || !["propose_session", "start_session"].includes(block.name)) return null;
   return /\[proposal ([\w-]+)\]/.exec(block.result ?? "")?.[1] ?? null;
 }
 

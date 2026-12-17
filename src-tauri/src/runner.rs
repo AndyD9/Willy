@@ -21,8 +21,8 @@ pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
 }
 
 /// Le bot principal, s'il passe par la boucle de Willy. Refusé quand il passe par un agent CLI : ni
-/// résumé, ni plan, ni message du superviseur n'y ont de sens.
-fn model_lead(state: &AppState, session_id: &str, settings: &Settings) -> Result<Bot> {
+/// résumé, ni plan n'y ont de sens, et un agent CLI qui pilote Willy n'en pilote pas un autre.
+pub fn model_lead(state: &AppState, session_id: &str, settings: &Settings) -> Result<Bot> {
     let lead = lead(state, session_id, settings)?;
     if lead.cli().is_some() {
         bail!("Cette session est menée par {}, pas par un modèle de Willy.", lead.name);
@@ -77,7 +77,7 @@ pub fn send(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<b
     if enqueue(state, session_id, &message) {
         return Ok(false);
     }
-    match send_now(state, session_id, message.clone()) {
+    match send_now(state, session_id, message.clone(), None) {
         Ok(()) => Ok(true),
         // Un tour vient de commencer entre-temps : le message attend sa fin.
         Err(_) if enqueue(state, session_id, &message) => Ok(false),
@@ -130,9 +130,9 @@ fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
     (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, bot: None, event });
 }
 
-/// Lance le tour d'un message : répondent les bots qu'il cite, l'un après l'autre, sinon le bot
-/// principal.
-fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<()> {
+/// Lance le tour d'un message de l'utilisateur, ou d'`origin` : répondent les bots qu'il cite, l'un après
+/// l'autre, sinon le bot principal.
+fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft, origin: Option<String>) -> Result<()> {
     let settings = state.store.settings()?;
     let lead = lead(state, session_id, &settings)?;
     let session = state.store.session(session_id)?;
@@ -145,7 +145,7 @@ fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<(
         check_bot(&settings, bot)?;
     }
     let next = called.split_off(1);
-    launch(state, session_id, settings, &called[0], message.into(), Opening::Message(next))
+    launch(state, session_id, settings, &called[0], Cue::Message { draft: message, origin }, Opening::Message(next))
 }
 
 /// Fin d'un tour : le bot suivant prend la parole.
@@ -262,11 +262,9 @@ where
 pub const DEFAULT_SUPERVISOR: &str = "le superviseur";
 
 /// Envoie un message du superviseur : il lance un tour si la session est au repos, sinon il
-/// attend dans la file de recadrage, glissé au modèle avant son étape suivante. Renvoie true
-/// si un tour a été lancé.
+/// attend dans la file de recadrage : glissé au modèle avant son étape suivante, ou à la fin du tour
+/// d'un agent CLI. Renvoie true si un tour a été lancé.
 pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String) -> Result<bool> {
-    // Un bot qui passe par un agent CLI n'a pas de superviseur : rien à mettre en file.
-    model_lead(state, session_id, &state.store.settings()?)?;
     let queued = state.session(session_id, |s| {
         if s.running.is_some() {
             s.steer.push(text.clone());
@@ -276,12 +274,8 @@ pub fn supervisor_message(state: &Arc<AppState>, session_id: &str, text: String)
     if queued {
         return Ok(false);
     }
-    match start(state, session_id) {
-        Ok(ctx) => {
-            let origin = supervisor_name(state, session_id);
-            spawn(ctx, move |ctx| agent::run_turn_as(ctx, Cue::Message { draft: text.into(), origin: Some(origin) }));
-            Ok(true)
-        }
+    match send_now(state, session_id, text.as_str().into(), Some(supervisor_name(state, session_id))) {
+        Ok(()) => Ok(true),
         // Un tour vient de commencer entre-temps : le message attend dans la file.
         Err(_) if state.is_running(session_id) => {
             state.session(session_id, |s| s.steer.push(text));
@@ -306,7 +300,7 @@ pub fn follow_up(state: &Arc<AppState>, session_id: &str, texts: Vec<String>) {
     }
 }
 
-/// Arrête le tour en cours, à la demande de l'utilisateur.
+/// Arrête le tour en cours, à la demande de l'utilisateur ou de qui pilote la session.
 pub fn cancel(state: &Arc<AppState>, session_id: &str) {
     state.cancel(session_id);
     // Les recadrages en attente visaient le tour arrêté.
@@ -380,7 +374,6 @@ mod tests {
         let err = format!("{:#}", start(&state, &cli.id).err().unwrap());
         assert!(err.contains("menée par Léza"), "{err}");
         assert!(!state.is_running(&cli.id));
-        assert!(supervisor_message(&state, &cli.id, "au travail".into()).is_err());
         let err = format!("{:#}", send(&state, &terminal.id, "bonjour".into()).err().unwrap());
         assert!(err.contains("Codex ne se pilote que dans son terminal"), "{err}");
         // Retiré des réglages, un bot ne répond plus ; la session attend qu'on donne le clavier.

@@ -9,14 +9,14 @@ import { CommandPalette } from "./components/CommandPalette";
 import { useConfirm } from "./components/Confirm";
 import { ContextCard } from "./components/ContextCard";
 import { Home } from "./components/Home";
-import { PanelLeft, Terminal as TermIcon } from "./components/icons";
+import { Terminal as TermIcon } from "./components/icons";
 import { HandBack, useMachine } from "./components/machine/MachineBar";
 import { NoSession } from "./components/NoSession";
 import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
 import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { PageHeader } from "./components/PageHeader";
 import { SessionPane } from "./components/session/SessionPane";
-import { FOLDER_DOTS, SessionsColumn } from "./components/SessionsColumn";
+import { FOLDER_DOTS, type SessionRows } from "./components/SessionList";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
 import { UpdateCard } from "./components/UpdateCard";
@@ -29,6 +29,7 @@ import { useComposer } from "./hooks/useComposer";
 import { useDevServers } from "./hooks/useDevServers";
 import { useEngine } from "./hooks/useEngine";
 import { useFiles } from "./hooks/useFiles";
+import { useFolds } from "./hooks/useFolds";
 import { useNavigation } from "./hooks/useNavigation";
 import { usePanels } from "./hooks/usePanels";
 import { useReplay } from "./hooks/useReplay";
@@ -39,6 +40,7 @@ import { useSessionContext } from "./hooks/useSessionContext";
 import { useSessions } from "./hooks/useSessions";
 import { useSessionViews } from "./hooks/useSessionViews";
 import { useShortcuts } from "./hooks/useShortcuts";
+import { useZoom } from "./hooks/useZoom";
 import { useSkills } from "./hooks/useSkills";
 import { useUpdates } from "./hooks/useUpdates";
 import { lazyNamed } from "./lazy";
@@ -152,12 +154,14 @@ export default function App() {
     assistantSupported: machine.status?.supported,
   });
 
+  const folds = useFolds(active);
+
   const view = active ? views.current.get(active.id) : undefined;
   const open = describeSession(active, { project, view, settings, agents: agents.agents, sessions, inTerminal: engine.inTerminal });
   /** Qui parle dans le fil : celui dont c'est le tour, sinon celui qui mène la session, et l'auteur de chaque réponse passée. Dans l'Assistant, c'est Willy. */
   const lead: Speaker = chat || !open ? WILLY : open.lead ? speakerOfBot(open.lead) : speakerOfAgent(open.ai);
   const current = !chat && open?.speaking ? speakerOfBot(open.speaking) : lead;
-  const speakers: Speakers = { current, of: (bot) => (chat || !bot ? current : speakerOfBot(botOf(bots, bot))), bots: chat ? [] : activeBots(settings) };
+  const speakers: Speakers = { current, of: (bot) => (chat || !bot ? current : speakerOfBot(botOf(bots, bot))), overseer: open?.overseer, bots: chat ? [] : activeBots(settings) };
   const { running, waiting } = sessionStatus(views.current, agents.status);
   const model = settings?.roles.main.model || undefined;
 
@@ -177,6 +181,7 @@ export default function App() {
       .catch(() => {});
   }, [badge]);
 
+  useZoom();
   useShortcuts({
     blocked: !!(panels.dialog || panels.newObjective || files.edited || nav.page === "settings" || confirmNode || store.renaming),
     palette: panels.palette,
@@ -198,12 +203,6 @@ export default function App() {
     await sendTo(s.id, text, []);
   }
 
-  const listLabel = panels.showList ? "Masquer la liste" : "Afficher la liste";
-  const listToggle = (
-    <button className="btn-icon size-10 rounded-md" onClick={panels.toggleList} aria-pressed={panels.showList} aria-label={listLabel} title={listLabel}>
-      <PanelLeft />
-    </button>
-  );
   const terminalToggle = active && !chat && !active.room && (
     <button
       onClick={panels.toggleTerminal}
@@ -215,6 +214,15 @@ export default function App() {
       <TermIcon />
     </button>
   );
+  const rows: SessionRows = {
+    shown: nav.page === "sessions" ? (active?.id ?? null) : null,
+    ...{ running, waiting, unread, bots, usual: usual.id, agents: agents.agents, renaming: store.renaming },
+    objectives: new Set(objectives.map((o) => o.session_id)),
+    onStartRename: store.setRenaming,
+    onRename: store.renameSession,
+    onSelect: nav.openSession,
+    onDelete: store.deleteSession,
+  };
   const objective = chat ? objectives.find((o) => o.session_id === active?.id) : undefined;
   /** Le projet dont parlent les réglages : celui de la session ouverte, sinon le premier. */
   const nearest = (chat ? null : active?.project_id) ?? projects[0]?.id ?? null;
@@ -228,19 +236,16 @@ export default function App() {
         settingsTab={nav.settingsTab}
         space={nav.space}
         assistant={assistantOk}
-        folder={nav.filter === "folder" ? nav.folder : null}
         projects={projects}
         sessions={work}
         rooms={rooms}
-        activeSession={active?.id ?? null}
-        waiting={waiting}
-        unread={unread}
-        running={running}
+        rows={rows}
+        folds={folds}
         leads={leads}
         onHome={nav.goHome}
-        onSessions={() => nav.showSessions("code")}
-        onAssistant={() => nav.showSessions("assistant")}
-        onFolder={(id) => nav.showSessions("code", id)}
+        newLabel={nav.chatting ? "Nouvelle conversation" : "Nouvelle session"}
+        onNew={nav.openNewSession}
+        onAssistant={nav.openAssistant}
         onRoom={nav.openRoom}
         onAddProject={store.addProject}
         onRemoveProject={store.removeProject}
@@ -273,40 +278,14 @@ export default function App() {
         }
       />
 
-      {/* Le panneau blanc, à 12 px du bord de la fenêtre : liste des sessions, session ouverte, puis
-          canevas ou panneau de la session. L'accueil et les réglages se posent dessus. */}
+      {/* Le panneau blanc, à 12 px du bord de la fenêtre : la session ouverte, puis canevas ou panneau
+          de la session. L'accueil et les réglages se posent dessus. */}
       <main className="relative flex-1 min-w-0 flex flex-col rounded-xl ring ring-edge bg-bg overflow-hidden">
         <SpeakerProvider value={speakers}>
           {chat && machine.status?.control && <HandBack />}
           {objective && <ObjectiveBar objective={objective} />}
 
           <div className="flex-1 min-h-0 flex">
-            {/* Le canevas a besoin de place : la liste se retire tant qu'il est ouvert. */}
-            {panels.showList && !(panels.showCanvas && coding) && (
-              <SessionsColumn
-                space={nav.space}
-                projects={projects}
-                sessions={work}
-                folder={nav.folder}
-                filter={nav.filter}
-                newLabel={nav.space === "assistant" ? "Nouvelle conversation" : "Nouvelle session"}
-                onNew={nav.openNewSession}
-                activeSession={active?.id ?? null}
-                running={running}
-                waiting={waiting}
-                unread={unread}
-                bots={bots}
-                usual={usual.id}
-                agents={agents.agents}
-                objectives={new Set(objectives.map((o) => o.session_id))}
-                renaming={store.renaming}
-                onStartRename={store.setRenaming}
-                onRename={store.renameSession}
-                onSelectSession={nav.openSession}
-                onDeleteSession={store.deleteSession}
-              />
-            )}
-
             <section aria-label="Session ouverte" className="flex-1 min-w-80 min-h-0 flex flex-col">
               {open ? (
                 <SessionPane
@@ -333,7 +312,6 @@ export default function App() {
                   room={room}
                   nav={nav}
                   dot={FOLDER_DOTS[Math.max(0, projects.findIndex((x) => x.id === open.project.id)) % FOLDER_DOTS.length]}
-                  listToggle={listToggle}
                   terminalToggle={terminalToggle}
                   newSession={newSession}
                   selectSession={selectSession}
@@ -346,7 +324,7 @@ export default function App() {
                   showError={showError}
                 />
               ) : (
-                <NoSession nav={nav} listToggle={listToggle} model={model} objectives={objectives} onNewObjective={() => panels.setNewObjective(true)} />
+                <NoSession nav={nav} model={model} objectives={objectives} onNewObjective={() => panels.setNewObjective(true)} />
               )}
             </section>
 
@@ -411,9 +389,9 @@ export default function App() {
               who={{ name: usual.name, ai: aiOf(usual, settings, agents.agents), where: whereOf(usual, settings) }}
               onLaunch={launch}
               onAddProject={store.addProject}
-              onOpenFolder={(id) => nav.showSessions("code", id)}
+              onOpenFolder={nav.openFolder}
               onSelectSession={nav.openSession}
-              onSeeAll={() => nav.showSessions("code")}
+              onSeeAll={() => panels.setPalette(true)}
               onTestServer={() => server.checkServer()}
               onOpenModels={() => nav.openSettingsAt("models")}
             />

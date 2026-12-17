@@ -10,7 +10,7 @@ import { changedFiles } from "./steps";
 export function BriefLead({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="group flex items-start gap-2">
-      <div className="md flex-1 min-w-0 text-base leading-6 [&_p]:inline [&>div]:inline">
+      <div className="md flex-1 min-w-0 text-base leading-6 [&_p]:inline">
         <span className="inline-flex items-center h-5 px-2 mr-2 rounded-sm bg-accent-soft text-accent-ink font-mono text-xs align-text-bottom">
           EN BREF
         </span>

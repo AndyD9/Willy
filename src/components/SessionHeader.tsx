@@ -4,7 +4,7 @@ import type { Changes, Project, Session } from "../api";
 import { changeTotals } from "../diff";
 import { since } from "../time";
 import { BotFace, type Speaker } from "../speaker";
-import { Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
+import { ArrowLeft, Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
 
 /** Étiquette en mono de l'en-tête (dossier, branche, bot) ; sans place, elle la laisse au titre. */
 export function Tag({ children, title }: { children: ReactNode; title?: string }) {
@@ -16,14 +16,13 @@ export function Tag({ children, title }: { children: ReactNode; title?: string }
 }
 
 /**
- * Barre du haut du panneau : le bouton de la liste, le titre, puis ce qui suit. Boutons de 40 px
+ * Barre du haut du panneau : le titre, puis ce qui suit. Boutons de 40 px
  * à 8 px des bords : arrondi `md`, pour le panneau `xl`. Sert aussi à déplacer la fenêtre.
  */
-export function PaneHeader({ lead, title, children }: { lead?: ReactNode; title: string; children?: ReactNode }) {
+export function PaneHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
-      {lead}
-      <h1 data-tauri-drag-region className={`flex-1 min-w-0 text-base font-semibold truncate ${lead ? "" : "pl-4"}`}>
+    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 pl-6 rule-b">
+      <h1 data-tauri-drag-region className="flex-1 min-w-0 text-base font-semibold truncate">
         {title}
       </h1>
       {children}
@@ -83,8 +82,8 @@ export function HeaderMenu({ children }: { children: (item: Item) => ReactNode }
  * modifications, et ses autres actions dans un menu.
  */
 export function SessionHeader(p: {
-  /** Avant le titre : le bouton qui montre ou cache la liste. */
-  before?: ReactNode;
+  /** Retour au salon d'où la session a été lancée. */
+  onBack?: () => void;
   /** Avant le menu : le bouton du terminal. */
   actions?: ReactNode;
   session: Session;
@@ -110,8 +109,12 @@ export function SessionHeader(p: {
   const total = changeTotals(changes);
 
   return (
-    <header data-tauri-drag-region className="shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b">
-      {p.before}
+    <header data-tauri-drag-region className={`shrink-0 flex items-center gap-3 min-h-14 p-2 rule-b ${p.onBack ? "" : "pl-6"}`}>
+      {p.onBack && (
+        <button className="btn h-10 px-3 font-normal" title="Revenir au salon d'où cette session a été lancée" onClick={p.onBack}>
+          <ArrowLeft /> Salon
+        </button>
+      )}
       <div data-tauri-drag-region className="@container flex-1 min-w-0 flex items-center gap-3">
         <h1 className="min-w-0 text-base font-semibold truncate" title={`${p.lead.name} · ${p.ai} · ${since(session.updated_at)}`}>
           {session.title}

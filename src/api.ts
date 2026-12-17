@@ -60,6 +60,9 @@ export interface Settings {
   bots: Bot[];
   /** Réponses que les bots peuvent se demander entre eux après un message. */
   bot_replies: number;
+  /** Superviseur d'un salon : sessions au travail en même temps, et lancements ou relances après un message. */
+  overseer_sessions: number;
+  overseer_launches: number;
   /** Le bot qui mène les nouvelles sessions (voir `defaultBot`, bots.ts). */
   default_bot: string;
 }
@@ -235,7 +238,7 @@ export interface Session {
   base: string | null;
   /** Mode d'autorisation propre à la session (sinon celui des réglages). */
   permission_mode: PermissionMode | null;
-  /** Agent CLI qui a piloté la session. */
+  /** Qui a piloté la session : un agent CLI, ou le superviseur du salon. */
   supervisor: string | null;
   /** L'utilisateur a repris la main sur la session. */
   supervision_off: boolean;
@@ -255,6 +258,17 @@ export interface Session {
   continued_from: string | null;
   /** C'est le salon du projet : on y discute avec ses bots, personne n'y modifie de fichier. */
   room: boolean;
+  /** Dans un salon, le bot qui y lance des sessions sans t'attendre. */
+  overseer: Overseer | null;
+  /** Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé. */
+  asked_in: string | null;
+}
+
+/** Le superviseur d'un salon. */
+export interface Overseer {
+  bot: string;
+  /** Il répond aux demandes d'accord de ses sessions à la place de l'utilisateur. */
+  answers: boolean;
 }
 
 /** Une session à lancer : ce qu'il faut faire, le bot qui écrit, ceux qui relisent ensuite. */
@@ -592,6 +606,8 @@ export const api = {
   /** Lance la session proposée ; `plan` : telle qu'on l'a retouchée. */
   launchProposal: (id: string, plan: SessionPlan | null) => call<Session>("launch_proposal", { id, plan }),
   ignoreProposal: (id: string) => call<Proposal>("ignore_proposal", { id }),
+  /** Nomme le superviseur du salon ; null : plus aucun. Ses sessions en cours ne sont plus pilotées. */
+  setOverseer: (roomId: string, overseer: Overseer | null) => call<Session>("set_overseer", { roomId, overseer }),
   listAgents: () => call<AgentInfo[]>("list_agents"),
   /** Ce bot mène désormais la session, entre deux tours ; il y entre s'il n'y était pas. */
   setSessionLead: (id: string, bot: string) => call<Session>("set_session_lead", { id, bot }),

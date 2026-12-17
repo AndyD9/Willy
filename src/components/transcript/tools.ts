@@ -44,6 +44,13 @@ const TOOL_LABELS: Record<string, string> = {
   schedule_wake: "Réveil programmé",
   tool_search: "Recherche d'outils",
   propose_session: "Session proposée",
+  start_session: "Session lancée",
+  list_sessions: "Sessions du salon",
+  read_session: "Lecture d'une session",
+  session_changes: "Modifications d'une session",
+  message_session: "Message à une session",
+  stop_session: "Arrêt d'une session",
+  answer_permission: "Réponse à une demande d'accord",
   web_search: "Recherche sur le web",
   web_fetch: "Page web",
 };
@@ -53,6 +60,9 @@ export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name.replace(/^m
 
 /** « cd … && » en tête d'une commande : dit seulement où elle tourne. */
 const CD = /^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*/;
+
+/** Un bot désigne une session par son id ou par son titre : seul le titre se lit. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 
 export function toolSummary(name: string, a: Record<string, unknown>): string {
   switch (name) {
@@ -89,7 +99,16 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
     case "skill":
       return str(a.name);
     case "propose_session":
+    case "start_session":
       return str(a.title);
+    case "read_session":
+    case "session_changes":
+    case "stop_session":
+      return UUID.test(str(a.session)) ? "" : str(a.session);
+    case "message_session":
+      return str(a.message);
+    case "answer_permission":
+      return [a.decision === "allow" ? "autorisé" : "refusé", str(a.reason)].filter(Boolean).join(" : ");
     case "todo_write":
       return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
     case "browser_open":

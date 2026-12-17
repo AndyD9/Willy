@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
-import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, locateFile, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, splitRooms, turnEnded, turnSummary } from "./appHelpers";
+import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, locateFile, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, shortList, splitRooms, turnEnded, turnSummary } from "./appHelpers";
 import { changeTotals } from "./diff";
-import { clockOrAgo, dayGroup, formatWork } from "./time";
+import { clockOrAgo, formatWork } from "./time";
 import { emptyView, type Block, type SessionView } from "./blocks";
 
 const user = (text: string): Block => ({ kind: "user", text, attachments: [] });
@@ -139,6 +139,8 @@ const session = (id: string, project_id: string, title = id): Session => ({
   batch: null,
   continued_from: null,
   room: false,
+  overseer: null,
+  asked_in: null,
 });
 
 describe("sessionTitle et projectsOf", () => {
@@ -152,6 +154,17 @@ describe("sessionTitle et projectsOf", () => {
   it("trouve les projets qui contiennent la session", () => {
     expect(projectsOf(sessions, "c")).toEqual(["p2"]);
     expect(projectsOf(sessions, "inconnue")).toEqual([]);
+  });
+});
+
+describe("shortList", () => {
+  const list = [1, 2, 3, 4].map((n) => ({ ...session(`s${n}`, "p"), updated_at: n }));
+  const ids = (l: Session[]) => l.map((s) => s.id);
+
+  it("montre les plus récentes, et celles qu'on ne peut pas cacher", () => {
+    const { shown, hidden } = shortList(list, 2, (s) => s.id === "s1");
+    expect([ids(shown), hidden]).toEqual([["s4", "s3", "s1"], 1]);
+    expect(shortList(list, Infinity, () => false).hidden).toBe(0);
   });
 });
 
@@ -255,16 +268,6 @@ describe("formatWork", () => {
     expect(formatWork(12 * 60_000 + 30_000)).toBe("12 min");
     expect(formatWork(65 * 60_000)).toBe("1 h 05");
     expect(formatWork(10 * 3_600_000)).toBe("10 h 00");
-  });
-});
-
-describe("dayGroup", () => {
-  const now = new Date(2026, 11, 15, 15, 0).getTime();
-  it("range les sessions par jour", () => {
-    expect(dayGroup(new Date(2026, 11, 15, 0, 1).getTime(), now)).toBe("Aujourd'hui");
-    expect(dayGroup(new Date(2026, 11, 14, 23, 59).getTime(), now)).toBe("Hier");
-    expect(dayGroup(new Date(2026, 11, 9, 8, 0).getTime(), now)).toBe("Cette semaine");
-    expect(dayGroup(new Date(2026, 11, 8, 23, 0).getTime(), now)).toBe("Plus ancien");
   });
 });
 

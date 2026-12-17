@@ -248,8 +248,10 @@ async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
         Cue::Turn { by } => {
             let mut history = own_history(ctx)?;
             // D'ordinaire, ce que les autres viennent de dire se termine déjà par ces mots (`relay::view`).
-            if history.last().is_none_or(|m| m.role != "user") {
-                history.push(Message::user(rounds::your_turn(&ctx.settings, by.as_deref())));
+            match history.last_mut().filter(|m| m.role == "user") {
+                None => history.push(Message::user(rounds::opens(ctx, &by))),
+                Some(last) if by == rounds::By::News => last.content.push_str(&format!("\n\n{}", rounds::opens(ctx, &by))),
+                Some(_) => {}
             }
             return answer(ctx, &mut history, "").await;
         }
@@ -409,12 +411,12 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
     specs
 }
 
-/// Les outils d'un bot sans clavier : ceux qui ne font que lire, et dans un salon de quoi proposer une
-/// session.
+/// Les outils d'un bot sans clavier : ceux qui ne font que lire, et dans un salon de quoi proposer ou
+/// suivre des sessions.
 fn reader_specs(ctx: &Ctx) -> Vec<Value> {
     let mut specs = with_extensions(ctx, tools::read_only_specs(), true);
-    if ctx.in_room() {
-        specs.push(crate::room::spec());
+    if let Some(room) = ctx.state.store.session(&ctx.session_id).ok().filter(|s| s.room) {
+        specs.extend(crate::room::specs(&room, &ctx.bot));
     }
     specs
 }

@@ -77,10 +77,6 @@ button {
   font-size: 1rem;
   line-height: 1.5rem;
 }
-.md table {
-  display: block;
-  overflow-x: auto;
-}
 /* Copier un bloc de code : sans survol, le bouton reste visible, et se touche. */
 .md pre + button {
   height: 2.75rem;

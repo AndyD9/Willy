@@ -54,7 +54,8 @@ pub(crate) async fn run_tool(
     if !ctx.writes && !reads(ctx, &call.name) {
         let session = ctx.state.store.session(&ctx.session_id)?;
         if session.room {
-            bail!("Dans le salon, personne ne modifie de fichier ni ne lance de commande : propose une session avec {}.", crate::room::PROPOSE);
+            let way = crate::room::specs(&session, &ctx.bot)[0]["function"]["name"].as_str().unwrap_or_default().to_string();
+            bail!("Dans le salon, personne ne modifie de fichier ni ne lance de commande : passe par une session, avec {way}.");
         }
         let lead = session.lead.unwrap_or_default();
         bail!(
@@ -62,8 +63,8 @@ pub(crate) async fn run_tool(
             ctx.settings.bot_name(&lead)
         );
     }
-    if call.name == crate::room::PROPOSE {
-        return crate::room::propose(&ctx.state, &ctx.session_id, &ctx.bot, &args).map(ToolOutput::from);
+    if ctx.in_room() && crate::room::every_spec().iter().any(|s| s["function"]["name"] == call.name.as_str()) {
+        return crate::room::call(&ctx.state, &ctx.session_id, &ctx.bot, &call.name, &args).await.map(ToolOutput::from);
     }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
@@ -506,6 +507,7 @@ pub(crate) async fn ask_permission_for(
         parent,
         AgentEvent::PermissionRequest { request_id: request_id.clone(), call, tool: tool.into(), title: title.clone(), detail, ordinary },
     );
+    crate::room::overseer::asked(&ctx.state, &ctx.session_id);
     let asked = std::time::Instant::now();
     let decision = tokio::select! {
         r = rx => r.unwrap_or_else(|_| Decision::default()),

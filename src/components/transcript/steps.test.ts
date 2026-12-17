@@ -42,6 +42,12 @@ describe("nom et résumé d'un outil", () => {
     expect(toolSummary("bash", { command: "cd src" })).toBe("cd src");
   });
 
+  it("désigne une session par son titre, jamais par son id", () => {
+    expect(toolSummary("read_session", { session: "80dd0620-2376-4e52-b6da-61274e00fbd8" })).toBe("");
+    expect(toolSummary("read_session", { session: "Export CSV" })).toBe("Export CSV");
+    expect(toolsLabel([tool("session_changes"), tool("message_session")])).toBe("1 message à une session, 1 coup d'œil aux sessions");
+  });
+
   it("lit le nom d'un outil de connecteur", () => {
     expect([toolLabel("bash"), toolLabel("mcp__figma__get_screenshot"), toolLabel("inconnu")]).toEqual(["Commande", "figma · get_screenshot", "inconnu"]);
   });
@@ -54,11 +60,11 @@ describe("étapes d'un tour fini", () => {
     expect(shown.map((i) => i.block)).toEqual([said("C'est fait.")]);
   });
 
-  it("laisse visibles la session proposée et la phrase qui l'amène", () => {
-    const offer: ToolBlock = { ...tool("propose_session"), result: "[proposal p1] ok" };
+  it.each(["propose_session", "start_session"])("laisse visibles la session (%s) et la phrase qui l'amène", (name) => {
+    const offer: ToolBlock = { ...tool(name), result: "[proposal p1] ok" };
     const { steps, shown } = splitTurn(items(said("Je regarde."), tool("read_file"), tool("grep"), said("D'accord."), offer, said("À toi.")));
     expect(kinds(steps)).toEqual(["assistant", "read_file", "grep"]);
-    expect(kinds(shown)).toEqual(["assistant", "propose_session", "assistant"]);
+    expect(kinds(shown)).toEqual(["assistant", name, "assistant"]);
     expect(clusterActions(shown).map((r) => r.kind)).toEqual(["one", "one", "one"]);
   });
 

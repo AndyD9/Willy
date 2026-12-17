@@ -76,7 +76,16 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & { 
   );
 }
 
-const MD_COMPONENTS = { pre: CodeBlock, a: Link };
+/** Tableau Markdown, dans un cadre qui défile quand il est trop large. */
+function Table({ children, node: _node, ...rest }: ComponentProps<"table"> & { node?: unknown }) {
+  return (
+    <div className="table-frame">
+      <table {...rest}>{children}</table>
+    </div>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock, a: Link, table: Table };
 
 export function Markdown({ text }: { text: string }) {
   const bots = useCitable();

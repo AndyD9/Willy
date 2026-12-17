@@ -119,7 +119,7 @@ pub(super) fn repair_json(raw: &str) -> String {
 pub fn validate_args(name: &str, args: &mut Value) -> Result<()> {
     // Les outils de Code, puis ceux qui n'existent que dans l'Assistant (sa machine, ses objectifs) ou
     // dans un salon.
-    let known = specs(true).into_iter().chain(crate::machine::tools::specs()).chain(crate::objectives::specs()).chain([crate::room::spec()]);
+    let known = specs(true).into_iter().chain(crate::machine::tools::specs()).chain(crate::objectives::specs()).chain(crate::room::every_spec());
     let Some(spec) = known.into_iter().find(|s| s["function"]["name"] == name) else { return Ok(()) };
     let schema = &spec["function"]["parameters"];
     let Some(obj) = args.as_object_mut() else { bail!("les arguments doivent être un objet JSON") };

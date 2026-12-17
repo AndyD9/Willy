@@ -7,12 +7,19 @@ const plural = (n: number, one: string, many: string) => (n === 0 ? null : `${n}
 /** « 2 modifications », « 3 commandes »… : ce que des outils ont fait, par sorte, le plus parlant d'abord. */
 function toolParts(tools: ToolBlock[]): string[] {
   const count = (...names: string[]) => tools.filter((t) => names.includes(t.name)).length;
-  const known = ["read_file", "find_files", "grep", "search_docs", "list_dir", "bash", "edit_file", "write_file", "task", "todo_write"];
+  const known = [
+    ...["read_file", "find_files", "grep", "search_docs", "list_dir", "bash", "edit_file", "write_file", "task", "todo_write"],
+    ...["message_session", "answer_permission", "stop_session", "read_session", "session_changes", "list_sessions"],
+  ];
   const family = (prefix: string) => tools.filter((t) => t.name.startsWith(prefix)).length;
   return [
     plural(count("edit_file", "write_file"), "modification", "modifications"),
     plural(count("bash"), "commande", "commandes"),
     plural(count("task"), "sous-agent", "sous-agents"),
+    plural(count("message_session"), "message à une session", "messages aux sessions"),
+    plural(count("answer_permission"), "demande d'accord traitée", "demandes d'accord traitées"),
+    plural(count("stop_session"), "session arrêtée", "sessions arrêtées"),
+    plural(count("read_session", "session_changes", "list_sessions"), "coup d'œil aux sessions", "coups d'œil aux sessions"),
     plural(count("read_file"), "fichier lu", "fichiers lus"),
     plural(count("find_files", "grep", "search_docs"), "recherche", "recherches"),
     plural(family("browser_"), "action dans le navigateur", "actions dans le navigateur"),

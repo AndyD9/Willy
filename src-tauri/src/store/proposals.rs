@@ -1,7 +1,7 @@
 //! Le salon d'un projet, et les sessions que les bots y proposent (voir `room.rs`).
 
 use super::*;
-use crate::types::Outcome;
+use crate::types::{Outcome, Overseer};
 use serde::{Deserialize, Serialize};
 
 /// Valeur de `sessions.kind` pour un salon ; NULL pour une session ordinaire.
@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS proposals(
     report TEXT);
 CREATE INDEX IF NOT EXISTS proposals_room ON proposals(room);
 CREATE INDEX IF NOT EXISTS proposals_session ON proposals(session);";
+
+/// Le salon d'où vient une session (sous-requête de `SESSION_COLS`).
+pub const ASKED_IN: &str = "(SELECT room FROM proposals WHERE session=sessions.id)";
 
 /// Ce que l'utilisateur lance : il peut le retoucher avant.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -109,6 +112,13 @@ impl Store {
     /// Un salon vide pour ce projet, qui n'en a pas.
     pub fn create_room(&self, project_id: &str) -> Result<Session> {
         self.add_session(project_id, true)
+    }
+
+    /// Le bot qui lance des sessions sans attendre l'utilisateur ; None : aucun.
+    pub fn set_overseer(&self, room: &str, overseer: Option<&Overseer>) -> Result<()> {
+        let value = overseer.map(serde_json::to_string).transpose()?;
+        self.conn.lock().unwrap().execute("UPDATE sessions SET overseer=?2 WHERE id=?1", params![room, value])?;
+        Ok(())
     }
 
     pub fn add_proposal(&self, p: &Proposal) -> Result<()> {
@@ -224,6 +234,7 @@ mod tests {
         assert!(store.choose_proposal("p", Choice::Launched, &edited).unwrap());
         store.set_proposal_session("p", Some(&session.id)).unwrap();
         assert_eq!(store.proposal_of(&session.id).unwrap().unwrap().plan, edited);
+        assert_eq!(store.session(&session.id).unwrap().asked_in, Some(room.id.clone()));
 
         store.end_proposal("p", Outcome::Done, Some(2), Some("fini")).unwrap();
         store.end_proposal("p", Outcome::Done, Some(3), None).unwrap();

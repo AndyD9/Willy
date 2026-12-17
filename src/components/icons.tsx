@@ -236,6 +236,12 @@ export const Keyboard = (p: P) => (
     <path d="M4.5 6.75h.01M8 6.75h.01M11.5 6.75h.01M5 9.5h6" />
   </Svg>
 );
+/** Le superviseur d'un salon. */
+export const Star = (p: P) => (
+  <Svg {...p}>
+    <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" />
+  </Svg>
+);
 export const Eye = (p: P) => (
   <Svg {...p}>
     <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
@@ -288,6 +294,11 @@ export const Chip = (p: P) => (
 export const UpDown = (p: P) => (
   <Svg {...p}>
     <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />
+  </Svg>
+);
+export const ArrowLeft = (p: P) => (
+  <Svg {...p}>
+    <path d="M13 8H3M7 4 3 8l4 4" />
   </Svg>
 );
 export const ArrowRight = (p: P) => (

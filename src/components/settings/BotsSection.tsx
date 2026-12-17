@@ -109,6 +109,18 @@ export function BotsSection({ settings: s, probes, onChange, onTry, onAddOnline,
           <Stepper label="Réponses entre bots" value={s.bot_replies} min={0} max={20} onChange={(bot_replies) => onChange({ bot_replies })} />
         </Row>
       </Group>
+      <Group title="Superviseur d'un salon">
+        <Row
+          label="Sessions à la fois"
+          desc="Celles qu'il fait travailler en même temps."
+          more="Le superviseur est le bot que tu nommes dans un salon pour lancer des sessions sans t'attendre : ouvre le salon, puis la liste de ses bots, sous la zone de saisie."
+        >
+          <Stepper label="Sessions à la fois" value={s.overseer_sessions} min={1} max={8} onChange={(overseer_sessions) => onChange({ overseer_sessions })} />
+        </Row>
+        <Row label="Lancements par message" desc="Au-delà, il te propose la session et attend." more="Chaque session lancée compte pour un, chaque session renvoyée au travail aussi. Ton prochain message remet le compte à zéro.">
+          <Stepper label="Lancements par message" value={s.overseer_launches} min={1} max={20} onChange={(overseer_launches) => onChange({ overseer_launches })} />
+        </Row>
+      </Group>
     </>
   );
 }

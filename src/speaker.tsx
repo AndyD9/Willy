@@ -24,6 +24,8 @@ export interface Speakers {
   of: (bot: string | null) => Speaker;
   /** Les bots qu'on peut citer avec « @ » (aucun dans l'Assistant). */
   bots: Bot[];
+  /** Le superviseur du salon ouvert. */
+  overseer?: Bot;
 }
 
 const Context = createContext<Speakers>({ current: WILLY, of: () => WILLY, bots: [] });
@@ -32,6 +34,8 @@ export const SpeakerProvider = Context.Provider;
 export const useSpeaker = () => useContext(Context).current;
 /** L'auteur d'une réponse passée. */
 export const useSpeakerOf = (bot: string | null) => useContext(Context).of(bot);
+
+export const useIsOverseer = (bot: string | null) => useContext(Context).overseer?.id === bot;
 
 /** Les bots dont le nom, après « @ », se montre comme une citation. */
 export const useCitable = () => useContext(Context).bots;

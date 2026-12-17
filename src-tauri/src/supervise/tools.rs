@@ -164,6 +164,7 @@ pub async fn call(state: &Arc<AppState>, client: &str, name: &str, args: &Value)
         "willy_send" => {
             let id = claim(state, client, args)?;
             let message = str_arg(args, "message")?;
+            runner::model_lead(state, &id, &state.store.settings()?)?;
             if runner::supervisor_message(state, &id, message.to_string())? {
                 Ok("Sent: the model started a new turn. Follow it with willy_wait.".into())
             } else {
@@ -172,19 +173,17 @@ pub async fn call(state: &Arc<AppState>, client: &str, name: &str, args: &Value)
         }
         "willy_permission" => permission(state, client, args),
         "willy_cancel" => {
-            let id = claim(state, client, args)?;
-            state.cancel(&id);
-            state.session(&id, |s| s.steer.clear());
+            runner::cancel(state, &claim(state, client, args)?);
             Ok("Stop requested.".into())
         }
         "willy_rewind" => rewind(state, client, args),
-        "willy_changes" => changes(state, client, args).await,
-        "willy_read" => read(state, client, args),
+        "willy_changes" => changes(state, &claim(state, client, args)?, args).await,
+        "willy_read" => read(state, &claim(state, client, args)?, args),
         "willy_set_mode" => {
             let id = claim(state, client, args)?;
             let mode = str_arg(args, "mode")?;
             check_mode(mode)?;
-            state.store.set_session_mode(&id, mode)?;
+            state.store.pin_session_mode(&id, mode)?;
             state.signal("sessions", &state.store.session(&id)?.project_id);
             Ok(format!("Mode set to {mode}."))
         }
@@ -220,10 +219,10 @@ fn claim(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     Ok(id)
 }
 
-fn status(state: &AppState, id: &str) -> &'static str {
+pub fn status(state: &AppState, id: &str) -> &'static str {
     if !state.feed.asks(id).is_empty() {
         "waiting_permission"
-    } else if state.is_running(id) {
+    } else if state.session(id, |s| s.is_busy()) {
         "running"
     } else {
         "idle"
@@ -276,7 +275,8 @@ async fn start(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Stri
     let session = runner::create_session(state, &project.id, isolated).await?;
     // Un superviseur ne pilote que la boucle de Willy.
     state.store.choose_only(&session.id, &state.store.settings()?.model_bot().id)?;
-    state.store.set_session_mode(&session.id, mode)?;
+    // De cette session seulement : le mode des suivantes reste celui que l'utilisateur a choisi.
+    state.store.pin_session_mode(&session.id, mode)?;
     let id = session.id.clone();
     claim(state, client, &json!({"session": id}))?;
     state.signal("sessions", &project.id);
@@ -373,9 +373,8 @@ fn rewind(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
     ))
 }
 
-async fn changes(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
-    let id = claim(state, client, args)?;
-    let (root, base) = state.compared(&id)?;
+pub async fn changes(state: &AppState, id: &str, args: &Value) -> Result<String> {
+    let (root, base) = state.compared(id)?;
     let with_diff = args["diff"].as_bool().unwrap_or(true);
     let max_lines = args["max_lines"].as_u64().unwrap_or(300).clamp(20, 5000) as usize;
     tokio::task::spawn_blocking(move || -> Result<String> {
@@ -405,12 +404,11 @@ async fn changes(state: &Arc<AppState>, client: &str, args: &Value) -> Result<St
     .await?
 }
 
-fn read(state: &Arc<AppState>, client: &str, args: &Value) -> Result<String> {
-    let id = claim(state, client, args)?;
+pub fn read(state: &AppState, id: &str, args: &Value) -> Result<String> {
     let from = args["from"].as_u64().unwrap_or(0) as usize;
     let limit = args["limit"].as_u64().unwrap_or(40).clamp(1, 200) as usize;
-    let messages: Vec<_> = state.store.all_messages(&id)?.into_iter().filter(|m| m.parent.is_none()).collect();
-    let mut out = format!("{} messages, status: {}\n", messages.len(), status(state, &id));
+    let messages: Vec<_> = state.store.all_messages(id)?.into_iter().filter(|m| m.parent.is_none()).collect();
+    let mut out = format!("{} messages, status: {}\n", messages.len(), status(state, id));
     for (i, m) in messages.iter().enumerate().skip(from).take(limit) {
         let m = &m.message;
         let line = match m.role.as_str() {

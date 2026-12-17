@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #salon-membres, #superviseur (un bot y lance ses sessions seul), #superviseur-membres, #superviseur-session (une de ses sessions), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #tableau (tableaux étroit et trop large, trait), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -19,7 +19,7 @@
       const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, lead: "zabrico", bots: ["zabrico"], agent: null, agent_started: false, batch: null, continued_from: null, room: false, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, lead: "zabrico", bots: ["zabrico"], agent: null, agent_started: false, batch: null, continued_from: null, room: false, overseer: null, asked_in: null, ...extra,
       });
       const sessions = {
         meteo: [
@@ -27,7 +27,7 @@
           sess("arrondi", "meteo", "Arrondi des températures", DAY + 2 * MIN),
           sess("relecture", "meteo", "Relecture du client réseau", 2 * DAY, { lead: "leza", bots: ["zabrico", "leza"], work_ms: 88000 }),
           sess("export", "meteo", "Export CSV par semaine", 3 * DAY, { permission_mode: "manual", work_ms: 41000 }),
-          sess("iso", "meteo", "Semaine ISO dans l'export", 4 * HOUR, { lead: "leza", bots: ["leza", "pelikan"], branch: "willy/semaine-iso", worktree: "/Users/demo/.willy/worktrees/iso", base: "a41c9e2", work_ms: 97000 }),
+          sess("iso", "meteo", "Semaine ISO dans l'export", 4 * HOUR, { lead: "leza", bots: ["leza", "pelikan"], branch: "willy/semaine-iso", worktree: "/Users/demo/.willy/worktrees/iso", base: "a41c9e2", work_ms: 97000, asked_in: "salon" }),
           sess("salon", "meteo", "Salon", 12 * MIN, { room: true, bots: ["zabrico", "leza", "pelikan", "zandoli"] }),
         ],
         notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
@@ -193,7 +193,7 @@
           { id: "venice", name: "Venice", provider: "openai", base_url: "https://api.venice.ai/api/v1", key: "server:venice", context_window: 131072, slots: 1 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
         permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 65536,
-        supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, default_bot: "zabrico",
+        supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, overseer_sessions: 2, overseer_launches: 5, default_bot: "zabrico",
       };
       const cli = (id, name, command, chat = "") => ({ id, name, command, args: [], resume_args: [], keep_api_keys: false, chat, chat_args: [] });
       settings.agents = [cli("claude", "Claude Code", "claude", "claude"), cli("codex", "Codex", "codex", "codex"), cli("opencode", "OpenCode", "opencode")];
@@ -318,7 +318,7 @@
         launch_proposal: async (a) => {
           const p = proposals.find((x) => x.id === a.id);
           await wait(400);
-          const x = sess("s" + Date.now(), projectOf(p.room), (a.plan ?? p).title, 0, { lead: (a.plan ?? p).lead, bots: [(a.plan ?? p).lead, ...(a.plan ?? p).reviewers], branch: "willy/session" });
+          const x = sess("s" + Date.now(), projectOf(p.room), (a.plan ?? p).title, 0, { lead: (a.plan ?? p).lead, bots: [(a.plan ?? p).lead, ...(a.plan ?? p).reviewers], branch: "willy/session", asked_in: p.room });
           sessions[projectOf(p.room)].unshift(x);
           proposed(p, { ...a.plan, state: "launched", session: x.id });
           signal("sessions", projectOf(p.room));
@@ -330,6 +330,7 @@
           });
           return structuredClone(x);
         },
+        set_overseer: (a) => { const x = sessionOf(a.roomId); x.overseer = a.overseer; return structuredClone(x); },
         ignore_proposal: (a) => proposed(proposals.find((x) => x.id === a.id), { state: "ignored" }),
         delete_session: (a) => { for (const list of Object.values(sessions)) { const at = list.findIndex((x) => x.id === a.id); if (at >= 0) list.splice(at, 1); } delete data[a.id]; },
         set_session_lead: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: a.bot, agent: null, bots: [...new Set([...x.bots, a.bot])] }); return structuredClone(x); },
@@ -681,9 +682,46 @@
           await wait(300);
         },
         salon: async () => { await click("Salon"); },
-        "salon-vide": async () => { await click("notes-recherche"); document.querySelector("[title^='Salon de notes-recherche']").click(); await wait(300); },
+        "salon-vide": async () => { document.querySelector("[title^='Salon de notes-recherche']").click(); await wait(300); },
         "salon-modifier": async () => { await scenes.salon(); await click("Modifier"); },
         "salon-membres": async () => { await scenes.salon(); document.querySelector("[aria-label^='Bots de la conversation']").click(); await wait(300); },
+        // Le superviseur a lancé une session et en a relancé une autre, qu'il avait trouvée incomplète.
+        superviseur: async () => {
+          const task = "Dans `src/meteo/export.py`, écris chaque relevé dès qu'il est lu, puis mesure la mémoire avant et après.";
+          sessions.meteo.unshift(sess("morceaux", "meteo", "Export CSV par morceaux", 0, { lead: "leza", bots: ["leza", "zabrico"], branch: "willy/morceaux", supervisor: "Pélikan", asked_in: "salon" }));
+          sessionOf("salon").overseer = { bot: "pelikan", answers: false };
+          proposals.length = 0;
+          proposals.push({ id: "p3", room: "salon", bot: "pelikan", title: "Export CSV par morceaux", task, lead: "leza", reviewers: ["zabrico"], state: "launched", session: "morceaux", outcome: "done", files: 2 });
+          const ask = { title: proposals[0].title, task, keyboard: "Léza", reviewers: ["Zabrico"] };
+          Object.assign(data.salon, { messages: [
+            m({ role: "user", content: "@Pélikan occupe-toi de l'export qui prend toute la mémoire, je reviens ce soir." }),
+            m({ role: "assistant", bot: "pelikan", content: "", tool_calls: [call("su1", "start_session", ask)] }), ok("su1", "[proposal p3] Session started."),
+            m({ role: "assistant", bot: "pelikan", content: "Je le confie à Léza, sur une branche à part. Zabrico relira avant que je te fasse le bilan." }),
+            m({ role: "user", report: "p3", content: "Export CSV par morceaux\nTerminée par Léza, relue par Zabrico · 2 fichiers modifiés\n\nLéza : c'est fait." }),
+            m({ role: "assistant", bot: "pelikan", content: "", tool_calls: [call("su2", "session_changes", { session: "morceaux" }), call("su3", "message_session", { session: "Export CSV par morceaux", message: "La mesure de mémoire manque : lance-la sur un an de relevés." })] }), ok("su2", lines(1, 24)), ok("su3", "Sent."),
+            m({ role: "assistant", bot: "pelikan", content: "L'écriture au fil de l'eau est bonne, mais la mesure de mémoire manque. Je la renvoie à Léza." }),
+          ] });
+          signal("sessions", "meteo");
+          dataOf("morceaux").running = true;
+          emit("morceaux", { type: "turn_start" });
+          await scenes.salon();
+        },
+        // Une session lancée par le superviseur, à cinq bots : de quoi revenir au salon.
+        "superviseur-session": async () => { await scenes.superviseur(); sessionOf("morceaux").bots = ["leza", "zabrico", "pelikan", "zandoli"]; signal("sessions", "meteo"); await click("Export CSV par morceaux"); await wait(300); },
+        // Des intitulés longs face à des détails très longs, puis un tableau plus large que le fil.
+        tableau: async () => {
+          const path = "`src/meteo/cache/stockage_des_previsions_sur_disque.py`";
+          data.arrondi.messages.push(m({ role: "user", content: "Fais-moi le bilan." }), m({ role: "assistant", content: [
+            "### Résumé de ce que j'ai fait\n\n| Élément | Détail |\n|---|---|",
+            "| **Session orchestrée** | `eedb1a97` : écrite par **Léza**, relue par **Pélikan** et **Zandoli**, sur la branche `willy/eedb1a97` |",
+            "| **`NOTES.md` produit (101 lignes)** | Explique le projet : accroche, état du dépôt, architecture détaillée (état, données, animations, démo), points d'attention (`prefers-reduced-motion`, erreurs réseau, mobilité), validation et conclusion. |",
+            "| **Vérification effectuée** | Lecture complète du fichier et des changements : Markdown valide, cohérent avec la documentation |\n\n---\n",
+            `| Fichier | Avant | Après | Test |\n|---|---|---|---|\n| ${path} | ${path} | 12 ms | ${path} |\n\nTout est vert.`,
+          ].join("\n") }));
+          await click("Arrondi des températures");
+          await wait(300);
+        },
+        "superviseur-membres": async () => { await scenes.superviseur(); document.querySelector("[aria-label^='Bots de la conversation']").click(); await wait(300); },
         membres: async () => { await click("Relecture du client réseau"); document.querySelector("[aria-label^='Bots de la conversation']").click(); await wait(300); },
         citer: async () => {
           await click("Relecture du client réseau");
@@ -717,6 +755,8 @@
       };
       // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.
       localStorage.setItem("willy.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
+      // Tout est déplié dans la barre latérale : les scènes ouvrent leurs sessions de là.
+      localStorage.setItem("willy.folds", JSON.stringify({ meteo: true, notes: true, salon: true, assistant: true }));
       window.addEventListener("load", async () => {
         const scene = scenes[location.hash.slice(1)];
         if (scene) await scene();

@@ -136,6 +136,10 @@ pub struct Settings {
     pub default_bot: String,
     /// Réponses que les bots peuvent se demander entre eux après un message (voir `rounds.rs`).
     pub bot_replies: u32,
+    /// Sessions que le superviseur d'un salon fait travailler en même temps, et celles qu'il lance ou
+    /// relance après un message de l'utilisateur (voir `room/overseer.rs`).
+    pub overseer_sessions: u32,
+    pub overseer_launches: u32,
     /// Empêcher le Mac de s'endormir tant que Willy est ouvert (voir `awake.rs`).
     pub keep_awake: bool,
 }
@@ -158,6 +162,8 @@ impl Default for Settings {
             bots: crate::bots::presets(),
             default_bot: crate::bots::ZABRICO.into(),
             bot_replies: crate::rounds::DEFAULT_REPLIES,
+            overseer_sessions: crate::room::overseer::DEFAULT_SESSIONS,
+            overseer_launches: crate::room::overseer::DEFAULT_LAUNCHES,
             keep_awake: false,
         }
     }
@@ -457,8 +463,7 @@ pub struct Message {
     /// Id du dernier message couvert par le résumé (agent principal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_until: Option<i64>,
-    /// Message écrit par le superviseur (nom de l'agent CLI qui pilote la session), pas par
-    /// l'utilisateur.
+    /// Message écrit par le superviseur de ce nom (voir `Session::supervisor`), pas par l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// Le bot qui a écrit cette réponse (ou lancé cet outil). Absent des messages de l'utilisateur.
@@ -561,7 +566,7 @@ pub struct Session {
     pub base: Option<String>,
     /// Mode d'autorisation propre à la session (sinon celui des réglages).
     pub permission_mode: Option<String>,
-    /// Agent CLI qui a piloté la session (voir `supervise/`).
+    /// Qui a piloté la session : un agent CLI (voir `supervise/`), ou le superviseur du salon.
     pub supervisor: Option<String>,
     /// L'utilisateur a repris la main : le superviseur ne peut plus agir sur la session.
     pub supervision_off: bool,
@@ -584,6 +589,19 @@ pub struct Session {
     pub continued_from: Option<String>,
     /// Le salon du projet : on y discute, personne n'y modifie de fichier (voir `room.rs`).
     pub room: bool,
+    /// Dans un salon, le bot qui y lance des sessions sans attendre l'utilisateur.
+    pub overseer: Option<Overseer>,
+    /// Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé.
+    pub asked_in: Option<String>,
+}
+
+/// Le superviseur d'un salon (voir `room/overseer.rs`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Overseer {
+    pub bot: String,
+    /// Il répond aux demandes d'accord de ses sessions à la place de l'utilisateur.
+    #[serde(default)]
+    pub answers: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

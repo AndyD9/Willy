@@ -33,9 +33,18 @@ pub struct SessionState {
     pub round: crate::rounds::Round,
     /// Le bot du dernier tour : un autre ne connaît pas les fichiers que celui-là a lus.
     pub last_bot: Option<String>,
+    /// Dans un salon : son superviseur doit prendre la parole dès que personne n'y parle.
+    pub overseer_called: bool,
     /// Attente des réponses aux demandes d'autorisation pendant le tour en cours (ms), retirée
     /// de son temps de travail.
     pub waited_ms: u64,
+}
+
+impl SessionState {
+    /// Un bot y parle, ou va le faire.
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some() || !self.round.queue.is_empty()
+    }
 }
 
 /// Réponse à une demande d'autorisation. Sans réponse, c'est non.
@@ -95,6 +104,8 @@ pub struct AppState {
     pub supervise: crate::supervise::Service,
     /// Celui des bots en CLI dans les salons.
     pub desks: crate::room::desk::Desks,
+    /// Tenu par le superviseur d'un salon le temps de lancer ou relancer une session.
+    pub launching: tokio::sync::Mutex<()>,
     /// Navigateurs sans fenêtre des outils `browser_*`, un par session.
     pub browsers: crate::browser::Browsers,
     /// Serveur local des cadres des canevas de design.
@@ -130,6 +141,7 @@ impl AppState {
             journal: crate::supervise::Journal::default(),
             supervise: crate::supervise::Service::default(),
             desks: Default::default(),
+            launching: Default::default(),
             browsers: Default::default(),
             designs: Default::default(),
             servers: Default::default(),

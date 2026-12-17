@@ -16,6 +16,8 @@ export interface OpenSession {
   lead: Bot | null;
   /** Les bots présents, dans l'ordre de leur arrivée. */
   members: Bot[];
+  /** Le superviseur du salon, s'il y est toujours. */
+  overseer?: Bot;
   /** Celui dont c'est le tour ; null hors d'un tour. */
   speaking: Bot | null;
   /** L'IA de qui la mène : son modèle, ou son agent CLI. */
@@ -65,6 +67,7 @@ export function describeSession(session: Session | null, { project, view, settin
     room: session.room,
     lead,
     members,
+    overseer: members.find((b) => b.id === session.overseer?.bot),
     speaking: view.running && view.bot ? botOf(bots, view.bot) : null,
     ai,
     agent,

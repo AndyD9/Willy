@@ -25,7 +25,7 @@ precise tasks one at a time. Do not do the work yourself: have the model do it, 
         Some(state.supervise.add_client(client))
     }
 
-    fn tools() -> Value {
+    fn tools(_: &AppState, _: &()) -> Value {
         tools::list()
     }
 

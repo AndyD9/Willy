@@ -65,12 +65,12 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
   );
 }
 
-function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, terminalToggle, onRename, onResetRoom }: SessionProps & { machine: Machine }) {
+function Header({ open, speakers, machine, lead, changes, panels, nav, dot, terminalToggle, onRename, onResetRoom }: SessionProps & { machine: Machine }) {
   const { session, project } = open;
   if (open.chat)
     return (
       <>
-        <PaneHeader lead={listToggle} title={session.title} />
+        <PaneHeader title={session.title} />
         {/* La machine sur sa ligne : le titre garde sa place. */}
         {machine.status && (
           <div className="shrink-0 flex items-center px-4 py-2 rule-b">
@@ -79,10 +79,10 @@ function Header({ open, machine, lead, changes, panels, nav, dot, listToggle, te
         )}
       </>
     );
-  if (open.room) return <RoomHeader before={listToggle} project={project} dot={dot} onReset={onResetRoom} />;
+  if (open.room) return <RoomHeader project={project} dot={dot} overseer={speakers.overseer} onReset={onResetRoom} />;
   return (
     <SessionHeader
-      before={listToggle}
+      onBack={session.asked_in ? () => nav.openRoom(session.project_id) : undefined}
       actions={terminalToggle}
       dot={dot}
       session={session}

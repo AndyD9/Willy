@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { api, type AgentInfo, type Bot, type PermissionMode, type Project, type Session, type Settings } from "../api";
+import { api, type AgentInfo, type Bot, type Overseer, type PermissionMode, type Project, type Session, type Settings } from "../api";
 import { agentName, botOf, cliOf, serverOfBot, sharesHistory, type Lead } from "../bots";
 import type { SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
@@ -103,10 +103,15 @@ export function useEngine({ active, setActive, projects, settings, setSettings, 
     if (s) setInTerminal(s.id, false);
   }
 
+  /** Nomme le superviseur du salon ouvert ; null : plus aucun. */
+  async function setOverseer(overseer: Overseer | null) {
+    if (active) await change(() => api.setOverseer(active.id, overseer));
+  }
+
   /** Choisit le modèle local, celui de l'agent principal. */
   function setLocalModel(model: string) {
     if (settings) updateSettings({ roles: { ...settings.roles, main: { ...settings.roles.main, model } } });
   }
 
-  return { inTerminal, setInTerminal, setMode, setModeOf, setLead, invite, dismiss, setLocalModel };
+  return { inTerminal, setInTerminal, setMode, setModeOf, setLead, invite, dismiss, setOverseer, setLocalModel };
 }

@@ -1,9 +1,8 @@
-//! `propose_session` pour les bots qui passent par un agent CLI : un serveur MCP (`mcp_http.rs`) sur un
+//! Les outils du salon pour les bots qui passent par un agent CLI : un serveur MCP (`mcp_http.rs`) sur un
 //! port que le système choisit, ouvert quand le premier en a besoin. Chaque bot a son propre jeton dans
-//! chaque salon : il dit qui propose, et où. Le CLI le reçoit dans son environnement (`TOKEN_VAR`), jamais
+//! chaque salon : il dit qui appelle, et où. Le CLI le reçoit dans son environnement (`TOKEN_VAR`), jamais
 //! en argument : la ligne de commande d'un programme se lit depuis les autres.
 
-use super::{propose, DESCRIPTION, PROPOSE};
 use crate::agent::Ctx;
 use crate::mcp_http::Desk;
 use crate::state::AppState;
@@ -18,9 +17,9 @@ use tokio_util::sync::CancellationToken;
 pub const SERVER: &str = "salon";
 pub const TOKEN_VAR: &str = "WILLY_ROOM_TOKEN";
 
-/// L'outil tel que les CLI le nomment.
-pub fn cli_tool() -> String {
-    format!("mcp__{SERVER}__{PROPOSE}")
+/// Un outil du salon, sous le nom que lui donnent les CLI : le sien chez Willy.
+pub fn own_name(cli_name: &str) -> Option<&str> {
+    cli_name.strip_prefix("mcp__")?.strip_prefix(SERVER)?.strip_prefix("__")
 }
 
 #[derive(Clone, PartialEq)]
@@ -82,30 +81,32 @@ struct RoomDesk;
 
 impl Desk for RoomDesk {
     type Caller = Place;
-    const INSTRUCTIONS: &'static str = "Offer the user a session to get work done in this project.";
+    const INSTRUCTIONS: &'static str = "Get work done in this project in separate sessions.";
 
     fn caller(state: &AppState, token: &str) -> Option<Place> {
         let places = state.desks.places.lock().unwrap();
         places.iter().find(|(known, _)| crate::secrets::same(token, known)).map(|(_, place)| place.clone())
     }
 
-    fn tools() -> Value {
-        json!([{
-            "name": PROPOSE,
-            "description": DESCRIPTION,
-            "inputSchema": super::parameters(),
-            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
-        }])
+    fn tools(state: &AppState, Place { room, bot }: &Place) -> Value {
+        let specs = state.store.session(room).map(|room| super::specs(&room, bot)).unwrap_or_default();
+        let tools = specs.into_iter().map(|mut spec| {
+            let spec = &mut spec["function"];
+            json!({
+                "name": spec["name"].take(),
+                "description": spec["description"].take(),
+                "inputSchema": spec["parameters"].take(),
+                "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
+            })
+        });
+        tools.collect()
     }
 
     async fn call(state: &Arc<AppState>, Place { room, bot }: Place, _: Option<&str>, tool: &str, args: &Value) -> Result<String> {
-        if tool != PROPOSE {
-            bail!("unknown tool: {tool}");
-        }
-        // Le processus d'un bot peut lui survivre : il ne propose que pendant son tour.
+        // Le processus d'un bot peut lui survivre : il n'agit que pendant son tour.
         if !state.session(&room, |s| s.running.is_some() && s.last_bot.as_ref() == Some(&bot)) {
             bail!("it is not your turn");
         }
-        propose(state, &room, &bot, args)
+        super::call(state, &room, &bot, tool, args).await
     }
 }

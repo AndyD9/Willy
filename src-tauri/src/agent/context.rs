@@ -41,7 +41,7 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
     let skills = crate::skills::list(root);
     let mut specs = match (ep.chat_only, session.room) {
         (true, _) => vec![],
-        (_, true) => tools::read_only_specs().into_iter().chain([crate::room::spec()]).collect(),
+        (_, true) => tools::read_only_specs().into_iter().chain(crate::room::specs(&session, &lead)).collect(),
         _ => tools::specs(true),
     };
     if !ep.chat_only {
@@ -54,8 +54,22 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
 
 /// La session telle que la lit le bot du tour (voir `relay::view`).
 pub(super) fn own_history(ctx: &Ctx) -> Result<Vec<Message>> {
-    Ok(crate::agents::relay::view(&ctx.settings, &ctx.bot, ctx.state.store.history(&ctx.session_id)?))
+    let mut history = crate::agents::relay::view(&ctx.settings, &ctx.bot, ctx.state.store.history(&ctx.session_id)?);
+    // Le superviseur d'un salon parle parfois deux fois de suite, rappelé par ses sessions. Certains modèles
+    // refusent deux réponses sans un message entre elles.
+    if ctx.in_room() {
+        let closed = |m: &Message| m.role == "assistant" && m.tool_calls.is_empty();
+        for i in (1..history.len()).rev() {
+            if closed(&history[i - 1]) && history[i].role == "assistant" {
+                history.insert(i, Message::user(CALLED_BACK.into()));
+            }
+        }
+    }
+    Ok(history)
 }
+
+/// Tient lieu du message qui avait rappelé le superviseur à ce moment-là.
+const CALLED_BACK: &str = "[Willy] You were called back here.";
 
 /// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.
 pub(super) fn prepare_history(history: &[Message]) -> Vec<Message> {

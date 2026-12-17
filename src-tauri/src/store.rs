@@ -104,7 +104,7 @@ impl Store {
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind", "overseer"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -243,11 +243,11 @@ impl Store {
 
     /// Colonnes lues par `row_session`, dans l'ordre.
     const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
-        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from, lead, kind";
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from, lead, kind, overseer";
 
     /// Lit des sessions : `rest` est la suite de la requête, après `FROM sessions`.
     fn select_sessions(c: &Connection, rest: &str, args: impl rusqlite::Params) -> Result<Vec<Session>> {
-        let mut st = c.prepare(&format!("SELECT {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT))?;
+        let mut st = c.prepare(&format!("SELECT {}, {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT, proposals::ASKED_IN))?;
         let rows = st.query_map(args, Self::row_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -268,7 +268,9 @@ impl Store {
             work_ms: r.get(11)?,
             lead: r.get(16)?,
             room: r.get::<_, Option<String>>(17)?.as_deref() == Some(proposals::ROOM),
-            bots: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
+            overseer: r.get::<_, Option<String>>(18)?.and_then(|o| serde_json::from_str(&o).ok()),
+            bots: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
+            asked_in: r.get(20)?,
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
             batch: r.get(14)?,
@@ -315,6 +317,8 @@ impl Store {
             batch: None,
             continued_from: None,
             room,
+            overseer: None,
+            asked_in: None,
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode, kind)
@@ -339,7 +343,7 @@ impl Store {
         Ok(())
     }
 
-    /// Agent CLI qui pilote la session.
+    /// Qui pilote la session.
     pub fn set_supervisor(&self, id: &str, name: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE sessions SET supervisor=?2 WHERE id=?1", params![id, name])?;
         Ok(())

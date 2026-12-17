@@ -322,7 +322,7 @@ fn overrides(writes: bool, servers: &Value, seat: Option<&Seat>) -> Value {
         all["mcp_servers"][desk::SERVER] = json!({
             "url": seat.url,
             "bearer_token_env_var": desk::TOKEN_VAR,
-            // Proposer n'engage à rien : l'utilisateur décide sur la carte.
+            // Les outils du salon ont leurs propres bornes (voir `room::call`).
             "default_tools_approval_mode": "approve",
             // Codex range sinon les outils MCP parmi ceux que le modèle doit aller chercher : il ne voyait pas
             // celui-ci, et passait la demande à un autre bot.

@@ -213,6 +213,10 @@ select {
 /* Focus clavier : visible partout, jamais au clic. Dans la couche base, pour que les
    utilitaires (focus-visible:outline-none…) puissent l'adapter. */
 @layer base {
+  /* Le texte y va à la ligne : sans ça, WebKit laisse une barre de défilement après un changement de zoom. */
+  textarea {
+    overflow-x: hidden;
+  }
   :focus {
     outline: none;
   }
@@ -270,6 +274,18 @@ select {
   & > * + * {
     box-shadow: inset 0 1px var(--color-line);
   }
+}
+/* Place des boutons de la fenêtre (macOS) : posés par tauri.conf.json, centrés à 30px du haut, ils ne
+   grossissent pas avec l'interface (--zoom, hooks/useZoom.ts). À côté d'eux, au-dessous, et la barre repliée. */
+@utility beside-lights {
+  padding-left: calc(4.5rem / var(--zoom, 1));
+  margin-top: max(-0.5rem, calc(1.875rem / var(--zoom, 1) - 1.875rem));
+}
+@utility under-lights {
+  padding-top: calc(2.5rem / var(--zoom, 1));
+}
+@utility w-lights {
+  width: max(3.5rem, calc(3.5rem / var(--zoom, 1)));
 }
 /* Séparateur de menu : 8px de haut, trait au milieu. */
 @utility sep {
@@ -454,7 +470,7 @@ select {
   .md > :is(h1, h2, h3, h4) + * {
     margin-top: 0.25rem;
   }
-  .md > :is(h1, h2, h3, h4) + :is(div, table) {
+  .md > :is(h1, h2, h3, h4) + div {
     margin-top: 0.5rem;
   }
   .md > :is(h1, h2) {
@@ -502,12 +518,26 @@ select {
     padding-left: 1rem;
     color: var(--color-muted);
   }
+  /* Le cadre d'un tableau : trop large, il défile au lieu de couper les mots. */
+  .md .table-frame {
+    @apply frame;
+    width: fit-content;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    overflow-x: auto;
+  }
+  .md hr {
+    @apply rule-t;
+    height: 1px;
+    border: 0;
+  }
+  .md > * + hr,
+  .md > hr + * {
+    margin-top: 1rem;
+  }
   .md table {
     border-collapse: separate;
     border-spacing: 0;
-    @apply frame;
-    border-radius: var(--radius-md);
-    overflow: hidden;
     font-size: 0.75rem;
     line-height: 1rem;
   }
@@ -516,6 +546,9 @@ select {
     @apply rule-b;
     padding: 0.5rem 0.75rem;
     text-align: left;
+    vertical-align: top;
+    /* Pas « anywhere », comme le reste du texte : une colonne étroite se réduirait à quelques lettres. */
+    overflow-wrap: break-word;
   }
   .md th {
     background: var(--color-panel);

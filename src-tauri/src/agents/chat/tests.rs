@@ -447,7 +447,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.local_turn("Écris le lexer", "Voilà. @Faux CLI relis.", "lexer.rs", "x");
         store.set_session_mode(&f.session, "full").unwrap();
         let reader = || Ctx { bot: "faux".into(), writes: false, ..f.ctx() };
-        run_turn(reader(), f.agent.clone(), Cue::Turn { by: Some(crate::bots::ZABRICO.into()) }).await;
+        run_turn(reader(), f.agent.clone(), Cue::Turn { by: crate::rounds::By::Bot(crate::bots::ZABRICO.into()) }).await;
 
         let args = f.log("args.log");
         assert!(args.contains("--tools Read,Grep,Glob,WebFetch,WebSearch --strict-mcp-config"), "{args}");

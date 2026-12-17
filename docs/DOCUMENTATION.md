@@ -199,7 +199,7 @@ cd src-tauri && cargo run -p willy-remote --example phone -- /tmp/faux-telephone
 
 ## L'Assistant
 
-**Assistant**, dans la barre latérale, ouvre l'Assistant ; **Sessions** ou un dossier ouvrent Code. La partie
+**Assistant**, dans la barre latérale, ouvre l'Assistant ; une session d'un dossier ouvre Code. La partie
 choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
 sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
 mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
@@ -386,6 +386,8 @@ de fichier ni ne lance de commande.
   n'ont pas lu le salon : ils n'ont que la demande.
 - **Des nouvelles** arrivent dans le salon quand elle a fini : comment, combien de fichiers modifiés, et
   un clic pour l'ouvrir. Les bots du salon reçoivent aussi ce que chacun y a répondu.
+- **Y revenir** : les sessions lancées du salon se rangent sous lui dans la barre latérale, et leur
+  en-tête porte un bouton **← Salon**.
 - Au plus 5 propositions sans réponse à la fois. « Repartir de zéro », dans le menu « ⋯ » du salon,
   efface la conversation et les propositions ; les sessions lancées restent.
 - Les bots à modèle ont l'outil directement. Claude Code et Codex le reçoivent par un serveur MCP que
@@ -393,6 +395,33 @@ de fichier ni ne lance de commande.
 - Sur le téléphone, le salon se lit et tu peux y écrire ; une session proposée se lance depuis le Mac.
 - Essayé de bout en bout avec Qwen4 sur llama.cpp, puis avec les vrais Claude Code et Codex : chacun
   propose une session, l'un corrige, l'autre relit, et le salon en connaît le résultat.
+
+**Le superviseur d'un salon** : un bot que tu nommes dans la liste des bots du salon, sous la zone de
+saisie. Au lieu de proposer des sessions, il les lance, vérifie ce qu'elles ont donné, les renvoie au
+travail si quelque chose manque, et te fait le bilan. Son nom porte une étoile.
+
+- **Ses limites** : 2 sessions à la fois, et 5 lancements ou relances après chacun de tes messages
+  (Réglages → Bots). Au-delà, il propose la session et t'attend. Ses sessions travaillent toujours sur
+  leur propre branche, jamais en mode Complet ni Yolo, et il ne fusionne rien. Sans git, il ne peut que proposer.
+- **Les demandes d'accord** de ses sessions t'attendent. Une case lui permet d'y répondre pour les
+  commandes ; une commande `git` qui fusionne ou publie une branche, `gh`, une commande qui nomme le vrai
+  dossier du projet (la session a sa copie), un fichier hors du projet, une
+  page du web ou un connecteur restent à toi. Willy reconnaît ces commandes à leur texte : un script qui
+  publierait de lui-même passerait, donc ne coche la case que si tu fais confiance au bot.
+- **Ce qu'il voit** : le salon, et les sessions lancées depuis ce salon. Pas tes autres sessions.
+- **L'arrêter** : « Reprendre la main » dans une session le coupe de celle-ci ; choisir « Personne »
+  dans le salon le coupe de toutes. Il ne relance pas une session que tu viens d'arrêter.
+- Essayé de bout en bout avec Qwen4 : lancement, deux accords donnés, diff relu, bilan. Pas encore avec
+  Claude Code ni Codex dans ce rôle.
+
+**Qui partage quoi** :
+
+| | Ce que chacun en connaît |
+|---|---|
+| Bots d'une même session ou d'un même salon | Tes messages, les réponses de tous, une ligne par outil et les fichiers modifiés. Pas les réflexions ni la sortie complète des outils |
+| Bot sur Claude Code ou Codex | En plus, sa propre mémoire de cette conversation, qu'il garde chez lui |
+| Deux sessions différentes | Rien, même avec le même bot, sauf les fichiers du projet et la fiche du bot |
+| Session lancée du salon | Seulement la demande. Le salon reçoit en retour le résultat et la dernière réponse de chacun |
 
 **Comparer plusieurs bots** : dans une session encore vide d'un projet git, « Comparer » (sous la
 zone de saisie) envoie ta prochaine demande en même temps aux bots que tu choisis, chacun dans sa
@@ -408,7 +437,7 @@ Plusieurs bots dans une session ont été essayés avec le vrai Claude Code et Q
 la fenêtre de Willy. Changer de bot, comparer et garder n'ont été vérifiés que par les tests.
 
 **OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
-place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
+place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
 une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
 
@@ -439,7 +468,7 @@ src/                     Interface React + Tailwind
                          useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss (fermer un menu),
                          useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
                          useSessions, useRoom (sessions proposées), useSessionViews, useAgentEvents, useAgents, useCompare (lots),
-                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
+                         useChanges, useServer, useShortcuts, useZoom, useDevServers (serveurs lancés), useCanvas,
                          usePref (liste et panneau affichés, selon la largeur par défaut)
   components/room/       Le salon : RoomHeader, Proposals (carte, nouvelles), ProposalDialog (retoucher avant de lancer)
   components/session/    Écran de la session ouverte : SessionPane (en-tête, terminal de l'agent), Thread (fil),
@@ -447,8 +476,8 @@ src/                     Interface React + Tailwind
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
-  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
-                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+  components/            Sidebar (Accueil, Assistant, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
+                         Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
                          ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
@@ -480,7 +509,7 @@ src-tauri/src/           Cœur en Rust
                          que chacun en sait de son côté : store/members.rs
   rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
   room.rs                Le salon d'un projet : `propose_session`, lancer la session, en donner des nouvelles ;
-                         room/desk.rs (l'outil pour les bots en CLI), store/proposals.rs (ce qui est gardé)
+                         room/overseer.rs (le superviseur), room/desk.rs (les outils pour les bots en CLI), store/proposals.rs (ce qui est gardé)
   mcp_http.rs            Serveur MCP en HTTP, partagé par room/desk.rs et supervise/
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
@@ -661,6 +690,7 @@ ignore les marges d'un `<select>` nu.
   bouton « Dans une nouvelle session », et le message y part aussitôt.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
   lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
+  ⌘+ et ⌘− grossissent ou réduisent toute l'interface (80 à 150 %), ⌘0 revient à la taille normale ; le choix est gardé.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
 - **Fil lisible** : le texte au premier plan. Tout ce que l'agent fait entre deux phrases tient sur une
   ligne grise, « 2 fichiers lus, 3 commandes », qui se déplie : chaque action, puis son détail. Un
@@ -676,7 +706,7 @@ ignore les marges d'un `<select>` nu.
   session (Environnement ; menu « ⋯ » de l'en-tête),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
   à la fin de chaque tour.
-- **Sessions** : groupées par jour (aujourd'hui, hier, cette semaine, plus ancien) ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+- **Sessions** : dépliées sous leur dossier, les plus récentes d'abord ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
   ouverte, et devient le mode des prochaines sessions.
@@ -786,5 +816,5 @@ Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_
 `real_gemini_…`, `real_bots_…`) : ils envoient quelques messages courts sur ton abonnement. Pour en
 lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
 travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
-salon de bout en bout avec ce seul modèle, sans abonnement ; `real_bots_use_the_room` le fait avec Claude Code et
+salon de bout en bout avec ce seul modèle, sans abonnement, et `real_overseer` en fait son superviseur ; `real_bots_use_the_room` le fait avec Claude Code et
 Codex (sept messages courts environ).

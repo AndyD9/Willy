@@ -7,8 +7,6 @@ export type Panels = ReturnType<typeof usePanels>;
 
 /** Colonnes, panneaux et fenêtres autour de la session ouverte : ce qui est affiché, et leur taille. */
 export function usePanels() {
-  // La liste des sessions se replie d'elle-même quand la fenêtre est étroite.
-  const [showList, toggleList] = usePref("willy.list", "(min-width: 75rem)");
   // Le panneau de la session ne s'ouvre qu'à la demande (menu de l'en-tête) : « not all » ne correspond à aucune largeur.
   const [showPanel, togglePanel] = usePref("willy.panel", "not all");
   const [showTerminal, setShowTerminal] = useState(false);
@@ -23,8 +21,6 @@ export function usePanels() {
   const [diffFile, setDiffFile] = useState<string | null>(null);
 
   return {
-    showList,
-    toggleList,
     showPanel,
     togglePanel,
     showTerminal,

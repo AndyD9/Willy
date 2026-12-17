@@ -19,7 +19,7 @@
       const MAC = { key: "aa", name: "Mac mini du bureau", willy: "0.6.3" };
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, room: false, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, room: false, overseer: null, asked_in: null, ...extra,
       });
       const projects = [
         { id: "meteo", name: "meteo-api", path: "/Users/demo/meteo-api", is_git: true, created_at: now },

@@ -53,17 +53,37 @@ impl Fixture {
     }
 
     async fn idle(&self, session: &str) {
-        self.until("la fin du tour", |s| s.session(session, |s| s.running.is_none() && s.round.queue.is_empty())).await
+        self.until("la fin du tour", |s| !s.session(session, |s| s.is_busy())).await
     }
 
     fn said(&self, session: &str) -> Vec<Message> {
         self.state.store.all_messages(session).unwrap().into_iter().map(|m| m.message).collect()
     }
 
-    fn offer(&self, room: &str, args: Value) -> Result<Proposal> {
+    fn offer(&self, room: &str, mut args: Value) -> Result<Proposal> {
+        crate::tools::validate_args(PROPOSE, &mut args)?;
         let text = propose(&self.state, room, ZABRICO, &args)?;
         let id = text.strip_prefix("[proposal ").and_then(|t| t.split(']').next()).expect(&text);
         self.state.store.proposal(id)
+    }
+}
+
+/// Le superviseur.
+impl Fixture {
+    /// Un salon dont Zabrico est le superviseur.
+    fn overseen(&self, answers: bool) -> String {
+        let room = open(&self.state, &self.project).unwrap().id;
+        overseer::appoint(&self.state, &room, Some(Overseer { bot: ZABRICO.into(), answers })).unwrap();
+        room
+    }
+
+    async fn tool(&self, room: &str, name: &str, args: Value) -> Result<String> {
+        call(&self.state, room, ZABRICO, name, &args).await
+    }
+
+    /// Les sessions du salon, dans l'ordre.
+    fn launched(&self, room: &str) -> Vec<Session> {
+        self.state.store.proposals(room).unwrap().iter().filter_map(|p| p.session.as_ref()).map(|id| self.state.store.session(id).unwrap()).collect()
     }
 }
 
@@ -214,6 +234,8 @@ async fn a_cli_bot_offers_through_its_own_desk() {
     let script = r#"#!/bin/sh
 here="$(dirname "$0")"
 IFS= read -r heard
+printf '%s' "$heard" > "$here/heard.log"
+[ -n "$WILLY_ROOM_TOKEN" ] || { echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; exit; }
 printf '%s\n' "$@" > "$here/args.log"
 printf '%s' "$WILLY_ROOM_TOKEN" > "$here/token.log"
 url="$(printf '%s\n' "$@" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
@@ -255,11 +277,197 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": PROPOSE, "arguments": {"title": "x", "task": "y"}}});
         reqwest::Client::new().post(url).bearer_auth(token).json(&body).send().await.unwrap()
     };
+    // Nommé superviseur, il trouve d'autres outils au même endroit ; et une session menée par un CLI sait qui lui parle.
+    let tools = async || -> String {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        reqwest::Client::new().post(url).bearer_auth(&token).json(&body).send().await.unwrap().text().await.unwrap()
+    };
+    assert!(tools().await.contains(PROPOSE) && !tools().await.contains(overseer::START));
+    overseer::appoint(&f.state, &room.id, Some(Overseer { bot: "faux".into(), answers: false })).unwrap();
+    assert!(!tools().await.contains(PROPOSE) && tools().await.contains(overseer::START) && !tools().await.contains("answer_permission"));
+    let start = json!({"title": "Tests", "task": "Écris les tests.", "keyboard": "Faux CLI"});
+    super::call(&f.state, &room.id, "faux", overseer::START, &start).await.unwrap();
+    let session = f.launched(&room.id)[0].id.clone();
+    f.until("la session", |s| !s.session(&session, |s| s.is_busy())).await;
+    assert!(read("heard.log").contains("[Willy] Faux CLI supervises this session for the user, and writes:"), "{}", read("heard.log"));
+    overseer::appoint(&f.state, &room.id, None).unwrap();
+    f.idle(&room.id).await;
+
     let late: Value = asks(&token).await.json().await.unwrap();
     assert!(late["result"]["isError"] == true && late.to_string().contains("not your turn"), "{late}");
     assert_eq!(asks("autre").await.status(), 401);
     f.state.forget(&room.id);
     assert_eq!(asks(&token).await.status(), 401);
+}
+
+/// Le superviseur lance, se tait, est rappelé à la fin, renvoie au travail, puis conclut. L'utilisateur n'a
+/// écrit qu'une fois.
+#[tokio::test]
+async fn an_overseer_follows_its_sessions_to_the_end() {
+    let mock = MockLlm::start(|req, _| {
+        let has = |name: &str| req["tools"].as_array().into_iter().flatten().any(|t| t["function"]["name"] == name);
+        let messages = req["messages"].as_array().unwrap();
+        let last = messages.last().unwrap();
+        let text = last["content"].as_str().unwrap_or_default();
+        if !has("write_file") {
+            assert!(has(overseer::START) && !has(PROPOSE) && !has("answer_permission"), "ses outils, et pas ceux des autres");
+            assert!(messages[0]["content"].as_str().unwrap().contains("The user made you the overseer"));
+            return match (last["role"] == "tool", text.matches("finished").count()) {
+                (true, _) => Reply::text("C'est parti."),
+                (_, 0) => Reply::call(overseer::START, json!({"title": "Lecture", "task": "Écris lecture.py."})),
+                // Rappelé deux fois : la première, il manque les tests.
+                _ if text.contains("You have 4 starts") => Reply::call("message_session", json!({"session": "lecture", "message": "Il manque les tests."})),
+                _ => Reply::text("Tout est fait."),
+            };
+        }
+        match last["role"] == "tool" {
+            true => Reply::text("Fait."),
+            false => Reply::call("write_file", json!({"path": if text.contains("tests") { "tests.py" } else { "lecture.py" }, "content": "pass\n"})),
+        }
+    })
+    .await;
+    let f = Fixture::new(&mock.url);
+    let room = f.overseen(false);
+    runner::send(&f.state, &room, "Occupe-toi de la lecture.".into()).unwrap();
+    f.until("sa conclusion", |s| s.store.all_messages(&room).unwrap().last().is_some_and(|m| m.message.content == "Tout est fait.")).await;
+
+    let [session] = &f.launched(&room)[..] else { panic!("une seule session") };
+    assert!(session.branch.is_some() && session.supervisor.as_deref() == Some("Zabrico"), "{session:?}");
+    assert_eq!(session.permission_mode.as_deref(), Some("auto"), "jamais Complet, même si l'utilisateur travaille ainsi");
+    assert_eq!(f.state.store.settings().unwrap().permission_mode, "full", "le sien ne change pas");
+    let asked: Vec<_> = f.said(&session.id).into_iter().filter(|m| m.role == "user").map(|m| (m.origin.unwrap(), m.content)).collect();
+    assert_eq!(asked, [("Zabrico".to_string(), "Écris lecture.py.".to_string()), ("Zabrico".to_string(), "Il manque les tests.".to_string())]);
+    let reports: Vec<_> = f.said(&room).into_iter().filter(|m| m.report.is_some()).map(|m| m.content).collect();
+    assert!(reports.len() == 2 && reports[1].contains("2 fichiers modifiés"), "chaque retour se dit : {reports:?}");
+    assert_eq!(f.said(&room).iter().filter(|m| m.is_from_user()).count(), 1);
+    assert_eq!(f.state.session(&room, |s| s.round.launched), 2);
+}
+
+/// Deux sessions à la fois, un nombre de lancements par message, et rien sans branche à soi : au-delà, il
+/// propose, ou attend.
+#[tokio::test]
+async fn an_overseer_has_limits() {
+    let mock = MockLlm::start(|_, _| Reply::text("Fini.")).await;
+    let f = Fixture::new(&mock.url);
+    let room = f.overseen(false);
+    let mut settings = f.state.store.settings().unwrap();
+    (settings.overseer_sessions, settings.overseer_launches) = (1, 2);
+    f.state.store.save_settings(&settings).unwrap();
+    let start = |title: &str| json!({"title": title, "task": "Fais."});
+
+    assert!(f.tool(&room, overseer::START, start("A")).await.unwrap().contains("on branch"));
+    let a = f.launched(&room)[0].id.clone();
+    f.idle(&a).await;
+    // Elle retravaille : pas de place pour une autre.
+    f.state.session(&a, |s| s.running = Some(Default::default()));
+    let full = format!("{:#}", f.tool(&room, overseer::START, start("B")).await.unwrap_err());
+    assert!(full.contains("most allowed at a time"), "{full}");
+    f.state.session(&a, |s| s.running = None);
+    assert!(f.tool(&room, "message_session", json!({"session": a, "message": "Encore."})).await.unwrap().contains("back at work"));
+    f.idle(&a).await;
+
+    let over = f.tool(&room, overseer::START, start("C")).await.unwrap();
+    assert!(over.contains("waits for them") && over.contains("Nothing has started"), "{over}");
+    assert!(f.tool(&room, "message_session", json!({"session": a, "message": "Encore."})).await.is_err());
+    assert_eq!((f.launched(&room).len(), f.state.store.proposals(&room).unwrap()[1].state), (1, Choice::Open));
+    // Un message de l'utilisateur lui en redonne.
+    f.idle(&room).await;
+    runner::send(&f.state, &room, "Continue.".into()).unwrap();
+    f.idle(&room).await;
+    assert!(f.tool(&room, overseer::START, start("D")).await.unwrap().contains("on branch"));
+
+    // Sans git, une session n'aurait pas sa propre branche : elle attend l'utilisateur.
+    std::fs::remove_dir_all(f.repo().join(".git")).unwrap();
+    let alone = f.tool(&room, overseer::START, start("E")).await.unwrap();
+    assert!(alone.contains("not under git"), "{alone}");
+}
+
+/// L'utilisateur reprend une session, ou change de superviseur : celui-ci ne peut plus que la lire. Les
+/// sessions du projet qui ne viennent pas du salon ne sont pas pour lui.
+#[tokio::test]
+async fn an_overseer_only_acts_on_its_own_sessions() {
+    let mock = MockLlm::start(|_, _| Reply::text("Fini.")).await;
+    let f = Fixture::new(&mock.url);
+    let private = f.state.store.create_session(&f.project).unwrap().id;
+    let room = f.overseen(false);
+    f.tool(&room, overseer::START, json!({"title": "A", "task": "Fais."})).await.unwrap();
+    let a = f.launched(&room)[0].id.clone();
+    f.until("des nouvelles", |s| s.store.proposals(&room).unwrap()[0].outcome.is_some()).await;
+    f.idle(&room).await;
+    let refused = async |name: &str, session: &str| format!("{:#}", f.tool(&room, name, json!({"session": session, "message": "x"})).await.unwrap_err());
+    assert!(refused("read_session", &private).await.contains("no session"));
+    assert!(f.tool(&room, "list_sessions", json!({})).await.unwrap().starts_with(&format!("- {a} — \"A\" — Zabrico writes — finished")));
+
+    crate::supervise::set_active(&f.state, &a, false).unwrap();
+    assert!(refused("message_session", &a).await.contains("took this session back"));
+    assert!(f.tool(&room, "read_session", json!({"session": "a"})).await.unwrap().contains("model: Fini."));
+    crate::supervise::set_active(&f.state, &a, true).unwrap();
+    assert!(f.tool(&room, "stop_session", json!({"session": a})).await.is_ok());
+
+    // L'utilisateur l'arrête : le salon l'apprend, mais lui n'est pas rappelé.
+    settled(&f.state, &a, Outcome::Stopped);
+    f.until("la nouvelle", |s| s.store.all_messages(&room).unwrap().last().unwrap().message.content.contains("Interrompue")).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!f.state.session(&room, |s| s.is_busy()) && f.said(&room).last().unwrap().report.is_some());
+
+    // Un autre superviseur : Zabrico redevient un bot comme les autres.
+    overseer::appoint(&f.state, &room, Some(Overseer { bot: ZANDOLI.into(), answers: false })).unwrap();
+    assert!(f.state.store.session(&a).unwrap().supervision_off);
+    assert!(f.tool(&room, overseer::START, json!({"title": "B", "task": "Fais."})).await.unwrap_err().to_string().contains("unknown tool"));
+    assert!(f.tool(&room, PROPOSE, json!({"title": "B", "task": "Fais."})).await.is_ok());
+    // Parti du salon, plus personne ne supervise.
+    f.state.store.dismiss(&room, ZANDOLI).unwrap();
+    assert!(overseer::current(&f.state, &room).is_none());
+    assert!(overseer::appoint(&f.state, &room, Some(Overseer { bot: ZANDOLI.into(), answers: false })).is_err());
+}
+
+/// Les commandes d'une session attendent l'utilisateur, sauf s'il a laissé le superviseur répondre ; et une
+/// fusion l'attend toujours.
+#[tokio::test]
+async fn an_overseer_answers_only_when_allowed() {
+    let mock = MockLlm::start(|req, _| {
+        let has = |name: &str| req["tools"].as_array().into_iter().flatten().any(|t| t["function"]["name"] == name);
+        let last = req["messages"].as_array().unwrap().last().unwrap();
+        let text = last["content"].as_str().unwrap_or_default();
+        if has("write_file") {
+            let command = if text.contains("Fusionne") { "cd .. && git merge main" } else { "echo ok" };
+            return if last["role"] == "tool" { Reply::text("Fait.") } else { Reply::call("bash", json!({"command": command})) };
+        }
+        match text.split("- request ").nth(1) {
+            Some(asked) if has("answer_permission") && !asked.contains("for the user to answer") => Reply::call(
+                "answer_permission",
+                json!({"session": "Essai", "request_id": asked.split(' ').next().unwrap(), "decision": "allow"}),
+            ),
+            _ => Reply::text("Noté."),
+        }
+    })
+    .await;
+    let f = Fixture::new(&mock.url);
+    let room = f.overseen(false);
+    f.tool(&room, overseer::START, json!({"title": "Essai", "task": "Lance-le."})).await.unwrap();
+    let id = f.launched(&room)[0].id.clone();
+    f.until("la demande", |s| !s.feed.asks(&id).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(f.said(&room).is_empty(), "il n'est pas dérangé pour ce qui n'est pas à lui");
+    let request = f.state.feed.asks(&id)[0].clone();
+    let answer = |request: &str| json!({"session": id, "request_id": request, "decision": "allow"});
+    assert!(f.tool(&room, "answer_permission", answer(&request)).await.unwrap_err().to_string().contains("unknown tool"));
+    assert!(f.state.answer(&request, crate::state::Decision::from_user(crate::state::Verdict::Allow)));
+    f.idle(&id).await;
+
+    overseer::appoint(&f.state, &room, Some(Overseer { bot: ZABRICO.into(), answers: true })).unwrap();
+    f.tool(&room, "message_session", json!({"session": id, "message": "Encore une fois."})).await.unwrap();
+    f.until("sa réponse", |s| s.store.all_messages(&room).unwrap().iter().any(|m| m.message.content == "Answered: allow.")).await;
+    f.idle(&id).await;
+
+    f.tool(&room, "message_session", json!({"session": id, "message": "Fusionne."})).await.unwrap();
+    f.until("la fusion", |s| !s.feed.asks(&id).is_empty()).await;
+    let merge = f.state.feed.asks(&id)[0].clone();
+    assert!(f.tool(&room, "answer_permission", answer(&merge)).await.unwrap_err().to_string().contains("only the user"));
+    f.idle(&room).await;
+    assert_eq!(f.state.feed.asks(&id), [merge], "elle attend l'utilisateur");
+    runner::cancel(&f.state, &id);
+    f.idle(&id).await;
 }
 
 /// Pour les essais avec de vrais modèles : un fichier qui a un bug, et des tours qui durent.
@@ -280,7 +488,7 @@ impl Fixture {
     async fn settle(&self, session: &str, from: usize) {
         for _ in 0..1200 {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            if self.state.session(session, |s| s.running.is_none() && s.round.queue.is_empty()) {
+            if !self.state.session(session, |s| s.is_busy()) {
                 for m in &self.said(session)[from..] {
                     let calls: Vec<String> = m.tool_calls.iter().map(|c| format!("{} {}", c.name, c.arguments)).collect();
                     println!("[{} {}] {} {}", m.role, m.bot.as_deref().unwrap_or_default(), clip(&m.content, 600), calls.join(" | "));
@@ -383,4 +591,35 @@ async fn real_bots_use_the_room() {
     assert_eq!((done.outcome, done.files), (Some(Outcome::Done), Some(1)));
     f.ask(&room, "@Pélikan sans lire de fichier : la moyenne est-elle corrigée ? Une phrase.").await;
     assert_eq!(store.proposals(&room).unwrap().len(), 2);
+}
+
+/// Le superviseur avec le vrai modèle local : d'une seule demande, il lance, vérifie et rend compte.
+/// `cargo test real_overseer -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "vrai modèle"]
+async fn real_overseer() {
+    let f = Fixture::with_a_bug(test_settings());
+    let room = f.overseen(true);
+    runner::send(&f.state, &room, "moyenne([2, 4]) dans calc.py donne 6. Occupe-toi de la corriger, et vérifie que c'est bon.".into()).unwrap();
+    // Plus rien ne bouge nulle part pendant quelques secondes : il a fini.
+    let mut quiet = 0;
+    while quiet < 10 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let busy = f.state.session(&room, |s| s.is_busy()) || f.launched(&room).iter().any(|s| f.state.session(&s.id, |s| s.is_busy()));
+        quiet = if busy { 0 } else { quiet + 1 };
+    }
+    for session in f.launched(&room) {
+        println!("\n=== {} ({:?})", session.title, session.permission_mode);
+        f.settle(&session.id, 0).await;
+    }
+    println!("\n=== salon");
+    f.settle(&room, 0).await;
+    let said = f.said(&room);
+    assert!(said.iter().any(|m| m.report.is_some()), "la session a fini");
+    let last = said.last().unwrap();
+    assert!(last.role == "assistant" && !last.content.trim().is_empty(), "il conclut");
+    let first = &f.launched(&room)[0];
+    let fixed = std::fs::read_to_string(PathBuf::from(first.worktree.as_ref().unwrap()).join("calc.py")).unwrap();
+    assert!(!fixed.contains("- 1)"), "{fixed}");
+    assert!(git(&f.repo(), &["status", "--porcelain"]).unwrap().trim().is_empty(), "rien ne change dans le projet");
 }

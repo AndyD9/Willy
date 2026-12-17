@@ -7,7 +7,10 @@ les bots. Étape 3 (Codex) codée et essayée avec le vrai Codex 0.177 sur un ab
 (`real_codex_reads_then_writes`). Étape 4 (fournisseurs en ligne)
 codée, vérifiée avec les listes publiques de Venice et d'OpenRouter, pas encore avec une vraie clé. Étape 5 (salon)
 codée, essayée de bout en bout avec Qwen4 (`real_room`), puis avec les vrais Claude Code et Codex
-(`real_bots_use_the_room`), pas encore dans la fenêtre. Étape 6 à faire. Écart avec le plan :
+(`real_bots_use_the_room`) et dans la fenêtre. Étape 6
+(superviseur) codée, essayée de bout en bout avec Qwen4 (`real_overseer`), puis dans la fenêtre avec un modèle local, pas
+encore avec Claude Code ou Codex dans ce rôle. Cet essai a montré un bot qui copiait son fichier dans le vrai dossier du
+projet : une commande qui nomme ce dossier revient maintenant toujours à l'utilisateur. Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée
@@ -141,6 +144,8 @@ Le plan d'origine :
 - Il lance et suit seul, et il est réveillé à la fin d'une session. **Garde-fous** : 2 sessions à la fois, 5 lancements par message de ta part (réglables), sessions toujours isolées, jamais les modes Complet et Yolo, jamais de fusion de branche.
 - Les commandes shell attendent **ton** accord par défaut. Une case lui permet d'y répondre à ta place.
 - « Reprendre la main » existe déjà (`supervise::set_active`) et l'arrête.
+
+**Choix faits en codant** : il ne lit que les sessions lancées depuis ce salon, pas tout le projet (un bot en ligne n'a pas à lire tes autres conversations). Une relance compte comme un lancement. Au-delà des limites, ou sans git, `start_session` devient une simple proposition. Même autorisé à répondre, il te laisse les fusions, les publications et tout ce qui n'est pas une commande.
 
 ## Risques
 

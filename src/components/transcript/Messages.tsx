@@ -1,7 +1,7 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState, type ReactNode } from "react";
 import { proposedBy, type Block } from "../../blocks";
-import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner } from "../icons";
+import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner, Star } from "../icons";
 import { ProposalCard, ReportRow } from "../room/Proposals";
 import { ReasoningLine, ReasoningText } from "./Reasoning";
 import { Actions } from "./actions";
@@ -11,7 +11,7 @@ import { PermissionCard } from "./Permission";
 import { SubAgent } from "./ActionLines";
 import { Pictures } from "./ToolImages";
 import { mentions } from "../../mentions";
-import { SpeakerBadge, useCitable, useSpeakerOf } from "../../speaker";
+import { SpeakerBadge, useCitable, useIsOverseer, useSpeakerOf } from "../../speaker";
 
 /** Action sur un message, en icône sous celui-ci : son nom est dans l'infobulle. */
 function IconAction({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
@@ -213,10 +213,16 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
  */
 export function BotHeader({ bot }: { bot: string | null }) {
   const speaker = useSpeakerOf(bot);
+  const overseer = useIsOverseer(bot);
   return (
     <div className="flex items-center gap-3">
       <SpeakerBadge speaker={speaker} />
       <span className="text-sm font-semibold">{speaker.name}</span>
+      {overseer && (
+        <span className="inline-flex items-center gap-1 text-xs text-muted">
+          <Star className="size-3" /> superviseur
+        </span>
+      )}
     </div>
   );
 }

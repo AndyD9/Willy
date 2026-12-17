@@ -1,18 +1,18 @@
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
+import type { Folds } from "../hooks/useFolds";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
 import { BotFace } from "../speaker";
 import { APP_NAME } from "../appId";
-import { awaitsYou } from "../appHelpers";
-import { Dots } from "./Dots";
 import { isMac, MOD } from "./Kbd";
-import { FOLDER_DOTS } from "./SessionsColumn";
+import { Activity, FOLDER_DOTS, SessionList, type SessionRows } from "./SessionList";
 import {
   Bot,
   Branch,
   Chat,
+  Chevron,
   Chip,
   Eye,
   Folder,
@@ -53,26 +53,22 @@ interface Props {
   space: Space;
   /** L'Assistant est possible ici : sans lui, Willy n'a que Code. */
   assistant: boolean;
-  /** Dossier choisi dans la liste des sessions (la liste ne montre alors que lui). */
-  folder: string | null;
   projects: Project[];
   /** Sans les salons, qui ont leur ligne. */
   sessions: Record<string, Session[]>;
   /** Le salon de chaque projet, s'il a déjà été ouvert. */
   rooms: Record<string, Session>;
-  activeSession: string | null;
-  /** Sessions où l'on demande un accord ou une réponse. */
-  waiting: Set<string>;
-  /** Sessions qui ont fini un tour pas encore vu. */
-  unread: Set<string>;
-  /** Sessions où quelqu'un travaille en ce moment. */
-  running: Set<string>;
+  /** Les lignes de sessions : ce qui s'y passe, et ce qu'on peut y faire. */
+  rows: SessionRows;
+  /** Ce qui est déplié. */
+  folds: Folds;
   /** Qui peut mener une nouvelle session, à part le bot par défaut. */
   leads: LeadChoice[];
   onHome: () => void;
-  onSessions: () => void;
   onAssistant: () => void;
-  onFolder: (projectId: string) => void;
+  /** Le bouton du haut : une session, ou une conversation dans l'Assistant. */
+  newLabel: string;
+  onNew: () => void;
   onRoom: (projectId: string) => void;
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
@@ -161,47 +157,54 @@ function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadCho
   );
 }
 
-/**
- * Ce qui se passe dans ces sessions : trois points verts quand l'une travaille, jaunes quand l'une
- * attend l'utilisateur ; un point jaune fixe pour une réponse pas encore lue. Rien sinon.
- */
-function Activity({ list, p, className = "" }: { list: Session[]; p: Props; className?: string }) {
-  const others = list.filter((s) => !awaitsYou(s, p.waiting, p.unread));
-  const waits = list.length - others.length;
-  const busy = others.filter((s) => p.running.has(s.id)).length;
-  const unread = others.some((s) => p.unread.has(s.id));
-  if (waits + busy === 0 && !unread) return null;
-  const sessions = (n: number) => (n === 1 ? "1 session" : `${n} sessions`);
-  const label = [waits > 0 && `${sessions(waits)} en attente de ta réponse`, busy > 0 && `${sessions(busy)} en cours`].filter(Boolean).join(", ");
+/** Le bouton qui déplie ou replie une ligne. */
+function Fold({ open, name, onToggle }: { open: boolean; name: string; onToggle: () => void }) {
+  const label = `${open ? "Replier" : "Déplier"} ${name}`;
   return (
-    <span className={`flex items-center gap-1 ${className}`}>
-      {unread && <span role="img" className="mark bg-accent" aria-label="Une réponse à lire" title="Une réponse à lire" />}
-      {waits + busy > 0 && <Dots size="small" tone={waits > 0 ? "waiting" : "working"} label={label} />}
-    </span>
-  );
-}
-
-/** Le salon d'un projet, sous son dossier. */
-function RoomRow({ proj, p }: { proj: Project; p: Props }) {
-  const room = p.rooms[proj.id];
-  return (
-    <button className="nav pl-10" aria-current={inRoom(p, proj.id) ? "page" : undefined} title={`Salon de ${proj.name} : discuter du projet avec tes bots`} onClick={() => p.onRoom(proj.id)}>
-      <Room className="text-faint" />
-      <span className="flex-1 truncate">Salon</span>
-      {room && <Activity list={[room]} p={p} />}
+    <button className="btn-icon btn-icon-sm" aria-expanded={open} aria-label={label} title={label} onClick={onToggle}>
+      <Chevron open={open} />
     </button>
   );
 }
 
-const inRoom = (p: Props, projectId: string) => p.page === "sessions" && !!p.activeSession && p.rooms[projectId]?.id === p.activeSession;
+/** Le salon d'un projet, et les sessions qui en sont parties. */
+function RoomRows({ proj, asked, p }: { proj: Project; asked: Session[]; p: Props }) {
+  const room = p.rooms[proj.id];
+  const open = !!room && p.folds.isOpen(room.id);
+  return (
+    <>
+      <div className="relative">
+        <button
+          className={`nav h-8 gap-2 pl-6 ${asked.length ? "pr-10" : ""}`}
+          aria-current={room && room.id === p.rows.shown ? "page" : undefined}
+          title={`Salon de ${proj.name} : discuter du projet avec tes bots`}
+          onClick={() => p.onRoom(proj.id)}
+        >
+          <Room className="text-faint" />
+          <span className="flex-1 truncate">Salon</span>
+          {room && <Activity list={open ? [room] : [room, ...asked]} rows={p.rows} />}
+        </button>
+        {room && asked.length > 0 && (
+          <span className="absolute right-1 inset-y-0 flex items-center">
+            <Fold open={open} name="les sessions du salon" onToggle={() => p.folds.toggle(room.id)} />
+          </span>
+        )}
+      </div>
+      {open && <SessionList list={asked} rows={p.rows} depth="room" />}
+    </>
+  );
+}
 
-/** Un dossier de la section Dossiers : il filtre la liste des sessions ; au survol, ses actions. */
-function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; collapsed: boolean; dot: string }) {
+/** Un dossier : un clic le déplie sur son salon et ses sessions ; au survol, ses actions. */
+function FolderRow({ proj, p, collapsed, dot, onExpand }: { proj: Project; p: Props; collapsed: boolean; dot: string; onExpand: () => void }) {
   const [menu, setMenu] = useState<"new" | "more" | null>(null);
   const list = p.sessions[proj.id] ?? [];
   const room = p.rooms[proj.id];
-  const chosen = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
-  const current = chosen && !inRoom(p, proj.id);
+  const everything = room ? [...list, room] : list;
+  const asked = room ? list.filter((s) => s.asked_in === room.id) : [];
+  const open = !collapsed && p.folds.isOpen(proj.id);
+  // Replié, il tient la place de la session affichée.
+  const current = !open && everything.some((s) => s.id === p.rows.shown);
 
   const row = useRef<HTMLDivElement>(null);
   useDismiss(menu !== null, row, () => setMenu(null));
@@ -214,85 +217,103 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
     proj.is_git || p.leads.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
 
   return (
-    <div ref={row} className="group relative">
-      <button
-        className="nav relative group-hover:pr-16 group-has-[:focus-visible]:pr-16 group-has-[[aria-expanded=true]]:pr-16"
-        aria-current={current ? "page" : undefined}
-        title={proj.path}
-        onClick={() => {
-          setMenu(null);
-          p.onFolder(proj.id);
-        }}
-      >
-        {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
-        {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
-        {collapsed && <Activity list={room ? [...list, room] : list} p={p} className={UNDER} />}
+    <div role="group" aria-label={proj.name} className="flex flex-col">
+      <div ref={row} className="group relative">
+        <button
+          className="nav relative group-hover:pr-16 group-has-[:focus-visible]:pr-16 group-has-[[aria-haspopup][aria-expanded=true]]:pr-16"
+          aria-current={current ? "page" : undefined}
+          aria-expanded={open}
+          title={proj.path}
+          onClick={() => {
+            setMenu(null);
+            if (collapsed) {
+              onExpand();
+              p.folds.unfold(proj.id);
+            } else p.folds.toggle(proj.id);
+          }}
+        >
+          {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
+          {!collapsed && (
+            <span className="flex-1 min-w-0 flex items-center gap-1">
+              <span className="truncate">{proj.name}</span>
+              <Chevron open={open} className="shrink-0 text-faint" />
+            </span>
+          )}
+          {collapsed && <Activity list={everything} rows={p.rows} className={UNDER} />}
+          {/* Déplié, chaque session dit elle-même ce qui s'y passe. */}
+          {!collapsed && !open && (
+            <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden group-has-[[aria-haspopup][aria-expanded=true]]:hidden">
+              <Activity list={everything} rows={p.rows} />
+              {list.length > 0 && list.length}
+            </span>
+          )}
+        </button>
         {!collapsed && (
-          <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden group-has-[[aria-expanded=true]]:hidden">
-            <Activity list={list} p={p} />
-            {list.length > 0 && list.length}
-          </span>
+          <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+            <button
+              title="Plus d'actions"
+              aria-label={`Actions pour ${proj.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menu === "more"}
+              className="btn-icon"
+              onClick={() => setMenu(menu === "more" ? null : "more")}
+            >
+              <More />
+            </button>
+            <button
+              title="Nouvelle session"
+              aria-label={`Nouvelle session dans ${proj.name}`}
+              aria-haspopup={proj.is_git || p.leads.length > 0 ? "menu" : undefined}
+              aria-expanded={proj.is_git || p.leads.length > 0 ? menu === "new" : undefined}
+              className="btn-icon"
+              onClick={newSession}
+            >
+              <Plus />
+            </button>
+          </div>
         )}
-      </button>
-      {!collapsed && (
-        <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-          <button
-            title="Plus d'actions"
-            aria-label={`Actions pour ${proj.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menu === "more"}
-            className="btn-icon"
-            onClick={() => setMenu(menu === "more" ? null : "more")}
-          >
-            <More />
-          </button>
-          <button
-            title="Nouvelle session"
-            aria-label={`Nouvelle session dans ${proj.name}`}
-            aria-haspopup={proj.is_git || p.leads.length > 0 ? "menu" : undefined}
-            aria-expanded={proj.is_git || p.leads.length > 0 ? menu === "new" : undefined}
-            className="btn-icon"
-            onClick={newSession}
-          >
-            <Plus />
-          </button>
-        </div>
-      )}
-      {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} />}
-      {menu === "more" && (
-        <SideMenu className="w-56">
-          <button
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              setMenu(null);
-              p.onRevealProject(proj);
-            }}
-          >
-            <Eye /> Afficher dans le Finder
-          </button>
-          <button
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              setMenu(null);
-              p.onRoom(proj.id);
-            }}
-          >
-            <Room /> Ouvrir le salon
-          </button>
-          <div className="sep" />
-          <button
-            role="menuitem"
-            className="menu-item text-bad hover:bg-bad/10"
-            onClick={() => {
-              setMenu(null);
-              p.onRemoveProject(proj);
-            }}
-          >
-            <Trash /> Retirer de Willy…
-          </button>
-        </SideMenu>
+        {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} />}
+        {menu === "more" && (
+          <SideMenu className="w-56">
+            <button
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setMenu(null);
+                p.onRevealProject(proj);
+              }}
+            >
+              <Eye /> Afficher dans le Finder
+            </button>
+            <button
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setMenu(null);
+                p.onRoom(proj.id);
+              }}
+            >
+              <Room /> Ouvrir le salon
+            </button>
+            <div className="sep" />
+            <button
+              role="menuitem"
+              className="menu-item text-bad hover:bg-bad/10"
+              onClick={() => {
+                setMenu(null);
+                p.onRemoveProject(proj);
+              }}
+            >
+              <Trash /> Retirer de Willy…
+            </button>
+          </SideMenu>
+        )}
+      </div>
+      {open && (
+        <>
+          <RoomRows proj={proj} asked={asked} p={p} />
+          <SessionList list={list.filter((s) => !asked.includes(s))} rows={p.rows} depth="folder" />
+        </>
       )}
     </div>
   );
@@ -330,27 +351,26 @@ function ServerCard({ server, collapsed, onOpen, onRetry }: { server: ServerStat
   );
 }
 
-/** Barre latérale : la marque, le serveur, la navigation (accueil, sessions, dossiers, outils), les réglages et le modèle. */
+/** Barre latérale : la marque, le serveur, la navigation (accueil, Assistant, dossiers et leurs sessions, outils), les réglages et le modèle. */
 export function Sidebar(p: Props) {
   const [collapsed, setCollapsedState] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "1");
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
     localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
   };
-  const work = p.projects.flatMap((proj) => p.sessions[proj.id] ?? []);
   const chats = p.sessions[ASSISTANT_PROJECT] ?? [];
-  const inSessions = p.page === "sessions";
+  const inAssistant = p.page === "sessions" && p.space === "assistant";
+  const chatsOpen = !collapsed && p.folds.isOpen(ASSISTANT_PROJECT);
+  // Le titre se change dans sa ligne : il faut qu'on la voie.
+  const { renaming } = p.rows;
+  useEffect(() => {
+    const s = renaming && Object.values(p.sessions).flat().find((s) => s.id === renaming);
+    if (!s) return;
+    setCollapsed(false);
+    p.folds.unfold(s.project_id, ...(s.asked_in ? [s.asked_in] : []));
+  }, [renaming]);
   const tool = p.page === "settings" && TOOLS.some((t) => t.tab === p.settingsTab) ? p.settingsTab : null;
   const label = (text: string) => !collapsed && <span className="flex-1 truncate">{text}</span>;
-  const count = (list: Session[]) =>
-    collapsed ? (
-      <Activity list={list} p={p} className={UNDER} />
-    ) : (
-      <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal">
-        <Activity list={list} p={p} />
-        {list.length > 0 && list.length}
-      </span>
-    );
   const heading = (text: string, action?: ReactNode) =>
     collapsed ? (
       <div className="sep my-1" />
@@ -362,11 +382,11 @@ export function Sidebar(p: Props) {
     );
 
   return (
-    <aside className={`${collapsed ? "w-14" : "w-62"} shrink-0 h-full flex flex-col gap-1 overflow-y-auto overflow-x-hidden`}>
+    <aside className={`${collapsed ? (isMac ? "w-lights" : "w-14") : "w-68"} shrink-0 h-full flex flex-col gap-1`}>
       {/* Zone de déplacement de la fenêtre ; sur macOS, les boutons de la fenêtre sont posés à gauche. */}
       <div
         data-tauri-drag-region
-        className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? "flex-col pt-10" : `h-12 ${isMac ? "pl-18" : "pl-2"}`}`}
+        className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? `flex-col ${isMac ? "under-lights" : "pt-2"}` : `h-12 ${isMac ? "beside-lights" : "pl-2"}`}`}
       >
         <span data-tauri-drag-region className="brand size-8 rounded-md text-sm" aria-hidden="true">
           W
@@ -391,32 +411,39 @@ export function Sidebar(p: Props) {
 
       {p.server && <ServerCard server={p.server} collapsed={collapsed} onOpen={p.onOpenSettings} onRetry={p.onRetryServer} />}
 
-      <nav aria-label="Navigation" className="mt-3 flex flex-col gap-1">
+      <nav aria-label="Navigation" className="mt-3 flex-1 min-h-0 flex flex-col gap-1 overflow-y-auto overflow-x-hidden *:shrink-0">
+        <button className="nav" onClick={p.onNew} title={`${p.newLabel} (${MOD}N)`}>
+          <Plus className="text-faint" />
+          {label(p.newLabel)}
+        </button>
         <button className="nav" aria-current={p.page === "home" ? "page" : undefined} onClick={p.onHome} title="Accueil">
           <Home className="text-faint" />
           {label("Accueil")}
         </button>
-        <button
-          className="nav relative"
-          aria-current={inSessions && p.space === "code" && !p.folder && !Object.keys(p.rooms).some((id) => inRoom(p, id)) ? "page" : undefined}
-          onClick={p.onSessions}
-          title="Sessions : l'agent travaille dans tes dossiers"
-        >
-          <Chat className="text-faint" />
-          {label("Sessions")}
-          {count(work)}
-        </button>
         {p.assistant && (
-          <button
-            className="nav relative"
-            aria-current={inSessions && p.space === "assistant" ? "page" : undefined}
-            onClick={p.onAssistant}
-            title="Assistant : un chat pour le quotidien, l'agent travaille dans sa machine"
-          >
-            <Bot className="text-faint" />
-            {label("Assistant")}
-            {count(chats)}
-          </button>
+          <div className="flex flex-col">
+            <div className="relative">
+              <button
+                className={`nav relative ${!collapsed && chats.length > 0 ? "pr-10" : ""}`}
+                aria-current={inAssistant && !(chatsOpen && p.rows.shown) ? "page" : undefined}
+                onClick={() => {
+                  p.folds.unfold(ASSISTANT_PROJECT);
+                  p.onAssistant();
+                }}
+                title="Assistant : un chat pour le quotidien, l'agent travaille dans sa machine"
+              >
+                <Bot className="text-faint" />
+                {label("Assistant")}
+                {!chatsOpen && <Activity list={chats} rows={p.rows} className={collapsed ? UNDER : ""} />}
+              </button>
+              {!collapsed && chats.length > 0 && (
+                <span className="absolute right-1 inset-y-0 flex items-center">
+                  <Fold open={chatsOpen} name="les conversations de l'Assistant" onToggle={() => p.folds.toggle(ASSISTANT_PROJECT)} />
+                </span>
+              )}
+            </div>
+            {chatsOpen && <SessionList list={chats} rows={p.rows} depth="folder" />}
+          </div>
         )}
 
         {heading(
@@ -426,10 +453,7 @@ export function Sidebar(p: Props) {
           </button>,
         )}
         {p.projects.map((proj, i) => (
-          <Fragment key={proj.id}>
-            <FolderRow proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} />
-            {!collapsed && (p.rooms[proj.id] || p.folder === proj.id) && <RoomRow proj={proj} p={p} />}
-          </Fragment>
+          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} onExpand={() => setCollapsed(false)} />
         ))}
         {(collapsed || p.projects.length === 0) && (
           <button className="nav text-faint" onClick={p.onAddProject} title="Ajouter un dossier">
@@ -453,7 +477,6 @@ export function Sidebar(p: Props) {
         ))}
       </nav>
 
-      <div className="flex-1 min-h-6" />
       {!collapsed && p.notice}
       {/* Fenêtre basse : la jauge laisse la place au modèle ; le compteur reste sous la zone de saisie. */}
       {!collapsed && p.context && <div className="[@media(max-height:47.5rem)]:hidden">{p.context}</div>}

@@ -32,7 +32,7 @@ export function SessionInput(p: Props) {
   const conversation: Members | null = chat
     ? null
     : {
-        ...{ room, lead, others, present: members, missing: absent.filter((b) => !others.includes(b)) },
+        ...{ room, lead, others, present: members, overseer: room ? session.overseer : null, missing: absent.filter((b) => !others.includes(b)) },
         // Un agent en terminal ne peut prendre qu'une conversation encore vide.
         terminals: open.empty && !room ? terminalAgents(p.agents.agents) : [],
         aiOf: (bot) => aiOf(bot, settings, p.agents.agents),
@@ -45,6 +45,8 @@ export function SessionInput(p: Props) {
         onInvite: engine.invite,
         onDismiss: engine.dismiss,
         onLead: engine.setLead,
+        limits: { sessions: settings?.overseer_sessions ?? 0, launches: settings?.overseer_launches ?? 0 },
+        onOverseer: engine.setOverseer,
         onTerminal: agent && !room ? () => engine.setInTerminal(session.id, true) : undefined,
       };
   return (

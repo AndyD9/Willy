@@ -383,7 +383,7 @@ export function Composer({
           <button title="Joindre des fichiers" aria-label="Joindre des fichiers" className="btn-icon size-10 rounded-md" onClick={attachFiles}>
             <Paperclip />
           </button>
-          <div className="order-first basis-full @md:order-none @md:basis-0 grow min-w-0 flex flex-wrap @md:flex-nowrap items-center gap-2">{footer}</div>
+          <div className="order-first basis-full @md:order-none @md:basis-0 grow min-w-0 flex flex-wrap @2xl:flex-nowrap items-center gap-2">{footer}</div>
           {running ? (
             <button title="Interrompre (Échap)" aria-label="Interrompre" className="btn btn-on size-10 px-0" onClick={onStop}>
               <Stop />

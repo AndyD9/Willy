@@ -133,6 +133,16 @@ export function splitRooms(sessions: Record<string, Session[]>) {
   return { work, rooms };
 }
 
+/**
+ * Les `max` sessions les plus récentes, et toutes celles que `keep` retient (ouverte, au travail…), la plus
+ * récente en tête. `hidden` : combien restent de côté.
+ */
+export function shortList(list: Session[], max: number, keep: (s: Session) => boolean) {
+  const sorted = [...list].sort((a, b) => b.updated_at - a.updated_at);
+  const shown = sorted.filter((s, i) => i < max || keep(s));
+  return { shown, hidden: sorted.length - shown.length };
+}
+
 /** Titre d'une session, pour les notifications. */
 export function sessionTitle(sessions: Record<string, Session[]>, sessionId: string) {
   return findSession(sessions, sessionId)?.title ?? "Willy";

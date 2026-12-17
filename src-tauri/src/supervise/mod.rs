@@ -4,7 +4,7 @@
 //!
 //! - `journal.rs` : événements de chaque session, condensés pour le superviseur ;
 //! - `server.rs` : le jeton et les clients, sur le serveur de `mcp_http.rs` ;
-//! - `tools.rs` : les outils `willy_*` ;
+//! - `tools.rs` : les outils `willy_*`, dont se sert aussi le superviseur d'un salon (`room/overseer.rs`) ;
 //! - `bridge.rs` : `willy mcp`, le même serveur en stdio pour les apps qui lancent leurs serveurs.
 
 pub mod bridge;
@@ -12,7 +12,7 @@ mod journal;
 mod server;
 #[cfg(test)]
 mod tests;
-mod tools;
+pub mod tools;
 
 pub use journal::Journal;
 

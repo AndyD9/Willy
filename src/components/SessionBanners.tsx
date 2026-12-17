@@ -10,7 +10,7 @@ import { useSpeaker } from "../speaker";
 import { useOnScreen } from "../hooks/useOnScreen";
 
 /**
- * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI,
+ * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI ou par le superviseur du salon,
  * accord attendu, message en file, modification.
  */
 export function SessionBanners(p: {
@@ -60,8 +60,8 @@ export function SessionBanners(p: {
           <span className="flex-1 min-w-0 text-muted">
             {p.supervision.active ? (
               <>
-                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il voit ce que fait le
-                modèle, peut le recadrer et répondre aux demandes d'autorisation. Tu peux écrire aussi.
+                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il suit ce qui s'y passe, peut y écrire
+                et, si tu l'as permis, répondre aux demandes d'accord. Tu peux écrire aussi.
               </>
             ) : (
               <>

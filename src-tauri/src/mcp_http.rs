@@ -34,7 +34,7 @@ pub trait Desk: Send + Sync + 'static {
     fn opened(_state: &AppState, _client: &str) -> Option<String> {
         None
     }
-    fn tools() -> Value;
+    fn tools(state: &AppState, caller: &Self::Caller) -> Value;
     /// `session` : voir `opened`.
     fn call(state: &Arc<AppState>, caller: Self::Caller, session: Option<&str>, tool: &str, args: &Value) -> impl Future<Output = Result<String>> + Send;
 }
@@ -113,7 +113,7 @@ async fn handle<D: Desk>(State(state): State<Arc<AppState>>, headers: HeaderMap,
             answer(result, opened)
         }
         "ping" => answer(json!({}), None),
-        "tools/list" => answer(json!({"tools": D::tools()}), None),
+        "tools/list" => answer(json!({"tools": D::tools(&state, &caller)}), None),
         "tools/call" => {
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let (text, is_error) = match D::call(&state, caller, session, params["name"].as_str().unwrap_or(""), &args).await {

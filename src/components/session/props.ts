@@ -42,8 +42,7 @@ export interface SessionProps {
   nav: Navigation;
   /** Couleur du dossier de la session. */
   dot: string;
-  /** Boutons de l'en-tête : la liste à gauche, le terminal à droite. */
-  listToggle: ReactNode;
+  /** Le bouton du terminal, dans l'en-tête. */
   terminalToggle: ReactNode;
   newSession: (projectId: string, isolated?: boolean) => void;
   selectSession: (s: Session) => void;

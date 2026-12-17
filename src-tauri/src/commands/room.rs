@@ -3,7 +3,7 @@
 use super::{e, S};
 use crate::room;
 use crate::store::{Plan, Proposal};
-use crate::types::Session;
+use crate::types::{Overseer, Session};
 
 #[tauri::command]
 pub(crate) fn open_room(state: S, project_id: String) -> Result<Session, String> {
@@ -19,4 +19,12 @@ pub(crate) async fn launch_proposal(state: S<'_>, id: String, plan: Option<Plan>
 #[tauri::command]
 pub(crate) fn ignore_proposal(state: S, id: String) -> Result<Proposal, String> {
     room::ignore(&state, &id).map_err(e)
+}
+
+/// Nomme le bot qui lance des sessions sans attendre l'utilisateur ; None : plus aucun. Accepté en plein
+/// tour : c'est aussi la façon de l'arrêter.
+#[tauri::command]
+pub(crate) fn set_overseer(state: S, room_id: String, overseer: Option<Overseer>) -> Result<Session, String> {
+    room::overseer::appoint(&state, &room_id, overseer).map_err(e)?;
+    state.store.session(&room_id).map_err(e)
 }

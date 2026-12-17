@@ -37,7 +37,7 @@ fn bots_are_cited_by_name_in_the_order_of_the_text() {
 }
 
 fn waiting(round: &Round) -> Vec<(&str, Option<&str>)> {
-    round.queue.iter().map(|c| (c.bot.as_str(), c.by.as_deref())).collect()
+    round.queue.iter().map(|c| (c.bot.as_str(), if let By::Bot(by) = &c.by { Some(by.as_str()) } else { None })).collect()
 }
 
 #[test]
@@ -125,7 +125,7 @@ async fn real_bots_work_together() {
         crate::runner::send(state, &session, text.into()).unwrap();
         for _ in 0..600 {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let idle = |s: &mut crate::state::SessionState| s.running.is_none() && s.round.queue.is_empty();
+            let idle = |s: &mut crate::state::SessionState| !s.is_busy();
             if state.session(&session, idle) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if state.session(&session, idle) {

@@ -585,8 +585,8 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
 /// Réponse à une demande d'autorisation du CLI : l'outil déjà autorisé « toujours » passe, sinon
 /// la question est posée dans le fil (à l'utilisateur, et au superviseur s'il y en a un).
 async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
-    // Proposer n'engage à rien : l'utilisateur décide sur la carte.
-    if ask.own_name == desk::cli_tool() && ctx.in_room() {
+    // Les outils du salon ont leurs propres bornes (voir `room::call`).
+    if desk::own_name(&ask.own_name).is_some() && ctx.in_room() {
         return json!({ "behavior": "allow", "updatedInput": ask.input });
     }
     // Ses outils sont déjà limités à la lecture ; un CLI qui en aurait gardé d'autres ne s'en sert pas.

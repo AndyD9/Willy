@@ -59,6 +59,10 @@ pub(crate) async fn delete_session(
     id: String,
 ) -> Result<(), String> {
     state.cancel(&id);
+    // Le salon supprimé, plus personne ne suit les sessions de son superviseur.
+    if state.store.session(&id).map_err(e)?.overseer.is_some() {
+        crate::room::overseer::appoint(&state, &id, None).map_err(e)?;
+    }
     // Le CLI de la session s'arrête avec elle.
     if let Some(term) = state.agent_runs.remove(&id) {
         terms.close(&term);

@@ -56,6 +56,8 @@ function settings(servers: Server[], roles: Partial<Record<RoleName, Role>>): Se
     keep_awake: false,
     bots: [],
     bot_replies: 6,
+    overseer_sessions: 2,
+    overseer_launches: 5,
     default_bot: "",
     supervise_port: DEFAULT_SUPERVISE_PORT,
     pin_slots: false,

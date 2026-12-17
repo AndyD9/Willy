@@ -208,6 +208,7 @@ pub fn run() {
             commands::room::open_room,
             commands::room::launch_proposal,
             commands::room::ignore_proposal,
+            commands::room::set_overseer,
             commands::agents::agent_attach,
             commands::agents::agent_open,
             commands::canvas::canvas_list,

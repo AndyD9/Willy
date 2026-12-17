@@ -49,6 +49,10 @@ pub(crate) fn invite_bot(state: S, id: String, bot: String) -> Result<Session, S
 #[tauri::command]
 pub(crate) fn dismiss_bot(state: S, id: String, bot: String) -> Result<Session, String> {
     at_rest(&state, &id)?;
+    // Parti du salon, il n'y supervise plus rien.
+    if state.store.session(&id).map_err(e)?.overseer.is_some_and(|o| o.bot == bot) {
+        crate::room::overseer::appoint(&state, &id, None).map_err(e)?;
+    }
     state.store.dismiss(&id, &bot).map_err(e)?;
     // Son processus s'arrête : il rechargera sa conversation s'il revient.
     state.connections.close(&id, Some(&bot));

@@ -6,8 +6,8 @@
 //! en route (`Runs` : sortie rejouée au retour sur la session, statut pour la barre latérale).
 
 use crate::agent::{say, Ctx};
-use crate::room::desk::{cli_tool, Seat, TOKEN_VAR};
-use crate::rounds::Cue;
+use crate::room::desk::{self, Seat, TOKEN_VAR};
+use crate::rounds::{By, Cue};
 use crate::terminal::Program;
 use crate::types::{AgentEvent, Draft, ExternalAgent, Message};
 use anyhow::{anyhow, Result};
@@ -238,15 +238,19 @@ pub async fn chat_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
     }
 }
 
+/// Ce qu'un bot en CLI reçoit après ce qu'il a manqué.
+enum Words {
+    /// Un message tel qu'il le reçoit, de l'utilisateur ou de ce superviseur.
+    Message { text: String, origin: Option<String> },
+    /// C'est à lui de parler sans que personne vienne d'écrire.
+    Turn(By),
+}
+
 /// Ce qui ouvre le tour d'un bot en CLI.
 struct Opening {
     /// La session avant ce tour.
     history: Vec<Message>,
-    /// Le message de l'utilisateur tel que le CLI le reçoit ; None quand c'est à lui de parler sans
-    /// que l'utilisateur vienne d'écrire.
-    message: Option<String>,
-    /// Le bot qui l'a cité.
-    by: Option<String>,
+    words: Words,
     /// Le dernier message de la session qu'il connaîtra une fois ceci envoyé.
     said: i64,
 }
@@ -255,19 +259,21 @@ struct Opening {
 fn open(ctx: &Ctx, cue: Cue) -> Result<Opening> {
     let store = &ctx.state.store;
     let history = store.history(&ctx.session_id)?;
-    let Draft { text, attachments, sent_id } = match cue {
-        Cue::Message { draft, .. } => draft,
+    let (Draft { text, attachments, sent_id }, origin) = match cue {
+        Cue::Message { draft, origin } => (draft, origin),
         Cue::Turn { by } => {
             let said = history.iter().filter_map(|m| m.db_id).max().unwrap_or(0);
-            return Ok(Opening { history, message: None, by, said });
+            return Ok(Opening { history, words: Words::Turn(by), said });
         }
     };
-    let message = Some(prompt_text(&text, &attachments));
-    let user = Message { role: "user".into(), content: text, attachments, ..Default::default() };
+    let words = Words::Message { text: prompt_text(&text, &attachments), origin: origin.clone() };
+    let user = Message { role: "user".into(), content: text, attachments, origin, ..Default::default() };
     let said = say(ctx, &user, sent_id)?;
-    crate::rounds::tell_absent(ctx, &user.content);
+    if user.origin.is_none() {
+        crate::rounds::tell_absent(ctx, &user.content);
+    }
     store.maybe_set_title(&ctx.session_id, &user.content, &user.attachments)?;
-    Ok(Opening { history, message, by: None, said })
+    Ok(Opening { history, words, said })
 }
 
 impl Opening {
@@ -279,11 +285,12 @@ impl Opening {
         let session = ctx.state.store.session(&ctx.session_id).ok();
         parts.extend(session.and_then(|s| crate::rounds::situation(&ctx.settings, &s, &ctx.bot, ctx.writes)));
         parts.extend(crate::rounds::exhausted(ctx).map(String::from));
-        match &self.message {
-            Some(message) if parts.is_empty() => parts.push(message.clone()),
-            Some(message) => parts.push(format!("The user's message:\n\n{message}")),
-            None => parts.push(crate::rounds::your_turn(&ctx.settings, self.by.as_deref())),
-        }
+        parts.push(match &self.words {
+            Words::Message { text, origin: None } if parts.is_empty() => text.clone(),
+            Words::Message { text, origin: None } => format!("The user's message:\n\n{text}"),
+            Words::Message { text, origin: Some(by) } => format!("[Willy] {by} supervises this session for the user, and writes:\n\n{text}"),
+            Words::Turn(by) => crate::rounds::opens(ctx, by),
+        });
         (parts.join("\n\n"), relay)
     }
 }
@@ -344,7 +351,7 @@ fn command(program: &Program, root: &Path, seat: Option<&Seat>) -> Command {
 
 /// L'outil que Willy prête à un bot dans un salon garde le nom qu'il a pour tous ; les autres le leur.
 fn own_tool(name: String) -> String {
-    if name == cli_tool() { crate::room::PROPOSE.into() } else { name }
+    desk::own_name(&name).map(String::from).unwrap_or(name)
 }
 
 /// Ce que Willy garde de ce qu'un CLI écrit hors protocole, pour dire pourquoi il s'est arrêté ; et ce

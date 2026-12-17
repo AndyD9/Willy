@@ -127,7 +127,11 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     if (!ok) return;
     await dropSession(room);
     const fresh = await roomOf(room.project_id);
-    if (fresh) await selectSession(fresh);
+    if (!fresh) return;
+    // Le superviseur garde son rôle, s'il est encore là.
+    const { overseer } = room;
+    const kept = overseer && fresh.bots.includes(overseer.bot) && (await api.setOverseer(fresh.id, overseer).catch(() => null));
+    await selectSession(kept || fresh);
   }
 
   async function deleteSession(s: Session) {

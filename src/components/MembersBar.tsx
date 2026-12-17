@@ -1,12 +1,13 @@
 // La barre des bots, sous la zone de saisie : qui est dans la conversation, et qui a le clavier. Elle
 // ouvre le menu qui les invite, les retire et passe le clavier de l'un à l'autre.
 import { useRef, useState, type ReactNode } from "react";
-import type { AgentInfo, Bot } from "../api";
+import type { AgentInfo, Bot, Overseer } from "../api";
 import type { Lead } from "../bots";
 import { useDismiss } from "../hooks/useDismiss";
 import { BotTile } from "../speaker";
-import { Cross, Keyboard, Plus, Terminal } from "./icons";
+import { Cross, Keyboard, Plus, Star, Terminal } from "./icons";
 import { SelectBox } from "./SelectBox";
+import { Toggle } from "./settings/fields";
 
 export interface Members {
   /** Dans le salon, personne n'a le clavier : `lead` ne fait que répondre quand personne n'est cité. */
@@ -35,6 +36,10 @@ export interface Members {
   onModel: (model: string) => void;
   onInvite: (bot: string) => void;
   onDismiss: (bot: string) => void;
+  /** Le superviseur du salon, ce qui le borne, et de quoi en changer. */
+  overseer: Overseer | null;
+  limits: { sessions: number; launches: number };
+  onOverseer: (overseer: Overseer | null) => void;
   /** Donner le clavier à ce bot, ou confier la session à cet agent en terminal. */
   onLead: (lead: Lead) => void;
   /** Ouvrir le terminal de celui qui a le clavier, s'il en a un. */
@@ -67,8 +72,9 @@ export function MembersBar({ members: m, running, disabled }: { members: Members
               className={`flex items-center gap-2 h-10 px-2 rounded-md text-xs min-w-0 group-hover:bg-hover ${lead ? "bg-raised font-medium" : "text-muted"}`}
             >
               <BotTile face={b} size="sm" />
-              <span className={`truncate ${lead ? "" : "hidden @xl:inline"}`}>{b.name}</span>
+              <span className={`truncate ${lead ? "" : m.present.length > 3 ? "hidden @3xl:inline" : "hidden @xl:inline"}`}>{b.name}</span>
               {lead && !m.room && m.present.length > 1 && <Keyboard className="text-muted" />}
+              {b.id === m.overseer?.bot && <Star className="text-muted" />}
             </span>
           );
         })}
@@ -104,12 +110,12 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
   );
   const online = m.others.some(m.goesOut);
   return (
-    <div role="dialog" aria-label="Bots de la conversation" className="@container menu over-composer left-0 w-full max-w-lg max-h-96 overflow-y-auto">
+    <div role="dialog" aria-label="Bots de la conversation" className="@container menu over-composer left-0 w-full max-w-lg max-h-112 overflow-y-auto">
       <h2 className="label px-3 pt-2 pb-1">Dans la conversation</h2>
       {m.present.map((b) => {
         const lead = b.id === m.lead?.id;
         return (
-          <MemberRow key={b.id} bot={b} note={<>{does(b, lead)} · <Ai bot={b} members={m} running={running} /></>}>
+          <MemberRow key={b.id} bot={b} note={<><span className={lead ? "" : "hidden @md:inline"}>{does(b, lead)}</span><span className="hidden @md:inline">·</span><Ai bot={b} members={m} running={running} /></>}>
             {lead ? (
               <>
                 {m.onTerminal && (
@@ -134,6 +140,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
           </MemberRow>
         );
       })}
+      {m.room && <OverseerChoice members={m} />}
       {m.others.length + m.missing.length > 0 && (
         <>
           <div className="sep" />
@@ -167,6 +174,47 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
   );
 }
 
+/** Qui lance des sessions sans attendre l'utilisateur. Se change en plein tour : c'est aussi de quoi l'arrêter. */
+function OverseerChoice({ members: m }: { members: Members }) {
+  const able = m.present.filter((b) => !m.onlyTalks(b));
+  const { sessions, launches } = m.limits;
+  return (
+    <>
+      <div className="sep" />
+      <div className="flex items-center gap-2 pl-3 pr-2 pt-1">
+        <h2 className="label flex-1">Superviseur</h2>
+        <SelectBox
+          aria-label="Superviseur du salon"
+          className="btn btn-sm"
+          value={m.overseer?.bot ?? ""}
+          onChange={(e) => m.onOverseer(e.target.value ? { bot: e.target.value, answers: false } : null)}
+        >
+          <option value="">Personne</option>
+          {able.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </SelectBox>
+      </div>
+      <p className="px-3 pt-1 pb-2 text-xs text-muted">
+        {m.overseer
+          ? `Lance des sessions sans t'attendre et suit leur travail : ${sessions} à la fois, ${launches} par message. Chacune reste sur sa branche, c'est toi qui fusionnes.`
+          : "Un bot que tu nommes ici lance des sessions sans t'attendre et te dit ce qu'elles ont donné."}
+      </p>
+      {m.overseer && (
+        <div className="flex items-center gap-2 pl-3 pb-1">
+          <div className="flex-1 min-w-0">
+            <div className="text-sm">Répondre à ta place aux demandes d'accord</div>
+            <div className="text-xs text-muted">Il autorise ou refuse les commandes de ses sessions. Publier, fusionner ou toucher au vrai dossier du projet reste à toi.</div>
+          </div>
+          <Toggle label="Répondre à ta place aux demandes d'accord" on={m.overseer.answers} onChange={(answers) => m.overseer && m.onOverseer({ ...m.overseer, answers })} />
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Par où passe un bot à inviter. Le nom de son modèle vient en dernier : c'est lui qui se coupe s'il manque de la place. */
 function Passes({ by }: { by: string[] }) {
   const all = by.filter(Boolean).join(" · ");
@@ -180,13 +228,14 @@ function Passes({ by }: { by: string[] }) {
 
 function MemberRow({ bot, note, off, children }: { bot: Bot; note: ReactNode; off?: boolean; children?: ReactNode }) {
   return (
-    <div className="flex items-center gap-2 min-h-14 px-2">
+    <div className="flex items-center gap-2 min-h-14 px-2 py-1">
       <span className={off ? "opacity-50" : ""}>
         <BotTile face={bot} size="md" />
       </span>
       <div className="flex-1 min-w-0 pl-1">
         <div className={`text-sm font-medium truncate ${off ? "text-muted" : ""}`}>{bot.name}</div>
-        <div className="flex items-center gap-1 text-xs text-muted whitespace-nowrap overflow-hidden">{note}</div>
+        {/* À l'étroit, l'IA passe sous le rôle de qui mène ; pour les autres, elle reste seule. */}
+        <div className="flex flex-wrap @md:flex-nowrap items-center gap-x-1 text-xs text-muted @md:whitespace-nowrap">{note}</div>
       </div>
       {children}
     </div>
@@ -196,9 +245,9 @@ function MemberRow({ bot, note, off, children }: { bot: Bot; note: ReactNode; of
 /** L'IA d'un bot présent ; celui de l'agent principal se change ici quand il y en a plusieurs. */
 function Ai({ bot, members: m, running }: { bot: Bot; members: Members; running: boolean }) {
   const ai = m.aiOf(bot);
-  if (bot.engine.kind !== "model" || bot.engine.model || m.models.length < 2) return <span className="truncate">{ai}</span>;
+  if (bot.engine.kind !== "model" || bot.engine.model || m.models.length < 2) return <span className="truncate min-w-0">{ai}</span>;
   return (
-    <SelectBox compact aria-label={`Modèle de ${bot.name}`} box="min-w-0" className="h-6 rounded-sm bg-raised text-xs font-mono hover:bg-hover" disabled={running} value={ai} onChange={(e) => m.onModel(e.target.value)}>
+    <SelectBox compact aria-label={`Modèle de ${bot.name}`} box="min-w-0 max-w-full" className="h-6 rounded-sm bg-raised text-xs font-mono hover:bg-hover" disabled={running} value={ai} onChange={(e) => m.onModel(e.target.value)}>
       {!m.models.includes(ai) && <option value={ai}>{ai}</option>}
       {m.models.map((model) => (
         <option key={model}>{model}</option>

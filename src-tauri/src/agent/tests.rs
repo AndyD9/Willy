@@ -1489,7 +1489,7 @@ async fn a_bot_rereads_the_same_beginning_at_every_turn() {
     for text in ["Bonjour", "@Deux relis", "@Zabrico et @Deux, encore", "Merci"] {
         let before = state.store.all_messages(&id).unwrap().len();
         crate::runner::send(&state, &id, text.into()).unwrap();
-        let idle = || state.session(&id, |s| s.running.is_none() && s.round.queue.is_empty());
+        let idle = || !state.session(&id, |s| s.is_busy());
         until(text, || idle() && state.store.all_messages(&id).unwrap().len() > before + 1).await;
     }
     let requests = mock.requests.lock().unwrap().clone();
@@ -1509,7 +1509,7 @@ async fn a_bot_rereads_the_same_beginning_at_every_turn() {
 async fn a_message_between_two_turns_does_not_make_a_bot_speak_twice() {
     let mock = MockLlm::start(|_, _| Reply::text("Bien.")).await;
     let (state, id, dir) = two_bots(&mock);
-    let called = rounds::Call { bot: crate::bots::ZABRICO.into(), by: Some("deux".into()) };
+    let called = rounds::Call { bot: crate::bots::ZABRICO.into(), by: rounds::By::Bot("deux".into()) };
     state.session(&id, |s| s.round.queue.push_back(called.clone()));
     crate::runner::send(&state, &id, "@Zabrico alors ?".into()).unwrap();
     crate::runner::next_bot(&state, &id, Some(called.clone()));

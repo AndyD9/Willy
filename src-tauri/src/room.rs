@@ -6,7 +6,8 @@
 //! - `propose` : l'outil, le même pour tous les bots. Un bot à modèle l'a avec les siens, un bot en CLI
 //!   par le serveur MCP de `desk.rs` ;
 //! - `launch` : la session, ses bots, et la demande ;
-//! - `settled` : ce qu'elle a donné, dit dans le salon dès que personne n'y parle.
+//! - `settled` : ce qu'elle a donné, dit dans le salon dès que personne n'y parle ;
+//! - `overseer.rs` : le bot que l'utilisateur a nommé superviseur lance ses sessions sans attendre.
 
 use crate::bots::Bot;
 use crate::runner;
@@ -18,10 +19,13 @@ use crate::types::*;
 use crate::worktree;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 
 pub mod desk;
+pub mod overseer;
 #[cfg(test)]
 mod tests;
 
@@ -69,8 +73,11 @@ pub fn refuse(state: &AppState, session_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Ce que chaque bot doit savoir du salon (voir `rounds::situation`).
-pub fn manners() -> String {
+/// Ce que ce bot doit savoir du salon (voir `rounds::situation`).
+pub fn manners(settings: &Settings, room: &Session, bot: &str) -> String {
+    if let Some(overseer) = room.overseer.as_ref().filter(|o| o.bot == bot) {
+        return overseer::manners(settings, overseer);
+    }
     format!(
         "This is the project's room: the user talks here with their bots about the project, and nobody changes files or runs \
          commands. Your tools only read: look, check and advise. When the discussion leads to work worth doing, offer it with \
@@ -81,8 +88,39 @@ pub fn manners() -> String {
 
 // ---------- proposer ----------
 
-pub fn spec() -> Value {
+/// Les outils de ce bot dans ce salon, en plus de ceux qui lisent.
+pub fn specs(room: &Session, bot: &str) -> Vec<Value> {
+    match room.overseer.as_ref().filter(|o| o.bot == bot) {
+        Some(o) => overseer::specs(o.answers),
+        None => vec![propose_spec()],
+    }
+}
+
+/// Tous les outils qui n'existent que dans un salon.
+pub fn every_spec() -> Vec<Value> {
+    overseer::specs(true).into_iter().chain([propose_spec()]).collect()
+}
+
+fn propose_spec() -> Value {
     crate::tools::spec(PROPOSE, DESCRIPTION, parameters())
+}
+
+/// Le bot appelle un outil du salon, d'où qu'il lui vienne. En boîte : une session lancée d'ici a des tours
+/// qui reviennent ici.
+pub fn call<'a>(state: &'a Arc<AppState>, room: &'a str, bot: &'a str, tool: &'a str, args: &'a Value) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
+    Box::pin(async move {
+        // Relus à chaque appel : l'utilisateur a pu changer de superviseur pendant le tour.
+        let session = state.store.session(room)?;
+        if !session.room || !specs(&session, bot).iter().any(|s| s["function"]["name"] == tool) {
+            bail!("unknown tool: {tool}");
+        }
+        let mut args = args.clone();
+        crate::tools::validate_args(tool, &mut args)?;
+        match tool {
+            PROPOSE => propose(state, room, bot, &args),
+            _ => overseer::call(state, room, bot, tool, &args).await,
+        }
+    })
 }
 
 const DESCRIPTION: &str = "Offer the user a separate session to get a piece of work done in this project. Nothing starts until the \
@@ -96,10 +134,12 @@ fn parameters() -> Value {
             "task": {
                 "type": "string",
                 "description": "The full request, in the user's language. The bots of the session have not read this conversation: say \
-                    what to do, where (files), what was decided here, and how to check the result."
+                    what to do, where (paths relative to the project, never absolute: the session works on its own copy, made from the last \
+                    commit), what was decided here, and how to check the result."
             },
             "keyboard": {"type": "string", "description": "Name of the bot that will write. Default: the user's usual bot."},
-            "reviewers": {"type": "array", "items": {"type": "string"}, "description": "Names of the bots that will review afterwards, in order."}
+            "reviewers": {"type": "array", "items": {"type": "string"}, "description": "Names of the bots that will review \
+                afterwards, in order. Each one takes time and may cost the user: none for a small job, one for the rest, more only if the user asks."}
         },
         "required": ["title", "task"]
     })
@@ -128,34 +168,44 @@ fn check(settings: &Settings, plan: &Plan) -> Result<()> {
     for bot in std::iter::once(&plan.lead).chain(&plan.reviewers) {
         runner::check_bot(settings, bot)?;
     }
-    let lead = settings.known_bot(&plan.lead)?;
-    if lead.cli().is_none() && settings.clone().for_bot(&lead.id).endpoint(RoleName::Main).chat_only {
-        bail!("Le modèle de {} ne sait pas appeler d'outils : il ne peut pas écrire.", lead.name);
+    if !uses_tools(settings, &plan.lead)? {
+        bail!("Le modèle de {} ne sait pas appeler d'outils : il ne peut pas écrire.", settings.bot_name(&plan.lead));
     }
     Ok(())
 }
 
-/// `propose_session`, appelé par `bot`. Le résultat commence par `[proposal <id>]` : l'interface y met la
-/// carte (`Proposal.id`).
-pub fn propose(state: &Arc<AppState>, room_id: &str, bot: &str, args: &Value) -> Result<String> {
-    let mut args = args.clone();
-    crate::tools::validate_args(PROPOSE, &mut args)?;
+fn uses_tools(settings: &Settings, bot: &str) -> Result<bool> {
+    Ok(settings.known_bot(bot)?.cli().is_some() || !settings.clone().for_bot(bot).endpoint(RoleName::Main).chat_only)
+}
+
+/// `propose_session`, appelé par `bot`.
+fn propose(state: &Arc<AppState>, room: &str, bot: &str, args: &Value) -> Result<String> {
     let settings = state.store.settings()?;
+    Ok(offer(state, room, bot, plan(&settings, args)?)?.told(&settings, ""))
+}
+
+/// La session que décrivent ces arguments (`parameters`), si elle peut partir.
+fn plan(settings: &Settings, args: &Value) -> Result<Plan> {
     let text = |key: &str| args[key].as_str().unwrap_or_default().trim().to_string();
     let lead = match text("keyboard") {
         name if name.is_empty() => settings.default_bot(),
-        name => named(&settings, &name)?,
+        name => named(settings, &name)?,
     };
     let reviewers = args["reviewers"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|n| !n.trim().is_empty());
-    let reviewers = reviewers.map(|name| named(&settings, name).map(|b| b.id.clone())).collect::<Result<_>>()?;
+    let reviewers = reviewers.map(|name| named(settings, name).map(|b| b.id.clone())).collect::<Result<_>>()?;
     let plan = Plan { title: text("title").chars().take(TITLE_CHARS).collect(), task: text("task"), lead: lead.id.clone(), reviewers };
-    check(&settings, &plan)?;
-    if state.store.proposals(room_id)?.iter().filter(|p| p.state == Choice::Open).count() >= MOST_OPEN {
+    check(settings, &plan)?;
+    Ok(plan)
+}
+
+/// Montre cette session à l'utilisateur, qui décidera.
+fn offer(state: &Arc<AppState>, room: &str, bot: &str, plan: Plan) -> Result<Proposal> {
+    if state.store.proposals(room)?.iter().filter(|p| p.state == Choice::Open).count() >= MOST_OPEN {
         bail!("{MOST_OPEN} proposals already wait for the user's answer: let them decide first.");
     }
     let proposal = Proposal {
         id: uuid::Uuid::new_v4().to_string(),
-        room: room_id.into(),
+        room: room.into(),
         bot: bot.into(),
         plan,
         state: Choice::Open,
@@ -164,18 +214,26 @@ pub fn propose(state: &Arc<AppState>, room_id: &str, bot: &str, args: &Value) ->
         files: None,
     };
     state.store.add_proposal(&proposal)?;
-    announce(state, &proposal.id)?;
-    Ok(format!(
-        "[proposal {}] The user now sees this offer: \"{}\", written by {}{}. Nothing has started, and it is up to them: do not do the \
-         work here and do not offer it again.",
-        proposal.id,
-        proposal.plan.title,
-        lead.name,
-        match names(&settings, &proposal.plan.reviewers) {
+    announce(state, &proposal.id)
+}
+
+impl Proposal {
+    /// Ce qu'en apprend le bot qui la fait, et pourquoi elle attend (`why`). Commence par `[proposal <id>]` :
+    /// l'interface y met la carte.
+    fn told(&self, settings: &Settings, why: &str) -> String {
+        let reviewers = match names(settings, &self.plan.reviewers) {
             reviewers if reviewers.is_empty() => String::new(),
             reviewers => format!(", reviewed by {reviewers}"),
-        }
-    ))
+        };
+        format!(
+            "[proposal {}] {why}{}The user now sees this offer: \"{}\", written by {}{reviewers}. Nothing has started, and it is up to \
+             them: do not do the work here and do not offer it again.",
+            self.id,
+            if why.is_empty() { "" } else { " " },
+            self.plan.title,
+            settings.bot_name(&self.plan.lead),
+        )
+    }
 }
 
 fn names(settings: &Settings, bots: &[String]) -> String {
@@ -204,7 +262,7 @@ pub fn ignore(state: &Arc<AppState>, id: &str) -> Result<Proposal> {
 
 /// Lance la session proposée, telle quelle ou comme l'utilisateur l'a retouchée (`plan`) : sur sa propre
 /// branche si le projet est sous git, avec les bots choisis. Celui qui écrit répond d'abord, les autres
-/// relisent l'un après l'autre.
+/// relisent l'un après l'autre. Proposée par le superviseur du salon, c'est lui qui la suit.
 pub async fn launch(state: &Arc<AppState>, id: &str, plan: Option<Plan>) -> Result<Session> {
     let store = &state.store;
     let proposal = store.proposal(id)?;
@@ -225,9 +283,22 @@ pub async fn launch(state: &Arc<AppState>, id: &str, plan: Option<Plan>) -> Resu
         }
     };
     store.set_proposal_session(id, Some(&session.id))?;
+    let overseer = overseer::current(state, &proposal.room).filter(|o| o.bot == proposal.bot);
+    if let Some(overseer) = &overseer {
+        store.set_supervisor(&session.id, settings.bot_name(&overseer.bot))?;
+        // Rien de ce qu'il pilote ne se passe de tout accord, même si l'utilisateur travaille ainsi.
+        if matches!(settings.permission_mode.as_str(), "full" | "yolo") {
+            store.pin_session_mode(&session.id, "auto")?;
+        }
+    }
     announce(state, id)?;
     state.signal("sessions", &project);
-    if let Err(e) = runner::send(state, &session.id, request(&settings, &plan).as_str().into()) {
+    let request = request(&settings, &plan);
+    let sent = match overseer {
+        Some(_) => runner::supervisor_message(state, &session.id, request),
+        None => runner::send(state, &session.id, request.as_str().into()),
+    };
+    if let Err(e) = sent {
         runner::not_started(state, &session.id, format!("{e:#}"));
     }
     store.session(&session.id)
@@ -268,8 +339,14 @@ pub fn settled(state: &Arc<AppState>, session_id: &str, outcome: Outcome) {
     }
     let (state, id) = (state.clone(), session_id.to_string());
     if state.store.session(&id).is_ok_and(|s| s.room) {
-        if let Err(e) = deliver(&state, &id) {
-            undelivered(&state, &id, e);
+        match deliver(&state, &id) {
+            Ok(told) if outcome != Outcome::Stopped => {
+                overseer::heard(&state, &id, &told);
+                overseer::take_turn(&state, &id);
+            }
+            // L'utilisateur vient de faire taire le salon : le superviseur ne reprend pas la parole.
+            Ok(_) => state.session(&id, |s| s.overseer_called = false),
+            Err(e) => undelivered(&state, &id, e),
         }
     } else if let Ok(Some(proposal)) = state.store.proposal_of(&id) {
         tauri::async_runtime::spawn(async move {
@@ -284,8 +361,9 @@ fn undelivered(state: &Arc<AppState>, room: &str, e: anyhow::Error) {
     tell(state, room, AgentEvent::Notice { message: format!("Nouvelles d'une session non enregistrées : {e:#}") });
 }
 
-/// Note comment la session a fini. Le salon n'en reçoit des nouvelles que si cela change : l'utilisateur
-/// peut y continuer seul sans que chaque tour se répète ici.
+/// Note comment la session a fini. Le salon n'en reçoit des nouvelles que si cela change, ou si son
+/// superviseur l'avait renvoyée au travail : l'utilisateur peut y continuer seul sans que chaque tour se
+/// répète ici.
 async fn report(state: &Arc<AppState>, session_id: &str, proposal: &Proposal, outcome: Outcome) -> Result<()> {
     let store = &state.store;
     let files = match store.session(session_id)?.worktree {
@@ -296,13 +374,21 @@ async fn report(state: &Arc<AppState>, session_id: &str, proposal: &Proposal, ou
         }
         None => None,
     };
-    let news = match proposal.outcome == Some(outcome) {
+    let asked_by_user = last_request(state, session_id)?.is_none_or(|m| m.origin.is_none());
+    let news = match proposal.outcome == Some(outcome) && asked_by_user {
         true => None,
         false => Some(news(&store.settings()?, proposal, outcome, files, &last_answers(state, session_id)?)),
     };
     store.end_proposal(&proposal.id, outcome, files, news.as_deref())?;
     announce(state, &proposal.id)?;
-    deliver(state, &proposal.room)
+    let told = deliver(state, &proposal.room)?;
+    overseer::heard(state, &proposal.room, &told);
+    Ok(())
+}
+
+/// Le dernier message que la session a reçu, de l'utilisateur ou du superviseur.
+fn last_request(state: &AppState, session_id: &str) -> Result<Option<Message>> {
+    Ok(state.store.all_messages(session_id)?.into_iter().map(|m| m.message).rfind(Message::is_from_user))
 }
 
 /// La dernière réponse de chaque bot depuis le dernier message de l'utilisateur, dans l'ordre.
@@ -345,11 +431,12 @@ fn news(settings: &Settings, proposal: &Proposal, outcome: Outcome, files: Optio
 }
 
 /// Met dans le fil du salon les nouvelles qui attendaient, si personne n'y parle ni ne va le faire :
-/// rien ne se glisse entre un appel d'outil et son résultat. Sinon, la fin du tour y reviendra.
-fn deliver(state: &Arc<AppState>, room: &str) -> Result<()> {
+/// rien ne se glisse entre un appel d'outil et son résultat. Sinon, la fin du tour y reviendra. Renvoie les
+/// propositions dont il a été question.
+fn deliver(state: &Arc<AppState>, room: &str) -> Result<Vec<String>> {
     state.recorded(|| {
         let told = state.session(room, |s| -> Result<Vec<(String, String)>> {
-            if s.running.is_some() || !s.round.queue.is_empty() {
+            if s.is_busy() {
                 return Ok(vec![]);
             }
             let waiting = state.store.waiting_reports(room)?;
@@ -358,9 +445,9 @@ fn deliver(state: &Arc<AppState>, room: &str) -> Result<()> {
             }
             Ok(waiting)
         })?;
-        for (proposal, text) in told {
-            tell(state, room, AgentEvent::Report { proposal, text });
-        }
-        Ok(())
+        Ok(told.into_iter().map(|(proposal, text)| {
+            tell(state, room, AgentEvent::Report { proposal: proposal.clone(), text });
+            proposal
+        }).collect())
     })
 }

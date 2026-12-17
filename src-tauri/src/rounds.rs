@@ -23,9 +23,19 @@ const EVERYONE: [&str; 2] = ["tous", "all"];
 pub enum Cue {
     /// Un message de l'utilisateur, ou d'`origin` (superviseur, réveil).
     Message { draft: Draft, origin: Option<String> },
-    /// C'est à lui : `by` l'a cité dans sa réponse ; sans `by`, l'utilisateur l'a cité avec d'autres,
-    /// qui ont répondu d'abord.
-    Turn { by: Option<String> },
+    /// C'est à lui.
+    Turn { by: By },
+}
+
+/// Ce qui donne la parole à un bot sans que l'utilisateur vienne d'écrire.
+#[derive(Clone, Debug, PartialEq)]
+pub enum By {
+    /// L'utilisateur l'a cité avec d'autres, qui ont répondu d'abord.
+    User,
+    /// Ce bot l'a cité dans sa réponse.
+    Bot(String),
+    /// Superviseur du salon, il est rappelé par ce qui arrive dans ses sessions (`room/overseer.rs`).
+    News,
 }
 
 impl From<Draft> for Cue {
@@ -122,8 +132,7 @@ pub fn present<'a>(settings: &'a Settings, session: &Session) -> Vec<&'a Bot> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     pub bot: String,
-    /// Le bot qui l'a cité ; None : l'utilisateur.
-    pub by: Option<String>,
+    pub by: By,
 }
 
 /// Ce qui reste à dire depuis le dernier message de l'utilisateur.
@@ -132,16 +141,18 @@ pub struct Round {
     pub queue: VecDeque<Call>,
     /// Réponses déclenchées par des bots, faites ou en attente.
     pub used: u32,
+    /// Sessions que le superviseur du salon a lancées ou relancées.
+    pub launched: u32,
 }
 
 impl Round {
     /// L'utilisateur a écrit : `first` répond, puis `next`, puis ceux qui attendaient encore. Le
     /// compte des appels entre bots repart de zéro.
     pub fn open(&mut self, first: &str, next: Vec<String>) {
-        self.used = 0;
+        (self.used, self.launched) = (0, 0);
         self.queue.retain(|c| c.bot != first && !next.contains(&c.bot));
         for bot in next.into_iter().rev() {
-            self.queue.push_front(Call { bot, by: None });
+            self.queue.push_front(Call { bot, by: By::User });
         }
     }
 
@@ -162,7 +173,7 @@ impl Round {
             admitted.push(bot);
         }
         for bot in admitted.into_iter().rev() {
-            self.queue.push_front(Call { bot, by: Some(by.to_string()) });
+            self.queue.push_front(Call { bot, by: By::Bot(by.to_string()) });
         }
         refused
     }
@@ -236,10 +247,10 @@ pub fn situation(settings: &Settings, session: &Session, bot: &str, writes: bool
     let others: Vec<&str> = present(settings, session).into_iter().filter(|b| b.id != bot).map(|b| b.name.as_str()).collect();
     let me = settings.bot_name(bot);
     if others.is_empty() {
-        return session.room.then(|| format!("[Willy] You are {me}. {}", crate::room::manners()));
+        return session.room.then(|| format!("[Willy] You are {me}. {}", crate::room::manners(settings, session, bot)));
     }
     let keyboard = if session.room {
-        crate::room::manners()
+        crate::room::manners(settings, session, bot)
     } else if writes {
         "You hold the keyboard: you are the only one who can change files and run commands here.".to_string()
     } else {
@@ -272,7 +283,15 @@ pub fn exhausted(ctx: &Ctx) -> Option<&'static str> {
 }
 
 /// Ce qui tient lieu de message quand un bot prend la parole sans que l'utilisateur vienne d'écrire.
-/// `by` : celui qui l'a appelé.
+pub fn opens(ctx: &Ctx, by: &By) -> String {
+    match by {
+        By::User => your_turn(&ctx.settings, None),
+        By::Bot(by) => your_turn(&ctx.settings, Some(by)),
+        By::News => crate::room::overseer::brief(ctx),
+    }
+}
+
+/// `by` : le bot qui l'a appelé ; sinon, l'utilisateur.
 pub fn your_turn(settings: &Settings, by: Option<&str>) -> String {
     match by {
         Some(by) => format!("[Willy] It is your turn: {} called you in its last answer. Reply to it.", settings.bot_name(by)),
