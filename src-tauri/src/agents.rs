@@ -36,6 +36,8 @@ mod fake;
 pub mod relay;
 mod reply;
 pub mod rpc;
+#[cfg(test)]
+mod shown;
 
 fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> ExternalAgent {
     let list = |a: &[&str]| a.iter().map(|x| x.to_string()).collect();

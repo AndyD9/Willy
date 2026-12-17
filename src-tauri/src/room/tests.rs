@@ -6,7 +6,6 @@ use crate::worktree::git;
 use std::time::Duration;
 
 const ZANDOLI: &str = "zandoli";
-const PELIKAN: &str = "pelikan";
 
 /// Un projet sous git, et deux bots à modèle : Zabrico, qui écrit, et Zandoli.
 struct Fixture {
@@ -545,6 +544,7 @@ async fn real_room() {
 #[ignore = "vrais Claude Code et Codex"]
 async fn real_bots_use_the_room() {
     use crate::bots::{Engine, LEZA};
+    const PELIKAN: &str = "pelikan";
     use crate::feed::Happening;
     use crate::state::{Decision, Verdict};
 

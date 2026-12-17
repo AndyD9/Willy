@@ -363,6 +363,12 @@ fn requests(state: &AppState, session: &str) -> Vec<Request> {
     .collect()
 }
 
+/// Un chemin sous une seule écriture : `\` de Windows, espaces échappées du shell et majuscules, que ni macOS
+/// ni Windows ne distinguent dans un nom de dossier.
+fn same_path(text: &str) -> String {
+    text.replace("\\ ", " ").replace('\\', "/").to_lowercase()
+}
+
 /// Ce à quoi seul l'utilisateur répond, quoi qu'il ait permis : tout ce qui n'est pas une commande (un
 /// fichier hors du projet, une page du web, un connecteur), une commande qui fusionne ou publie une branche, et
 /// une commande qui nomme le vrai dossier du projet : la session a sa copie, elle n'a rien à y faire. Une
@@ -373,7 +379,8 @@ fn left_to_user(tool: &str, command: &str, project: &str) -> bool {
     let sets_branch = words.contains(&"branch") && words.iter().any(|w| matches!(*w, "-f" | "--force" | "-d" | "-D" | "--delete" | "-m" | "-M" | "--move"));
     let moves_branch = words.contains(&"git") && (words.iter().any(moves) || sets_branch);
     let in_home = crate::tools::home_dir().and_then(|home| Some(PathBuf::from(project).strip_prefix(home).ok()?.display().to_string()));
-    let in_project = [Some(project.to_string()), in_home].into_iter().flatten().any(|path| !path.is_empty() && command.to_lowercase().contains(&path.to_lowercase()));
+    let written = same_path(command);
+    let in_project = [Some(project.to_string()), in_home].into_iter().flatten().any(|path| !path.is_empty() && written.contains(&same_path(&path)));
     // `gh` publie et fusionne sans passer par git.
     !matches!(tool, "bash" | "server_start") || moves_branch || in_project || words.contains(&"gh") || crate::tools::is_clipped(command)
 }
@@ -477,6 +484,14 @@ mod tests {
         let project = home.join("Documents/meteo").display().to_string();
         for command in ["cp a ~/Documents/meteo/", "cp a $HOME/Documents/meteo/", "cp a ~/documents/Meteo/"] {
             assert!(left_to_user("bash", command, &project), "{command}");
+        }
+        for (command, project) in [
+            ("cp a /P/Meteo/", "/p/meteo"),
+            (r"cp a /p/Mon\ projet/", "/p/Mon projet"),
+            ("cp a C:/dev/meteo/", r"C:\dev\meteo"),
+            (r"copy a C:\dev\meteo\", r"C:\dev\meteo"),
+        ] {
+            assert!(left_to_user("bash", command, project), "{command}");
         }
     }
 }
