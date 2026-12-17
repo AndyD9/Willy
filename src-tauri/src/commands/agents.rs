@@ -1,5 +1,5 @@
-//! Agents CLI qui mènent une session dans un terminal (voir `agents.rs`) : liste, choix du
-//! moteur d'une session, lancement et reprise du CLI.
+//! Agents CLI (voir `agents.rs`) : liste, session confiée à un agent en terminal, lancement et
+//! reprise du CLI dans un terminal.
 
 use super::{e, S};
 use crate::agents::{self, Status};
@@ -36,59 +36,28 @@ pub(crate) async fn list_agents(state: S<'_>) -> Result<Vec<AgentInfo>, String> 
 }
 
 /// L'agent `id` des réglages.
-pub(super) fn known(state: &S, id: &str) -> Result<ExternalAgent, String> {
+fn known(state: &S, id: &str) -> Result<ExternalAgent, String> {
     state.store.settings().map_err(e)?.agent(id).cloned().ok_or_else(|| format!("agent inconnu : {id}"))
 }
 
-/// Confie la session à l'agent et la renvoie telle qu'elle est enregistrée.
-pub(super) fn assign(state: &S, session: &Session, agent: &ExternalAgent) -> Result<Session, String> {
-    // En chat, la session prend pour titre son premier message, comme avec le modèle local.
-    let title = agent.chat.is_empty().then(|| agents::session_title(agent, session.branch.as_deref()));
-    state.store.set_agent(&session.id, Some(&agent.id), title.as_deref()).map_err(e)?;
-    state.store.session(&session.id).map_err(e)
-}
-
-/// Confie une session encore vide à un agent CLI.
+/// Confie la session, encore vide, à un agent CLI qui n'a que son terminal : Willy ne saurait pas lui
+/// raconter une conversation commencée sans lui.
 #[tauri::command]
-pub(crate) fn set_session_agent(state: S, id: String, agent: Option<String>) -> Result<Session, String> {
-    let session = state.store.session(&id).map_err(e)?;
-    let target = agent.as_deref().map(|a| known(&state, a)).transpose()?;
-    if state.is_running(&id) {
-        return Err("Attends la fin du tour pour changer de moteur.".into());
+pub(crate) fn set_session_agent(state: S, id: String, agent: String) -> Result<Session, String> {
+    crate::room::refuse(&state, &id).map_err(e)?;
+    let agent = known(&state, &agent)?;
+    super::bots::at_rest(&state, &id)?;
+    if state.store.has_messages(&id).map_err(e)? {
+        return Err(format!(
+            "{} n'a que son terminal : Willy ne peut pas lui raconter une conversation commencée sans lui.",
+            agent.name
+        ));
     }
-    if state.agent_runs.has(&id) {
-        return Err("L'agent de cette session tourne dans son terminal : ferme-le avant de changer de moteur.".into());
-    }
-    // L'agent resté ouvert pour l'ancien moteur (`agents/acp.rs`) s'arrête : il rechargera sa
-    // conversation si on revient à lui.
-    if session.agent != agent {
-        state.acp.close(&id);
-    }
-    let Some(target) = target else {
-        // Vers le modèle local : il reprend la conversation telle que Willy l'a enregistrée.
-        state.store.set_agent(&id, None, None).map_err(e)?;
-        return state.store.session(&id).map_err(e);
-    };
-    let started = state.store.has_messages(&id).map_err(e)?;
-    let last = state.store.last_message_agent(&id).map_err(e)?;
-    if let Some(why) = cannot_take_over(&target, started, last.as_deref()) {
-        return Err(why);
-    }
-    assign(&state, &session, &target)
-}
-
-/// Pourquoi cet agent CLI ne peut pas prendre la conversation maintenant, s'il ne le peut pas.
-/// Il le peut quand elle est vide, ou quand il en a échangé le dernier message : rien ne s'est
-/// passé depuis qu'il ne sache. Sinon il faut lui raconter la suite (`agents/relay.rs`), ce que
-/// Willy ne sait faire que pour un agent avec lequel il converse dans le fil.
-fn cannot_take_over(agent: &ExternalAgent, started: bool, last: Option<&str>) -> Option<String> {
-    if !started || last == Some(agent.id.as_str()) || !agent.chat.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "{} n'a que son terminal : Willy ne peut pas lui raconter une conversation commencée sans lui.",
-        agent.name
-    ))
+    state.connections.close(&id, None);
+    let branch = state.store.session(&id).map_err(e)?.branch;
+    let title = agents::session_title(&agent, branch.as_deref());
+    state.store.set_terminal_agent(&id, &agent.id, &title).map_err(e)?;
+    super::bots::renewed(&state, &id)
 }
 
 #[derive(Clone, Serialize)]
@@ -138,25 +107,52 @@ pub(crate) fn agent_close(app: AppHandle, state: S, session_id: String) {
     }
 }
 
-/// Lance le CLI de la session dans son dossier et renvoie l'id de son terminal. `resume` :
-/// reprendre sa conversation au lieu d'en commencer une. Un CLI déjà en route est remplacé.
+/// Lance dans un terminal, dans le dossier de la session, l'agent CLI qui la mène, ou celui du bot
+/// donné, sur la même conversation que dans le fil. Renvoie l'id du terminal. `resume` : reprendre la
+/// conversation de l'agent au lieu d'en commencer une (quand Willy ne sait pas laquelle est la
+/// sienne). Un CLI déjà en route est remplacé.
 #[tauri::command]
 pub(crate) async fn agent_open(
     app: AppHandle,
     state: S<'_>,
     session_id: String,
+    bot: Option<String>,
     cols: u16,
     rows: u16,
     resume: bool,
 ) -> Result<String, String> {
+    // Dans son terminal, un agent écrit comme il veut.
+    crate::room::refuse(&state, &session_id).map_err(e)?;
     let session = state.store.session(&session_id).map_err(e)?;
-    let agent_id = session.agent.ok_or("Cette session n'est pas menée par un agent CLI.")?;
-    let agent = known(&state, &agent_id)?;
+    let agent_id = match &bot {
+        Some(bot) => state.store.settings().and_then(|s| Ok(s.known_bot(bot)?.cli().map(String::from))).map_err(e)?,
+        None => session.agent,
+    };
+    let agent = known(&state, &agent_id.ok_or("Aucun agent CLI à ouvrir dans un terminal ici.")?)?;
+    let saved = match &bot {
+        Some(bot) => state.store.memory(&session_id, bot).map_err(e)?.conversation,
+        None => None,
+    };
+    let known = saved.is_some();
+    let mut opened_now = None;
+    let (conversation, resume) = match (saved, &bot) {
+        (Some(conversation), _) => (conversation, true),
+        (None, Some(bot)) if agents::takes_conversation(&agent) => {
+            let new = uuid::Uuid::new_v4().to_string();
+            opened_now = Some((bot.clone(), new.clone()));
+            (new, false)
+        }
+        // Il n'a encore rien dit ici : la dernière conversation du dossier n'est pas la sienne.
+        (None, Some(_)) => (session_id.clone(), false),
+        (None, None) => (session_id.clone(), resume),
+    };
     let name = agent.name.clone();
     let root = state.store.session_root(&session_id).map_err(e)?;
-    let sid = session_id.clone();
     // Trouver le programme peut interroger le shell de connexion : hors du fil de l'interface.
-    let program = tauri::async_runtime::spawn_blocking(move || agents::program(&agent, &sid, resume))
+    let program = tauri::async_runtime::spawn_blocking(move || match known {
+        true => agents::same_conversation(&agent, &conversation),
+        false => agents::program(&agent, &conversation, resume),
+    })
         .await
         .map_err(e)?
         .map_err(e)?;
@@ -164,6 +160,8 @@ pub(crate) async fn agent_open(
     if state.is_running(&session_id) {
         return Err(format!("{name} répond dans le fil de cette session : attends la fin du tour, ou arrête-le."));
     }
+    // Le terminal fait avancer la conversation : au retour dans le fil, elle sera relue.
+    state.connections.close(&session_id, None);
     let (terms, runs) = (app.state::<Terminals>(), &state.agent_runs);
     let id = terminal::new_id();
     if let Some(old) = runs.start(&session_id, &id) {
@@ -192,29 +190,11 @@ pub(crate) async fn agent_open(
         runs.remove(&session_id);
         return Err(e(err));
     }
+    // Notée une fois le CLI lancé : sinon, l'ouverture suivante reprendrait une conversation qui n'existe pas.
+    if let Some((bot, conversation)) = opened_now {
+        state.store.set_conversation(&session_id, &bot, &conversation).map_err(e)?;
+    }
     state.store.set_agent_started(&session_id).map_err(e)?;
     emit_status(&app, &session_id, Status::Working);
     Ok(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Un agent avec lequel Willy converse dans le fil prend n'importe quelle conversation (il en
-    /// reçoit le compte rendu). Un agent qui n'a que son terminal ne prend que ce qu'il connaît :
-    /// une conversation vide, ou dont il a échangé le dernier message.
-    #[test]
-    fn a_terminal_only_agent_takes_over_only_what_it_knows() {
-        let claude = ExternalAgent { id: "claude".into(), name: "Claude Code".into(), chat: "claude".into(), ..Default::default() };
-        assert_eq!(cannot_take_over(&claude, false, None), None);
-        assert_eq!(cannot_take_over(&claude, true, Some("claude")), None);
-        assert_eq!(cannot_take_over(&claude, true, None), None);
-        let codex = ExternalAgent { id: "codex".into(), name: "Codex".into(), ..Default::default() };
-        assert_eq!(cannot_take_over(&codex, false, None), None);
-        assert_eq!(cannot_take_over(&codex, true, Some("codex")), None);
-        let after_local = cannot_take_over(&codex, true, None).unwrap();
-        assert!(after_local.contains("Codex n'a que son terminal"), "{after_local}");
-        assert!(cannot_take_over(&codex, true, Some("claude")).is_some());
-    }
 }

@@ -1,14 +1,17 @@
 // Un bloc du fil : message de l'utilisateur, réponse de l'agent, outil, résumé, erreur ou avis.
 import { useContext, useState, type ReactNode } from "react";
-import type { Block } from "../../blocks";
-import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spinner } from "../icons";
-import { ReasoningLine, ReasoningText, ReasoningToggle } from "./Reasoning";
+import { originLabel, proposedBy, STOPPED, STOPPED_LINE, type Block } from "../../blocks";
+import { Chevron, FileIcon, Folder, Pencil, Quote, Refresh, Spark, Spinner, Star } from "../icons";
+import { ProposalCard, ReportRow } from "../room/Proposals";
+import { ReasoningLine, ReasoningText } from "./Reasoning";
 import { Actions } from "./actions";
 import { CopyButton, Markdown } from "./Markdown";
 import { QUOTABLE } from "./SelectionReply";
-import { ToolCard } from "./ToolCard";
+import { PermissionCard } from "./Permission";
+import { SubAgent } from "./ActionLines";
 import { Pictures } from "./ToolImages";
-import { SpeakerBadge, useSpeakerOf } from "../../speaker";
+import { mentions } from "../../mentions";
+import { SpeakerBadge, useCitable, useIsOverseer, useSpeakerOf } from "../../speaker";
 
 /** Action sur un message, en icône sous celui-ci : son nom est dans l'infobulle. */
 function IconAction({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
@@ -28,7 +31,20 @@ function QuoteButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** Réponse de l'agent : sa réflexion s'ouvre par un petit bouton à droite du texte, sans ligne à elle. */
+/** Le texte d'un message, les bots cités dans leur couleur. */
+function Cited({ text }: { text: string }) {
+  return mentions(text, useCitable()).map((part, i) =>
+    part.cite ? (
+      <span key={i} className="cite" data-tint={part.cite.color}>
+        {part.text}
+      </span>
+    ) : (
+      part.text
+    ),
+  );
+}
+
+/** Réponse de l'agent. Réflexion, copie et citation : au survol, sous le texte. */
 function AssistantText({ text, reasoning, streaming }: { text: string; reasoning: string; streaming: boolean }) {
   const [thinking, setThinking] = useState(false);
   const { onQuote } = useContext(Actions);
@@ -39,15 +55,17 @@ function AssistantText({ text, reasoning, streaming }: { text: string; reasoning
           <ReasoningText text={reasoning} />
         </div>
       )}
-      <div className="flex items-start gap-2">
-        <div className="md selectable flex-1 min-w-0" {...{ [QUOTABLE]: "" }}>
-          <Markdown text={text} />
-        </div>
-        {reasoning && <ReasoningToggle open={thinking} onToggle={() => setThinking(!thinking)} />}
+      <div className="md selectable" {...{ [QUOTABLE]: "" }}>
+        <Markdown text={text} />
       </div>
       {!streaming && (
         // Posées sur le coin du texte, au survol : elles ne réservent aucune place sous la réponse.
         <div className="absolute right-0 bottom-0 flex gap-1 rounded-sm bg-bg opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
+          {reasoning && (
+            <IconAction label="Réflexion" title={thinking ? "Cacher la réflexion" : "Voir la réflexion"} onClick={() => setThinking(!thinking)}>
+              <Spark />
+            </IconAction>
+          )}
           <CopyButton get={() => text} />
           {onQuote && <QuoteButton onClick={() => onQuote(text)} />}
         </div>
@@ -64,7 +82,7 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
         <div className="flex-1 border-t border-dashed border-line" />
         {pending ? (
           <span className="flex items-center gap-2">
-            <Spinner className="w-4 h-4" /> Résumé du contexte en cours…
+            <Spinner className="size-4" /> Résumé du contexte en cours…
           </span>
         ) : (
           <button className="flex items-center gap-1 h-6 hover:text-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -91,15 +109,16 @@ function SummaryDivider({ text, covered, pending, onEdit }: { text: string; cove
 /** `reasoning` : réflexion qui précédait un outil, rattachée à sa carte. */
 export function BlockView({ block, last, reasoning }: { block: Block; last?: boolean; reasoning?: string }) {
   const actions = useContext(Actions);
+  const rewindable = block.kind === "user" && !block.origin && !!actions.canRewind?.(block);
   switch (block.kind) {
     case "user":
       return (
         <div className="flex flex-col items-end gap-1">
-          {block.origin && <span className="text-xs text-faint">Superviseur · {block.origin}</span>}
+          {block.origin && <span className="text-xs text-faint">{originLabel(block.origin)}</span>}
           {/* Ta bulle, à droite, à l'encre ; celle d'un superviseur reste claire. */}
           <div
-            // Pièces jointes et images arrondies à 4, à 12 px du bord : 16.
-            className={`max-w-[85%] p-3 text-sm rounded-xl rounded-br-sm ${
+            // Pièces jointes et images `sm`, à 12 px du bord.
+            className={`max-w-[85%] p-3 text-sm rounded-lg rounded-br-sm ${
               block.origin ? "frame frame-line-strong bg-panel" : "bg-raised text-fg"
             }`}
           >
@@ -110,7 +129,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                     key={p}
                     className="inline-flex items-center gap-1 rounded-sm text-xs font-mono text-fg bg-bg px-2 py-1"
                   >
-                    {p.endsWith("/") ? <Folder className="w-3 h-3" /> : <FileIcon className="w-3 h-3" />}
+                    {p.endsWith("/") ? <Folder className="size-3" /> : <FileIcon className="size-3" />}
                     {p}
                   </span>
                 ))}
@@ -118,13 +137,13 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
             )}
             {block.text && (
               <div className="whitespace-pre-wrap selectable" {...{ [QUOTABLE]: "" }}>
-                {block.text}
+                <Cited text={block.text} />
               </div>
             )}
             <Pictures names={block.images ?? []} className="mt-2" rounded="rounded-sm" />
           </div>
           <div className="flex justify-end gap-1">
-            {!block.origin && actions.onReplay && (
+            {rewindable && actions.onReplay && (
               <IconAction
                 label="Rejouer"
                 title={
@@ -137,7 +156,7 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
                 <Refresh />
               </IconAction>
             )}
-            {!block.origin && actions.onEdit && (
+            {rewindable && actions.onEdit && (
               <IconAction
                 label="Modifier"
                 title={
@@ -164,36 +183,48 @@ export function BlockView({ block, last, reasoning }: { block: Block; last?: boo
         ) : null
       );
     case "tool":
-      return <ToolCard tool={block} reasoning={reasoning} />;
+      // Les autres outils sont réunis en une ligne (voir `clusterActions`).
+      if (block.name === "task") return <SubAgent tool={block} reasoning={reasoning} />;
+      return proposedBy(block) ? <ProposalCard tool={block} /> : <PermissionCard tool={block} />;
+    case "report":
+      return <ReportRow proposal={block.proposal} text={block.text} />;
     case "summary":
       // Seul le dernier résumé est lu par le modèle : c'est le seul qui se corrige.
       return <SummaryDivider text={block.text} covered={block.covered} pending={block.pending} onEdit={last ? actions.onEditSummary : undefined} />;
-    case "error":
+    case "error": {
+      const stopped = block.message === STOPPED;
       return (
-        <div className="flex items-start gap-3 rounded-lg frame frame-bad/40 bg-bad/5 px-3 py-2 text-xs text-bad">
-          <span className="flex-1 min-w-0 selectable">{block.message}</span>
+        <div className={`flex gap-3 text-xs ${stopped ? "items-center text-faint" : "items-start rounded-lg frame frame-bad/40 bg-bad/5 px-3 py-2 text-bad"}`}>
+          <span className={`min-w-0 selectable ${stopped ? "" : "flex-1"}`}>{stopped ? STOPPED_LINE : block.message}</span>
           {last && actions.onRetry && (
-            <button className="btn btn-sm shrink-0 text-fg border-bad/40" onClick={actions.onRetry}>
-              <Refresh className="w-3 h-3" /> Réessayer
+            <button className={`btn btn-sm shrink-0 ${stopped ? "btn-ghost" : "text-fg border-bad/40"}`} onClick={actions.onRetry}>
+              <Refresh className="size-3" /> {stopped ? "Relancer" : "Réessayer"}
             </button>
           )}
         </div>
       );
+    }
     case "notice":
       return <div className="px-3 py-2 rounded-lg frame bg-panel text-xs text-muted selectable">{block.message}</div>;
   }
 }
 
 /**
- * En-tête des réponses d'un même auteur (Willy, ou l'agent CLI `agent`), pour les distinguer des
- * messages de l'utilisateur et les unes des autres quand le moteur a changé.
+ * En-tête des réponses d'un même bot, pour les distinguer des messages de l'utilisateur et de celles
+ * des autres bots.
  */
-export function AgentHeader({ agent }: { agent: string | null }) {
-  const speaker = useSpeakerOf(agent);
+export function BotHeader({ bot }: { bot: string | null }) {
+  const speaker = useSpeakerOf(bot);
+  const overseer = useIsOverseer(bot);
   return (
     <div className="flex items-center gap-3">
       <SpeakerBadge speaker={speaker} />
       <span className="text-sm font-semibold">{speaker.name}</span>
+      {overseer && (
+        <span className="inline-flex items-center gap-1 text-xs text-muted">
+          <Star className="size-3" /> superviseur
+        </span>
+      )}
     </div>
   );
 }

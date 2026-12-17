@@ -107,10 +107,9 @@ pub fn target_url(root: &Path, url: &str) -> String {
         return url.to_string();
     }
     let path = crate::tools::resolve(root, url);
-    if path.is_file() {
-        // Sous Windows le chemin commence par une lettre de lecteur : il lui faut sa barre.
-        let path = path.to_string_lossy().replace('\\', "/").replace(' ', "%20");
-        return format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" });
+    // Les espaces, `#`, `?` et `%` d'un nom de fichier sont protégés.
+    if path.is_file() && let Ok(file) = reqwest::Url::from_file_path(&path) {
+        return file.into();
     }
     format!("http://{url}")
 }

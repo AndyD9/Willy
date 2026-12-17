@@ -22,6 +22,17 @@ pub fn parse_args(raw: &str) -> Result<Value> {
     serde_json::from_str(&fixed).map_err(|e| anyhow!("arguments JSON invalides ({e}) : {}", clip(raw, 400)))
 }
 
+/// Les fichiers qu'un appel d'outil réussi a changés, d'après ses arguments : `delete_file` et `move_file`
+/// viennent des agents en CLI.
+pub fn written_paths(name: &str, args: &Value) -> Vec<String> {
+    let fields: &[&str] = match name {
+        "write_file" | "edit_file" | "delete_file" => &["path"],
+        "move_file" => &["path", "to"],
+        _ => &[],
+    };
+    fields.iter().filter_map(|f| args[*f].as_str().map(String::from)).collect()
+}
+
 pub(super) fn repair_json(raw: &str) -> String {
     let mut s = raw.trim();
     if let Some(rest) = s.strip_prefix("```") {
@@ -117,8 +128,16 @@ pub(super) fn repair_json(raw: &str) -> String {
 /// Vérifie les arguments contre le schéma de l'outil et corrige les types évidents
 /// ("5" pour un entier, "true" pour un booléen, un nombre pour une chaîne).
 pub fn validate_args(name: &str, args: &mut Value) -> Result<()> {
-    // Les outils de Code, puis ceux qui n'existent que dans l'Assistant (sa machine, ses objectifs).
-    let known = specs(true).into_iter().chain(crate::machine::tools::specs()).chain(crate::objectives::specs());
+    // Les outils de Code, puis ceux qui n'existent que dans l'Assistant (sa machine, ses objectifs) ou
+    // dans un salon. Ceux des serveurs MCP ont leur propre schéma, que leur serveur vérifie.
+    let known = specs(true)
+        .into_iter()
+        .chain(crate::servers::specs())
+        .chain(crate::canvas::specs(true))
+        .chain(crate::browser::specs())
+        .chain(crate::machine::tools::specs())
+        .chain(crate::objectives::specs())
+        .chain(crate::room::every_spec());
     let Some(spec) = known.into_iter().find(|s| s["function"]["name"] == name) else { return Ok(()) };
     let schema = &spec["function"]["parameters"];
     let Some(obj) = args.as_object_mut() else { bail!("les arguments doivent être un objet JSON") };

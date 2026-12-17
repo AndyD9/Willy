@@ -260,6 +260,10 @@ mod serve {
             entry.blocked = Some(why.to_string());
             record(&dir, entry);
         };
+        // Guetté avant de lire le réglage : une coupure entre les deux n'est pas manquée.
+        let cut = state.machine.internet_cut.notified();
+        tokio::pin!(cut);
+        cut.as_mut().enable();
         if !crate::machine::Config::load(&Paths::new(&state.data_dir).config()).internet {
             refuse(&mut entry, "Internet coupé");
             return reply(&mut stream, "403 Forbidden", "Internet est coupé dans la machine de Willy.").await;
@@ -292,8 +296,10 @@ mod serve {
             Some(head) => upstream.write_all(head).await?,
         }
         upstream.write_all(&rest).await?;
-        tokio::io::copy_bidirectional(&mut stream, &mut upstream).await?;
-        Ok(())
+        tokio::select! {
+            copied = tokio::io::copy_bidirectional(&mut stream, &mut upstream) => copied.map(drop).map_err(Into::into),
+            _ = cut => Ok(()),
+        }
     }
 }
 
@@ -350,8 +356,7 @@ mod tests {
 
     #[test]
     fn the_journal_is_summed_by_hour_domain_and_conversation() {
-        let dir = std::env::temp_dir().join(format!("willy-reseau-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let e = |t: u64, host: &str, session: Option<&str>, blocked: bool| Entry {
             t,
             host: host.into(),

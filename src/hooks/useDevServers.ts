@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { follow } from "../backend";
 import { api, type DevServer } from "../api";
 
 /** Serveurs lancés par l'agent dans la session ouverte : relus à son ouverture et à chaque changement signalé. */
@@ -16,12 +16,12 @@ export function useDevServers(sessionId: string | undefined) {
       api.listServers(sessionId).then((s) => alive && n === asked && setServers(s), () => {});
     };
     load();
-    const un = listen<string>("servers", ({ payload }) => {
-      if (payload === sessionId) load();
+    const stop = follow("servers", (id) => {
+      if (id === sessionId) load();
     });
     return () => {
       alive = false;
-      un.then((f) => f());
+      stop();
     };
   }, [sessionId]);
   return servers;

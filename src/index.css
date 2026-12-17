@@ -9,6 +9,9 @@
    Un trait de 1px ne prend jamais de place : sur ce qui s'ajuste à son contenu, les classes `frame`,
    `rule-*`, `rules` et `sep` (plus bas) remplacent border et divide, qui décaleraient la suite
    d'1px. `border` reste permis quand la hauteur est fixée (bouton, champ).
+   Paliers : ils suivent la place du bloc, pas la fenêtre (une colonne ou le canevas peuvent en prendre
+   la moitié). `@container` sur le bloc, puis `@sm:` (24rem), `@md:` (28), `@xl:` (36)… sur ce qu'il
+   contient ; pas sur un bloc qui contient du `fixed`.
    `static` : toutes les variables sont émises, même celles lues seulement depuis le JS
    (couleurs du terminal, parts du contexte). */
 @theme static {
@@ -43,7 +46,6 @@
   --color-warn: #b45309;
   --color-bad: #c42b2b;
   /* Mode Yolo (autonome) */
-  --color-claude: #d97757;
   --color-yolo: #9333ea;
   --color-yolo-2: #db2777;
   --color-scroll: #d6d6d3;
@@ -70,13 +72,16 @@
   --text-2xl--line-height: 2.5rem;
 
   --radius-*: initial;
-  /* Arrondis sobres : 4, 8, 12, 16 et 20 px. Imbriqués : extérieur = intérieur + marge
-     (menu p-1 rounded-md, entrées rounded-sm ; carte rounded-xl p-2, tuile rounded-md). */
+  /* Arrondis sobres et proches les uns des autres : 4, 6, 8, 10, 12 et 14 px. Rien n'est carré, et seuls
+     les ronds (points, interrupteurs, jauges) sont en gélule. Imbriqués : extérieur = intérieur + marge
+     (menu rounded-menu p-1, entrées rounded-sm ; groupe rounded-group p-1, boutons rounded-md ; carte du fil rounded-lg p-2, blocs rounded-sm ;
+     carte rounded-xl p-2, tuile rounded-md). */
   --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
+  --radius-md: 0.375rem;
+  --radius-menu: 0.5rem;
+  --radius-group: 0.625rem;
   --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.25rem;
+  --radius-xl: 0.875rem;
   --radius-full: 9999px;
 }
 
@@ -110,6 +115,55 @@
   --color-part-messages: #f4f4f5;
   --color-part-summary: #a1a1aa;
   --color-part-system: #5e5e66;
+}
+
+/* Couleur d'un bot, par son nom dans bots.rs : sa tuile et ce qu'on y dessine, puis l'encre et le fond
+   pâle de son nom dans un texte. */
+[data-tint="yellow"] {
+  --bot: #f2c230;
+  --bot-fg: #18181b;
+  --bot-soft: #fbf1cf;
+  --bot-ink: #7a5b00;
+}
+[data-tint="coral"] {
+  --bot: #d97757;
+  --bot-fg: #ffffff;
+  --bot-soft: #fbebe5;
+  --bot-ink: #9a4326;
+}
+[data-tint="blue"] {
+  --bot: #2f6fd0;
+  --bot-fg: #ffffff;
+  --bot-soft: #e8f0fc;
+  --bot-ink: #1f5fbf;
+}
+[data-tint="green"] {
+  --bot: #2f8a5b;
+  --bot-fg: #ffffff;
+  --bot-soft: #e6f4ec;
+  --bot-ink: #1d6b43;
+}
+[data-tint="gray"] {
+  --bot: var(--color-raised);
+  --bot-fg: var(--color-fg);
+  --bot-soft: color-mix(in srgb, var(--color-fg) 8%, transparent);
+  --bot-ink: var(--color-muted);
+}
+:root[data-theme="dark"] [data-tint="yellow"] {
+  --bot-soft: rgb(242 194 48 / 0.16);
+  --bot-ink: #f2c230;
+}
+:root[data-theme="dark"] [data-tint="coral"] {
+  --bot-soft: rgb(217 119 87 / 0.2);
+  --bot-ink: #f0a086;
+}
+:root[data-theme="dark"] [data-tint="blue"] {
+  --bot-soft: rgb(59 130 246 / 0.2);
+  --bot-ink: #8ab4f8;
+}
+:root[data-theme="dark"] [data-tint="green"] {
+  --bot-soft: rgb(47 138 91 / 0.26);
+  --bot-ink: #7fd6a6;
 }
 
 html,
@@ -159,13 +213,17 @@ select {
 /* Focus clavier : visible partout, jamais au clic. Dans la couche base, pour que les
    utilitaires (focus-visible:outline-none…) puissent l'adapter. */
 @layer base {
+  /* Le texte y va à la ligne : sans ça, WebKit laisse une barre de défilement après un changement de zoom. */
+  textarea {
+    overflow-x: hidden;
+  }
   :focus {
     outline: none;
   }
   :focus-visible {
     outline: 1px solid var(--color-accent);
     outline-offset: 1px;
-    box-shadow: 0 0 0 0.25rem rgb(250 204 21 / 0.25);
+    box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--color-accent) 25%, transparent);
   }
   textarea:focus-visible,
   input:focus-visible,
@@ -217,6 +275,18 @@ select {
     box-shadow: inset 0 1px var(--color-line);
   }
 }
+/* Place des boutons de la fenêtre (macOS) : posés par tauri.conf.json, centrés à 30px du haut, ils ne
+   grossissent pas avec l'interface (--zoom, hooks/useZoom.ts). À côté d'eux, au-dessous, et la barre repliée. */
+@utility beside-lights {
+  padding-left: calc(4.5rem / var(--zoom, 1));
+  margin-top: max(-0.5rem, calc(1.875rem / var(--zoom, 1) - 1.875rem));
+}
+@utility under-lights {
+  padding-top: calc(2.5rem / var(--zoom, 1));
+}
+@utility w-lights {
+  width: max(3.5rem, calc(3.5rem / var(--zoom, 1)));
+}
 /* Séparateur de menu : 8px de haut, trait au milieu. */
 @utility sep {
   height: 0.5rem;
@@ -224,6 +294,12 @@ select {
 }
 
 @layer components {
+  /* Les valeurs par défaut d'un composant partagé se mettent ici, pas en utilitaires dans son code :
+     deux utilitaires de même propriété (`w-4 w-3`) se départagent à l'ordre du CSS, pas à celui des
+     classes, et la valeur demandée ne s'applique qu'une fois sur deux. */
+  .icon {
+    @apply size-4 shrink-0;
+  }
   .btn {
     @apply inline-flex items-center justify-center gap-2 h-10 px-4 rounded-md border border-line-strong bg-bg text-sm font-medium
       text-fg whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:pointer-events-none;
@@ -282,7 +358,14 @@ select {
   }
   /* Menu ou liste flottante. */
   .menu {
-    @apply rounded-md ring ring-line-strong bg-bg shadow-xl;
+    @apply rounded-menu ring ring-line-strong bg-bg shadow-xl;
+  }
+  /* Menu de la zone de saisie, posé sur sa carte : au-dessus, ou en dessous quand elle est en haut. */
+  .over-composer {
+    @apply absolute bottom-full mb-2 p-1 z-20;
+  }
+  [data-menus="below"] .over-composer {
+    @apply top-full bottom-auto mt-2 mb-0;
   }
   .menu-item {
     @apply w-full flex items-center gap-2 h-8 px-3 rounded-sm text-sm text-left hover:bg-hover;
@@ -293,7 +376,7 @@ select {
   }
   /* Pastille d'état, avec son point. Couleur : pill-y (jaune), pill-g (vert), pill-r (rouge). */
   .pill {
-    @apply inline-flex items-center gap-2 h-6 px-3 rounded-full bg-raised text-xs font-medium text-muted whitespace-nowrap
+    @apply inline-flex items-center gap-2 h-6 px-2 rounded-sm bg-raised text-xs font-medium text-muted whitespace-nowrap
       before:size-2 before:rounded-full before:bg-current before:content-[''];
   }
   .pill-y {
@@ -322,16 +405,39 @@ select {
   .brand {
     @apply flex items-center justify-center shrink-0 rounded-sm bg-brand text-brand-fg font-mono font-medium;
   }
+  /* Le pictogramme d'un bot : sur une tuile de sa couleur, ou seul dans son encre. `--bot-cut` : ce
+     qui se découpe dans la silhouette. */
+  .bot-tile {
+    @apply flex items-center justify-center shrink-0;
+    --bot-cut: var(--bot);
+    background: var(--bot);
+    color: var(--bot-fg);
+  }
+  .bot-ink {
+    --bot-cut: var(--color-bg);
+    color: var(--bot-ink);
+  }
+  /* Un bot cité avec « @ », dans un message. */
+  .cite {
+    @apply px-1 rounded-sm font-medium;
+    background: var(--bot-soft);
+    color: var(--bot-ink);
+  }
+  /* Texte brut (consigne, commande, réflexion…) : une adresse trop longue se coupe au lieu de sortir de sa carte. */
+  .whitespace-pre-wrap {
+    overflow-wrap: anywhere;
+  }
   /* Entrée de navigation de la barre latérale, à plat ; la page ouverte sur un gris léger. */
   .nav {
     @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
   }
-  .nav[aria-current="page"] {
+  .nav[aria-current="page"],
+  .nav:has(> [aria-current="page"]) {
     @apply bg-fg/7 font-semibold;
   }
   /* Choix en piste : quelques options côte à côte, la choisie en relief. 40px de haut en tout. */
   .seg {
-    @apply inline-flex p-1 rounded-md bg-raised;
+    @apply inline-flex p-1 rounded-menu bg-raised;
   }
   .seg-item {
     @apply inline-flex items-center justify-center h-8 px-3 rounded-sm text-sm text-muted whitespace-nowrap hover:text-fg
@@ -343,95 +449,116 @@ select {
 }
 
 /* Rendu Markdown des réponses */
-.md {
-  line-height: 1.5rem;
-  overflow-wrap: anywhere;
-}
-.md > * + * {
-  margin-top: 0.5rem;
-}
-.md h1,
-.md h2,
-.md h3 {
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  margin-top: 1rem;
-}
-.md h1 {
-  font-size: 1rem;
-  line-height: 1.5rem;
-}
-.md h2 {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-.md h3 {
-  font-size: 0.875rem;
-  line-height: 1.5rem;
-}
-.md ul {
-  list-style: disc;
-  padding-left: 1.5rem;
-}
-.md ol {
-  list-style: decimal;
-  padding-left: 1.5rem;
-}
-.md li + li {
-  margin-top: 0.25rem;
-}
-.md a {
-  color: var(--color-link);
-  text-decoration: underline;
-  text-underline-offset: 0.25rem;
-}
-.md code {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  background: var(--color-raised);
-  border-radius: var(--radius-sm);
-  padding: 0 0.25rem;
-}
-.md pre {
-  background: var(--color-panel);
-  @apply frame;
-  border-radius: var(--radius-lg);
-  padding: 0.75rem 1rem;
-  overflow-x: auto;
-}
-.md pre code {
-  background: none;
-  border: 0;
-  padding: 0;
-  line-height: 1.25rem;
-}
-.md blockquote {
-  border-left: 0.25rem solid var(--color-line);
-  padding-left: 1rem;
-  color: var(--color-muted);
-}
-.md table {
-  border-collapse: separate;
-  border-spacing: 0;
-  @apply frame;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.md th,
-.md td {
-  @apply rule-b;
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-}
-.md th {
-  background: var(--color-panel);
-  font-weight: 500;
-  color: var(--color-faint);
-}
-.md tr:last-child td {
-  box-shadow: none;
+@layer components {
+  .md {
+    line-height: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+  .md > * + * {
+    margin-top: 0.75rem;
+  }
+  /* Un titre tient à ce qui le suit : plus d'air au-dessus qu'en dessous. */
+  .md > :is(h1, h2, h3, h4) {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .md > * + :is(h1, h2) {
+    margin-top: 1.5rem;
+  }
+  .md > * + :is(h3, h4) {
+    margin-top: 1rem;
+  }
+  .md > :is(h1, h2, h3, h4) + * {
+    margin-top: 0.25rem;
+  }
+  .md > :is(h1, h2, h3, h4) + div {
+    margin-top: 0.5rem;
+  }
+  .md > :is(h1, h2) {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .md ul {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+  .md ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+  .md li + li {
+    margin-top: 0.25rem;
+  }
+  .md a {
+    color: var(--color-link);
+    text-decoration: underline;
+    text-underline-offset: 0.25rem;
+  }
+  .md code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    background: var(--color-raised);
+    border-radius: var(--radius-sm);
+    padding: 0 0.25rem;
+  }
+  .md pre {
+    background: var(--color-panel);
+    @apply frame;
+    border-radius: var(--radius-lg);
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+  }
+  .md pre code {
+    background: none;
+    border: 0;
+    padding: 0;
+    line-height: 1.25rem;
+  }
+  .md blockquote {
+    border-left: 0.25rem solid var(--color-line);
+    padding-left: 1rem;
+    color: var(--color-muted);
+  }
+  /* Le cadre d'un tableau : trop large, il défile au lieu de couper les mots. */
+  .md .table-frame {
+    @apply frame;
+    width: fit-content;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    overflow-x: auto;
+  }
+  .md hr {
+    @apply rule-t;
+    height: 1px;
+    border: 0;
+  }
+  .md > * + hr,
+  .md > hr + * {
+    margin-top: 1rem;
+  }
+  .md table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .md th,
+  .md td {
+    @apply rule-b;
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    /* Pas « anywhere », comme le reste du texte : une colonne étroite se réduirait à quelques lettres. */
+    overflow-wrap: break-word;
+  }
+  .md th {
+    background: var(--color-panel);
+    font-weight: 500;
+    color: var(--color-faint);
+  }
+  .md tr:last-child td {
+    box-shadow: none;
+  }
 }
 
 @keyframes pulse-dot {
@@ -446,6 +573,9 @@ select {
 /* Utilitaire (et non simple classe) pour servir aussi avec une variante : before:dot-pulse. */
 @utility dot-pulse {
   animation: pulse-dot 1.2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 @keyframes spin {
   to {

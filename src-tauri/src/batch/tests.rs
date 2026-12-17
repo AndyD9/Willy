@@ -1,4 +1,5 @@
 use super::*;
+use crate::bots::ZABRICO;
 #[cfg(unix)]
 use crate::mock_llm::{MockLlm, Reply};
 use crate::store::Store;
@@ -87,11 +88,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Fait par l
     }
 }
 
-/// La même demande part chez le modèle local et chez un agent CLI : deux sessions isolées du même
-/// lot, chacune avec son moteur, sa branche et son travail, sans toucher au dossier du projet.
+/// La même demande part chez le modèle local et chez un bot en CLI : deux sessions isolées du même
+/// lot, chacune avec son bot, sa branche et son travail, sans toucher au dossier du projet.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_request_runs_on_each_engine_in_its_own_worktree() {
+async fn a_request_goes_to_each_bot_in_its_own_worktree() {
     let mock = MockLlm::start(|req: &Value, _| {
         let done = req["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
         match (req["tools"].is_array(), done) {
@@ -102,16 +103,17 @@ async fn a_request_runs_on_each_engine_in_its_own_worktree() {
     .await;
     let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
     settings.permission_mode = "full".into();
-    let tools = std::env::temp_dir().join(format!("willy-test-cli-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&tools).unwrap();
-    settings.agents.push(fake_cli(&tools));
+    let tools = crate::testing::temp_dir();
+    let cli = fake_cli(&tools);
+    settings.bots.push(crate::bots::Bot::for_agent(&cli));
+    settings.agents.push(cli);
     let f = Fixture::new(settings);
 
-    let sessions = launch(&f.state, &f.project, vec![None, Some("faux".into())], "Écris un fichier.".into(), vec![]).await.unwrap();
+    let sessions = launch(&f.state, &f.project, vec![ZABRICO.into(), "faux".into()], "Écris un fichier.".into()).await.unwrap();
     f.idle(&sessions).await;
 
     let sessions: Vec<Session> = sessions.iter().map(|s| f.state.store.session(&s.id).unwrap()).collect();
-    assert_eq!(sessions.iter().map(|s| s.agent.as_deref()).collect::<Vec<_>>(), [None, Some("faux")]);
+    assert_eq!(sessions.iter().map(|s| s.bots.join(" ")).collect::<Vec<_>>(), [ZABRICO, "faux"]);
     assert!(sessions[0].batch.is_some() && sessions[0].batch == sessions[1].batch);
     assert_ne!(sessions[0].branch, sessions[1].branch);
     let batch = f.state.store.batch_sessions(sessions[0].batch.as_ref().unwrap()).unwrap();
@@ -133,16 +135,19 @@ async fn a_request_runs_on_each_engine_in_its_own_worktree() {
 #[tokio::test]
 async fn a_refused_batch_creates_nothing() {
     let mut settings = test_settings();
-    settings.agents.push(ExternalAgent { id: "term".into(), name: "Terminal seul".into(), ..Default::default() });
+    let terminal = ExternalAgent { id: "term".into(), name: "Terminal seul".into(), ..Default::default() };
+    settings.bots.push(crate::bots::Bot::for_agent(&terminal));
+    settings.agents.push(terminal);
     let f = Fixture::new(settings);
-    let refused = |engines: Vec<Option<String>>| {
+    let refused = |bots: &[&str]| {
+        let bots = bots.iter().map(|b| b.to_string()).collect();
         let (state, project) = (f.state.clone(), f.project.clone());
-        async move { launch(&state, &project, engines, "x".into(), vec![]).await.err().unwrap().to_string() }
+        async move { launch(&state, &project, bots, "x".into()).await.err().unwrap().to_string() }
     };
-    assert!(refused(vec![None]).await.contains("au moins deux moteurs"));
-    assert!(refused(vec![None, None]).await.contains("qu'une fois"));
-    assert!(refused(vec![None, Some("inconnu".into())]).await.contains("agent inconnu"));
-    assert!(refused(vec![None, Some("term".into())]).await.contains("que dans son terminal"));
+    assert!(refused(&[ZABRICO]).await.contains("au moins deux bots"));
+    assert!(refused(&[ZABRICO, ZABRICO]).await.contains("qu'une fois"));
+    assert!(refused(&[ZABRICO, "inconnu"]).await.contains("bot inconnu"));
+    assert!(refused(&[ZABRICO, "term"]).await.contains("que dans son terminal"));
     assert!(f.state.store.sessions(&f.project).unwrap().is_empty());
     assert!(!f.tmp.join("worktrees").exists());
 }

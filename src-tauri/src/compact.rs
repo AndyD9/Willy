@@ -3,11 +3,13 @@
 
 use crate::llm;
 use crate::tools;
-use crate::types::{Endpoint, Message};
+use crate::types::{Endpoint, Message, Stats};
 use anyhow::{bail, Result};
 use std::fmt::Write as _;
 use tokio_util::sync::CancellationToken;
 
+/// Caractères par token, tant que le serveur n'a pas donné ses vrais chiffres.
+pub const CHARS_PER_TOKEN: f64 = 3.5;
 /// Au-delà de cette part de la fenêtre, on gère le contexte.
 pub const THRESHOLD: f64 = 0.75;
 /// Objectif après réduction mécanique (sans appel au modèle).
@@ -152,12 +154,13 @@ fn transcript(msgs: &[Message]) -> String {
 
 /// Résume `msgs`. Si le premier message est un résumé précédent, il est mis à jour avec la
 /// suite au lieu d'être résumé à son tour (l'information ne se dégrade pas d'un résumé à l'autre).
+/// Renvoie aussi les mesures de l'appel.
 pub async fn summarize(
     http: &reqwest::Client,
     ep: &Endpoint,
     msgs: &[Message],
     cancel: &CancellationToken,
-) -> Result<String> {
+) -> Result<(String, Stats)> {
     // La requête de résumé doit elle-même tenir dans le contexte.
     let max_chars = (ep.budget_window as usize) * 35 / 10 * 55 / 100;
     let (previous, rest) = match msgs.first() {
@@ -201,13 +204,13 @@ pub async fn summarize(
     finish(http, ep, &request, cancel).await
 }
 
-async fn finish(http: &reqwest::Client, ep: &Endpoint, request: &[Message], cancel: &CancellationToken) -> Result<String> {
+async fn finish(http: &reqwest::Client, ep: &Endpoint, request: &[Message], cancel: &CancellationToken) -> Result<(String, Stats)> {
     let c = llm::complete(http, ep, request, &[], cancel, |_| {}).await?;
     let summary = c.content.trim().to_string();
     if summary.is_empty() {
         bail!("le modèle n'a pas produit de résumé");
     }
-    Ok(summary)
+    Ok((summary, c.stats))
 }
 
 const HEADER_END: &str = "]\n\n";

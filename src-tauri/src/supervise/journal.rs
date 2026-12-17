@@ -36,6 +36,8 @@ pub struct Entry {
     pub seq: u64,
     /// Id de l'appel `task` pour un sous-agent.
     pub parent: Option<String>,
+    /// Id du bot qui parle ; None pour celui qui mène la session.
+    pub bot: Option<String>,
     pub item: Item,
 }
 
@@ -49,13 +51,15 @@ impl Entry {
 #[derive(Default)]
 struct Log {
     next: u64,
+    /// Bot de l'événement en cours d'écriture.
+    bot: Option<String>,
     entries: VecDeque<Entry>,
 }
 
 impl Log {
     fn push(&mut self, parent: Option<String>, item: Item) {
         self.next += 1;
-        self.entries.push_back(Entry { seq: self.next, parent, item });
+        self.entries.push_back(Entry { seq: self.next, parent, bot: self.bot.clone(), item });
         if self.entries.len() > MAX_ENTRIES {
             self.entries.pop_front();
         }
@@ -63,7 +67,7 @@ impl Log {
 
     /// Le dernier message en cours d'écriture de ce fil (agent principal ou sous-agent).
     fn streaming(&mut self, parent: &Option<String>, reasoning: bool) -> Option<&mut Entry> {
-        let last = self.entries.back_mut()?;
+        let last = self.entries.back_mut().filter(|e| e.bot == self.bot)?;
         let open = match &last.item {
             Item::Text { streaming, .. } => *streaming && !reasoning,
             Item::Reasoning { streaming, .. } => *streaming && reasoning,
@@ -134,9 +138,10 @@ impl Journal {
             let mut logs = self.logs.lock().unwrap();
             let log = logs.entry(env.session_id.clone()).or_default();
             let parent = env.parent.clone();
+            log.bot = env.bot.clone();
             match &env.event {
                 AgentEvent::TurnStart => log.push(parent, Item::TurnStart),
-                AgentEvent::UserMessage { text, origin } => {
+                AgentEvent::UserMessage { text, origin: Some(origin), .. } => {
                     log.push(parent, Item::Supervisor { text: text.clone(), origin: origin.clone() })
                 }
                 AgentEvent::TextDelta { text } => log.append(parent, text, false),
@@ -158,7 +163,7 @@ impl Journal {
                     let content = tools::clip(content.trim(), RESULT_CHARS);
                     log.push(parent, Item::ToolResult { name, content, is_error: *is_error });
                 }
-                AgentEvent::PermissionRequest { request_id, tool, title, detail } => log.push(
+                AgentEvent::PermissionRequest { request_id, tool, title, detail, .. } => log.push(
                     parent,
                     Item::Permission {
                         request_id: request_id.clone(),
@@ -177,13 +182,18 @@ impl Journal {
                     Item::Notice { message: format!("Contexte résumé ({covered} messages remplacés par un résumé).") },
                 ),
                 AgentEvent::Error { message } => log.push(parent, Item::Error { message: message.clone() }),
-                AgentEvent::TurnEnd => log.push(parent, Item::TurnEnd),
+                AgentEvent::TurnEnd { .. } => log.push(parent, Item::TurnEnd),
                 AgentEvent::Usage { .. }
                 | AgentEvent::Stats { .. }
+                | AgentEvent::Spent { .. }
                 | AgentEvent::PromptProgress { .. }
                 | AgentEvent::Title { .. }
                 | AgentEvent::Compacting
-                | AgentEvent::UserImages { .. }
+                | AgentEvent::UserMessage { .. }
+                | AgentEvent::Queued { .. }
+                | AgentEvent::Round { .. }
+                | AgentEvent::Proposal { .. }
+                | AgentEvent::Report { .. }
                 | AgentEvent::Supervision { .. } => return,
             }
         }
@@ -197,22 +207,6 @@ impl Journal {
         // Seule la dernière entrée change de numéro (texte en cours) : l'ordre reste croissant.
         let entries = log.entries.iter().filter(|e| e.seq >= since).cloned().collect();
         (entries, log.next + 1)
-    }
-
-    /// Demandes d'autorisation encore sans réponse.
-    pub fn pending_permissions(&self, session: &str) -> Vec<String> {
-        let logs = self.logs.lock().unwrap();
-        let Some(log) = logs.get(session) else { return Vec::new() };
-        let mut open: Vec<String> = Vec::new();
-        for e in &log.entries {
-            match &e.item {
-                Item::Permission { request_id, .. } => open.push(request_id.clone()),
-                Item::PermissionResolved { request_id, .. } => open.retain(|r| r != request_id),
-                Item::TurnEnd => open.clear(),
-                _ => {}
-            }
-        }
-        open
     }
 
     pub fn forget(&self, session: &str) {
@@ -248,23 +242,24 @@ fn first_lines(text: &str, n: usize) -> String {
 }
 
 /// Les entrées en texte lisible pour le superviseur. La réflexion du modèle n'y est que sur
-/// demande.
-pub fn render(entries: &[Entry], reasoning: bool) -> String {
+/// demande. `voice` : le nom d'un bot, pour distinguer qui parle quand ils sont plusieurs.
+pub fn render(entries: &[Entry], reasoning: bool, voice: impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     for e in entries {
         let sub = if e.parent.is_some() { "  [sub-agent] " } else { "" };
+        let model = speaker(e.bot.as_deref(), &voice);
         let line = match &e.item {
             Item::TurnStart => "turn started".to_string(),
             Item::Supervisor { text, origin } => format!("supervisor ({origin}): {text}"),
             Item::Text { text, streaming } => {
                 let more = if *streaming { " […still writing]" } else { "" };
-                format!("model: {}{more}", text.trim())
+                format!("{model}: {}{more}", text.trim())
             }
             Item::Reasoning { text, .. } => {
                 if !reasoning {
                     continue;
                 }
-                format!("model thinking: {}", tools::clip(text.trim(), 1500))
+                format!("{model} thinking: {}", tools::clip(text.trim(), 1500))
             }
             Item::ToolCall { name, args, diff, .. } => match diff {
                 Some(d) if !d.trim().is_empty() => format!("tool {name} {args}\n{}", indent(d)),
@@ -304,6 +299,11 @@ pub fn render(entries: &[Entry], reasoning: bool) -> String {
     out
 }
 
+/// Qui parle, pour le superviseur : `model`, avec le nom du bot s'il est connu.
+pub fn speaker(bot: Option<&str>, voice: impl Fn(&str) -> String) -> String {
+    bot.map_or("model".into(), |bot| format!("model ({})", voice(bot)))
+}
+
 fn indent(text: &str) -> String {
     text.lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n")
 }
@@ -313,7 +313,16 @@ mod tests {
     use super::*;
 
     fn env(event: AgentEvent) -> EventEnvelope {
-        EventEnvelope { session_id: "s".into(), parent: None, event }
+        EventEnvelope { session_id: "s".into(), parent: None, bot: None, event }
+    }
+
+    /// Ce qui rend la main à un superviseur qui attend.
+    #[test]
+    fn a_permission_request_is_decisive() {
+        let j = Journal::default();
+        let (tool, title, detail) = ("bash".into(), "Exécuter une commande".into(), "cargo test".into());
+        j.record(&env(AgentEvent::PermissionRequest { request_id: "p1".into(), call: None, tool, title, detail, ordinary: false }));
+        assert!(j.since("s", 0).0.iter().all(Entry::is_decisive));
     }
 
     #[test]
@@ -340,12 +349,22 @@ mod tests {
             matches!(&entries[1].item, Item::Text { text, streaming: false } if text == "Je regarde le fichier."),
             "{entries:?}"
         );
-        let text = render(&entries, false);
+        let text = render(&entries, false, |bot| bot.to_string());
         assert!(text.contains("tool edit_file a.rs\n    - un\n    + deux"), "{text}");
         assert!(text.contains("result edit_file (ok)"), "{text}");
         assert!(text.len() < 1200, "résultat coupé : {} caractères", text.len());
         // Rien de neuf depuis `next`.
         assert!(j.since("s", next).0.is_empty());
+    }
+
+    #[test]
+    fn each_bot_speaks_under_its_name() {
+        let j = Journal::default();
+        for (bot, text) in [("a", "C'est fait."), ("b", "Non, le test échoue.")] {
+            j.record(&EventEnvelope { bot: Some(bot.into()), ..env(AgentEvent::TextDelta { text: text.into() }) });
+        }
+        let text = render(&j.since("s", 0).0, false, |id| id.to_uppercase());
+        assert!(text.contains("model (A): C'est fait.") && text.contains("model (B): Non, le test échoue."), "{text}");
     }
 
     #[test]
@@ -358,23 +377,5 @@ mod tests {
         let (again, _) = j.since("s", next);
         assert_eq!(again.len(), 1);
         assert!(matches!(&again[0].item, Item::Text { text, streaming: true } if text == "Début et fin."), "{again:?}");
-    }
-
-    #[test]
-    fn open_permission_requests_are_tracked() {
-        let j = Journal::default();
-        let ask = |id: &str| AgentEvent::PermissionRequest {
-            request_id: id.into(),
-            tool: "bash".into(),
-            title: "Exécuter une commande".into(),
-            detail: "cargo test".into(),
-        };
-        j.record(&env(ask("p1")));
-        j.record(&env(ask("p2")));
-        j.record(&env(AgentEvent::PermissionResolved { request_id: "p1".into(), allowed: true }));
-        assert_eq!(j.pending_permissions("s"), vec!["p2".to_string()]);
-        assert!(j.since("s", 0).0.iter().any(Entry::is_decisive));
-        j.record(&env(AgentEvent::TurnEnd));
-        assert!(j.pending_permissions("s").is_empty());
     }
 }

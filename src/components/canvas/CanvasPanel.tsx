@@ -2,18 +2,24 @@
 // posés sur un plan qu'on fait glisser et qu'on zoome. Un clic choisit un cadre, qu'on déplace ou
 // redimensionne ; un double clic le retouche, à la manière de Figma : on choisit un élément de sa
 // page (ou un calque) et le panneau de droite change ses propriétés (voir useRetouch).
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type CanvasFrame, type CanvasOverview } from "../../api";
 import { Cross, External, Eye, Frames, Quote } from "../icons";
 import { SelectBox } from "../SelectBox";
+import { dragEdge } from "../../resize";
 import { fit, toScreen, zoomAt, type Box, type View } from "./geometry";
 import { Inspector } from "./Inspector";
 import { useRetouch } from "./useRetouch";
 
+/** Largeur la plus étroite, et celle qui reste toujours à la session à côté (`min-w-80` dans App). */
+const MIN_WIDTH = "18rem";
+const SESSION_MIN = "20rem";
+
 interface Props {
   sessionId: string;
   overview: CanvasOverview | null;
+  /** En rem. */
   width: number;
   onResizeWidth: (w: number) => void;
   onClose: () => void;
@@ -184,19 +190,6 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
     drag.current = { kind, id: f.id, startX: e.clientX, startY: e.clientY, box: boxOf(f), moved: false };
   }
 
-  function resizeStart(ev: ReactMouseEvent) {
-    ev.preventDefault();
-    const startX = ev.clientX;
-    const startW = width;
-    const move = (m: MouseEvent) => onResizeWidth(Math.min(Math.max(startW + startX - m.clientX, 320), window.innerWidth - 480));
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  }
-
   function place(id: string, at: Box) {
     if (!canvas) return;
     setPlaced((p) => ({ ...p, [id]: at }));
@@ -210,10 +203,11 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
   const url = (f: CanvasFrame) => `${overview!.base_url}/${canvas!.name}/${f.id}.html`;
 
   return (
-    <div className="relative shrink-0 min-h-0 flex flex-col border-l border-line bg-bg overflow-hidden" style={{ width }}>
-      <div className="absolute inset-y-0 left-0 w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={resizeStart} />
+    <div className="@container relative shrink-0 min-h-0 flex flex-col border-l border-line bg-bg overflow-hidden" style={{ width: `clamp(${MIN_WIDTH}, ${width}rem, calc(100% - ${SESSION_MIN}))` }}>
+      <div className="absolute inset-y-0 left-0 w-1 z-20 cursor-col-resize hover:bg-fg/40" title="Glisser pour redimensionner" onMouseDown={(e) => dragEdge(e, "x", onResizeWidth)} />
       <div className="h-12 shrink-0 flex items-center gap-1 px-2 border-b border-line text-xs">
-        <span className="flex items-center gap-2 px-2 text-muted">
+        {/* Étroit, l'en-tête garde le zoom et la fermeture. */}
+        <span className="hidden @sm:flex items-center gap-2 px-2 text-muted">
           <Frames /> Design
         </span>
         {overview && overview.canvases.length > 1 ? (
@@ -230,7 +224,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             ))}
           </SelectBox>
         ) : (
-          canvas && <span className="cell text-muted font-mono">{canvas.name}</span>
+          canvas && <span className="cell hidden @sm:flex min-w-0 font-mono">{canvas.name}</span>
         )}
         <span className="ml-auto flex items-center gap-1">
           <button className="cell" title="Dézoomer (Ctrl + molette)" aria-label="Dézoomer" onClick={() => zoomBy(1 / 1.25)}>
@@ -251,10 +245,17 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
         </span>
       </div>
 
-      <div className="flex-1 min-h-0 flex">
+      {canvas?.error && (
+        <p role="alert" className="shrink-0 px-3 py-2 rule-b bg-bad/5 text-xs text-bad selectable">
+          Ce canevas ne se lit pas, ses cadres ne sont pas affichés : {canvas.error}
+        </p>
+      )}
+
+      {/* Étroit, l'inspecteur passe sous le plan. */}
+      <div className="flex-1 min-h-0 flex flex-col @xl:flex-row">
       <div
         ref={viewport}
-        className="relative flex-1 min-w-0 overflow-hidden select-none"
+        className="relative flex-1 min-w-0 min-h-0 overflow-hidden select-none"
         style={{
           backgroundImage: "radial-gradient(var(--color-line-strong) 1px, transparent 1px)",
           backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
@@ -366,7 +367,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
                   )}
                 {isSelected && (
                   <div
-                    className="absolute -right-1 -bottom-1 w-2 h-2 bg-fg cursor-nwse-resize pointer-events-auto"
+                    className="absolute -right-1 -bottom-1 size-2 bg-fg cursor-nwse-resize pointer-events-auto"
                     title="Glisser pour redimensionner"
                     onPointerDown={(e) => startFrame(e, f, "resize")}
                   />
@@ -375,7 +376,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             );
           })}
 
-        {frames.length === 0 && (
+        {frames.length === 0 && !canvas?.error && (
           <div className="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">
             <p className="max-w-80 text-center text-sm text-muted">
               Aucun cadre pour l'instant. Demande une maquette à Willy : il la dessine ici, un cadre par écran ou par variante.

@@ -1,7 +1,9 @@
 mod agent;
 mod agents;
 mod app_id;
+mod awake;
 mod batch;
+mod bots;
 mod browser;
 mod canvas;
 mod checkpoint;
@@ -9,30 +11,40 @@ mod clock;
 mod commands;
 mod compact;
 mod editor;
+mod feed;
 mod headless;
 mod images;
 mod index;
+mod json_file;
 mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
+mod mcp_http;
 mod objectives;
 mod orchestrator;
+mod remote;
+mod room;
+mod rounds;
 mod runner;
 mod secrets;
 mod servers;
 mod skills;
 #[cfg(test)]
 mod mock_llm;
+#[cfg(test)]
+mod testing;
 mod state;
 mod store;
 mod supervise;
 mod terminal;
+mod text;
 mod tools;
 mod types;
 mod worktree;
 
-use state::{AppState, UiSink};
+use feed::Happening;
+use state::AppState;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -68,6 +80,12 @@ pub fn run_mcp() -> i32 {
     supervise::bridge::main()
 }
 
+/// `willy pdf-text <fichier>` : lit un PDF pour l'app qui l'a lancé (voir index/extract.rs).
+pub const PDF_COMMAND: &str = index::PDF_COMMAND;
+pub fn run_pdf(path: &str) -> i32 {
+    index::print_pdf(std::path::Path::new(path))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -79,24 +97,30 @@ pub fn run() {
             // Mises à jour depuis les releases GitHub (voir plugins.updater dans tauri.conf.json).
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_autostart::Builder::new().build())?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&database_path(&dir))?;
             let state = Arc::new(AppState::new(store, dir));
-            let (a, b) = (app.handle().clone(), app.handle().clone());
-            let _ = state.ui.set(UiSink {
-                agent: Arc::new(move |env| {
-                    let _ = a.emit("agent", env);
-                }),
-                signal: Arc::new(move |name, payload| {
-                    let _ = b.emit(name, payload.to_string());
-                }),
-            });
+            // La fenêtre est un client comme un autre, abonné tant que l'app tourne.
+            let window = app.handle().clone();
+            let watching = state.feed.subscribe(Box::new(move |event| {
+                let _ = match &event.what {
+                    Happening::Agent(_) => window.emit("agent", event),
+                    Happening::Signal { name, payload } => window.emit(name, payload),
+                };
+            }));
+            app.manage(watching);
+            if state.store.settings()?.keep_awake && let Err(e) = state.awake.set(true) {
+                eprintln!("impossible de garder le Mac éveillé : {e}");
+            }
             let started = state.clone();
             tauri::async_runtime::spawn(async move {
                 servers::close_orphans(&started.data_dir);
                 browser::close_orphans(&started.data_dir).await;
-                supervise::apply(&started).await
+                supervise::apply(&started).await;
+                remote::apply(&started).await
             });
             // Les réveils des objectifs de l'Assistant, tant que l'app tourne.
             tauri::async_runtime::spawn(objectives::run(state.clone()));
@@ -119,6 +143,9 @@ pub fn run() {
             commands::settings::save_settings,
             commands::settings::list_models,
             commands::settings::server_info,
+            commands::settings::try_tools,
+            commands::system::system_status,
+            commands::system::set_open_at_login,
             commands::projects::list_projects,
             commands::projects::assistant_project,
             commands::projects::add_project,
@@ -134,6 +161,7 @@ pub fn run() {
             commands::sessions::launch_batch,
             commands::sessions::keep_session,
             commands::sessions::get_session_data,
+            commands::sessions::running_sessions,
             commands::sessions::search_files,
             commands::sessions::open_instructions,
             commands::sessions::instructions_state,
@@ -141,6 +169,7 @@ pub fn run() {
             commands::files::save_file,
             commands::files::find_files,
             commands::turns::send_message,
+            commands::turns::cancel_queued,
             commands::turns::rewind_session,
             commands::turns::restorable_files,
             commands::turns::restore_preview,
@@ -182,6 +211,13 @@ pub fn run() {
             commands::agents::list_agents,
             commands::agents::agent_close,
             commands::agents::set_session_agent,
+            commands::bots::set_session_lead,
+            commands::bots::invite_bot,
+            commands::bots::dismiss_bot,
+            commands::room::open_room,
+            commands::room::launch_proposal,
+            commands::room::ignore_proposal,
+            commands::room::set_overseer,
             commands::agents::agent_attach,
             commands::agents::agent_open,
             commands::canvas::canvas_list,
@@ -222,6 +258,11 @@ pub fn run() {
             commands::objectives::objective_seen,
             commands::objectives::objectives_stop_all,
             commands::objectives::memory_open,
+            commands::phones::phones_info,
+            commands::phones::phone_invite,
+            commands::phones::phone_invite_cancel,
+            commands::phones::phone_answer,
+            commands::phones::phone_remove,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
@@ -249,6 +290,8 @@ pub fn run() {
                 state.browsers.close_all();
                 state.servers.close_all();
                 state.machine.shutdown();
+                remote::close(&state);
+                let _ = state.awake.set(false);
             }
             _ => {}
         });

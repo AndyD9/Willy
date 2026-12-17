@@ -2,30 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type Changes, type Session } from "../api";
 import { Branch, FileIcon, Refresh, Spinner } from "./icons";
 import { Dialog } from "./Dialog";
-
-interface FileDiff {
-  path: string;
-  lines: string[];
-}
-
-/** Découpe un diff unifié en un bloc par fichier. */
-export function parseDiff(diff: string): FileDiff[] {
-  const files: FileDiff[] = [];
-  let cur: FileDiff | null = null;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
-      const m = / b\/(.+)$/.exec(line);
-      cur = { path: m ? m[1] : line, lines: [] };
-      files.push(cur);
-      continue;
-    }
-    if (!cur) continue;
-    if (line.startsWith("+++ b/")) cur.path = line.slice(6);
-    if (/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity|rename )/.test(line)) continue;
-    cur.lines.push(line);
-  }
-  return files;
-}
+import { parseDiff } from "../diff";
+import { visible } from "../visible";
 
 /** Les lignes d'un diff, ajouts en vert et retraits en rouge. */
 export function DiffLines({ lines }: { lines: string[] }) {
@@ -44,7 +22,8 @@ export function DiffLines({ lines }: { lines: string[] }) {
                   : "text-muted"
           }`}
         >
-          {l || " "}
+          {/* Un caractère invisible ou qui retourne le texte se voit : c'est ici qu'on relit. */}
+          {visible(l) || " "}
         </div>
       ))}
     </pre>
@@ -127,14 +106,14 @@ export function ChangesDialog({
           <div className="flex-1 flex items-center justify-center text-xs text-muted">Aucune modification.</div>
         ) : (
           <div className="flex-1 min-h-0 flex">
-            <div className="w-64 shrink-0 rule-r overflow-y-auto py-1">
+            <div className="w-64 shrink-0 rule-r overflow-y-auto p-2">
               {changes?.files.map((f) => {
                 const st = STATUS[f.status] ?? { label: f.status, cls: "text-muted" };
                 return (
                   <button
                     key={f.path}
                     onClick={() => setSelected(f.path)}
-                    className={`w-full flex items-center gap-2 px-3 h-8 text-left text-xs ${
+                    className={`w-full flex items-center gap-2 px-2 h-8 rounded-md text-left text-xs ${
                       selected === f.path ? "bg-hover text-fg" : "text-muted hover:bg-raised hover:text-fg"
                     }`}
                     title={f.path}

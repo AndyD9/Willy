@@ -37,14 +37,18 @@ jobs:
       - name: Interface
         run: pnpm build
 
+      # Pareil pour l'app du téléphone : mobile/dist.
+      - name: Interface du téléphone
+        run: pnpm mobile:build
+
       # vitest : la logique de l'interface (blocs affichés à partir des événements, résumés).
       - name: Tests de l'interface
         run: pnpm test
 
       - name: clippy
         working-directory: src-tauri
-        run: cargo clippy --lib --tests -- -D warnings
+        run: cargo clippy --workspace --lib --tests --examples -- -D warnings
 
       - name: Tests
         working-directory: src-tauri
-        run: cargo test --lib
+        run: cargo test --workspace --lib

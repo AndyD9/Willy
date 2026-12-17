@@ -1,16 +1,16 @@
-import type { Supervision } from "../api";
-import { later, type Draft } from "../appHelpers";
+import type { Draft, Supervision } from "../api";
+import { later } from "../appHelpers";
 import type { ToolBlock } from "../blocks";
 import { Banner } from "./Banner";
 import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { RestoreChoice } from "./RestoreChoice";
 import { PermissionButtons } from "./transcript/Permission";
-import { LEVELS } from "./transcript/levels";
 import { useSpeaker } from "../speaker";
+import { useOnScreen } from "../hooks/useOnScreen";
 
 /**
- * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI,
+ * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI ou par le superviseur du salon,
  * accord attendu, message en file, modification.
  */
 export function SessionBanners(p: {
@@ -21,7 +21,7 @@ export function SessionBanners(p: {
   onRetryServer: () => void;
   onOpenSettings: () => void;
   pending: ToolBlock | null;
-  queued: Draft | undefined;
+  queued: Draft | null;
   onCancelQueued: () => void;
   /** Messages envoyés après celui qu'on modifie (0 : c'est le dernier) ; null : aucune modification en cours. */
   editing: number | null;
@@ -37,6 +37,9 @@ export function SessionBanners(p: {
 }) {
   const perm = p.pending;
   const speaker = useSpeaker();
+  const request = perm?.permission?.requestId;
+  // La carte du fil suffit tant qu'on voit ses boutons : ce rappel sert quand on a remonté le fil.
+  const answerable = useOnScreen(request, () => document.getElementById(`perm-${request}`)?.lastElementChild);
   return (
     <>
       {p.serverDown && (
@@ -45,10 +48,10 @@ export function SessionBanners(p: {
             <span className="text-bad">Serveur de modèles injoignable.</span> Willy réessaie toutes les 15 s.
           </span>
           <button disabled={p.checking} className="btn btn-sm" onClick={p.onRetryServer}>
-            <Refresh className="w-3 h-3" /> Réessayer
+            <Refresh className="size-3" /> Réessayer
           </button>
           <button className="btn btn-sm btn-ghost" onClick={p.onOpenSettings}>
-            <Gear className="w-3 h-3" /> Réglages
+            <Gear className="size-3" /> Réglages
           </button>
         </Banner>
       )}
@@ -57,8 +60,8 @@ export function SessionBanners(p: {
           <span className="flex-1 min-w-0 text-muted">
             {p.supervision.active ? (
               <>
-                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il voit ce que fait le
-                modèle, peut le recadrer et répondre aux demandes d'autorisation. Tu peux écrire aussi.
+                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il suit ce qui s'y passe, peut y écrire
+                et, si tu l'as permis, répondre aux demandes d'accord. Tu peux écrire aussi.
               </>
             ) : (
               <>
@@ -72,7 +75,7 @@ export function SessionBanners(p: {
           </button>
         </Banner>
       )}
-      {perm?.permission && (
+      {perm?.permission && !answerable && (
         <Banner tone="ask">
           <span className="flex-1 min-w-0 truncate">
             {speaker.name} attend ton accord : <span className="font-mono">{perm.permission.title}</span>
@@ -88,7 +91,7 @@ export function SessionBanners(p: {
             Voir le détail
           </button>
           <div className="w-full">
-            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} level={LEVELS[0]} />
+            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} rounded="rounded-sm" />
           </div>
         </Banner>
       )}

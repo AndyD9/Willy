@@ -1,6 +1,6 @@
 // La machine de l'Assistant (src-tauri/src/machine.rs) : ses commandes, à part de api.ts pour
 // que les fusions de Willy n'y touchent pas.
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../../backend";
 
 export type MachineState = "absent" | "preparing" | "stopped" | "starting" | "running" | "paused" | "stopping" | "error";
 
@@ -80,27 +80,27 @@ export const CPUS = { min: 1, max: 8 };
 export const MEMORY_GB = { min: 2, max: 16 };
 
 export const machineApi = {
-  status: () => invoke<MachineStatus>("machine_status"),
-  prepare: () => invoke<void>("machine_prepare"),
-  cancelPrepare: () => invoke<void>("machine_cancel_prepare"),
-  start: () => invoke<void>("machine_start"),
-  stop: () => invoke<void>("machine_stop"),
-  pause: () => invoke<void>("machine_pause"),
-  resume: () => invoke<void>("machine_resume"),
-  remove: () => invoke<void>("machine_delete"),
-  setResources: (cpus: number, memoryGb: number) => invoke<MachineConfig>("machine_set_resources", { cpus, memoryGb }),
-  openExchange: () => invoke<void>("machine_open_exchange"),
-  shareFolder: (path: string, write: boolean) => invoke<void>("machine_share_folder", { path, write }),
-  unshareFolder: (name: string) => invoke<void>("machine_unshare_folder", { name }),
-  showScreen: () => invoke<void>("machine_show_screen"),
-  takeControl: () => invoke<void>("machine_take_control"),
-  giveBack: (note: string) => invoke<void>("machine_give_back", { note }),
-  stats: () => invoke<MachineStats>("machine_stats"),
-  snapshot: () => invoke<Snapshot>("machine_snapshot"),
-  restore: (id: string) => invoke<void>("machine_restore", { id }),
-  deleteSnapshot: (id: string) => invoke<void>("machine_delete_snapshot", { id }),
-  setInternet: (on: boolean) => invoke<void>("machine_set_internet", { on }),
-  network: (hours: number) => invoke<NetworkRow[]>("machine_network", { hours }),
+  status: () => call<MachineStatus>("machine_status"),
+  prepare: () => call<void>("machine_prepare"),
+  cancelPrepare: () => call<void>("machine_cancel_prepare"),
+  start: () => call<void>("machine_start"),
+  stop: () => call<void>("machine_stop"),
+  pause: () => call<void>("machine_pause"),
+  resume: () => call<void>("machine_resume"),
+  remove: () => call<void>("machine_delete"),
+  setResources: (cpus: number, memoryGb: number) => call<MachineConfig>("machine_set_resources", { cpus, memoryGb }),
+  openExchange: () => call<void>("machine_open_exchange"),
+  shareFolder: (path: string, write: boolean) => call<void>("machine_share_folder", { path, write }),
+  unshareFolder: (name: string) => call<void>("machine_unshare_folder", { name }),
+  showScreen: () => call<void>("machine_show_screen"),
+  takeControl: () => call<void>("machine_take_control"),
+  giveBack: (note: string) => call<void>("machine_give_back", { note }),
+  stats: () => call<MachineStats>("machine_stats"),
+  snapshot: () => call<Snapshot>("machine_snapshot"),
+  restore: (id: string) => call<void>("machine_restore", { id }),
+  deleteSnapshot: (id: string) => call<void>("machine_delete_snapshot", { id }),
+  setInternet: (on: boolean) => call<void>("machine_set_internet", { on }),
+  network: (hours: number) => call<NetworkRow[]>("machine_network", { hours }),
 };
 
 /** Les lignes du journal par heure, la plus récente d'abord (l'ordre du backend est gardé). */

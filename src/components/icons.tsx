@@ -2,9 +2,10 @@
 import type { ReactNode } from "react";
 
 type P = { className?: string };
-const base = "w-4 h-4 shrink-0";
+/** 16 px par défaut (index.css) ; une taille donnée à l'icône (`size-3`) l'emporte toujours. */
+const base = "icon";
 
-function Svg({ className, children }: P & { children: ReactNode }) {
+export function Svg({ className, children }: P & { children: ReactNode }) {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -46,10 +47,10 @@ export const Chat = (p: P) => (
     <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />
   </Svg>
 );
-/** Chevrons de code « </> ». */
-export const Code = (p: P) => (
+/** Deux bulles : le salon, où l'on discute à plusieurs. */
+export const Room = (p: P) => (
   <Svg {...p}>
-    <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10" />
+    <path d="M2 3h8v5.5H5.5L3.5 10.5v-2H2zM12 6h2v5.5h-1.5v2l-2-2H7V10.5" />
   </Svg>
 );
 export const Gear = (p: P) => (
@@ -222,6 +223,19 @@ export const External = (p: P) => (
     <path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5M11 9.5v3h-7.5V5h3" />
   </Svg>
 );
+/** Le clavier : le bot qui l'a peut modifier les fichiers. */
+export const Keyboard = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.5" y="4" width="13" height="8" rx="1.5" />
+    <path d="M4.5 6.75h.01M8 6.75h.01M11.5 6.75h.01M5 9.5h6" />
+  </Svg>
+);
+/** Le superviseur d'un salon. */
+export const Star = (p: P) => (
+  <Svg {...p}>
+    <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" />
+  </Svg>
+);
 export const Eye = (p: P) => (
   <Svg {...p}>
     <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
@@ -274,6 +288,11 @@ export const Chip = (p: P) => (
 export const UpDown = (p: P) => (
   <Svg {...p}>
     <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />
+  </Svg>
+);
+export const ArrowLeft = (p: P) => (
+  <Svg {...p}>
+    <path d="M13 8H3M7 4 3 8l4 4" />
   </Svg>
 );
 export const ArrowRight = (p: P) => (

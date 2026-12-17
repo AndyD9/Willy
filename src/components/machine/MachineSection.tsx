@@ -1,8 +1,8 @@
 // Réglages → Machine : la machine de l'Assistant, son état et ses commandes. Tout s'applique
 // tout de suite.
-import { listen } from "@tauri-apps/api/event";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
+import { follow } from "../../backend";
 import { useConfirm } from "../Confirm";
 import { Trash } from "../icons";
 import { Group, Note, Row, Select, Stepper } from "../settings/fields";
@@ -18,11 +18,11 @@ export function MachineSection() {
 
   useEffect(() => {
     refresh();
-    const un = listen("machine", refresh);
+    const stop = follow("machine", refresh);
     // La place prise par le disque change sans signal : relue de temps en temps.
     const timer = setInterval(refresh, 5000);
     return () => {
-      un.then((f) => f());
+      stop();
       clearInterval(timer);
     };
   }, []);

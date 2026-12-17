@@ -1,9 +1,17 @@
-import { useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useState, type ReactNode } from "react";
 import type { Server } from "../../api";
 import { hostOf } from "../../appHelpers";
-import { Spinner } from "../icons";
-import { Buttons, Choice, CommitInput, Group, Input, Note, Row, Stepper, Value } from "./fields";
-import { SOFTWARE, detectedContext, numberIn, softwareOf, type Probe } from "./logic";
+import { isHome } from "../../bots";
+import { External, Spinner } from "../icons";
+import { Buttons, CommitInput, Group, Input, Note, Row, Select, Stepper, Value } from "./fields";
+import { SOFTWARE, detectedContext, keyWarning, numberIn, onlineOf, sameOrigin, softwareOf, withSoftware, type Probe, type Software } from "./logic";
+
+const KINDS: { label: string; has: (x: Software) => boolean }[] = [
+  { label: "Chez toi", has: (x) => !!x.url && !x.keys },
+  { label: "En ligne, avec ta clé", has: (x) => !!x.keys },
+  { label: "Toute API au format OpenAI", has: (x) => !x.url },
+];
 
 /** « Serveurs » : une ligne par serveur, qui s'ouvre pour le modifier, et l'ajout d'un serveur. */
 export function ServersSection({
@@ -13,6 +21,7 @@ export function ServersSection({
   onSave,
   onRemove,
   onNew,
+  online,
 }: {
   servers: Server[];
   probes: Record<string, Probe>;
@@ -23,9 +32,11 @@ export function ServersSection({
   onRemove: (server: Server) => void;
   /** Un serveur vide, à remplir. */
   onNew: () => Server;
+  /** Ouvre tout de suite l'ajout d'un fournisseur en ligne. */
+  online?: boolean;
 }) {
   /** Serveur ouvert, tel qu'il était à l'ouverture. */
-  const [edited, setEdited] = useState<Server | null>(null);
+  const [edited, setEdited] = useState<Server | null>(() => (online ? withSoftware(onNew(), SOFTWARE.find((x) => x.keys)!.label) : null));
   const isNew = !!edited && !servers.some((s) => s.id === edited.id);
   const form = edited && (
     <ServerForm
@@ -53,6 +64,9 @@ export function ServersSection({
         const open = edited?.id === s.id;
         const probe = probes[s.id];
         const ok = !!probe && !probe.loading && !probe.error;
+        const home = isHome(s);
+        const warning = keyWarning(s, !!s.key || !!s.api_key);
+        const state = !ok ? "Injoignable" : onlineOf(s) && warning ? "Clé manquante" : "Connecté";
         return (
           <Row
             key={s.id}
@@ -61,19 +75,21 @@ export function ServersSection({
             desc={[
               hostOf(s.base_url),
               ok && `${probe.models.length} modèle${probe.models.length > 1 ? "s" : ""}`,
-              `contexte ${s.context_window.toLocaleString("fr-FR")}`,
-              `${s.slots} slot${s.slots > 1 ? "s" : ""}`,
+              // En ligne, le contexte dépend du modèle : il se lit sur la fiche du bot.
+              home ? `contexte ${s.context_window.toLocaleString("fr-FR")}` : s.key && "payé à l'usage",
+              home && `${s.slots} slot${s.slots > 1 ? "s" : ""}`,
             ]
               .filter(Boolean)
               .join(" · ")}
             below={
               <>
                 {probe?.error && !open && <Note tone="bad">{probe.error}</Note>}
+                {warning && !open && <Note tone="warn">{warning}</Note>}
                 {open && <div className="rules rule-t">{form}</div>}
               </>
             }
           >
-            {probe?.loading ? <Spinner className="mx-2 text-muted" /> : probe && <Value tone={ok ? "ok" : "bad"}>{ok ? "Connecté" : "Injoignable"}</Value>}
+            {probe?.loading ? <Spinner className="mx-2 text-muted" /> : probe && <Value tone={state === "Connecté" ? "ok" : ok ? "faint" : "bad"}>{state}</Value>}
             <button className="btn" aria-expanded={open} onClick={() => setEdited(open ? null : s)}>
               {open ? "Fermer" : "Modifier"}
             </button>
@@ -101,6 +117,10 @@ function ServerForm({
 }) {
   const [draft, setDraft] = useState(initial);
   const [software, setSoftware] = useState(softwareOf(initial));
+  const online = onlineOf(draft);
+  // Une clé enregistrée ne suit pas vers une autre adresse.
+  const stored = !!draft.key && sameOrigin(draft.base_url, initial.base_url);
+  const warning = keyWarning(draft, stored || !!draft.api_key?.trim());
   const [probe, setProbe] = useState<Probe | null>(null);
   const [testing, setTesting] = useState(false);
   const set = (patch: Partial<Server>) => {
@@ -129,47 +149,81 @@ function ServerForm({
       <Row label="Nom">
         <Input aria-label="Nom du serveur" value={draft.name} onChange={(e) => set({ name: e.target.value })} />
       </Row>
-      <Row label="Logiciel">
-        <Choice
-          label="Logiciel du serveur"
-          options={SOFTWARE.map((x) => ({ value: x.label, label: x.label }))}
+      <Row label="Type" desc={online ? "En ligne : ce que lisent ses modèles sort de chez toi." : undefined}>
+        <Select
+          label="Type de serveur"
+          width="xl"
           value={software}
           onChange={(name) => {
-            const picked = SOFTWARE.find((x) => x.label === name)!;
             setSoftware(name);
-            set({ provider: picked.provider, base_url: picked.url || draft.base_url });
+            set(withSoftware(draft, name));
           }}
-        />
+        >
+          {KINDS.map((kind) => (
+            <optgroup key={kind.label} label={kind.label}>
+              {SOFTWARE.filter(kind.has).map((x) => (
+                <option key={x.label}>{x.label}</option>
+              ))}
+            </optgroup>
+          ))}
+        </Select>
       </Row>
       <Row label="Adresse" desc={draft.provider === "openai" ? "Une API compatible OpenAI." : undefined}>
         <Input aria-label="Adresse du serveur" value={draft.base_url} onChange={(e) => set({ base_url: e.target.value.trim() })} />
       </Row>
       {draft.provider === "openai" && (
-        <Row label="Clé d'API" desc="Facultative.">
-          <Input aria-label="Clé d'API" type="password" placeholder="Aucune" value={draft.api_key} onChange={(e) => set({ api_key: e.target.value })} />
+        <Row
+          label="Clé d'API"
+          desc={
+            <>
+              {online ? `C'est ton compte ${online.label} qui paie, à l'usage.` : "Facultative."}
+              {stored && !draft.api_key ? (
+                <TextButton onClick={() => set({ key: "" })}>Oublier la clé</TextButton>
+              ) : (
+                online && (
+                  <TextButton title={online.keys} onClick={() => openUrl(online.keys!).catch(() => {})}>
+                    Créer une clé <External className="size-3" />
+                  </TextButton>
+                )
+              )}
+            </>
+          }
+          more="Willy la range dans le trousseau de ton ordinateur, ne la montre plus ensuite et ne l'envoie qu'à cette adresse."
+          below={warning && <Note tone="warn">{warning}</Note>}
+        >
+          <Input
+            aria-label="Clé d'API"
+            type="password"
+            autoComplete="off"
+            placeholder={stored ? "Enregistrée dans le trousseau" : "Aucune"}
+            value={draft.api_key ?? ""}
+            onChange={(e) => set({ api_key: e.target.value })}
+          />
+        </Row>
+      )}
+      {!online && (
+        <Row
+          label="Contexte"
+          desc="En tokens. Relu sur le serveur s'il l'annonce."
+          more={
+            draft.provider === "ollama" && (
+              <>Willy demande cette taille à Ollama au chargement du modèle : plus elle est grande, plus il faut de mémoire.</>
+            )
+          }
+        >
+          <CommitInput
+            aria-label="Contexte en tokens"
+            inputMode="numeric"
+            width="sm"
+            value={String(draft.context_window)}
+            parse={numberIn(2048, 10_000_000)}
+            onCommit={(n) => set({ context_window: Math.round(n) })}
+          />
         </Row>
       )}
       <Row
-        label="Contexte"
-        desc="En tokens. Relu sur le serveur s'il l'annonce."
-        more={
-          draft.provider === "ollama" && (
-            <>Willy demande cette taille à Ollama au chargement du modèle : plus elle est grande, plus il faut de mémoire.</>
-          )
-        }
-      >
-        <CommitInput
-          aria-label="Contexte en tokens"
-          inputMode="numeric"
-          width="sm"
-          value={String(draft.context_window)}
-          parse={numberIn(2048, 10_000_000)}
-          onCommit={(n) => set({ context_window: Math.round(n) })}
-        />
-      </Row>
-      <Row
         label="Slots"
-        desc="Requêtes servies en même temps. Relus aussi."
+        desc={online ? "Requêtes envoyées en même temps, au plus." : "Requêtes servies en même temps. Relus aussi."}
         more={
           draft.provider === "ollama" && (
             <>
@@ -204,5 +258,14 @@ function ServerForm({
         </Buttons>
       </div>
     </>
+  );
+}
+
+/** Une action discrète, sous la phrase qui l'explique. */
+function TextButton({ title, onClick, children }: { title?: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className="flex items-center gap-1 h-6 text-muted underline underline-offset-4 hover:text-fg" title={title} onClick={onClick}>
+      {children}
+    </button>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { follow } from "../backend";
 import { api, type DocHit, type IndexProgress, type IndexStatus, type Project, type Settings } from "../api";
 import { Book, FileIcon, Folder, Plus, Search, Spinner, Trash } from "./icons";
 import { Dialog } from "./Dialog";
@@ -25,12 +25,13 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   const [hits, setHits] = useState<DocHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const refresh = () => api.indexStatus(project.id).then(setStatus);
+  const fail = (e: unknown) => setError(String(e));
+  const refresh = () => api.indexStatus(project.id).then(setStatus, fail);
 
   useEffect(() => {
     refresh();
-    api.indexRunning(project.id).then(setRunning);
-    const un = listen<IndexProgress>("index", ({ payload }) => {
+    api.indexRunning(project.id).then(setRunning, fail);
+    const stop = follow<IndexProgress>("index", (payload) => {
       if (payload.project_id !== project.id) return;
       if (payload.phase === "done") {
         setRunning(false);
@@ -47,7 +48,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
       }
     });
     return () => {
-      un.then((f) => f());
+      stop();
     };
   }, [project.id]);
 
@@ -64,16 +65,20 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   async function addSource(directory: boolean) {
     const picked = await open({ directory, multiple: false });
     if (!picked || Array.isArray(picked)) return;
-    await api.addDocSource(project.id, picked);
+    await changeSources(api.addDocSource(project.id, picked));
+  }
+
+  async function changeSources(change: Promise<void>) {
+    try {
+      await change;
+    } catch (e) {
+      return fail(e);
+    }
     await refresh();
     reindex();
   }
 
-  async function removeSource(path: string) {
-    await api.removeDocSource(project.id, path);
-    await refresh();
-    reindex();
-  }
+  const removeSource = (path: string) => changeSources(api.removeDocSource(project.id, path));
 
   async function search() {
     if (!query.trim()) return;
@@ -91,7 +96,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
 
   return (
     <Dialog title={`Documents de ${project.name}`} icon={<Book />} onClose={onClose}>
-        {/* Marge de 8 : les contrôles et blocs arrondis à 8 tiennent dans le dialogue à 16 ; le texte a 8 de plus. */}
+        {/* Marge de 8 : les contrôles et blocs arrondis `md` tiennent dans le dialogue `xl` ; le texte a 8 de plus. */}
         <div className="p-2 space-y-6 overflow-y-auto">
           <p className="px-2 pt-2 text-xs text-muted leading-5">
             Willy indexe les fichiers texte, PDF et DOCX de ce dossier et des sources ajoutées. L'agent y cherche avec
@@ -130,7 +135,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
             <div className="mt-2 px-2 pb-1 text-xs text-faint">
               {running && progress ? (
                 <span className="flex items-center gap-2">
-                  <Spinner className="w-4 h-4" />
+                  <Spinner className="size-4" />
                   {PHASES[progress.phase] ?? progress.phase}
                   {progress.total > 0 && ` ${progress.done}/${progress.total}`}
                   {progress.current && <span className="font-mono truncate">{progress.current}</span>}

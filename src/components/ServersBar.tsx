@@ -24,12 +24,12 @@ export function ServersBar({ servers, onStop }: { servers: DevServer[]; onStop: 
               <span className="text-bad truncate min-w-0">arrêté ({s.exit})</span>
             ) : s.url ? (
               <button
-                className="flex items-center gap-1 font-mono text-fg truncate min-w-0 hover:underline"
+                className="flex items-center gap-1 font-mono text-fg min-w-0 hover:underline"
                 title="Ouvrir dans ton navigateur"
                 onClick={() => openUrl(s.url!).catch(() => {})}
               >
-                {s.url}
-                <External className="w-3 h-3 text-muted" />
+                <span className="truncate">{s.url}</span>
+                <External className="size-3 text-muted" />
               </button>
             ) : (
               <span className="text-faint truncate min-w-0">démarre…</span>

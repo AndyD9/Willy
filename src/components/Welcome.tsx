@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import type { Session } from "../api";
-import { ago } from "../appHelpers";
+import type { Bot, Session } from "../api";
+import { listOf } from "../appHelpers";
+import { ago } from "../time";
 import { Chat, Clock } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
 import type { Objective } from "./objectives/objectivesApi";
@@ -74,6 +75,20 @@ export function EmptyChat() {
   );
 }
 
+/** Salon encore vide. `online` : les bots à qui part ce qui s'y dit. */
+export function EmptyRoom({ projectName, online }: { projectName: string; online: Bot[] }) {
+  return (
+    <div className="pt-[12vh] pb-4 text-center">
+      <div className="label mb-3">Salon · {projectName}</div>
+      <h1 className="text-2xl font-medium tracking-tight mb-2">De quoi parle-t-on ?</h1>
+      <div className="max-w-lg mx-auto text-sm text-muted">
+        Ici, tes bots lisent le projet et en discutent, sans rien modifier. Quand il y a un travail à faire, ils te proposent une session.
+        {online.length > 0 && ` ${listOf(online.map((b) => b.name))} ${online.length > 1 ? "répondent" : "répond"} en ligne : ce qui se dit ici sort de ta machine.`}
+      </div>
+    </div>
+  );
+}
+
 /** Session ouverte mais encore vide : le titre, au-dessus de la zone de saisie. */
 export function EmptySession({ projectName, branch }: { projectName: string; branch: string | null }) {
   return (
@@ -110,8 +125,8 @@ export function SessionStart(p: {
   actions: StartAction[];
   /** Sessions récentes du même dossier, la plus récente d'abord. */
   recent: Session[];
-  /** Qui mène cette session (« modèle local », « Claude Code »…). */
-  engineOf: (s: Session) => string;
+  /** Nom de qui mène cette session. */
+  leadOf: (s: Session) => string;
   onSelectSession: (s: Session) => void;
   /** Conversation de l'Assistant : on y parle de conversations, pas de sessions. */
   chat?: boolean;
@@ -157,7 +172,7 @@ export function SessionStart(p: {
               >
                 <span className="line-clamp-2">{s.title}</span>
                 <span className="mt-auto flex justify-between gap-2 font-mono text-faint">
-                  <span className="truncate">{p.engineOf(s)}</span>
+                  <span className="truncate">{p.leadOf(s)}</span>
                   <span className="shrink-0">{ago(s.updated_at)}</span>
                 </span>
               </button>

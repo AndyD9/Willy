@@ -12,6 +12,8 @@ use serde_json::json;
 pub const MIN_STEPS: usize = 4;
 /// Taille maximale du rapport d'une étape transmis aux étapes suivantes.
 const REPORT_CHARS: usize = 1500;
+/// Longueur de la raison d'un échec montrée à l'utilisateur.
+const REASON_CHARS: usize = 300;
 /// Nombre de fois où le modèle peut confier un nouveau plan après la vérification, dans un même tour.
 const MAX_REPLANS: usize = 2;
 
@@ -118,6 +120,43 @@ fn save_plan(ctx: &Ctx, items: &[TodoItem]) -> Result<()> {
     Ok(())
 }
 
+/// Le rapport d'un sous-agent qui n'a pas pu finir, sans le « FAILED: » que la consigne lui demande
+/// (certains modèles le mettent en gras ou en titre) ; `None` si l'étape est faite.
+fn failure(report: &str) -> Option<&str> {
+    let marks = |c: char| c.is_whitespace() || matches!(c, '*' | '#' | '_' | ':');
+    report.trim_start_matches(marks).strip_prefix("FAILED").map(|rest| rest.trim_matches(marks))
+}
+
+/// Pourquoi une étape n'est pas finie, en une phrase : le début du rapport, coupé entre deux mots.
+fn reason(report: &str) -> String {
+    let first = report.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("Le sous-agent n'a pas dit pourquoi");
+    // Une raison tout entière entre parenthèses s'écrit comme une phrase.
+    let inner = first.strip_prefix('(').and_then(|l| l.strip_suffix(')')).filter(|l| !l.contains(['(', ')']));
+    let text = inner.unwrap_or(first);
+    let mut chars = text.chars();
+    let mut line: String = chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect();
+    if let Some((cut, _)) = line.char_indices().nth(REASON_CHARS) {
+        line.truncate(line[..cut].rfind(' ').unwrap_or(cut));
+        line.push('…');
+    } else if !line.ends_with(['.', '!', '?', '…']) {
+        line.push('.');
+    }
+    line
+}
+
+/// Ce que Willy répond quand une étape a échoué deux fois. Le rapport entier est dans le sous-agent.
+fn failed_step(k: usize, step: &str, report: &str) -> String {
+    format!(
+        "En bref : l'étape {} n'est pas terminée, malgré deux essais.\n{}\n\n\
+         **Étape {}** : {step}. Son rapport complet est dans la ligne dépliable au-dessus.\n\n\
+         Je la réessaie autrement, je la modifie ou je la passe ?",
+        k + 1,
+        reason(report),
+        k + 1,
+        step = step.trim_end_matches('.'),
+    )
+}
+
 /// Une étape, avec une seconde tentative si la première échoue.
 async fn run_step(ctx: &Ctx, call: &ToolCall, slot: Option<u32>) -> Result<String> {
     let mut call = call.clone();
@@ -127,13 +166,16 @@ async fn run_step(ctx: &Ctx, call: &ToolCall, slot: Option<u32>) -> Result<Strin
             let mut args: serde_json::Value = serde_json::from_str(&call.arguments)?;
             let prompt = args["prompt"].as_str().unwrap_or_default().to_string();
             args["prompt"] = json!(format!(
-                "{prompt}\n\nA first attempt at this step failed: {last_error}\nDo not repeat what made it fail."
+                "{prompt}\n\nA first attempt at this step failed: {}\nDo not repeat what made it fail.",
+                tools::clip(&last_error, REPORT_CHARS)
             ));
             call.arguments = args.to_string();
         }
         match agent::run_tool(ctx, None, &call, slot, PlanPolicy::Keep).await.map(|o| o.text) {
-            Ok(report) if !report.trim_start().starts_with("FAILED") => return Ok(report),
-            Ok(report) => last_error = tools::clip(&report, 600),
+            Ok(report) => match failure(&report) {
+                None => return Ok(report),
+                Some(why) => last_error = why.to_string(),
+            },
             Err(e) if ctx.cancel.is_cancelled() => return Err(e),
             Err(e) => last_error = format!("{e:#}"),
         }
@@ -196,12 +238,11 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             })
             .collect();
         let mut assistant = Message { role: "assistant".into(), tool_calls: calls.clone(), ..Default::default() };
-        assistant.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &assistant)?);
+        assistant.db_id = Some(ctx.record(None, &assistant, AgentEvent::AssistantEnd)?);
         history.push(assistant);
         for c in &calls {
             ctx.emit(None, AgentEvent::ToolCall { id: c.id.clone(), name: c.name.clone(), arguments: c.arguments.clone() });
         }
-        ctx.emit(None, AgentEvent::AssistantEnd);
 
         let results = futures_util::future::join_all(calls.iter().enumerate().map(|(n, call)| {
             let slot = pinned.then(|| 1 + (n as u32) % free_slots);
@@ -226,25 +267,18 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
             };
             let out = tools::clip(&out, 24_000);
             let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
-            msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+            let event = AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images: vec![] };
+            msg.db_id = Some(ctx.record(None, &msg, event)?);
             history.push(msg);
-            ctx.emit(None, AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images: vec![] });
         }
         save_plan(ctx, &items)?;
 
         if let Some((k, error)) = failed {
-            let text = format!(
-                "L'étape {} (« {} ») a échoué deux fois :\n\n{}\n\nDis-moi comment continuer : la réessayer autrement, \
-                 la modifier ou la passer.",
-                k + 1,
-                items[k].content,
-                tools::clip(&error, 1500)
-            );
+            let text = failed_step(k, &items[k].content, &error);
             ctx.emit(None, AgentEvent::TextDelta { text: text.clone() });
             let mut msg = Message { role: "assistant".into(), content: text, ..Default::default() };
-            msg.db_id = Some(ctx.state.store.add_message(&ctx.session_id, None, &msg)?);
+            msg.db_id = Some(ctx.record(None, &msg, AgentEvent::AssistantEnd)?);
             history.push(msg);
-            ctx.emit(None, AgentEvent::AssistantEnd);
             return Ok(false);
         }
         i = j;
@@ -291,8 +325,7 @@ mod tests {
 
     async fn run(script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static, slash_plan: bool) -> Run {
         let mock = MockLlm::start(script).await;
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let session = store.create_session(&project.id).unwrap();
@@ -308,6 +341,8 @@ mod tests {
             emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
             state: state.clone(),
             session_id: session.id.clone(),
+            bot: crate::bots::ZABRICO.into(),
+            writes: true,
             root: dir.clone(),
             settings,
             cancel: CancellationToken::new(),
@@ -440,9 +475,25 @@ mod tests {
         assert_eq!(step2, 2, "l'étape 2 doit être tentée deux fois");
         assert!(!subs.iter().any(|q| first_user(q).contains("Your step: Étape numéro 4")), "l'étape 4 a été lancée après l'échec");
         let answer = final_answer(&r);
-        assert!(answer.contains("a échoué deux fois") && answer.contains("introuvable"), "{answer}");
+        assert!(answer.starts_with("En bref : l'étape 2 n'est pas terminée") && answer.contains("Le fichier est introuvable."), "{answer}");
         assert_eq!(r.state.store.plan(&r.session).unwrap()[1].status, "pending");
         std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    /// L'échec d'une étape se lit comme une réponse : ni « FAILED », ni rapport collé et coupé en plein mot.
+    #[test]
+    fn a_failed_step_reads_like_an_answer() {
+        let report = "FAILED: (partiellement — la série `polish.js` n'a pas pu être exécutée)\n\n## Ce que j'ai fait\n\nTout relancé.";
+        let why = failure(report).unwrap();
+        assert_eq!(reason(why), "Partiellement — la série `polish.js` n'a pas pu être exécutée.");
+        let answer = failed_step(3, "Corriger les écarts", why);
+        assert!(answer.contains("l'étape 4") && !answer.contains("FAILED") && !answer.contains("Tout relancé"), "{answer}");
+        assert_eq!(failure("**FAILED:** port occupé"), Some("port occupé"));
+        assert_eq!(failure("Fait, 0 FAILED."), None);
+        assert_eq!(reason("## Bilan\n\nPort occupé (8080)"), "Port occupé (8080).");
+        assert_eq!(reason(""), "Le sous-agent n'a pas dit pourquoi.");
+        let long = reason(&"mot ".repeat(200));
+        assert!(long.ends_with("mot…") && long.chars().count() <= REASON_CHARS + 1, "{long}");
     }
 
     #[tokio::test]
@@ -478,8 +529,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn slash_plan_against_local_server() {
-        let dir = std::env::temp_dir().join(format!("willy-live-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let session = store.create_session(&project.id).unwrap();
@@ -495,6 +545,8 @@ mod tests {
             emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
             state: state.clone(),
             session_id: session.id.clone(),
+            bot: crate::bots::ZABRICO.into(),
+            writes: true,
             root: dir.clone(),
             settings,
             cancel: CancellationToken::new(),

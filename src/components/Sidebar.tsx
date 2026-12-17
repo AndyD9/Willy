@@ -1,13 +1,19 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ASSISTANT_PROJECT, type AgentInfo, type Project, type Session, type Space } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDismiss } from "../hooks/useDismiss";
+import { useMenuKeys } from "../hooks/useMenuKeys";
+import type { Folds } from "../hooks/useFolds";
+import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
+import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
+import { BotFace } from "../speaker";
 import { APP_NAME } from "../appId";
 import { isMac, MOD } from "./Kbd";
-import { FOLDER_DOTS } from "./SessionsColumn";
+import { Activity, FOLDER_DOTS, SessionList, type SessionRows } from "./SessionList";
 import {
   Bot,
   Branch,
   Chat,
+  Chevron,
   Chip,
   Eye,
   Folder,
@@ -17,6 +23,7 @@ import {
   Plug,
   Plus,
   Refresh,
+  Room,
   Search,
   Server,
   Sliders,
@@ -47,23 +54,28 @@ interface Props {
   space: Space;
   /** L'Assistant est possible ici : sans lui, Willy n'a que Code. */
   assistant: boolean;
-  /** Dossier choisi dans la liste des sessions (la liste ne montre alors que lui). */
-  folder: string | null;
   projects: Project[];
+  /** Sans les salons, qui ont leur ligne. */
   sessions: Record<string, Session[]>;
-  /** Sessions qui attendent l'utilisateur (accord, réponse, tour pas encore vu). */
-  attention: Set<string>;
-  /** Agents CLI installés, proposés pour une nouvelle session. */
-  agents: AgentInfo[];
+  /** Le salon de chaque projet, s'il a déjà été ouvert. */
+  rooms: Record<string, Session>;
+  /** Les lignes de sessions : ce qui s'y passe, et ce qu'on peut y faire. */
+  rows: SessionRows;
+  /** Ce qui est déplié. */
+  folds: Folds;
+  /** Qui peut mener une nouvelle session, à part le bot par défaut. */
+  leads: LeadChoice[];
   onHome: () => void;
-  onSessions: () => void;
   onAssistant: () => void;
-  onFolder: (projectId: string) => void;
+  /** Le bouton du haut : une session, ou une conversation dans l'Assistant. */
+  newLabel: string;
+  onNew: () => void;
+  onRoom: (projectId: string) => void;
   onAddProject: () => void;
   onRemoveProject: (p: Project) => void;
   onRevealProject: (p: Project) => void;
-  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
-  onNewSession: (projectId: string, isolated: boolean, agent?: string) => void;
+  /** `lead` : qui la mène, au lieu du bot par défaut. */
+  onNewSession: (projectId: string, isolated: boolean, lead?: Lead) => void;
   onTool: (tab: ToolTab) => void;
   onOpenSettings: () => void;
   onRetryServer: () => void;
@@ -83,120 +95,188 @@ interface Props {
 
 const COLLAPSED_KEY = "willy.sidebar.collapsed";
 
-/** Carte de la barre latérale (serveur) : tuile arrondie à 8 à 8 px du bord, d'où 16. */
+/** Carte de la barre latérale (serveur) : tuile `md`, à 8 px du bord, d'où `xl`. */
 const CARD = "flex items-center gap-3 w-full p-2 rounded-xl frame frame-edge bg-bg text-left hover:frame-line-strong";
 
-/** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un agent CLI. */
-function NewSessionMenu({ proj, agents, onPick, onClose }: { proj: Project; agents: AgentInfo[]; onPick: (isolated: boolean, agent?: string) => void; onClose: () => void }) {
+/** Écart entre la barre et son menu, et entre le menu et le bas de la fenêtre. */
+const MENU_GAP = 8;
+
+/**
+ * Menu ouvert à droite de la ligne qui le contient. Placé par rapport à la fenêtre : la barre, qui
+ * défile, couperait ce qui en dépasse. Trop bas, il remonte pour rester entier.
+ */
+function SideMenu({ className, children }: { className: string; children: ReactNode }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useMenuKeys(true, menu);
+  useLayoutEffect(() => {
+    const el = menu.current!;
+    const row = el.parentElement!.getBoundingClientRect();
+    el.style.left = `${row.right + MENU_GAP}px`;
+    el.style.top = `${Math.max(MENU_GAP, Math.min(row.top, window.innerHeight - el.offsetHeight - MENU_GAP))}px`;
+  });
+  return (
+    <div ref={menu} role="menu" className={`fixed z-40 menu p-1 ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+/** Barre repliée : l'état d'une ligne se pose sous son icône. */
+const UNDER = "absolute inset-x-0 bottom-1 justify-center";
+
+/** Menu « Nouvelle session » d'un dossier : dans le dossier, isolée, ou avec un autre bot. */
+function NewSessionMenu({ proj, leads, onPick }: { proj: Project; leads: LeadChoice[]; onPick: (isolated: boolean, lead?: Lead) => void }) {
   const item = "w-full text-left px-3 py-2 rounded-sm hover:bg-hover";
   return (
-    <>
-      <div className="fixed inset-0 z-30" onClick={onClose} />
-      <div role="menu" className="absolute left-full top-0 ml-2 z-40 w-64 menu p-1">
-        <button role="menuitem" className={item} onClick={() => onPick(false)}>
+    <SideMenu className="w-64">
+      <button role="menuitem" className={item} onClick={() => onPick(false)}>
+        <div className="flex items-center gap-2 text-sm">
+          <Chat /> Dans le dossier
+        </div>
+        <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
+      </button>
+      {proj.is_git && (
+        <button role="menuitem" className={item} onClick={() => onPick(true)}>
           <div className="flex items-center gap-2 text-sm">
-            <Chat /> Dans le dossier
+            <Branch /> Isolée (worktree git)
           </div>
-          <div className="text-xs text-faint mt-1 pl-6">Travaille directement sur ta copie.</div>
+          <div className="text-xs text-faint mt-1 pl-6">Copie séparée sur sa propre branche, sans toucher à ton dossier.</div>
         </button>
-        {proj.is_git && (
-          <button role="menuitem" className={item} onClick={() => onPick(true)}>
-            <div className="flex items-center gap-2 text-sm">
-              <Branch /> Isolée (worktree git)
-            </div>
-            <div className="text-xs text-faint mt-1 pl-6">Copie séparée sur sa propre branche, sans toucher à ton dossier.</div>
-          </button>
+      )}
+      {leads.length > 0 && <div className="sep" />}
+      {leads.map((l) => (
+        <button
+          key={l.name}
+          role="menuitem"
+          className="menu-item"
+          title={`${l.name} ${l.face ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""} · ${l.where}`}
+          onClick={() => onPick(proj.is_git, l.lead)}
+        >
+          {l.face ? <BotFace face={l.face} tinted /> : <Terminal />} Avec {l.name}
+        </button>
+      ))}
+    </SideMenu>
+  );
+}
+
+/** Le bouton qui déplie ou replie une ligne. */
+function Fold({ open, name, onToggle }: { open: boolean; name: string; onToggle: () => void }) {
+  const label = `${open ? "Replier" : "Déplier"} ${name}`;
+  return (
+    <button className="btn-icon btn-icon-sm" aria-expanded={open} aria-label={label} title={label} onClick={onToggle}>
+      <Chevron open={open} />
+    </button>
+  );
+}
+
+/** Le salon d'un projet, et les sessions qui en sont parties. */
+function RoomRows({ proj, asked, p }: { proj: Project; asked: Session[]; p: Props }) {
+  const room = p.rooms[proj.id];
+  const open = !!room && p.folds.isOpen(room.id);
+  return (
+    <>
+      <div className="relative">
+        <button
+          className={`nav h-8 gap-2 pl-6 ${asked.length ? "pr-10" : ""}`}
+          aria-current={room && room.id === p.rows.shown ? "page" : undefined}
+          title={`Salon de ${proj.name} : discuter du projet avec tes bots`}
+          onClick={() => p.onRoom(proj.id)}
+        >
+          <Room className="text-faint" />
+          <span className="flex-1 truncate">Salon</span>
+          {room && <Activity list={open ? [room] : [room, ...asked]} rows={p.rows} />}
+        </button>
+        {room && asked.length > 0 && (
+          <span className="absolute right-1 inset-y-0 flex items-center">
+            <Fold open={open} name="les sessions du salon" onToggle={() => p.folds.toggle(room.id)} />
+          </span>
         )}
-        {agents.length > 0 && <div className="sep" />}
-        {agents.map((a) => (
-          <button
-            key={a.id}
-            role="menuitem"
-            className="menu-item"
-            title={`${a.name} ${a.chat ? "répond dans le fil" : "travaille dans son terminal"}${proj.is_git ? ", sur une copie isolée" : ""}, avec ton abonnement`}
-            onClick={() => onPick(proj.is_git, a.id)}
-          >
-            <Terminal /> Avec {a.name}
-          </button>
-        ))}
       </div>
+      {open && <SessionList list={asked} rows={p.rows} depth="room" />}
     </>
   );
 }
 
-/** Un dossier de la section Dossiers : il filtre la liste des sessions ; au survol, ses actions. */
-function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; collapsed: boolean; dot: string }) {
+/** Un dossier : un clic le déplie sur son salon et ses sessions ; au survol, ses actions. */
+function FolderRow({ proj, p, collapsed, dot, onExpand }: { proj: Project; p: Props; collapsed: boolean; dot: string; onExpand: () => void }) {
   const [menu, setMenu] = useState<"new" | "more" | null>(null);
   const list = p.sessions[proj.id] ?? [];
-  const waiting = list.some((s) => p.attention.has(s.id));
-  const current = p.page === "sessions" && p.space === "code" && p.folder === proj.id;
+  const room = p.rooms[proj.id];
+  const everything = room ? [...list, room] : list;
+  const asked = room ? list.filter((s) => s.asked_in === room.id) : [];
+  const open = !collapsed && p.folds.isOpen(proj.id);
+  // Replié, il tient la place de la session affichée.
+  const current = !open && everything.some((s) => s.id === p.rows.shown);
 
-  // Échap ferme le menu ouvert.
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setMenu(null);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [menu]);
+  const row = useRef<HTMLDivElement>(null);
+  useDismiss(menu !== null, row, () => setMenu(null));
 
-  const pick = (isolated: boolean, agent?: string) => {
+  const pick = (isolated: boolean, lead?: Lead) => {
     setMenu(null);
-    p.onNewSession(proj.id, isolated, agent);
+    p.onNewSession(proj.id, isolated, lead);
   };
   const newSession = () =>
-    proj.is_git || p.agents.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
+    proj.is_git || p.leads.length > 0 ? setMenu(menu === "new" ? null : "new") : p.onNewSession(proj.id, false);
 
   return (
-    <div className="group relative">
-      <button
-        className="nav pr-16"
-        aria-current={current ? "page" : undefined}
-        title={proj.path}
-        onClick={() => p.onFolder(proj.id)}
-      >
-        {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
-        {!collapsed && <span className="flex-1 truncate">{proj.name}</span>}
+    <div role="group" aria-label={proj.name} className="flex flex-col">
+      <div ref={row} className="group relative">
+        <button
+          className="nav relative group-hover:pr-16 group-has-[:focus-visible]:pr-16 group-has-[[aria-haspopup][aria-expanded=true]]:pr-16"
+          aria-current={current ? "page" : undefined}
+          aria-expanded={open}
+          title={proj.path}
+          onClick={() => {
+            setMenu(null);
+            if (collapsed) {
+              onExpand();
+              p.folds.unfold(proj.id);
+            } else p.folds.toggle(proj.id);
+          }}
+        >
+          {collapsed ? <Folder className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${dot}`} aria-hidden="true" />}
+          {!collapsed && (
+            <span className="flex-1 min-w-0 flex items-center gap-1">
+              <span className="truncate">{proj.name}</span>
+              <Chevron open={open} className="shrink-0 text-faint" />
+            </span>
+          )}
+          {collapsed && <Activity list={everything} rows={p.rows} className={UNDER} />}
+          {/* Déplié, chaque session dit elle-même ce qui s'y passe. */}
+          {!collapsed && !open && (
+            <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden group-has-[[aria-haspopup][aria-expanded=true]]:hidden">
+              <Activity list={everything} rows={p.rows} />
+              {list.length > 0 && list.length}
+            </span>
+          )}
+        </button>
         {!collapsed && (
-          <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:invisible group-has-[:focus-visible]:invisible">
-            {waiting && <span className="mark bg-accent dot-pulse" title="Une session attend ta réponse" />}
-            {list.length > 0 && list.length}
-          </span>
+          <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+            <button
+              title="Plus d'actions"
+              aria-label={`Actions pour ${proj.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menu === "more"}
+              className="btn-icon"
+              onClick={() => setMenu(menu === "more" ? null : "more")}
+            >
+              <More />
+            </button>
+            <button
+              title="Nouvelle session"
+              aria-label={`Nouvelle session dans ${proj.name}`}
+              aria-haspopup={proj.is_git || p.leads.length > 0 ? "menu" : undefined}
+              aria-expanded={proj.is_git || p.leads.length > 0 ? menu === "new" : undefined}
+              className="btn-icon"
+              onClick={newSession}
+            >
+              <Plus />
+            </button>
+          </div>
         )}
-      </button>
-      {!collapsed && (
-        <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-          <button
-            title="Plus d'actions"
-            aria-label={`Actions pour ${proj.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menu === "more"}
-            className="btn-icon"
-            onClick={() => setMenu(menu === "more" ? null : "more")}
-          >
-            <More />
-          </button>
-          <button
-            title="Nouvelle session"
-            aria-label={`Nouvelle session dans ${proj.name}`}
-            aria-haspopup={proj.is_git || p.agents.length > 0 ? "menu" : undefined}
-            aria-expanded={proj.is_git || p.agents.length > 0 ? menu === "new" : undefined}
-            className="btn-icon"
-            onClick={newSession}
-          >
-            <Plus />
-          </button>
-        </div>
-      )}
-      {menu === "new" && <NewSessionMenu proj={proj} agents={p.agents} onPick={pick} onClose={() => setMenu(null)} />}
-      {menu === "more" && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} />
-          <div role="menu" className="absolute left-full top-0 ml-2 z-40 w-56 menu p-1">
+        {menu === "new" && <NewSessionMenu proj={proj} leads={p.leads} onPick={pick} />}
+        {menu === "more" && (
+          <SideMenu className="w-56">
             <button
               role="menuitem"
               className="menu-item"
@@ -206,6 +286,16 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
               }}
             >
               <Eye /> Afficher dans le Finder
+            </button>
+            <button
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setMenu(null);
+                p.onRoom(proj.id);
+              }}
+            >
+              <Room /> Ouvrir le salon
             </button>
             <div className="sep" />
             <button
@@ -218,7 +308,13 @@ function FolderRow({ proj, p, collapsed, dot }: { proj: Project; p: Props; colla
             >
               <Trash /> Retirer de Willy…
             </button>
-          </div>
+          </SideMenu>
+        )}
+      </div>
+      {open && (
+        <>
+          <RoomRows proj={proj} asked={asked} p={p} />
+          <SessionList list={list.filter((s) => !asked.includes(s))} rows={p.rows} depth="folder" />
         </>
       )}
     </div>
@@ -257,19 +353,26 @@ function ServerCard({ server, collapsed, onOpen, onRetry }: { server: ServerStat
   );
 }
 
-/** Barre latérale : la marque, le serveur, la navigation (accueil, sessions, dossiers, outils), les réglages et le modèle. */
+/** Barre latérale : la marque, le serveur, la navigation (accueil, Assistant, dossiers et leurs sessions, outils), les réglages et le modèle. */
 export function Sidebar(p: Props) {
   const [collapsed, setCollapsedState] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "1");
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
     localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
   };
-  const codeCount = p.projects.reduce((n, proj) => n + (p.sessions[proj.id]?.length ?? 0), 0);
-  const chatCount = p.sessions[ASSISTANT_PROJECT]?.length ?? 0;
-  const inSessions = p.page === "sessions";
+  const chats = p.sessions[ASSISTANT_PROJECT] ?? [];
+  const inAssistant = p.page === "sessions" && p.space === "assistant";
+  const chatsOpen = !collapsed && p.folds.isOpen(ASSISTANT_PROJECT);
+  // Le titre se change dans sa ligne : il faut qu'on la voie.
+  const { renaming } = p.rows;
+  useEffect(() => {
+    const s = renaming && Object.values(p.sessions).flat().find((s) => s.id === renaming);
+    if (!s) return;
+    setCollapsed(false);
+    p.folds.unfold(s.project_id, ...(s.asked_in ? [s.asked_in] : []));
+  }, [renaming]);
   const tool = p.page === "settings" && TOOLS.some((t) => t.tab === p.settingsTab) ? p.settingsTab : null;
   const label = (text: string) => !collapsed && <span className="flex-1 truncate">{text}</span>;
-  const count = (n: number) => !collapsed && n > 0 && <span className="font-mono text-xs text-faint font-normal">{n}</span>;
   const heading = (text: string, action?: ReactNode) =>
     collapsed ? (
       <div className="sep my-1" />
@@ -281,11 +384,11 @@ export function Sidebar(p: Props) {
     );
 
   return (
-    <aside className={`${collapsed ? "w-14" : "w-62"} shrink-0 h-full flex flex-col gap-1 overflow-y-auto overflow-x-hidden`}>
+    <aside className={`${collapsed ? (isMac ? "w-lights" : "w-14") : "w-68"} shrink-0 h-full flex flex-col gap-1`}>
       {/* Zone de déplacement de la fenêtre ; sur macOS, les boutons de la fenêtre sont posés à gauche. */}
       <div
         data-tauri-drag-region
-        className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? "flex-col pt-10" : `h-12 ${isMac ? "pl-18" : "pl-2"}`}`}
+        className={`shrink-0 flex items-center gap-2 pb-3 ${collapsed ? `flex-col ${isMac ? "under-lights" : "pt-2"}` : `h-12 ${isMac ? "beside-lights" : "pl-2"}`}`}
       >
         <span data-tauri-drag-region className="brand size-8 rounded-md text-sm" aria-hidden="true">
           W
@@ -310,32 +413,39 @@ export function Sidebar(p: Props) {
 
       {p.server && <ServerCard server={p.server} collapsed={collapsed} onOpen={p.onOpenSettings} onRetry={p.onRetryServer} />}
 
-      <nav aria-label="Navigation" className="mt-3 flex flex-col gap-1">
+      <nav aria-label="Navigation" className="mt-3 flex-1 min-h-0 flex flex-col gap-1 overflow-y-auto overflow-x-hidden *:shrink-0">
+        <button className="nav" onClick={p.onNew} title={`${p.newLabel} (${MOD}N)`}>
+          <Plus className="text-faint" />
+          {label(p.newLabel)}
+        </button>
         <button className="nav" aria-current={p.page === "home" ? "page" : undefined} onClick={p.onHome} title="Accueil">
           <Home className="text-faint" />
           {label("Accueil")}
         </button>
-        <button
-          className="nav"
-          aria-current={inSessions && p.space === "code" && !p.folder ? "page" : undefined}
-          onClick={p.onSessions}
-          title="Sessions : l'agent travaille dans tes dossiers"
-        >
-          <Chat className="text-faint" />
-          {label("Sessions")}
-          {count(codeCount)}
-        </button>
         {p.assistant && (
-          <button
-            className="nav"
-            aria-current={inSessions && p.space === "assistant" ? "page" : undefined}
-            onClick={p.onAssistant}
-            title="Assistant : un chat pour le quotidien, l'agent travaille dans sa machine"
-          >
-            <Bot className="text-faint" />
-            {label("Assistant")}
-            {count(chatCount)}
-          </button>
+          <div className="flex flex-col">
+            <div className="relative">
+              <button
+                className={`nav relative ${!collapsed && chats.length > 0 ? "pr-10" : ""}`}
+                aria-current={inAssistant && !(chatsOpen && p.rows.shown) ? "page" : undefined}
+                onClick={() => {
+                  p.folds.unfold(ASSISTANT_PROJECT);
+                  p.onAssistant();
+                }}
+                title="Assistant : un chat pour le quotidien, l'agent travaille dans sa machine"
+              >
+                <Bot className="text-faint" />
+                {label("Assistant")}
+                {!chatsOpen && <Activity list={chats} rows={p.rows} className={collapsed ? UNDER : ""} />}
+              </button>
+              {!collapsed && chats.length > 0 && (
+                <span className="absolute right-1 inset-y-0 flex items-center">
+                  <Fold open={chatsOpen} name="les conversations de l'Assistant" onToggle={() => p.folds.toggle(ASSISTANT_PROJECT)} />
+                </span>
+              )}
+            </div>
+            {chatsOpen && <SessionList list={chats} rows={p.rows} depth="folder" />}
+          </div>
         )}
 
         {heading(
@@ -345,7 +455,7 @@ export function Sidebar(p: Props) {
           </button>,
         )}
         {p.projects.map((proj, i) => (
-          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} />
+          <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} onExpand={() => setCollapsed(false)} />
         ))}
         {(collapsed || p.projects.length === 0) && (
           <button className="nav text-faint" onClick={p.onAddProject} title="Ajouter un dossier">
@@ -369,7 +479,6 @@ export function Sidebar(p: Props) {
         ))}
       </nav>
 
-      <div className="flex-1 min-h-6" />
       {!collapsed && p.notice}
       {/* Fenêtre basse : la jauge laisse la place au modèle ; le compteur reste sous la zone de saisie. */}
       {!collapsed && p.context && <div className="[@media(max-height:47.5rem)]:hidden">{p.context}</div>}
@@ -381,7 +490,7 @@ export function Sidebar(p: Props) {
             className="flex-1 min-w-0 flex items-center gap-2 p-1 rounded-md text-left hover:bg-fg/4"
             title={p.version ? `Willy ${p.version} : voir les nouveautés` : "Modèle de l'agent principal"}
           >
-            <span className="flex items-center justify-center size-8 shrink-0 rounded-full border border-edge bg-bg text-faint">
+            <span className="flex items-center justify-center size-8 shrink-0 text-faint">
               <Chip />
             </span>
             {!collapsed && (

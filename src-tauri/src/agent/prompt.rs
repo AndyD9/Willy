@@ -3,16 +3,37 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+/// Pour un modèle qui ne sait pas appeler d'outils : sans cela, il fait semblant d'avoir lu.
+const CHAT_ONLY: &str = "\n\n[Willy] The model you run on cannot call tools, so none of the tools mentioned above are available \
+    to you. You only talk: you cannot open files, run commands or look anything up. Work from what is written in this \
+    conversation. Never claim to have read or done something; say which file or result you would need, so that the user or \
+    another bot can paste it here.\n";
+
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
+    let mut p = full_prompt(ctx, sub_agent);
+    if ctx.settings.endpoint(if sub_agent { RoleName::Subagent } else { RoleName::Main }).chat_only {
+        p.push_str(CHAT_ONLY);
+    }
+    p
+}
+
+fn full_prompt(ctx: &Ctx, sub_agent: bool) -> String {
     if ctx.state.store.is_assistant(&ctx.session_id) {
         return assistant_prompt(&ctx.state, &ctx.session_id, &ctx.settings);
     }
-    let mut p = system_text(&ctx.root, &skills(ctx), &ctx.settings, sub_agent);
-    let supervised = || ctx.state.store.session(&ctx.session_id).is_ok_and(|s| s.supervisor.is_some() && !s.supervision_off);
-    if !sub_agent && supervised() {
+    let who = if sub_agent { Who::SubAgent } else { Who::Bot { id: &ctx.bot, writes: ctx.writes } };
+    let mut p = system_text(&ctx.root, &skills(ctx), &ctx.settings, who);
+    let Some(session) = ctx.state.store.session(&ctx.session_id).ok().filter(|_| !sub_agent) else { return p };
+    p.push_str(&others_section(&ctx.settings, &session, &ctx.bot, ctx.writes));
+    if session.supervisor.is_some() && !session.supervision_off {
         p.push_str(SUPERVISED_NOTE);
     }
     p
+}
+
+/// Les autres bots de la session et qui a le clavier ; vide quand le bot est seul.
+pub(super) fn others_section(settings: &Settings, session: &Session, bot: &str, writes: bool) -> String {
+    rounds::situation(settings, session, bot, writes).map_or(String::new(), |s| format!("\n\n{s}\n"))
 }
 
 /// Ajouté au prompt système quand un agent CLI pilote la session.
@@ -143,8 +164,6 @@ fn instructions_section(root: &Path, global: &Path) -> String {
     out
 }
 
-/// Prompt d'une conversation de l'Assistant : un aide du quotidien, pas un développeur, qui a son
-/// propre ordinateur (la machine) et n'agit que là. Ni instructions ni skills des projets.
 /// Taille au plus de `MEMOIRE.md` donnée au modèle ; noms des autres fichiers de la mémoire.
 const MEMORY_MAX: usize = 16 * 1024;
 const MEMORY_FILES: usize = 40;
@@ -229,6 +248,8 @@ fn walkdir(dir: &Path) -> Vec<String> {
     out
 }
 
+/// Prompt d'une conversation de l'Assistant : un aide du quotidien, pas un développeur, qui a son
+/// propre ordinateur (la machine) et n'agit que là. Ni instructions ni skills des projets.
 pub(super) fn assistant_text(settings: &Settings) -> String {
     let date = crate::clock::today();
     let app = crate::app_id::NAME;
@@ -268,18 +289,41 @@ pub(super) fn assistant_text(settings: &Settings) -> String {
     )
 }
 
-pub(super) fn system_text(
-    root_path: &Path,
-    skills: &[crate::skills::Skill],
-    settings: &Settings,
-    sub_agent: bool,
-) -> String {
+/// Comment mener un travail de plusieurs étapes, pour le bot qui a le clavier.
+fn working_note(settings: &Settings) -> String {
+    let parallel = if settings.parallel_agents > 1 {
+        format!(
+            " Up to {} sub-agents run at the same time: call task several times in one reply for independent sub-tasks.",
+            settings.parallel_agents
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "- For tasks with 3 or more steps, keep a short plan with todo_write and update it as you go.\n\
+         - Use task to hand a self-contained search or sub-task to a sub-agent; it only returns its final report.{parallel}\n"
+    )
+}
+
+/// À qui s'adresse le prompt système.
+#[derive(Clone, Copy)]
+pub(super) enum Who<'a> {
+    SubAgent,
+    /// Un bot de la session, avec ou sans le clavier (voir `Ctx::writes`).
+    Bot { id: &'a str, writes: bool },
+}
+
+pub(super) fn system_text(root_path: &Path, skills: &[crate::skills::Skill], settings: &Settings, who: Who) -> String {
     let date = crate::clock::today();
     let root = root_path.display();
-    let role = if sub_agent { RoleName::Subagent } else { RoleName::Main };
-    let limits = format!("{OWN_TOOLS}{DESIGN}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
-    let mut p = if sub_agent {
-        format!(
+    let (role, writes) = match who {
+        Who::SubAgent => (RoleName::Subagent, true),
+        Who::Bot { writes, .. } => (RoleName::Main, writes),
+    };
+    let design = if writes { DESIGN } else { "" };
+    let limits = format!("{OWN_TOOLS}{design}{}", if settings.sees_images(role) { SIGHTED } else { BLIND });
+    let mut p = match who {
+        Who::SubAgent => format!(
             "You are a sub-agent of Willy, a local coding and research assistant. \
              Project folder: {root}. Today: {date}. OS: {os}, shell for the bash tool: {shell}.\n\n\
              Complete the task you are given using the tools, then reply with a concise final report \
@@ -287,31 +331,27 @@ pub(super) fn system_text(
              You cannot ask questions: make reasonable choices and state them.\n{limits}",
             os = std::env::consts::OS,
             shell = tools::shell_name()
-        )
-    } else {
-        format!(
-            "You are Willy, a coding and research assistant running locally on the user's machine. \
-             Project folder: {root}. Today: {date}. OS: {os}, shell for the bash tool: {shell}.\n\n\
-             Guidelines:\n\
-             - Use the tools to look at files instead of guessing. Read a file before editing it.\n\
-             - Paths are relative to the project folder.\n\
-             {limits}\
-             - For tasks with 3 or more steps, keep a short plan with todo_write and update it as you go.\n\
-             - Use task to hand a self-contained search or sub-task to a sub-agent; it only returns its final report.{par}\n\
-             - Be concise. Answer in the user's language.\n\
-             {BRIEF}\
-             - When you are done, give a short summary of what you did.\n",
-            os = std::env::consts::OS,
-            shell = tools::shell_name(),
-            par = if settings.parallel_agents > 1 {
-                format!(
-                    " Up to {} sub-agents run at the same time: call task several times in one reply for independent sub-tasks.",
-                    settings.parallel_agents
-                )
-            } else {
-                String::new()
-            }
-        )
+        ),
+        Who::Bot { id, .. } => {
+            // Sans clavier, ni plan ni sous-agent : leurs outils ne lui sont pas donnés.
+            let (reading, work) = if writes { (" Read a file before editing it.", working_note(settings)) } else { ("", String::new()) };
+            format!(
+                "You are {name}, a coding and research assistant in Willy, an app on the user's machine. \
+                 Project folder: {root}. Today: {date}. OS: {os}, shell for the bash tool: {shell}.\n\n\
+                 Guidelines:\n\
+                 - Use the tools to look at files instead of guessing.{reading}\n\
+                 - Paths are relative to the project folder.\n\
+                 {limits}\
+                 {work}\
+                 - Be concise. Answer in the user's language.\n\
+                 {BRIEF}\
+                 - When you are done, give a short summary of what you did.\n{card}",
+                name = settings.bot_name(id),
+                os = std::env::consts::OS,
+                shell = tools::shell_name(),
+                card = settings.bot(id).and_then(crate::bots::Bot::card_note).map_or(String::new(), |note| format!("\n{note}\n")),
+            )
+        }
     };
     p.push_str(&instructions_section(root_path, &global_instructions_path()));
     p.push_str(&crate::skills::prompt_section(skills));
@@ -322,10 +362,11 @@ pub(super) fn system_text(
 mod tests {
     use super::*;
 
+    const BOT: Who = Who::Bot { id: crate::bots::ZABRICO, writes: true };
+
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+
+        crate::testing::temp_dir()
     }
 
     #[test]
@@ -356,22 +397,37 @@ mod tests {
     fn both_prompts_state_what_the_agent_can_and_cannot_do() {
         let dir = temp();
         let mut settings = Settings::default();
-        for sub_agent in [false, true] {
-            let p = system_text(&dir, &[], &settings, sub_agent);
+        for who in [BOT, Who::SubAgent] {
+            let p = system_text(&dir, &[], &settings, who);
             assert!(p.contains("You cannot see images") && p.contains("Never start or drive another app"), "{p}");
             assert!(p.contains("browser_open") && !p.contains("{limits}"), "{p}");
             // Seul l'agent principal répond à l'utilisateur : lui seul ouvre ses réponses par « En bref ».
-            assert_eq!(p.contains("En bref : "), !sub_agent, "{p}");
+            assert_eq!(p.contains("En bref : "), matches!(who, Who::Bot { .. }), "{p}");
         }
         // Le serveur annonce un modèle qui lit les images : le sous-agent, sans modèle à lui, suit.
         settings.roles.main.vision = Some(true);
-        for sub_agent in [false, true] {
-            let p = system_text(&dir, &[], &settings, sub_agent);
+        for who in [BOT, Who::SubAgent] {
+            let p = system_text(&dir, &[], &settings, who);
             assert!(p.contains("You can see images") && !p.contains("You cannot see images"), "{p}");
         }
         // Le réglage du rôle l'emporte sur ce que dit le serveur.
         settings.roles.main.images = "off".into();
-        assert!(system_text(&dir, &[], &settings, false).contains("You cannot see images"));
+        assert!(system_text(&dir, &[], &settings, BOT).contains("You cannot see images"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Un bot parle sous son nom, avec sa fiche ; sans clavier, on ne lui parle pas des outils qu'il n'a pas.
+    #[test]
+    fn a_bot_speaks_under_its_name_and_a_reader_is_told_of_its_tools_only() {
+        let dir = temp();
+        let mut settings = Settings::default();
+        settings.bots[0].card = "Tu relis.".into();
+        let holder = system_text(&dir, &[], &settings, BOT);
+        assert!(holder.starts_with("You are Zabrico,") && holder.contains("as the user wrote it: Tu relis."), "{holder}");
+        let reader = system_text(&dir, &[], &settings, Who::Bot { id: crate::bots::ZABRICO, writes: false });
+        for tool in ["todo_write", "Use task", "canvas_frame"] {
+            assert!(holder.contains(tool) && !reader.contains(tool), "{tool} :\n{reader}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

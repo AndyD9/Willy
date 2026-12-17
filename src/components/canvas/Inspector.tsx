@@ -72,7 +72,7 @@ function FieldRow({ field, value, onStyle }: { field: Field; value: string; onSt
         <input
           type="color"
           aria-label={`${field.label} (nuancier)`}
-          className="w-8 h-8 shrink-0 rounded-sm bg-transparent border border-line"
+          className="size-8 shrink-0 rounded-sm bg-transparent border border-line"
           value={toHex(value) ?? "#ffffff"}
           onChange={(e) => onStyle(field.key, e.target.value)}
         />
@@ -102,7 +102,7 @@ export function Inspector(p: Props) {
   const { frame, box, picked } = p;
   const flex = picked && /flex|grid/.test(picked.styles.display);
   return (
-    <aside className="w-72 shrink-0 rule-l bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
+    <aside className="max-h-1/2 rule-t @xl:w-72 @xl:max-h-none @xl:rule-l shrink-0 bg-panel overflow-y-auto text-xs select-text" onPointerDown={(e) => e.stopPropagation()}>
       <Section title="Cadre">
         <div className="text-fg font-medium truncate" title={`${frame.id}.html`}>
           {frame.title || frame.id}
@@ -151,7 +151,7 @@ export function Inspector(p: Props) {
               {p.layers.map((n) => (
                 <li key={n.path}>
                   <button
-                    className={`w-full flex items-center gap-1 h-6 px-1 text-left truncate hover:bg-hover ${picked?.path === n.path ? "bg-hover text-fg" : "text-muted"}`}
+                    className={`w-full flex items-center gap-1 h-6 px-1 rounded-sm text-left truncate hover:bg-hover ${picked?.path === n.path ? "bg-hover text-fg" : "text-muted"}`}
                     style={{ paddingLeft: `${0.25 + n.depth * 0.75}rem` }}
                     onClick={() => p.onPick(n.path)}
                   >

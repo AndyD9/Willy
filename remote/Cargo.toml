@@ -1,0 +1,21 @@
+[package]
+name = "willy-remote"
+version = "0.0.0"
+description = "Liaison entre Willy sur le Mac et un téléphone (docs/PLAN-mobile.md)"
+edition = "2024"
+publish = false
+# Même Cargo.lock et même dossier target que l'app du Mac.
+workspace = "../src-tauri"
+
+[dependencies]
+iroh = "1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+# Une conversation longue passe en deux secondes par un relais au lieu de sept.
+flate2 = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"

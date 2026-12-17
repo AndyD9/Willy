@@ -2,9 +2,8 @@ use super::*;
 use std::sync::Arc;
 
 fn project() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("willy-canvas-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+
+    crate::testing::temp_dir()
 }
 
 fn read(root: &Path, rel: &str) -> String {

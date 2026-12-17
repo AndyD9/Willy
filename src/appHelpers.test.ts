@@ -1,35 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
-import {
-  clockOrAgo,
-  dayGroup,
-  agentChats, agentName,
-  badgeCount,
-  batchOf,
-  changeTotals,
-  formatTokens,
-  formatWork,
-  hostOf,
-  locateFile,
-  projectsOf,
-  appendQuote,
-  approxTokens,
-  later,
-  replayLoss,
-  replayNeedsChoice,
-  queueDraft,
-  restoredNote,
-  sessionStatus,
-  sessionTitle,
-  sharesHistory,
-  speakerName,
-  takeOverAgents,
-  turnSummary,
-} from "./appHelpers";
+import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, locateFile, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, shortList, splitRooms, turnEnded, turnSummary } from "./appHelpers";
+import { changeTotals } from "./diff";
+import { clockOrAgo, formatWork } from "./time";
 import { emptyView, type Block, type SessionView } from "./blocks";
 
 const user = (text: string): Block => ({ kind: "user", text, attachments: [] });
 const reply = (text: string): Block => ({ kind: "assistant", text, reasoning: "", streaming: false });
+
+it("dit comment un tour s'est terminé", () => {
+  expect((["done", "failed", "stopped"] as const).map((o) => turnEnded("Willy", o))).toEqual(["Willy a terminé", "Willy a échoué", "Willy s'est arrêté"]);
+});
+
+describe("awaitsYou", () => {
+  it("distingue une session qui attend d'une réponse à lire", () => {
+    const s = (id: string, agent: string | null = null) => ({ id, agent }) as Session;
+    const asked = new Set(["a"]);
+    const unread = new Set(["b", "c"]);
+    expect(awaitsYou(s("a"), asked, unread)).toBe(true);
+    expect(awaitsYou(s("b"), asked, unread)).toBe(false);
+    // Un agent arrêté dans son terminal attend une réponse.
+    expect(awaitsYou(s("c", "opencode"), asked, unread)).toBe(true);
+    expect(awaitsYou(s("d", "opencode"), asked, unread)).toBe(false);
+  });
+});
 
 describe("turnSummary", () => {
   it("reprend la première ligne de la dernière réponse, sans markdown", () => {
@@ -54,7 +48,7 @@ describe("turnSummary", () => {
 describe("formatTokens", () => {
   it("abrège en milliers", () => {
     expect(formatTokens(999)).toBe("999");
-    expect(formatTokens(1500)).toBe("1.5k");
+    expect(formatTokens(1500)).toBe("1,5k");
     expect(formatTokens(65536)).toBe("66k");
   });
 });
@@ -69,28 +63,10 @@ describe("hostOf", () => {
   });
 });
 
-describe("queueDraft", () => {
-  it("met le premier message en file tel quel", () => {
-    expect(queueDraft(undefined, "a", ["x"])).toEqual({ text: "a", attachments: ["x"] });
-  });
-
-  it("ajoute le suivant à la suite, sans pièce jointe en double", () => {
-    expect(queueDraft({ text: "a", attachments: ["x", "y"] }, "b", ["y", "z"])).toEqual({
-      text: "a\n\nb",
-      attachments: ["x", "y", "z"],
-    });
-  });
-
-  it("n'ajoute pas de lignes vides pour un message sans texte", () => {
-    expect(queueDraft({ text: "a", attachments: [] }, "", ["x"])).toEqual({ text: "a", attachments: ["x"] });
-    expect(queueDraft({ text: "", attachments: ["x"] }, "b", [])).toEqual({ text: "b", attachments: ["x"] });
-  });
-});
-
 describe("approxTokens", () => {
   it("estime les tokens d'un texte à partir de sa longueur", () => {
     expect(approxTokens(350)).toBe("≈ 100 tokens");
-    expect(approxTokens(6000)).toBe("≈ 1.7k tokens");
+    expect(approxTokens(6000)).toBe("≈ 1,7k tokens");
   });
 });
 
@@ -156,10 +132,15 @@ const session = (id: string, project_id: string, title = id): Session => ({
   supervisor: null,
   supervision_off: false,
   work_ms: 0,
+  lead: "zabrico",
+  bots: ["zabrico"],
   agent: null,
   agent_started: false,
   batch: null,
   continued_from: null,
+  room: false,
+  overseer: null,
+  asked_in: null,
 });
 
 describe("sessionTitle et projectsOf", () => {
@@ -173,6 +154,17 @@ describe("sessionTitle et projectsOf", () => {
   it("trouve les projets qui contiennent la session", () => {
     expect(projectsOf(sessions, "c")).toEqual(["p2"]);
     expect(projectsOf(sessions, "inconnue")).toEqual([]);
+  });
+});
+
+describe("shortList", () => {
+  const list = [1, 2, 3, 4].map((n) => ({ ...session(`s${n}`, "p"), updated_at: n }));
+  const ids = (l: Session[]) => l.map((s) => s.id);
+
+  it("montre les plus récentes, et celles qu'on ne peut pas cacher", () => {
+    const { shown, hidden } = shortList(list, 2, (s) => s.id === "s1");
+    expect([ids(shown), hidden]).toEqual([["s4", "s3", "s1"], 1]);
+    expect(shortList(list, Infinity, () => false).hidden).toBe(0);
   });
 });
 
@@ -250,35 +242,6 @@ describe("sessionStatus et badgeCount", () => {
     expect([...waiting]).toEqual(["b"]);
   });
 
-  it("nomme un agent CLI, ou donne son id s'il a disparu des réglages", () => {
-    const agents = [{ id: "claude", name: "Claude Code", found: true, chat: true }];
-    expect(agentName(agents, "claude")).toBe("Claude Code");
-    expect(agentName(agents, "custom-3")).toBe("custom-3");
-  });
-
-  it("nomme celui qui répond dans une session : Willy, ou l'agent CLI qui la mène", () => {
-    const agents = [{ id: "claude", name: "Claude Code", found: true, chat: true }];
-    const session = (id: string, agent: string | null) => ({ id, agent }) as Session;
-    const sessions = { p: [session("locale", null), session("cli", "claude")] };
-    expect(speakerName(sessions, agents, "locale")).toBe("Willy");
-    expect(speakerName(sessions, agents, "cli")).toBe("Claude Code");
-    expect(speakerName(sessions, agents, "inconnue")).toBe("Willy");
-  });
-
-  it("propose les agents qui peuvent prendre la conversation : tous si elle est vide, sinon le dernier à avoir répondu", () => {
-    const claude = { id: "claude", name: "Claude Code", found: true, chat: true };
-    const codex = { id: "codex", name: "Codex", found: true, chat: false };
-    const reply = (agent?: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, agent });
-    const user: Block = { kind: "user", text: "Salut", attachments: [] };
-    expect(takeOverAgents([], [claude, codex])).toEqual([claude, codex]);
-    // Claude Code a répondu en dernier (on vient de passer au modèle local sans rien lui demander).
-    expect(takeOverAgents([user, reply("claude"), user], [claude, codex])).toEqual([claude]);
-    // Le modèle local a continué : Willy sait le raconter à Claude Code, pas à un agent en terminal.
-    const afterLocal = [user, reply("claude"), user, reply()];
-    expect(takeOverAgents(afterLocal, [claude, codex])).toEqual([claude]);
-    expect(takeOverAgents([user, reply("codex")], [claude, codex])).toEqual([claude, codex]);
-  });
-
   it("retrouve les sessions lancées ensemble sur la même demande", () => {
     const s = (id: string, batch: string | null, created_at: number) => ({ id, project_id: "p", batch, created_at }) as Session;
     const sessions = { p: [s("c", "lot", 3), s("x", null, 2), s("a", "lot", 1), s("y", "autre", 0)] };
@@ -290,26 +253,6 @@ describe("sessionStatus et badgeCount", () => {
     const file = (added: number, removed: number) => ({ path: "f", status: "M", added, removed });
     expect(changeTotals({ branch: "b", base: "x", commits: 0, files: [file(3, 1), file(2, 0)] })).toEqual({ files: 2, added: 5, removed: 1 });
     expect(changeTotals(null)).toEqual({ files: 0, added: 0, removed: 0 });
-  });
-
-  it("prévient avant d'envoyer à un agent CLI une conversation qui a avancé sans lui", () => {
-    const reply = (agent?: string): Block => ({ kind: "assistant", text: "ok", reasoning: "", streaming: false, agent });
-    const user: Block = { kind: "user", text: "Salut", attachments: [] };
-    expect(sharesHistory([], "claude")).toBe(false);
-    expect(sharesHistory([user, reply("claude")], "claude")).toBe(false);
-    expect(sharesHistory([user, reply()], "claude")).toBe(true);
-    expect(sharesHistory([user, reply("claude"), user, reply()], "claude")).toBe(true);
-  });
-
-  it("sait quels agents conversent dans le fil, et lesquels n'ont que leur terminal", () => {
-    const agents = [
-      { id: "claude", name: "Claude Code", found: true, chat: true },
-      { id: "codex", name: "Codex", found: true, chat: false },
-    ];
-    expect(agentChats(agents, "claude")).toBe(true);
-    expect(agentChats(agents, "codex")).toBe(false);
-    expect(agentChats(agents, "disparu")).toBe(false);
-    expect(agentChats(agents, null)).toBe(false);
   });
 
   it("compte une seule fois une session en attente et non lue", () => {
@@ -328,19 +271,18 @@ describe("formatWork", () => {
   });
 });
 
-describe("dayGroup", () => {
-  const now = new Date(2026, 11, 15, 15, 0).getTime();
-  it("range les sessions par jour", () => {
-    expect(dayGroup(new Date(2026, 11, 15, 0, 1).getTime(), now)).toBe("Aujourd'hui");
-    expect(dayGroup(new Date(2026, 11, 14, 23, 59).getTime(), now)).toBe("Hier");
-    expect(dayGroup(new Date(2026, 11, 9, 8, 0).getTime(), now)).toBe("Cette semaine");
-    expect(dayGroup(new Date(2026, 11, 8, 23, 0).getTime(), now)).toBe("Plus ancien");
-  });
-});
-
 describe("clockOrAgo", () => {
   const now = new Date(2026, 11, 15, 15, 0).getTime();
   it("donne l'heure pour aujourd'hui", () => {
     expect(clockOrAgo(new Date(2026, 11, 15, 9, 5).getTime(), now)).toBe("09:05");
+  });
+});
+
+describe("salons", () => {
+  it("sépare le salon de chaque projet des sessions où l'on travaille", () => {
+    const room = { ...session("salon", "p"), room: true };
+    const { work, rooms } = splitRooms({ p: [session("a", "p"), room], q: [session("b", "q")] });
+    expect(Object.values(work).flat().map((s) => s.id)).toEqual(["a", "b"]);
+    expect(rooms).toEqual({ p: room });
   });
 });

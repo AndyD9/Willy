@@ -1,7 +1,7 @@
 // Réglages → Réseau : l'interrupteur Internet de la machine, et le journal de ce qu'elle a
 // demandé (domaines, par heure et par conversation), tenu par le proxy de l'app.
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
+import { follow } from "../../backend";
 import { Group, Note, Row, Select, Toggle } from "../settings/fields";
 import { byHour, hourLabel, machineApi, type MachineStatus, type NetworkRow } from "./machineApi";
 
@@ -23,10 +23,7 @@ export function NetworkSection() {
   useEffect(() => {
     const refresh = () => machineApi.status().then(setStatus, (e) => setFailure(String(e)));
     refresh();
-    const un = listen("machine", refresh);
-    return () => {
-      un.then((f) => f());
-    };
+    return follow("machine", refresh);
   }, []);
   useEffect(() => {
     const read = () => machineApi.network(hours).then(setRows, (e) => setFailure(String(e)));

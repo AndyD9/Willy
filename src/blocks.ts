@@ -2,7 +2,8 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { ContextUsage, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
+import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, Proposal, SessionData, Spent, Stats, Supervision, TodoItem } from "./api";
+import { visible } from "./visible";
 
 export interface PermissionAsk {
   requestId: string;
@@ -11,11 +12,20 @@ export interface PermissionAsk {
   resolved: boolean | null; // null = en attente
 }
 
-/** Qui a produit le bloc : un agent CLI (son id), ou le modèle local (null ou absent). */
-type Authored = { agent?: string | null };
+/** Le bot qui a produit le bloc ; absent quand il vient de Willy. */
+type Authored = { bot?: string };
 
 export type Block =
-  | { kind: "user"; text: string; attachments: string[]; origin?: string; /** Images jointes, gardées par Willy. */ images?: string[] }
+  | {
+      kind: "user";
+      text: string;
+      attachments: string[];
+      origin?: string;
+      /** Images jointes, gardées par Willy. */
+      images?: string[];
+      /** Affiché ici avant d'être enregistré (voir `Draft.sent_id`). */
+      sentId?: string;
+    }
   | ({ kind: "assistant"; text: string; reasoning: string; streaming: boolean } & Authored)
   | ({
       kind: "tool";
@@ -32,7 +42,9 @@ export type Block =
     } & Authored)
   | ({ kind: "error"; message: string } & Authored)
   | ({ kind: "notice"; message: string } & Authored)
-  | { kind: "summary"; text: string; covered: number; pending: boolean };
+  | { kind: "summary"; text: string; covered: number; pending: boolean }
+  /** Des nouvelles d'une session, dans le salon qui l'a lancée : son titre, comment elle a fini, puis les réponses (`room::news`). */
+  | { kind: "report"; proposal: string; text: string };
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
 export type UserBlock = Extract<Block, { kind: "user" }>;
@@ -52,6 +64,13 @@ export interface Activity {
   sub: boolean;
 }
 
+/** Ce qui suit le tour en cours : les bots en attente, et les réponses qu'ils se sont demandées entre eux. */
+export interface Round {
+  queue: string[];
+  used: number;
+  max: number;
+}
+
 export interface SessionView {
   blocks: Block[];
   plan: TodoItem[];
@@ -60,8 +79,14 @@ export interface SessionView {
   /** Fichiers modifiés dans la session dont celle-ci est la suite. */
   carriedFiles: string[];
   running: boolean;
+  /** Le bot dont c'est le tour ; null hors d'un tour, ou tant que le cœur ne l'a pas dit. */
+  bot: string | null;
+  /** null : il est seul à répondre. */
+  round: Round | null;
   usage: ContextUsage | null;
   stats: Stats | null;
+  /** Tokens consommés par la session, bot par bot. */
+  spent: Spent[];
   /** Fichiers d'instructions lus pour la session : celui du projet, celui de tous les projets. */
   instructions: Instructions;
   /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
@@ -69,13 +94,44 @@ export interface SessionView {
   activity: Activity | null;
   /** Agent CLI qui pilote la session, s'il y en a un. */
   supervision: Supervision | null;
-  /** Moteur actuel de la session (agent CLI, ou null pour le modèle local) : l'auteur des blocs à venir. */
-  agent: string | null;
+  /** Les sessions proposées dans ce salon. */
+  proposals: Proposal[];
+  /** Message qui partira à la fin du tour. */
+  queued: Draft | null;
+  /** Dernier événement du cœur compris dans ce fil. */
+  seq: number;
+  /** Suivie parce qu'un tour y a commencé, sans avoir été ouverte ici : sa fin ne s'annonce pas. */
+  quiet: boolean;
 }
 
-/** Auteur d'un bloc de réponse (null : le modèle local, ou un bloc qui n'en a pas). */
+/** Ce que dit le cœur d'un tour que l'utilisateur a arrêté (src-tauri/src/agent/mod.rs). */
+export const STOPPED = "Interrompu.";
+/** La même chose, telle qu'on la lit : un arrêt voulu n'est pas une erreur. */
+export const STOPPED_LINE = "Arrêté. Le travail déjà fait est gardé.";
+
+/** Qui a écrit un message qui ne vient pas de toi : un réveil de l'Assistant (`WAKE_ORIGIN`, objectives.rs), ou un superviseur. */
+export const originLabel = (origin: string) => (origin === "réveil" ? "Réveil programmé" : `Superviseur · ${origin}`);
+
+/** Le bot auteur d'un bloc (null : un bloc qui n'en a pas). */
 export function authorOf(block: Block): string | null {
-  return "agent" in block ? (block.agent ?? null) : null;
+  return "bot" in block ? (block.bot ?? null) : null;
+}
+
+/** Un bloc qui n'est de personne : il a sa place à lui dans le fil. */
+function isPlain(block: Block) {
+  return block.kind === "summary" || block.kind === "report";
+}
+
+/** La session que cet appel d'outil propose ou lance : l'id de la proposition est en tête du résultat (`Proposal::told`). Null sinon. */
+export function proposedBy(block: Block): string | null {
+  if (block.kind !== "tool" || !["propose_session", "start_session"].includes(block.name)) return null;
+  return /\[proposal ([\w-]+)\]/.exec(block.result ?? "")?.[1] ?? null;
+}
+
+/** Ce que disent les nouvelles d'une session (`room::news`) : son titre, comment elle a fini, et si elle est allée au bout. */
+export function readReport(text: string) {
+  const [title, ending = ""] = text.split("\n");
+  return { title, ending, done: ending.startsWith("Terminée") };
 }
 
 export function emptyView(): SessionView {
@@ -85,17 +141,23 @@ export function emptyView(): SessionView {
     pins: [],
     carriedFiles: [],
     running: false,
+    bot: null,
+    round: null,
     usage: null,
     stats: null,
+    spent: [],
     instructions: { name: null, clipped: false, sent: 0, global: false, global_clipped: false, global_sent: 0 },
     lastCompaction: null,
     activity: null,
     supervision: null,
-    agent: null,
+    proposals: [],
+    queued: null,
+    seq: 0,
+    quiet: false,
   };
 }
 
-export function findTool(blocks: Block[], id: string): ToolBlock | null {
+function findTool(blocks: Block[], id: string): ToolBlock | null {
   for (const b of blocks) {
     if (b.kind !== "tool") continue;
     if (b.id === id) return b;
@@ -120,16 +182,22 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, usage, instructions, supervision, agent } = data;
-  const view: SessionView = { ...emptyView(), plan, pins, carriedFiles: data.carried_files, running, usage, instructions, supervision, agent };
+  const { messages, plan, pins, running, bot, usage, spent, instructions, supervision, proposals, queued, seq } = data;
+  const view: SessionView = {
+    ...emptyView(),
+    ...{ plan, pins, running, bot, usage, spent, instructions, supervision, proposals, queued, seq },
+    carriedFiles: data.carried_files,
+  };
   for (const { parent, message: m } of messages) {
     const list = target(view, parent);
     if (m.is_summary) {
       list.push({ kind: "summary", text: m.content.replace(/^\[[^\]]*\]\s*/, ""), covered: 0, pending: false });
+    } else if (m.report) {
+      list.push({ kind: "report", proposal: m.report, text: m.content });
     } else if (m.role === "user") {
       if (!parent) list.push({ kind: "user", text: m.content, attachments: m.attachments ?? [], origin: m.origin, images: m.images });
     } else if (m.role === "assistant") {
-      const by = m.agent ? { agent: m.agent } : {};
+      const by = m.bot ? { bot: m.bot } : {};
       if (m.content.trim()) list.push({ kind: "assistant", text: m.content, reasoning: "", streaming: false, ...by });
       for (const tc of m.tool_calls ?? []) list.push({ ...newTool(tc.id, tc.name, tc.arguments), ...by });
     } else if (m.role === "tool" && m.tool_call_id) {
@@ -144,6 +212,7 @@ export function fromStored(data: SessionData): SessionView {
   }
   if (!running) closeRunning(view.blocks);
   else view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
+  for (const env of data.live) play(view, env);
   return view;
 }
 
@@ -154,7 +223,7 @@ function closeRunning(blocks: Block[]) {
       if (b.status === "running") {
         b.status = "error";
         b.isError = true;
-        b.result ??= "Interrompu.";
+        b.result ??= STOPPED;
       }
       if (b.permission && b.permission.resolved === null) b.permission.resolved = false;
       closeRunning(b.children);
@@ -170,7 +239,7 @@ function setPhase(view: SessionView, phase: Activity["phase"], sub: boolean, too
   return view.activity;
 }
 
-function trackActivity(view: SessionView, env: EventEnvelope) {
+function trackActivity(view: SessionView, env: AgentEnvelope) {
   const ev = env.event;
   const sub = env.parent != null;
   switch (ev.type) {
@@ -203,21 +272,33 @@ function trackActivity(view: SessionView, env: EventEnvelope) {
   }
 }
 
+/** Ajoute un événement du cœur au fil, sauf s'il y est déjà compris. */
 export function applyEvent(view: SessionView, env: EventEnvelope) {
-  const list = target(view, env.parent);
-  trackActivity(view, env);
-  const before = view.blocks.length;
-  applyTo(view, list, env);
-  // Les blocs apparus pendant ce tour sont de l'agent CLI qui mène la session en ce moment.
-  if (!view.agent) return;
-  for (const b of view.blocks.slice(before)) if (b.kind !== "user" && b.kind !== "summary") b.agent = view.agent;
+  if (env.seq <= view.seq) return;
+  view.seq = env.seq;
+  play(view, env);
 }
 
-function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
+function play(view: SessionView, env: AgentEnvelope) {
+  const list = target(view, env.parent);
+  trackActivity(view, env);
+  // Un événement arrivé après la fin d'un tour ne le rouvre pas.
+  if (env.bot && (view.running || env.event.type === "turn_start")) view.bot = env.bot;
+  const before = view.blocks.length;
+  applyTo(view, list, env);
+  if (!env.bot) return;
+  for (const b of view.blocks.slice(before)) if (!isPlain(b) && b.kind !== "user") b.bot = env.bot;
+}
+
+function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
   const ev = env.event;
   switch (ev.type) {
     case "turn_start":
       view.running = true;
+      view.round = null;
+      break;
+    case "round":
+      view.round = { queue: ev.queue, used: ev.used, max: ev.max };
       break;
     case "text_delta": {
       const last = lastStreaming(list);
@@ -245,7 +326,8 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     }
     case "tool_call":
-      list.push(newTool(ev.id, ev.name, ev.arguments));
+      // Déjà là si le fil a été lu entre l'enregistrement de l'appel et son lancement.
+      if (findTool(view.blocks, ev.id)?.status !== "running") list.push(newTool(ev.id, ev.name, ev.arguments));
       break;
     case "tool_result": {
       const t = findTool(view.blocks, ev.id);
@@ -258,8 +340,10 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     }
     case "permission_request": {
-      const tool = [...list].reverse().find((b): b is ToolBlock => b.kind === "tool" && b.status === "running");
-      if (tool) tool.permission = { requestId: ev.request_id, title: ev.title, detail: ev.detail, resolved: null };
+      const tool =
+        (ev.call && findTool(view.blocks, ev.call)) ||
+        [...list].reverse().find((b): b is ToolBlock => b.kind === "tool" && b.status === "running");
+      if (tool) tool.permission = { requestId: ev.request_id, title: visible(ev.title), detail: visible(ev.detail), resolved: null };
       break;
     }
     case "permission_resolved": {
@@ -273,17 +357,26 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       visit(view.blocks);
       break;
     }
-    case "user_message":
-      view.blocks.push({ kind: "user", text: ev.text, attachments: [], origin: ev.origin });
-      break;
-    case "user_images": {
-      // Le message vient d'être affiché par l'interface : ses images arrivent une fois gardées.
-      const last = view.blocks.filter((b) => b.kind === "user").pop();
-      if (last) last.images = ev.images;
+    case "user_message": {
+      const mine = ev.sent_id ? view.blocks.find((b): b is UserBlock => b.kind === "user" && b.sentId === ev.sent_id) : undefined;
+      if (mine) mine.images = ev.images;
+      else view.blocks.push({ kind: "user", text: ev.text, attachments: ev.attachments ?? [], origin: ev.origin, images: ev.images });
       break;
     }
+    case "queued":
+      view.queued = ev.message;
+      break;
     case "supervision":
       view.supervision = { by: ev.by, active: ev.active };
+      break;
+    case "proposal": {
+      const at = view.proposals.findIndex((p) => p.id === ev.proposal.id);
+      if (at < 0) view.proposals.push(ev.proposal);
+      else view.proposals[at] = ev.proposal;
+      break;
+    }
+    case "report":
+      view.blocks.push({ kind: "report", proposal: ev.proposal, text: ev.text });
       break;
     case "plan":
       view.plan = ev.items;
@@ -293,6 +386,9 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     case "stats":
       view.stats = ev.stats;
+      break;
+    case "spent":
+      view.spent = ev.spent;
       break;
     case "compacting":
       list.push({ kind: "summary", text: "", covered: 0, pending: true });
@@ -316,6 +412,8 @@ function applyTo(view: SessionView, list: Block[], env: EventEnvelope) {
       break;
     case "turn_end":
       view.running = false;
+      view.bot = null;
+      view.round = null;
       dropPendingSummaries(view.blocks);
       closeRunning(view.blocks);
       break;
@@ -363,28 +461,30 @@ export function userBlocksAfter(blocks: Block[], block: UserBlock): number | nul
   return at < 0 ? null : blocks.slice(at + 1).filter((b) => b.kind === "user").length;
 }
 
-/** Un message de l'utilisateur vient de partir : il s'affiche, et le tour commence. */
-export function startTurn(view: SessionView, text: string, attachments: string[]) {
-  view.blocks.push({ kind: "user", text, attachments });
+/** Un message part d'ici : il s'affiche et le tour commence, sans attendre que le cœur l'annonce. */
+export function startTurn(view: SessionView, message: Draft) {
+  view.blocks.push({ kind: "user", text: message.text, attachments: message.attachments, sentId: message.sent_id });
   view.running = true;
   view.activity = { phase: "prompt", since: Date.now(), chars: 0, sub: false };
 }
 
-export type BlockGroup = { kind: "user" | "agent" | "plain"; agent: string | null; items: { block: Block; key: string | number }[] };
+export type BlockGroup = { kind: "user" | "bot" | "plain"; bot: string | null; items: { block: Block; key: string | number }[] };
 
 /**
  * Regroupe les blocs consécutifs d'un même auteur (texte, outils, erreurs) sous un seul en-tête :
- * un nouveau groupe commence quand le moteur de la conversation a changé.
+ * un nouveau groupe commence quand un autre bot parle. Un bloc sans auteur reste avec ses voisins.
  */
 export function groupBlocks(blocks: Block[]): BlockGroup[] {
   const groups: BlockGroup[] = [];
   blocks.forEach((block, i) => {
-    const kind = block.kind === "user" ? "user" : block.kind === "summary" ? "plain" : "agent";
+    const kind = block.kind === "user" ? "user" : isPlain(block) ? "plain" : "bot";
     const key = block.kind === "tool" ? block.id : i;
-    const agent = authorOf(block);
+    const bot = authorOf(block);
     const last = groups[groups.length - 1];
-    if (kind === "agent" && last?.kind === "agent" && last.agent === agent) last.items.push({ block, key });
-    else groups.push({ kind, agent, items: [{ block, key }] });
+    if (kind === "bot" && last?.kind === "bot" && (!bot || !last.bot || last.bot === bot)) {
+      last.items.push({ block, key });
+      last.bot ??= bot;
+    } else groups.push({ kind, bot, items: [{ block, key }] });
   });
   return groups;
 }

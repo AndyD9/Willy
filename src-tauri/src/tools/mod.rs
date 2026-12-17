@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 mod args;
 mod fs;
+mod guard;
 mod loose;
 mod shell;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod tolerance_tests;
 
 pub use args::*;
 pub use fs::*;
+pub use guard::guarded;
 use loose::*;
 pub use shell::*;
 
@@ -151,6 +153,11 @@ fn floor_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
+/// Le texte est-il passé par `clip`, qui en a retiré le milieu ?
+pub fn is_clipped(s: &str) -> bool {
+    s.contains(" caractères coupés] …\n")
+}
+
 /// Coupe un texte trop long en gardant le début et la fin.
 pub fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {
@@ -192,13 +199,21 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args[key].as_str().ok_or_else(|| anyhow!("argument manquant : {key}"))
 }
 
+/// Lignes d'un fichier à écrire montrées avec la demande d'accord.
+const PREVIEW_LINES: usize = 80;
+
 /// Texte à montrer dans la demande d'autorisation.
 pub fn describe(name: &str, args: &Value) -> (String, String) {
     let path = args["path"].as_str().unwrap_or("?");
     match name {
         "write_file" => {
             let content = args["content"].as_str().unwrap_or("");
-            let preview: String = content.lines().take(80).collect::<Vec<_>>().join("\n");
+            let mut preview = content.lines().take(PREVIEW_LINES).collect::<Vec<_>>().join("\n");
+            // Qui donne son accord doit savoir qu'il ne voit pas tout.
+            let hidden = content.lines().count().saturating_sub(PREVIEW_LINES);
+            if hidden > 0 {
+                let _ = write!(preview, "\n\n[… {hidden} lignes de plus]");
+            }
             (format!("Écrire {path}"), preview)
         }
         "edit_file" => {
@@ -211,8 +226,11 @@ pub fn describe(name: &str, args: &Value) -> (String, String) {
             for l in new.lines() {
                 let _ = writeln!(d, "+ {l}");
             }
-            (format!("Modifier {path}"), d)
+            let everywhere = if args["replace_all"].as_bool() == Some(true) { " (partout où ce texte apparaît)" } else { "" };
+            (format!("Modifier {path}{everywhere}"), d)
         }
+        "delete_file" => (format!("Supprimer {path}"), String::new()),
+        "move_file" => (args["to"].as_str().map_or(format!("Déplacer {path}"), |to| format!("Déplacer {path} vers {to}")), String::new()),
         "bash" => ("Exécuter une commande".into(), args["command"].as_str().unwrap_or("").to_string()),
         other => (other.to_string(), args.to_string()),
     }

@@ -1,50 +1,81 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, SessionData } from "./api";
-import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
+import type { AgentEvent, Proposal, SessionData } from "./api";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, originLabel, pendingPermission, proposedBy, startTurn, STOPPED, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
+
+/** Fin ordinaire d'un tour. */
+const END: AgentEvent = { type: "turn_end", outcome: "done", next: false };
 
 function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) {
   for (const e of events) {
     const [parent, event] = Array.isArray(e) ? e : [null, e];
-    applyEvent(view, { session_id: "s", parent, event });
+    applyEvent(view, { seq: view.seq + 1, session_id: "s", parent, event });
   }
   return view;
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, plan: [], running, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null, agent: null };
+  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, spent: [], supervision: null, proposals: [] };
 }
 
 describe("auteur des réponses", () => {
   it("garde l'auteur de chaque réponse enregistrée, et signe celles du tour en cours", () => {
-    const view = fromStored({
-      ...stored([
-        { parent: null, message: { role: "user", content: "Salut", agent: "claude" } },
-        { parent: null, message: { role: "assistant", content: "Bonjour", agent: "claude" } },
+    const view = fromStored(
+      stored([
+        { parent: null, message: { role: "user", content: "Salut" } },
+        { parent: null, message: { role: "assistant", content: "Bonjour", bot: "leza" } },
         { parent: null, message: { role: "user", content: "Continue" } },
-        { parent: null, message: { role: "assistant", content: "Je reprends" } },
+        { parent: null, message: { role: "assistant", content: "Je reprends", bot: "zabrico" } },
       ]),
-      agent: null,
-    });
-    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null]);
-    // Le moteur redevient Claude Code : ses nouveaux blocs portent son nom, pas les anciens.
-    view.agent = "claude";
-    applyEvent(view, { session_id: "s", parent: null, event: { type: "text_delta", text: "Me revoilà" } });
-    applyEvent(view, { session_id: "s", parent: null, event: { type: "error", message: "coupé" } });
-    expect(view.blocks.map(authorOf)).toEqual([null, "claude", null, null, "claude", "claude"]);
+    );
+    expect(view.blocks.map(authorOf)).toEqual([null, "leza", null, "zabrico"]);
+    // Chaque événement porte son bot : deux d'entre eux peuvent parler dans la même session.
+    const say = (bot: string | undefined, event: AgentEvent) => applyEvent(view, { seq: view.seq + 1, session_id: "s", parent: null, bot, event });
+    say("leza", { type: "text_delta", text: "Me revoilà" });
+    say("leza", { type: "assistant_end" } as AgentEvent);
+    say("zabrico", { type: "text_delta", text: "Moi aussi" });
+    say(undefined, { type: "error", message: "coupé" });
+    expect(view.blocks.slice(4).map(authorOf)).toEqual(["leza", "zabrico", null]);
   });
 
-  it("commence un nouveau groupe de réponses quand le moteur a changé", () => {
+  it("commence un nouveau groupe de réponses quand un autre bot parle", () => {
+    const said = (text: string, bot: string): Block => ({ kind: "assistant", text, reasoning: "", streaming: false, bot });
     const blocks: Block[] = [
       { kind: "user", text: "Salut", attachments: [] },
-      { kind: "assistant", text: "Bonjour", reasoning: "", streaming: false, agent: "claude" },
-      { kind: "notice", message: "note", agent: "claude" },
-      { kind: "assistant", text: "Je reprends", reasoning: "", streaming: false },
+      // Une note de Willy ne coupe pas les réponses en deux, et n'a pas d'en-tête à elle.
+      { kind: "notice", message: "compte rendu" },
+      said("Bonjour", "leza"),
+      { kind: "notice", message: "note" },
+      said("Suite", "leza"),
+      said("Je reprends", "zabrico"),
     ];
-    expect(groupBlocks(blocks).map((g) => [g.kind, g.agent, g.items.length])).toEqual([
+    expect(groupBlocks(blocks).map((g) => [g.kind, g.bot, g.items.length])).toEqual([
       ["user", null, 1],
-      ["agent", "claude", 2],
-      ["agent", null, 1],
+      ["bot", "leza", 4],
+      ["bot", "zabrico", 1],
     ]);
+  });
+});
+
+describe("plusieurs bots dans un tour", () => {
+  const from = (view: SessionView, bot: string | undefined, event: AgentEvent) => applyEvent(view, { seq: view.seq + 1, session_id: "s", parent: null, bot, event });
+
+  it("sait qui parle et qui suit, jusqu'à la fin du tour", () => {
+    const view = emptyView();
+    from(view, "leza", { type: "turn_start" });
+    expect([view.bot, view.round]).toEqual(["leza", null]);
+    from(view, "leza", { type: "round", queue: ["zabrico"], used: 1, max: 6 });
+    expect(view.round).toEqual({ queue: ["zabrico"], used: 1, max: 6 });
+    from(view, "leza", { ...END, next: true });
+    expect([view.bot, view.round]).toEqual([null, null]);
+    from(view, "zabrico", { type: "turn_start" });
+    expect([view.bot, view.round]).toEqual(["zabrico", null]);
+  });
+
+  it("retrouve qui parle et qui suit dans une fenêtre ouverte en plein tour", () => {
+    const round: AgentEvent = { type: "round", queue: ["zabrico"], used: 0, max: 6 };
+    const data = { ...stored([{ parent: null, message: { role: "user", content: "@Léza @Zabrico" } }], true), bot: "leza" };
+    expect(fromStored(data)).toMatchObject({ bot: "leza", round: null });
+    expect(fromStored({ ...data, live: [{ session_id: "s", parent: null, bot: "leza", event: round }] }).round?.queue).toEqual(["zabrico"]);
   });
 });
 
@@ -57,7 +88,7 @@ describe("applyEvent", () => {
       { type: "text_delta", text: "Bon" },
       { type: "text_delta", text: "jour" },
       { type: "assistant_end" },
-      { type: "turn_end" },
+      END,
     ]);
     expect(view.blocks).toEqual([{ kind: "assistant", text: "Bonjour", reasoning: "je réfléchis", streaming: false }]);
     expect(view.running).toBe(false);
@@ -87,9 +118,14 @@ describe("applyEvent", () => {
   });
 
   it("montre les images jointes sous le message de l'utilisateur, en direct comme à la relecture", () => {
-    const sent: SessionView = { ...emptyView(), blocks: [{ kind: "user", text: "regarde", attachments: ["shot.png"] }] };
-    const live = play(sent, [{ type: "user_images", images: ["a.png"] }]);
-    expect(live.blocks).toMatchObject([{ kind: "user", images: ["a.png"] }]);
+    const sent = emptyView();
+    startTurn(sent, { text: "regarde", attachments: ["shot.png"], sent_id: "m1" });
+    const said = { type: "user_message" as const, text: "regarde", attachments: ["shot.png"], images: ["a.png"] };
+    play(sent, [{ ...said, sent_id: "m1" }]);
+    expect(sent.blocks).toMatchObject([{ kind: "user", images: ["a.png"] }]);
+    // Écrit sur un autre écran : il apparaît ici, une fois.
+    play(sent, [{ ...said, sent_id: "ailleurs" }]);
+    expect(sent.blocks).toMatchObject([{ images: ["a.png"] }, { kind: "user", attachments: ["shot.png"], images: ["a.png"] }]);
     const reread = fromStored(
       stored([{ parent: null, message: { role: "user", content: "regarde", attachments: ["shot.png"], images: ["a.png"] } }]),
     );
@@ -123,6 +159,25 @@ describe("applyEvent", () => {
     expect(pendingPermission(view.blocks)).toBeNull();
   });
 
+  it("montre la demande sous l'outil qui la pose, quand plusieurs tournent", () => {
+    const view = play(emptyView(), [
+      { type: "tool_call", id: "t1", name: "bash", arguments: "{}" },
+      { type: "tool_call", id: "t2", name: "bash", arguments: "{}" },
+      { type: "permission_request", request_id: "r1", call: "t1", tool: "bash", title: "ls", detail: "" },
+    ]);
+    expect(pendingPermission(view.blocks)?.id).toBe("t1");
+  });
+
+  it("suit le message qui attend la fin du tour", () => {
+    const message = { text: "Et après ?", attachments: [] };
+    const view = play(emptyView(), [{ type: "turn_start" }, { type: "queued", message }]);
+    expect(view.queued).toEqual(message);
+    expect(view.blocks).toEqual([]);
+    play(view, [{ ...END, next: true }, { type: "queued", message: null }, { type: "turn_start" }, { type: "user_message", text: message.text }]);
+    expect(view.queued).toBeNull();
+    expect(view.blocks).toMatchObject([{ kind: "user", text: "Et après ?" }]);
+  });
+
   it("trouve une demande d'autorisation dans un sous-agent", () => {
     const view = play(emptyView(), [
       { type: "tool_call", id: "t1", name: "task", arguments: "{}" },
@@ -139,7 +194,7 @@ describe("applyEvent", () => {
       { type: "permission_request", request_id: "r1", tool: "bash", title: "ls", detail: "" },
       { type: "compacting" },
       { type: "error", message: "Interrompu." },
-      { type: "turn_end" },
+      END,
     ]);
     const tool = view.blocks[0];
     if (tool.kind !== "tool") throw new Error("bloc d'outil attendu");
@@ -193,6 +248,39 @@ describe("fromStored", () => {
   });
 });
 
+describe("session relue en plein tour", () => {
+  const messages: SessionData["messages"] = [
+    { parent: null, message: { role: "user", content: "Lance-le." } },
+    { parent: null, message: { role: "assistant", content: "Je lance.", tool_calls: [{ id: "t1", name: "bash", arguments: "{}" }] } },
+  ];
+  const at = (event: AgentEvent) => ({ session_id: "s", parent: null, event });
+  const ask: AgentEvent = { type: "permission_request", request_id: "r1", call: "t1", tool: "bash", title: "ls", detail: "ls -l" };
+
+  it("retrouve la demande d'accord, puis la suite, sans répéter l'appel", () => {
+    const view = fromStored({ ...stored(messages, true), seq: 40, live: [at({ type: "tool_call", id: "t1", name: "bash", arguments: "{}" }), at(ask)] });
+    expect(view.blocks).toHaveLength(3);
+    expect(pendingPermission(view.blocks)?.permission).toMatchObject({ requestId: "r1", detail: "ls -l" });
+    // Déjà compris dans la lecture : ignoré.
+    applyEvent(view, { seq: 40, ...at(ask) });
+    applyEvent(view, { seq: 41, ...at({ type: "permission_resolved", request_id: "r1", allowed: true }) });
+    expect(pendingPermission(view.blocks)).toBeNull();
+  });
+
+  it("continue la phrase commencée", () => {
+    const live = [at({ type: "reasoning_delta", text: "Voyons" }), at({ type: "text_delta", text: "Je " })];
+    const view = fromStored({ ...stored(messages.slice(0, 1), true), seq: 7, live });
+    applyEvent(view, { seq: 8, ...at({ type: "text_delta", text: "lis." }) });
+    expect(view.blocks[1]).toEqual({ kind: "assistant", text: "Je lis.", reasoning: "Voyons", streaming: true });
+    expect(view.activity?.phase).toBe("writing");
+  });
+
+  it("garde l'erreur du dernier tour", () => {
+    const view = fromStored({ ...stored(messages.slice(0, 1)), live: [at({ type: "error", message: "injoignable" })] });
+    expect(view.blocks.at(-1)).toMatchObject({ kind: "error", message: "injoignable" });
+    expect(view.running).toBe(false);
+  });
+});
+
 describe("supervision", () => {
   it("affiche les messages du superviseur et suit qui pilote", () => {
     const view = play(emptyView(), [
@@ -242,4 +330,44 @@ describe("userBlocksAfter", () => {
   it("ne connaît pas un bloc qui n'est plus dans le fil", () => {
     expect(userBlocksAfter([user("a")], user("a"))).toBeNull();
   });
+});
+
+describe("le salon", () => {
+  const proposal: Proposal = { ...{ id: "p1", room: "s", bot: "leza", title: "Export", task: "Écris par morceaux." }, ...{ lead: "leza", reviewers: [], state: "open", session: null, outcome: null, files: null } };
+  const text = "Export\nTerminée par Léza\n\nLéza : c'est fait.";
+  const offer = { id: "t1", name: "propose_session", arguments: "{}" };
+  const result = "[proposal p1] The user now sees this offer.";
+
+  it("relie l'appel d'un bot à la session qu'il propose", () => {
+    const view = fromStored({
+      ...stored([
+        { parent: null, message: { role: "assistant", content: "", bot: "leza", tool_calls: [offer, { ...offer, id: "t2" }, { ...offer, id: "t3", name: "bash" }] } },
+        { parent: null, message: { role: "tool", tool_call_id: "t1", content: result } },
+        { parent: null, message: { role: "tool", tool_call_id: "t2", content: "unknown bot: Zed", is_error: true } },
+        { parent: null, message: { role: "tool", tool_call_id: "t3", content: result } },
+      ]),
+      proposals: [proposal],
+    });
+    expect(view.blocks.map(proposedBy)).toEqual(["p1", null, null]);
+    play(view, [{ type: "proposal", proposal: { ...proposal, state: "launched" } }, { type: "proposal", proposal: { ...proposal, id: "p2" } }]);
+    expect(view.proposals.map((p) => [p.id, p.state])).toEqual([["p1", "launched"], ["p2", "open"]]);
+  });
+
+  it("montre des nouvelles d'une session, en direct et à la relecture, sans les prendre pour un message", () => {
+    const asked: UserBlock = { kind: "user", text: "Alors ?", attachments: [] };
+    const live = play({ ...emptyView(), blocks: [asked] }, [{ type: "report", proposal: "p1", text }]);
+    const reread = fromStored(stored([{ parent: null, message: { role: "user", content: text, report: "p1" } }]));
+    expect(live.blocks[1]).toEqual({ kind: "report", proposal: "p1", text });
+    expect(reread.blocks).toEqual(live.blocks.slice(1));
+    expect(userBlocksAfter(live.blocks, asked)).toBe(0);
+    expect(groupBlocks(live.blocks).map((g) => g.kind)).toEqual(["user", "plain"]);
+  });
+});
+
+it("reconnaît ce que le cœur dit d'un arrêt et d'un réveil", () => {
+  const rust = import.meta.glob(["../src-tauri/src/agent/mod.rs", "../src-tauri/src/objectives.rs"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  expect(rust["../src-tauri/src/agent/mod.rs"]).toContain(`message: "${STOPPED}".into()`);
+  const [, wake] = /WAKE_ORIGIN: &str = "(.*)"/.exec(rust["../src-tauri/src/objectives.rs"])!;
+  expect(originLabel(wake)).toBe("Réveil programmé");
+  expect(originLabel("Claude Code")).toBe("Superviseur · Claude Code");
 });

@@ -1,21 +1,23 @@
 // La machine dans une conversation de l'Assistant : son état dans l'en-tête (mémoire, disque,
 // réseau), l'écran en direct, et la main que l'utilisateur prend et rend.
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
+import { follow } from "../../backend";
 import { machineApi, stateDot, stateLabel, usage, type MachineStats, type MachineStatus } from "./machineApi";
+
+export interface Machine {
+  status: MachineStatus | null;
+  stats: MachineStats | null;
+}
 
 /** État de la machine, suivi par le signal « machine » ; mémoire et disque relus toutes les
  *  5 secondes tant qu'elle est allumée. */
-export function useMachine(): { status: MachineStatus | null; stats: MachineStats | null } {
+export function useMachine(): Machine {
   const [status, setStatus] = useState<MachineStatus | null>(null);
   const [stats, setStats] = useState<MachineStats | null>(null);
   useEffect(() => {
     const refresh = () => machineApi.status().then(setStatus, () => setStatus(null));
     refresh();
-    const un = listen("machine", refresh);
-    return () => {
-      un.then((f) => f());
-    };
+    return follow("machine", refresh);
   }, []);
   const on = status?.state === "running" && status.ready;
   useEffect(() => {
@@ -100,7 +102,15 @@ export function MachineBar({ status: s, stats, onOpenSettings }: { status: Machi
  *  main ». Fermer la fenêtre de l'écran rend aussi la main, sans message. */
 export function HandBack() {
   const [note, setNote] = useState("");
-  const give = () => machineApi.giveBack(note).then(() => setNote(""));
+  const [failed, setFailed] = useState<string | null>(null);
+  const give = () =>
+    machineApi.giveBack(note).then(
+      () => {
+        setNote("");
+        setFailed(null);
+      },
+      (e) => setFailed(String(e)),
+    );
   return (
     <form
       className="shrink-0 flex items-center gap-3 px-4 py-2 rule-b bg-accent/10"
@@ -117,6 +127,7 @@ export function HandBack() {
         placeholder="Ce que tu as fait, pour Willy (facultatif)"
         aria-label="Ce que tu as fait, pour Willy"
       />
+      {failed && <span className="text-xs text-bad">{failed}</span>}
       <button type="submit" className="btn btn-sm btn-primary shrink-0">
         Rendre la main
       </button>

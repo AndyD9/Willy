@@ -36,6 +36,14 @@ pub(super) fn ensure_inside(root: &Path, p: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse les secrets de Willy, même à un outil qui lit sans demander.
+fn ensure_not_secret(p: &Path) -> Result<()> {
+    if crate::secrets::holds(p) {
+        bail!("ce fichier garde les secrets de Willy : il ne se lit pas.");
+    }
+    Ok(())
+}
+
 pub fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().to_string()
 }
@@ -56,6 +64,7 @@ fn is_image(path: &Path) -> bool {
 
 pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
     let path = resolve(root, str_arg(args, "path")?);
+    ensure_not_secret(&path)?;
     if path.is_dir() {
         bail!("{} est un dossier : utilise list_dir", rel(root, &path));
     }
@@ -168,7 +177,7 @@ pub(super) fn grep(args: &Value, root: &Path) -> Result<String> {
             && !f.is_match(&r) {
                 continue;
             }
-        if e.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) {
+        if e.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) || crate::secrets::holds(e.path()) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
@@ -353,10 +362,28 @@ mod tests {
     use serde_json::json;
 
     /// Une image ou un binaire donne au modèle une erreur qui dit quoi faire, pas une erreur d'encodage.
+    /// Même par un lien ou une recherche : ce que l'agent lit part dans la conversation.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_secrets_of_willy_are_never_read() {
+        let secrets = willy_dir().join("secrets.json");
+        // Par le rangement commun : d'autres tests se servent du même fichier au même moment.
+        crate::secrets::store().put("test:lecture", "introuvable").unwrap();
+        let root = crate::testing::temp_dir();
+        std::os::unix::fs::symlink(&secrets, root.join("notes.txt")).unwrap();
+        for path in [secrets.to_str().unwrap(), "notes.txt"] {
+            assert!(read_file(&json!({"path": path}), &root).await.unwrap_err().to_string().contains("secrets"), "{path}");
+        }
+        for path in [willy_dir().to_str().unwrap(), "."] {
+            assert_eq!(grep(&json!({"pattern": "introuvable", "path": path}), &root).unwrap(), "Aucun résultat.");
+        }
+        crate::secrets::store().remove("test:lecture").unwrap();
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[tokio::test]
     async fn read_file_says_why_it_cannot_read_an_image_or_a_binary() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         std::fs::write(dir.join("shot.PNG"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
         std::fs::write(dir.join("data.bin"), [0xff, 0xfe, 0x00]).unwrap();
 

@@ -7,6 +7,7 @@
 //! Gardés dans `<données de l'app>/assistant/objectifs.json`.
 
 use crate::clock::now_secs;
+use crate::json_file::{self, Read};
 use crate::state::AppState;
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use time::{OffsetDateTime, PrimitiveDateTime};
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 /// Budget de travail autonome par jour, par défaut, en minutes.
 pub const DEFAULT_BUDGET_MINUTES: u32 = 60;
@@ -24,6 +25,10 @@ const LOG_KEEP: usize = 500;
 const LOG_IN_PROMPT: usize = 12;
 /// Fréquence à laquelle l'app regarde si un réveil est dû.
 const TICK: Duration = Duration::from_secs(20);
+/// Un réveil unique qui n'a pas pu partir (aucun modèle choisi, par exemple) est retenté après ce temps.
+const RETRY_SECS: u64 = 3600;
+/// Longueur au plus du titre d'un objectif, tiré de son but.
+const TITLE_MAX: usize = 60;
 /// Qui parle quand un réveil lance un tour (affiché dans le fil).
 pub const WAKE_ORIGIN: &str = "réveil";
 
@@ -41,16 +46,6 @@ pub enum Repeat {
     Hourly,
     Daily,
     Weekly,
-}
-
-impl Repeat {
-    fn secs(self) -> u64 {
-        match self {
-            Repeat::Hourly => 3600,
-            Repeat::Daily => 86_400,
-            Repeat::Weekly => 7 * 86_400,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -122,20 +117,14 @@ impl Objectives {
     /// Lit, modifie et enregistre la liste. Lue sur disque la première fois.
     pub fn with<R>(&self, data_dir: &Path, f: impl FnOnce(&mut Vec<Objective>) -> R) -> R {
         let mut inner = self.inner.lock().unwrap();
-        let list = inner.get_or_insert_with(|| {
-            std::fs::read(path(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let list = inner.get_or_insert_with(|| match json_file::read(&path(data_dir)) {
+            Read::Found(list) => list,
+            Read::Missing | Read::Broken => vec![],
         });
         let before = list.clone();
         let out = f(list);
-        if *list != before {
-            let p = path(data_dir);
-            if let Some(dir) = p.parent() {
-                std::fs::create_dir_all(dir).ok();
-            }
-            let tmp = p.with_extension("json.tmp");
-            if serde_json::to_vec_pretty(&*list).ok().and_then(|b| std::fs::write(&tmp, b).ok()).is_some() {
-                std::fs::rename(tmp, p).ok();
-            }
+        if *list != before && let Err(e) = json_file::write(&path(data_dir), list) {
+            eprintln!("{e:#}");
         }
         out
     }
@@ -165,9 +154,20 @@ fn local_now() -> OffsetDateTime {
     OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
 }
 
+/// Décalage de l'heure locale sur UTC à ce moment-là : il change avec l'heure d'été.
+fn local_offset(at: OffsetDateTime) -> UtcOffset {
+    UtcOffset::local_offset_at(at).unwrap_or(UtcOffset::UTC)
+}
+
+/// Le moment où les horloges affichent `clock`, selon le décalage en vigueur ce jour-là.
+fn local(clock: PrimitiveDateTime, offset: impl Fn(OffsetDateTime) -> UtcOffset) -> OffsetDateTime {
+    let near = clock.assume_offset(offset(clock.assume_utc()));
+    clock.assume_offset(offset(near))
+}
+
 /// Moment d'un réveil : `in_minutes`, ou `at` en heure locale, « HH:MM » (la prochaine fois que
 /// cette heure arrive) ou « AAAA-MM-JJ HH:MM ».
-pub fn wake_time(args: &Value, now: OffsetDateTime) -> Result<u64> {
+pub fn wake_time(args: &Value, now: OffsetDateTime, offset: impl Fn(OffsetDateTime) -> UtcOffset) -> Result<u64> {
     let now_secs = now.unix_timestamp().max(0) as u64;
     if let Some(m) = args["in_minutes"].as_u64() {
         if m == 0 {
@@ -184,11 +184,12 @@ pub fn wake_time(args: &Value, now: OffsetDateTime) -> Result<u64> {
         Some((day, clock)) => {
             let format = time::macros::format_description!("[year]-[month]-[day]");
             let date = time::Date::parse(day, &format).map_err(|_| anyhow!("date invalide : {day}"))?;
-            PrimitiveDateTime::new(date, hm(clock)?).assume_offset(now.offset())
+            local(PrimitiveDateTime::new(date, hm(clock)?), offset)
         }
         None => {
-            let today = PrimitiveDateTime::new(now.date(), hm(at)?).assume_offset(now.offset());
-            if today > now { today } else { today + time::Duration::days(1) }
+            let clock = PrimitiveDateTime::new(now.date(), hm(at)?);
+            let today = local(clock, &offset);
+            if today > now { today } else { local(clock + time::Duration::days(1), &offset) }
         }
     };
     if when <= now {
@@ -198,13 +199,28 @@ pub fn wake_time(args: &Value, now: OffsetDateTime) -> Result<u64> {
 }
 
 /// Prochain réveil après `now` d'un réveil qui se répète ; aucun sinon.
-fn next(wake: &Wake, now: u64) -> Option<Wake> {
-    let step = wake.repeat?.secs();
-    let mut at = wake.at;
-    while at <= now {
-        at += step;
-    }
+fn next(wake: &Wake, now: u64, offset: impl Fn(OffsetDateTime) -> UtcOffset) -> Option<Wake> {
+    let at = match wake.repeat? {
+        Repeat::Hourly => wake.at + 3600 * ((now + 3600).saturating_sub(wake.at) / 3600),
+        Repeat::Daily => same_hour(wake.at, now, 1, offset),
+        Repeat::Weekly => same_hour(wake.at, now, 7, offset),
+    };
     Some(Wake { at, ..wake.clone() })
+}
+
+/// La prochaine fois après `now` que les horloges affichent l'heure de `at`, de `days` en `days` jours :
+/// « tous les matins à 8 h » reste à 8 h quand l'heure change.
+fn same_hour(at: u64, now: u64, days: i64, offset: impl Fn(OffsetDateTime) -> UtcOffset) -> u64 {
+    let Ok(utc) = OffsetDateTime::from_unix_timestamp(at as i64) else { return now + days as u64 * 86_400 };
+    let there = utc.to_offset(offset(utc));
+    let mut clock = PrimitiveDateTime::new(there.date(), there.time());
+    loop {
+        let when = local(clock, &offset).unix_timestamp() as u64;
+        if when > now {
+            return when;
+        }
+        clock += time::Duration::days(days);
+    }
 }
 
 /// Outils d'une conversation qui porte un objectif.
@@ -241,7 +257,7 @@ pub fn execute(state: &AppState, session_id: &str, name: &str, args: &Value) -> 
     let result = match name {
         "schedule_wake" => (|| {
             let note = text("note")?.to_string();
-            let at = wake_time(args, local_now())?;
+            let at = wake_time(args, local_now(), local_offset)?;
             let repeat = match args["repeat"].as_str() {
                 None | Some("") => None,
                 Some(r) => Some(serde_json::from_value::<Repeat>(json!(r)).map_err(|_| anyhow!("repeat inconnu : {r}"))?),
@@ -285,10 +301,9 @@ fn rhythm(r: Repeat) -> &'static str {
 
 /// « le 2026-12-16 à 08:00 », en heure locale.
 fn describe(at: u64) -> String {
-    let offset = local_now().offset();
     match OffsetDateTime::from_unix_timestamp(at as i64) {
         Ok(t) => {
-            let t = t.to_offset(offset);
+            let t = t.to_offset(local_offset(t));
             format!("le {:04}-{:02}-{:02} à {:02}:{:02}", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute())
         }
         Err(_) => "plus tard".into(),
@@ -349,15 +364,12 @@ pub fn tick(state: &Arc<AppState>, late_before: u64) {
             let remaining = o.remaining_today(&today);
             if remaining == 0 {
                 // Rien de plus aujourd'hui : le réveil passe au lendemain, même heure.
-                let mut at = wake.at;
-                while at <= now {
-                    at += 86_400;
-                }
+                let at = same_hour(wake.at, now, 1, local_offset);
                 o.note("systeme", format!("Budget du jour atteint : réveil reporté {}.", describe(at)));
                 o.wake = Some(Wake { at, ..wake });
                 continue;
             }
-            o.wake = next(&wake, now);
+            o.wake = next(&wake, now, local_offset);
             o.note("reveil", wake.note.clone());
             due.push((o.session_id.clone(), wake, remaining));
         }
@@ -365,8 +377,64 @@ pub fn tick(state: &Arc<AppState>, late_before: u64) {
     });
     for (session_id, wake, remaining) in due {
         if let Err(e) = start_wake(state, &session_id, &wake_text(&wake, wake.at < late_before), Some(remaining)) {
-            state.objectives.update(&state.data_dir, &session_id, |o| o.note("systeme", format!("Réveil impossible : {e:#}"))).ok();
+            let missed = state.objectives.update(&state.data_dir, &session_id, |o| {
+                // Sans répétition, il n'y aurait plus rien pour relancer l'objectif.
+                let retry = o.wake.get_or_insert(Wake { at: now + RETRY_SECS, ..wake });
+                let when = describe(retry.at);
+                o.note("systeme", format!("Réveil impossible : {e:#}. Prochain essai {when}."));
+            });
+            missed.ok();
         }
+        state.signal("objectives", "");
+    }
+}
+
+/// Crée un objectif : une conversation de l'Assistant, dont le premier message est le but.
+pub fn create(state: &Arc<AppState>, goal: &str, budget_minutes: Option<u32>) -> Result<crate::types::Session> {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        bail!("Dis ce que Willy doit poursuivre.");
+    }
+    let session = state.store.create_session(&state.assistant_project()?.id)?;
+    let first_line = goal.lines().next().unwrap_or_default();
+    let title: String = first_line.chars().take(TITLE_MAX).collect();
+    let title = if title.len() < first_line.len() { format!("{}…", title.trim_end()) } else { title };
+    state.store.rename_session(&session.id, &title)?;
+    let now = now_secs();
+    state.objectives.with(&state.data_dir, |l| {
+        l.push(Objective {
+            session_id: session.id.clone(),
+            goal: goal.to_string(),
+            state: State::Active,
+            created: now,
+            wake: None,
+            budget_minutes: budget_minutes.unwrap_or(DEFAULT_BUDGET_MINUTES).max(1),
+            used_day: String::new(),
+            used_secs: 0,
+            seen: now,
+            log: vec![],
+        })
+    });
+    state.signal("objectives", "");
+    crate::runner::send(state, &session.id, format!("Nouvel objectif : {goal}").into())?;
+    state.store.session(&session.id)
+}
+
+/// Pause (plus de réveil), reprise, ou fini.
+pub fn set_state(state: &AppState, session_id: &str, value: State) -> Result<()> {
+    state.objectives.update(&state.data_dir, session_id, |o| {
+        o.state = value;
+        if value == State::Done {
+            o.wake = None;
+        }
+    })?;
+    state.signal("objectives", "");
+    Ok(())
+}
+
+/// L'utilisateur a vu l'objectif : son journal est lu jusqu'ici.
+pub fn seen(state: &AppState, session_id: &str) {
+    if state.objectives.update(&state.data_dir, session_id, |o| o.seen = now_secs()).is_ok() {
         state.signal("objectives", "");
     }
 }
@@ -385,7 +453,7 @@ pub fn wake_now(state: &Arc<AppState>, session_id: &str) -> Result<()> {
 }
 
 /// Lance le tour d'un réveil, arrêté au bout de `limit` secondes (ce qui reste du budget du
-/// jour) ; son temps est compté dans le budget.
+/// jour) ; son temps est compté dans le budget. Sans limite, il est hors budget.
 fn start_wake(state: &Arc<AppState>, session_id: &str, text: &str, limit: Option<u64>) -> Result<()> {
     let ctx = crate::runner::start(state, session_id)?;
     let cancel = ctx.cancel.clone();
@@ -398,10 +466,12 @@ fn start_wake(state: &Arc<AppState>, session_id: &str, text: &str, limit: Option
                 cancel.cancel();
             })
         });
-        crate::agent::run_turn_as(ctx, text, vec![], Some(WAKE_ORIGIN.into())).await;
+        let cue = crate::rounds::Cue::Message { draft: text.into(), origin: Some(WAKE_ORIGIN.into()) };
+        crate::agent::run_turn_as(ctx, cue).await;
         if let Some(w) = watchdog {
             w.abort();
         }
+        let Some(limit) = limit else { return };
         let spent = started.elapsed().as_secs();
         st.objectives
             .update(&st.data_dir, &sid, |o| {
@@ -411,7 +481,7 @@ fn start_wake(state: &Arc<AppState>, session_id: &str, text: &str, limit: Option
                     o.used_secs = 0;
                 }
                 o.used_secs += spent;
-                if limit.is_some_and(|l| spent >= l) {
+                if spent >= limit {
                     o.note("systeme", "Budget du jour atteint : tour arrêté.");
                 }
             })
@@ -443,9 +513,7 @@ pub async fn stop_all(state: &Arc<AppState>) -> Result<()> {
     });
     let chats = state.store.sessions(crate::store::ASSISTANT_PROJECT).map(|l| l.into_iter().map(|s| s.id)).into_iter().flatten();
     for id in sessions.into_iter().chain(chats) {
-        if let Some(cancel) = state.session(&id, |s| s.running.clone()) {
-            cancel.cancel();
-        }
+        crate::runner::halt(state, &id);
     }
     if state.machine.status(&state.data_dir).state == "running" {
         crate::machine::Machine::pause(state).await?;
@@ -462,7 +530,7 @@ mod tests {
     #[test]
     fn wake_times_are_read_in_local_time() {
         let now = datetime!(2026-12-15 14:30 +01:00);
-        let at = |a: Value| wake_time(&a, now).map(|t| OffsetDateTime::from_unix_timestamp(t as i64).unwrap().to_offset(now.offset()));
+        let at = |a: Value| wake_time(&a, now, |_| now.offset()).map(|t| OffsetDateTime::from_unix_timestamp(t as i64).unwrap().to_offset(now.offset()));
         assert_eq!(at(json!({"in_minutes": 90})).unwrap(), datetime!(2026-12-15 16:00 +01:00));
         assert_eq!(at(json!({"at": "18:00"})).unwrap(), datetime!(2026-12-15 18:00 +01:00));
         // Déjà passée aujourd'hui : demain.
@@ -476,9 +544,29 @@ mod tests {
     #[test]
     fn a_repeated_wake_moves_past_now() {
         let w = Wake { at: 1000, note: "x".into(), repeat: Some(Repeat::Hourly) };
-        assert_eq!(next(&w, 1000).unwrap().at, 4600);
-        assert_eq!(next(&w, 9000).unwrap().at, 11_800);
-        assert_eq!(next(&Wake { repeat: None, ..w }, 9000), None);
+        let utc = |_| UtcOffset::UTC;
+        assert_eq!(next(&w, 1000, utc).unwrap().at, 4600);
+        assert_eq!(next(&w, 9000, utc).unwrap().at, 11_800);
+        assert_eq!(next(&Wake { repeat: None, ..w }, 9000, utc), None);
+    }
+
+    #[test]
+    fn a_daily_wake_keeps_its_hour_when_the_clocks_change() {
+        // Paris en 2027 : heure d'été du 28 mars, 1 h UTC, au 31 octobre, 1 h UTC.
+        let paris = |t: OffsetDateTime| {
+            let summer = t >= datetime!(2027-03-28 1:00 UTC) && t < datetime!(2027-10-31 1:00 UTC);
+            UtcOffset::from_hms(if summer { 2 } else { 1 }, 0, 0).unwrap()
+        };
+        let after = |at: OffsetDateTime, repeat| {
+            let wake = Wake { at: at.unix_timestamp() as u64, note: "x".into(), repeat: Some(repeat) };
+            OffsetDateTime::from_unix_timestamp(next(&wake, wake.at, paris).unwrap().at as i64).unwrap()
+        };
+        assert_eq!(after(datetime!(2027-03-27 8:00 +1), Repeat::Daily), datetime!(2027-03-28 8:00 +2));
+        assert_eq!(after(datetime!(2027-10-30 8:00 +2), Repeat::Daily), datetime!(2027-10-31 8:00 +1));
+        assert_eq!(after(datetime!(2027-03-25 8:00 +1), Repeat::Weekly), datetime!(2027-04-01 8:00 +2));
+        // « 08:00 », demandé la veille du changement.
+        let now = datetime!(2027-03-27 20:00 +1);
+        assert_eq!(wake_time(&json!({"at": "08:00"}), now, paris).unwrap(), datetime!(2027-03-28 8:00 +2).unix_timestamp() as u64);
     }
 
     #[test]

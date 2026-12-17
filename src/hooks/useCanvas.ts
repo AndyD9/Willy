@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { follow } from "../backend";
 import { api, type CanvasOverview } from "../api";
 
 /** Relecture du canevas tant qu'il est affiché : un cadre modifié hors de Willy (éditeur, commande) apparaît aussi. */
@@ -15,10 +15,15 @@ export function useCanvas(sessionId: string | undefined, open: boolean, onDrawn:
   const drawn = useRef(onDrawn);
   drawn.current = onDrawn;
 
+  const shown = useRef(sessionId);
+  shown.current = sessionId;
+
   const reload = useCallback(() => {
     if (!sessionId) return;
     api.canvasList(sessionId).then(
       (o) => {
+        // Une autre session s'est ouverte pendant la lecture.
+        if (shown.current !== sessionId) return;
         // Rien de changé : pas de nouvel objet, qui ferait tout redessiner (et oublier un glissé en cours).
         const text = JSON.stringify(o);
         if (text === last.current) return;
@@ -33,14 +38,11 @@ export function useCanvas(sessionId: string | undefined, open: boolean, onDrawn:
     last.current = "";
     setOverview(null);
     reload();
-    const un = listen<string>("canvas", ({ payload }) => {
-      if (payload !== sessionId) return;
+    return follow("canvas", (id) => {
+      if (id !== sessionId) return;
       reload();
       drawn.current();
     });
-    return () => {
-      un.then((f) => f());
-    };
   }, [sessionId, reload]);
 
   useEffect(() => {

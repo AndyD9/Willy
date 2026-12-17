@@ -5,7 +5,7 @@ import { Dialog } from "./Dialog";
 import { Spinner } from "./icons";
 
 /** Corriger le dernier résumé du contexte : c'est ce que le modèle lit à la place des messages résumés. */
-export function SummaryDialog({ sessionId, onSaved, onClose }: { sessionId: string; onSaved: () => void; onClose: () => void }) {
+export function SummaryDialog({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -19,7 +19,6 @@ export function SummaryDialog({ sessionId, onSaved, onClose }: { sessionId: stri
     setSaving(true);
     try {
       await api.editSummary(sessionId, text);
-      onSaved();
       onClose();
     } catch (e) {
       setError(String(e));
