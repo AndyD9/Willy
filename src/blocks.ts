@@ -128,6 +128,13 @@ export function proposedBy(block: Block): string | null {
   return /\[proposal ([\w-]+)\]/.exec(block.result ?? "")?.[1] ?? null;
 }
 
+/** Pourquoi la session que cet appel propose attend, quand ça ne va pas de soi : elle écrirait dans le vrai dossier, ou le superviseur l'aurait lancée seul. */
+export function waitsFor(tool: ToolBlock, isolated: boolean): string | null {
+  if (!isolated) return "Ce dossier n'a pas son propre dépôt git : la session y écrira directement. Rien ne part sans toi.";
+  if (tool.name === "start_session") return "Le superviseur a fait tous les lancements permis depuis ton dernier message. Celui-ci t'attend.";
+  return null;
+}
+
 /** Ce que disent les nouvelles d'une session (`room::news`) : son titre, comment elle a fini, et si elle est allée au bout. */
 export function readReport(text: string) {
   const [title, ending = ""] = text.split("\n");

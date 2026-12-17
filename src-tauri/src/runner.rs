@@ -330,9 +330,12 @@ pub async fn stop_all(state: &Arc<AppState>) -> Result<()> {
 
 /// Crée une session, isolée dans son propre worktree git si `isolated`.
 pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: bool) -> Result<Session> {
+    let project = state.store.project(project_id)?;
+    if isolated && !project.is_git {
+        bail!("Une session isolée demande que le dossier ait son propre dépôt git.");
+    }
     let session = state.store.create_session(project_id)?;
     if isolated {
-        let project = state.store.project(project_id)?;
         let (data_dir, sid) = (state.data_dir.clone(), session.id.clone());
         let created = tauri::async_runtime::spawn_blocking(move || {
             worktree::create(&PathBuf::from(&project.path), &data_dir, &project.name, &sid)

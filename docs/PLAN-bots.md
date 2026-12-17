@@ -10,7 +10,9 @@ codée, essayée de bout en bout avec Qwen4 (`real_room`), puis avec les vrais C
 (`real_bots_use_the_room`) et dans la fenêtre. Étape 6
 (superviseur) codée, essayée de bout en bout avec Qwen4 (`real_overseer`), puis dans la fenêtre avec un modèle local, pas
 encore avec Claude Code ou Codex dans ce rôle. Cet essai a montré un bot qui copiait son fichier dans le vrai dossier du
-projet : une commande qui nomme ce dossier revient maintenant toujours à l'utilisateur. Écart avec le plan :
+projet : une commande qui nomme ce dossier revient maintenant toujours à l'utilisateur. Un autre a montré un
+superviseur qui décidait de tout devant une simple idée : il doit maintenant dire ce qui n'est pas décidé, et rien ne
+part avant la réponse (`real_overseer_asks`). Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée

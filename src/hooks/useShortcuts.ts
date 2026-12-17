@@ -16,8 +16,8 @@ interface Options {
   openNewSession: () => void;
 }
 
-/** Une demande d'accord arrivée sous la touche n'a pas été lue : Entrée et Échap ne comptent qu'après ce délai. */
-const READ_MS = 500;
+/** Ce qui arrive sous la touche ou sous le pointeur n'a pas été lu : répondre ne compte qu'après ce délai. */
+export const READ_MS = 500;
 
 /** Raccourcis clavier globaux (phase de capture, avant la zone de saisie). */
 export function useShortcuts(o: Options) {

@@ -572,7 +572,8 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub created_at: i64,
-    /// Le dossier est un dépôt git (sessions isolées possibles).
+    /// Le dossier est la racine d'un dépôt git (sessions isolées possibles). Pas un de ses sous-dossiers : la
+    /// copie d'une session est celle du dépôt entier, elle n'y travaillerait pas au bon endroit.
     pub is_git: bool,
 }
 

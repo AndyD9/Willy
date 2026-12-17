@@ -143,13 +143,15 @@ pub struct Round {
     pub used: u32,
     /// Sessions que le superviseur du salon a lancées ou relancées.
     pub launched: u32,
+    /// Le superviseur a des questions pour l'utilisateur : rien ne part avant sa réponse.
+    pub asking: bool,
 }
 
 impl Round {
     /// L'utilisateur a écrit : `first` répond, puis `next`, puis ceux qui attendaient encore. Le
     /// compte des appels entre bots repart de zéro.
     pub fn open(&mut self, first: &str, next: Vec<String>) {
-        (self.used, self.launched) = (0, 0);
+        (self.used, self.launched, self.asking) = (0, 0, false);
         self.queue.retain(|c| c.bot != first && !next.contains(&c.bot));
         for bot in next.into_iter().rev() {
             self.queue.push_front(Call { bot, by: By::User });

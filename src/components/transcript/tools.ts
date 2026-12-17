@@ -44,7 +44,7 @@ const TOOL_LABELS: Record<string, string> = {
   schedule_wake: "Réveil programmé",
   tool_search: "Recherche d'outils",
   propose_session: "Session proposée",
-  start_session: "Session lancée",
+  start_session: "Lancement d'une session",
   list_sessions: "Sessions du salon",
   read_session: "Lecture d'une session",
   session_changes: "Modifications d'une session",

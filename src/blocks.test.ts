@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Proposal, SessionData } from "./api";
-import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, originLabel, pendingPermission, proposedBy, startTurn, STOPPED, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, originLabel, pendingPermission, proposedBy, startTurn, STOPPED, userBlocksAfter, waitsFor, type Block, type SessionView, type ToolBlock, type UserBlock } from "./blocks";
 
 /** Fin ordinaire d'un tour. */
 const END: AgentEvent = { type: "turn_end", outcome: "done", next: false };
@@ -337,6 +337,14 @@ describe("le salon", () => {
   const text = "Export\nTerminée par Léza\n\nLéza : c'est fait.";
   const offer = { id: "t1", name: "propose_session", arguments: "{}" };
   const result = "[proposal p1] The user now sees this offer.";
+
+  it("dit pourquoi une session attend", () => {
+    const by = (name: string) => ({ kind: "tool", name }) as ToolBlock;
+    expect(waitsFor(by("start_session"), false)).toContain("dépôt git");
+    expect(waitsFor(by("propose_session"), false)).toContain("dépôt git");
+    expect(waitsFor(by("start_session"), true)).toContain("lancements permis");
+    expect(waitsFor(by("propose_session"), true)).toBeNull();
+  });
 
   it("relie l'appel d'un bot à la session qu'il propose", () => {
     const view = fromStored({
