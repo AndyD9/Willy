@@ -206,11 +206,12 @@ impl AppState {
         self.store.assistant_project(&self.data_dir.join("assistant"))
     }
 
-    /// Interrompt le tour en cours, s'il y en a un.
+    /// Interrompt le tour en cours ; entre deux tours, plus personne ne prend la suite.
     pub fn cancel(&self, id: &str) {
-        if let Some(t) = self.sessions.lock().unwrap().get(id).and_then(|s| s.running.as_ref()) {
-            t.cancel();
-        }
+        self.session(id, |s| match &s.running {
+            Some(turn) => turn.cancel(),
+            None => s.round.queue.clear(),
+        });
     }
 
     /// Des messages viennent d'être retirés du fil : leurs images partent avec eux, l'erreur du

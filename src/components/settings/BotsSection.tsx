@@ -2,25 +2,28 @@
 // combien de fois ils se répondent entre eux. N'importe quel bot passe par n'importe quelle IA.
 import { useEffect, useState } from "react";
 import { api, type AgentInfo, type Bot, type Settings } from "../../api";
-import { activeBots, aiOf, defaultBot, goesOut, serverOfBot, whereOf, whyMissing } from "../../bots";
+import { activeBots, aiOf, defaultBot, goesOut, isHome, serverOfBot, whereOf, whyMissing } from "../../bots";
 import { canBeCited } from "../../mentions";
 import { BotTile, ICONS } from "../../speaker";
 import type { ConfirmOptions } from "../Confirm";
 import { Plus } from "../icons";
 import { CommitArea, CommitInput, Group, Row, Select, Stepper } from "./fields";
 import { botChoice, COLORS, fromChoice, modelEngine, newBot, type Probe } from "./logic";
+import { ModelRows } from "./ModelRows";
 import { ModelSelect } from "./ModelSelect";
 
 /** Valeurs du menu « IA » : un modèle, ou l'agent CLI de cet id. */
 const MODEL = "model";
 const CLI = "cli:";
 
-export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
+export function BotsSection({ settings: s, probes, onChange, onTry, onAddOnline, ask }: {
   settings: Settings;
   probes: Record<string, Probe>;
   onChange: (patch: Partial<Settings>) => void;
   /** Ouvrir une session neuve avec ce bot (absent sans projet). */
   onTry?: (bot: string) => void;
+  /** Ajouter un fournisseur en ligne, dans « Modèles ». */
+  onAddOnline: () => void;
   ask: (o: ConfirmOptions) => Promise<boolean>;
 }) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -84,6 +87,7 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
           agents={agents}
           onChange={(patch) => set(bot.id, patch)}
           onTry={onTry}
+          onAddOnline={onAddOnline}
           onRetire={bots.length > 1 ? () => retire(bot) : undefined}
         />
       )}
@@ -109,19 +113,21 @@ export function BotsSection({ settings: s, probes, onChange, onTry, ask }: {
   );
 }
 
-function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
+function Card({ bot, settings: s, probes, agents, onChange, onTry, onAddOnline, onRetire }: {
   bot: Bot;
   settings: Settings;
   probes: Record<string, Probe>;
   agents: AgentInfo[];
   onChange: (patch: Partial<Bot>) => void;
   onTry?: (bot: string) => void;
+  onAddOnline: () => void;
   /** Absent pour le dernier bot : il en faut un. */
   onRetire?: () => void;
 }) {
   const { engine } = bot;
   const ai = aiOf(bot, s, agents);
   const missing = whyMissing(bot, s, agents);
+  const server = serverOfBot(bot, s);
   const others = activeBots(s).filter((b) => b.id !== bot.id);
   return (
     <Group
@@ -177,10 +183,10 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
       </Row>
       <Row
         label="IA"
-        desc={missing ? <span className="text-warn">{missing}.</span> : goesOut(bot, s) ? "En ligne : ce qu'il lit sort de chez toi." : `Chez toi, sur ${serverOfBot(bot, s)?.name}.`}
-        more="Un modèle de n'importe lequel de tes serveurs, ou un agent CLI sur ton abonnement. Pour un autre fournisseur (Venice, OpenRouter, Mistral…), ajoute d'abord son serveur et ta clé dans Modèles : toute API au format OpenAI convient."
+        desc={missing ? <span className="text-warn">{missing}.</span> : goesOut(bot, s) ? "En ligne : ce qu'il lit sort de chez toi." : `Chez toi, sur ${server?.name}.`}
+        more="Un modèle de n'importe lequel de tes serveurs, ou un agent CLI sur ton abonnement. Pour un autre fournisseur (Venice, OpenRouter, Refuseless…), ajoute-le d'abord dans Modèles avec ta clé : toute API au format OpenAI convient."
       >
-                <Select
+        <Select
           label="IA du bot"
           width="lg"
           value={engine.kind === "cli" ? CLI + engine.agent : MODEL}
@@ -198,7 +204,17 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
         </Select>
       </Row>
       {engine.kind === "model" ? (
-        <Row label="Modèle">
+        <ModelRows
+          server={engine.model ? server : null}
+          model={engine.model}
+          tools={engine.tools ?? null}
+          onTools={(tools) => onChange({ engine: { ...engine, tools } })}
+        >
+          {s.servers.every(isHome) && (
+            <button className="btn" onClick={onAddOnline}>
+              Ajouter un fournisseur en ligne
+            </button>
+          )}
           <ModelSelect
             label="Modèle du bot"
             servers={s.servers}
@@ -208,7 +224,7 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onRetire }: {
             empty="Comme l'agent principal"
             onChange={(v) => onChange({ engine: { ...engine, ...fromChoice(v) } })}
           />
-        </Row>
+        </ModelRows>
       ) : (
         <Row label="Modèle" desc={engine.agent === "codex" ? `Vide : celui de ${ai}, ou à défaut celui que ton compte propose.` : `Vide : celui de ${ai}.`}>
           <CommitInput

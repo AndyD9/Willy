@@ -1,7 +1,8 @@
 //! Ce qu'on demande au serveur hors génération : liste des modèles, et ce qu'il sait de
 //! lui-même (contexte par requête, slots), relu avant chaque tour.
 
-use super::{base, check_status, with_auth};
+use super::catalog::{self, Price};
+use super::{base, extras, fetch, with_auth, Refused};
 use crate::types::{RoleName, Server, Settings};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ enum Kind {
     LlamaCpp,
     /// `/api/v0/models` : contexte du modèle chargé.
     LmStudio,
-    /// `/v1/models` seulement (vLLM y annonce `max_model_len`).
+    /// `/v1/models` seulement : vLLM et les fournisseurs en ligne y décrivent leurs modèles.
     Other,
 }
 
@@ -48,14 +49,43 @@ pub(super) fn remember_llama_cpp(base_url: &str) {
 }
 
 async fn get_json(req: reqwest::RequestBuilder) -> Result<Value> {
-    let resp = req.send().await.map_err(|e| {
-        if e.is_connect() {
-            anyhow::anyhow!("aucun serveur ne répond à cette adresse")
-        } else {
-            e.into()
-        }
-    })?;
-    Ok(check_status(resp).await?.json().await?)
+    Ok(fetch(req).await?.json().await?)
+}
+
+/// Une liste de modèles lue en ligne, entrée par entrée.
+type Catalog = Vec<Value>;
+
+/// Les listes lues en ligne, par adresse : des centaines de modèles, qu'on ne relit pas à chaque message.
+/// Un serveur de la maison est relu à chaque fois : il change de modèle quand on le relance.
+static CATALOGS: LazyLock<Mutex<HashMap<String, (Catalog, Instant)>>> = LazyLock::new(Default::default);
+
+fn known_catalog(base: &str) -> Option<Catalog> {
+    let all = CATALOGS.lock().unwrap();
+    let (list, seen) = all.get(base)?;
+    (seen.elapsed() < UNKNOWN_TTL).then(|| list.clone())
+}
+
+fn keep_catalog(base: &str, list: &[Value]) {
+    if base.starts_with("https://") && !list.is_empty() {
+        CATALOGS.lock().unwrap().insert(base.into(), (list.to_vec(), Instant::now()));
+    }
+}
+
+/// Un modèle qui écrit du texte ou des vecteurs ; un fournisseur liste aussi ceux d'image, de son ou de vidéo.
+fn writes_text(entry: &Value) -> bool {
+    let kind = entry["type"].as_str().is_none_or(|t| !["image", "inpaint", "upscale", "video", "music", "tts", "asr"].contains(&t));
+    let output = entry["architecture"]["output_modalities"].as_array();
+    kind && output.is_none_or(|all| all.iter().any(|o| o == "text" || o == "embeddings"))
+}
+
+/// Une clé refusée se dit ici, plutôt qu'au premier message. Tout autre échec ne prouve rien contre elle.
+async fn check_key(http: &reqwest::Client, s: &Server) -> Result<()> {
+    let Some(path) = extras::key_check(&s.base_url).filter(|_| !s.api_key.trim().is_empty()) else { return Ok(()) };
+    let asked = get_json(with_auth(http.get(format!("{}/{path}", base(&s.base_url))), &s.api_key)).await;
+    match asked {
+        Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.status == 401) => Err(e),
+        _ => Ok(()),
+    }
 }
 
 pub async fn list_models(http: &reqwest::Client, s: &Server) -> Result<Vec<String>> {
@@ -67,11 +97,11 @@ pub async fn list_models(http: &reqwest::Client, s: &Server) -> Result<Vec<Strin
             .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
             .unwrap_or_default()
     } else {
+        check_key(http, s).await?;
         let v = get_json(with_auth(http.get(format!("{base}/models")), &s.api_key)).await?;
-        v["data"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())
-            .unwrap_or_default()
+        let list = v["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+        keep_catalog(&base, list);
+        list.iter().filter(|m| writes_text(m)).filter_map(|m| m["id"].as_str().map(String::from)).collect()
     };
     names.sort();
     Ok(names)
@@ -89,6 +119,11 @@ pub struct ServerInfo {
     pub kind: Option<String>,
     /// Le modèle lit les images, quand le serveur le dit.
     pub vision: Option<bool>,
+    /// Le modèle sait appeler des outils, quand le serveur le dit.
+    pub tools: Option<bool>,
+    /// Tokens que le modèle peut écrire dans une réponse, au plus.
+    pub max_output: Option<u64>,
+    pub price: Option<Price>,
 }
 
 impl ServerInfo {
@@ -120,6 +155,9 @@ pub async fn server_info(http: &reqwest::Client, s: &Server, model: &str, fresh:
     let b = base(&s.base_url);
     let root = b.strip_suffix("/v1").unwrap_or(&b);
     // Le type déjà reconnu d'abord ; s'il ne répond plus comme tel, on réexamine tout.
+    if fresh {
+        CATALOGS.lock().unwrap().remove(&b);
+    }
     let known = if fresh { None } else { known_kind(&b) };
     let all = [Kind::LlamaCpp, Kind::LmStudio, Kind::Other];
     for kind in known.into_iter().chain(all.into_iter().filter(|k| Some(*k) != known)) {
@@ -152,6 +190,8 @@ async fn llama_cpp_info(http: &reqwest::Client, s: &Server, root: &str) -> Optio
         kind: Some("llama.cpp".into()),
         // Vrai quand le serveur a été lancé avec le projecteur d'images du modèle (--mmproj).
         vision: v["modalities"]["vision"].as_bool(),
+        // D'après le modèle de conversation livré avec les poids.
+        tools: v["chat_template_caps"]["supports_tools"].as_bool(),
         ..Default::default()
     })
 }
@@ -177,13 +217,19 @@ async fn lm_studio_info(http: &reqwest::Client, s: &Server, root: &str, model: &
     })
 }
 
-/// Serveur compatible OpenAI sans rien de plus : vLLM annonce `max_model_len` dans `/v1/models`.
-/// None seulement si le serveur ne répond pas.
+/// Serveur compatible OpenAI sans rien de plus : ce qu'il dit du modèle dans `/v1/models` (voir
+/// `catalog.rs`). None seulement s'il ne répond pas.
 async fn models_info(http: &reqwest::Client, s: &Server, base: &str, model: &str) -> Option<ServerInfo> {
-    let v = probe(with_auth(http.get(format!("{base}/models")), &s.api_key)).await?;
-    let list = v["data"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let context = pick(list, model, |_| list.len() == 1).and_then(|m| m["max_model_len"].as_u64());
-    Some(ServerInfo { context_window: context, kind: context.map(|_| "vLLM".into()), ..Default::default() })
+    let list = match known_catalog(base) {
+        Some(list) => list,
+        None => {
+            let v = probe(with_auth(http.get(format!("{base}/models")), &s.api_key)).await?;
+            let list = v["data"].as_array().cloned().unwrap_or_default();
+            keep_catalog(base, &list);
+            list
+        }
+    };
+    Some(pick(&list, model, |_| list.len() == 1).map(catalog::read).unwrap_or_default())
 }
 
 /// Ollama : c'est Willy qui demande le contexte (`num_ctx`), dans la limite de ce que le modèle accepte.
@@ -198,9 +244,17 @@ async fn ollama_info(http: &reqwest::Client, s: &Server, model: &str) -> ServerI
             .as_object()
             .and_then(|o| o.iter().find(|(k, _)| k.ends_with(".context_length")))
             .and_then(|(_, n)| n.as_u64());
-        info.vision = v["capabilities"].as_array().map(|c| c.iter().any(|x| x == "vision"));
+        let can = |what: &str| v["capabilities"].as_array().map(|c| c.iter().any(|x| x == what));
+        (info.vision, info.tools) = (can("vision"), can("tools"));
     }
     info
+}
+
+/// Ce qu'un serveur dit d'un modèle, en plus de son contexte : images, outils, longueur de réponse.
+type Told = (Option<bool>, Option<bool>, Option<u32>);
+
+fn told_by(info: &ServerInfo) -> Told {
+    (info.vision, info.tools, info.max_output.and_then(|n| u32::try_from(n).ok()))
 }
 
 /// Avant un tour : met les serveurs des agents d'accord avec ce qu'ils annoncent (contexte par
@@ -208,36 +262,40 @@ async fn ollama_info(http: &reqwest::Client, s: &Server, model: &str) -> ServerI
 /// serveur tel qu'il tourne, pas tel qu'il était le jour des réglages. Renvoie true si les
 /// réglages ont changé.
 ///
-/// Chaque rôle retient aussi si son modèle lit les images, quand le serveur le dit.
+/// Chaque rôle retient aussi ce que le serveur dit de son modèle : images, outils, longueur de réponse.
 ///
 /// Le contexte d'un serveur est celui du modèle de son premier rôle (l'agent principal d'abord).
 /// Un autre rôle qui y utilise un autre modèle garde le sien à part : LM Studio et Ollama ont un
 /// contexte par modèle.
 pub async fn sync_servers(http: &reqwest::Client, settings: &mut Settings) -> bool {
     // Par serveur : le modèle qui a fixé son contexte, et le contexte demandé avant cette lecture.
-    let mut first: HashMap<String, (String, u32, Option<bool>)> = HashMap::new();
+    let mut first: HashMap<String, (String, u32, Told)> = HashMap::new();
     let mut changed = false;
     for role in RoleName::AGENTS {
         let (server, model) = settings.role_target(role);
-        let (own, vision) = match first.get(&server.id) {
-            Some((primary, _, vision)) if *primary == model => (None, *vision),
+        let (own, told) = match first.get(&server.id) {
+            Some((primary, _, told)) if *primary == model => (None, *told),
             Some((_, asked, _)) => {
                 let info = server_info(http, &server, &model, false).await;
                 let shared = settings.server(&server.id).map_or(*asked, |s| s.context_window);
-                (Some(info.context_for(*asked)).filter(|own| *own != shared), info.vision)
+                (Some(info.context_for(*asked)).filter(|own| *own != shared), told_by(&info))
             }
             None => {
                 let info = server_info(http, &server, &model, false).await;
-                first.insert(server.id.clone(), (model.clone(), server.context_window, info.vision));
+                let told = told_by(&info);
+                first.insert(server.id.clone(), (model.clone(), server.context_window, told));
                 if let Some(s) = settings.servers.iter_mut().find(|s| s.id == server.id) {
                     changed |= info.apply(s);
                 }
-                (None, info.vision)
+                (None, told)
             }
         };
         let r = settings.role_mut(role);
-        changed |= (r.context_window, r.vision) != (own, vision);
-        (r.context_window, r.vision) = (own, vision);
+        let (vision, tools, max_output) = told;
+        // Un serveur qui ne dit rien des outils laisse la réponse de l'essai fait dans les réglages.
+        let now = (own, vision, tools.or(r.tools), max_output);
+        changed |= (r.context_window, r.vision, r.tools, r.max_output) != now;
+        (r.context_window, r.vision, r.tools, r.max_output) = now;
     }
     changed
 }
@@ -256,6 +314,31 @@ mod tests {
         if s.provider == "openai" {
             assert!(info.context_window.is_some() && info.slots.is_some());
         }
+    }
+
+    /// Les vraies listes des fournisseurs, publiques et sans clé : `cargo test real_catalogs -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn real_catalogs_describe_their_models() {
+        let http = reqwest::Client::new();
+        for (url, model) in [("https://api.venice.ai/api/v1", "z-ai-glm-5-3"), ("https://openrouter.ai/api/v1", "openai/gpt-oss-120b")] {
+            let s = Server { provider: "openai".into(), base_url: url.into(), ..Server::default() };
+            let names = list_models(&http, &s).await.unwrap();
+            let info = server_info(&http, &s, model, false).await;
+            println!("{url} : {} modèles, {model} : {info:?}", names.len());
+            let wrong = Server { api_key: "cle-bidon-pour-un-essai".into(), ..s.clone() };
+            assert!(list_models(&http, &wrong).await.unwrap_err().to_string().contains("401"));
+            assert!(names.iter().any(|n| n == model) && info.context_window.is_some() && info.tools == Some(true) && info.price.is_some());
+        }
+    }
+
+    /// Nécessite un serveur de modèles local : `cargo test real_model_calls -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn real_model_calls_a_tool_when_asked() {
+        let settings = crate::types::test_settings();
+        let model = settings.roles.main.model.clone();
+        assert!(crate::llm::try_tools(&reqwest::Client::new(), &settings.servers[0], &model).await.unwrap());
     }
 
     /// Serveur HTTP minimal : une réponse JSON par chemin, 404 pour le reste.
@@ -337,6 +420,27 @@ mod tests {
         assert_eq!(info, ServerInfo::default());
         assert!(!info.apply(&mut s));
         assert_eq!((s.context_window, s.slots), (8192, 1));
+    }
+
+    /// Un fournisseur en ligne décrit chaque modèle : contexte, outils, longueur de réponse.
+    #[tokio::test]
+    async fn a_provider_tells_what_the_model_of_each_role_can_do() {
+        let url = serve(&[(
+            "/v1/models",
+            r#"{"data":[{"id":"grand","type":"text","context_length":200000,"model_spec":{"maxCompletionTokens":4096,"capabilities":{"supportsFunctionCalling":false}}},
+                        {"id":"muet","context_length":50000},{"id":"dessin","type":"image"}]}"#,
+        )])
+        .await;
+        let http = reqwest::Client::new();
+        assert_eq!(list_models(&http, &openai_server(&url)).await.unwrap(), ["grand", "muet"]);
+        let mut settings = Settings::single("openai", &format!("{url}/v1"), "grand", 8192);
+        settings.roles.subagent = crate::types::Role { model: "muet".into(), tools: Some(false), ..Default::default() };
+        assert!(sync_servers(&http, &mut settings).await);
+        let (main, sub) = (settings.endpoint(RoleName::Main), settings.endpoint(RoleName::Subagent));
+        assert_eq!((main.context_window, main.max_tokens, main.chat_only), (200000, Some(4096), true));
+        // Le serveur ne dit rien de celui-ci : la réponse de l'essai reste.
+        assert_eq!((sub.context_window, sub.max_tokens, sub.chat_only), (50000, Some(crate::types::AGENT_MAX_TOKENS), true));
+        assert!(!sync_servers(&http, &mut settings).await);
     }
 
     #[tokio::test]

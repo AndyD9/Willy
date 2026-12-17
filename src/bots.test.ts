@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Server, type Session, type Settings } from "./api";
 import { speakerName } from "./appHelpers";
 import type { Block } from "./blocks";
-import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, readyBots, sharesHistory, whereOf, whyMissing } from "./bots";
+import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, onlyTalks, paidUse, readyBots, sharesHistory, whereOf, whyMissing } from "./bots";
 import { botList, leza, zabrico } from "./bots.test-data";
 
 const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true };
@@ -50,10 +50,25 @@ describe("les bots", () => {
       [false, "chez toi"],
       [true, "en ligne, Venice"],
     ]);
+    // Avec une clé, son propriétaire paie.
+    const keyed = settings("qwen", { servers: servers.map((x) => ({ ...x, key: "server:1" })) });
+    expect([on("a"), on("v")].map((b) => whereOf(b, keyed))).toEqual(["chez toi", "Venice, payé à l'usage"]);
     // Sans modèle à lui, un bot suit l'agent principal, serveur compris.
     const away = settings("qwen", { roles: { main: { model: "grand", server: "v" } } as Settings["roles"] });
     expect(goesOut(zabrico, away)).toBe(true);
     expect(goesOut(on("a", ""), away)).toBe(true);
+  });
+
+  it("discutent seulement quand leur modèle ne sait pas appeler d'outils", () => {
+    const main = { model: "qwen", server: "", tools: false };
+    const s = settings("qwen", { roles: { main } as Settings["roles"] });
+    expect([zabrico, leza, on("v")].map((b) => onlyTalks(b, s))).toEqual([true, false, false]);
+    expect(onlyTalks({ ...zabrico, engine: { ...on("v").engine, tools: false } as Bot["engine"] }, settings("qwen"))).toBe(true);
+  });
+
+  it("ne comptent que ce qu'un fournisseur en ligne a lu et écrit", () => {
+    const use = (server: string) => ({ server, bot: "z", model: "m", read: 10, cached: 0, written: 1 });
+    expect(paidUse([use("a"), use("v"), use("disparu")], settings("qwen")).map((x) => x.server)).toEqual(["v", "disparu"]);
   });
 
   it("distingue un serveur de chez soi d'un serveur en ligne", () => {

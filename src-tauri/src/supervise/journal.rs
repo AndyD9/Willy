@@ -180,6 +180,7 @@ impl Journal {
                 AgentEvent::TurnEnd { .. } => log.push(parent, Item::TurnEnd),
                 AgentEvent::Usage { .. }
                 | AgentEvent::Stats { .. }
+                | AgentEvent::Spent { .. }
                 | AgentEvent::PromptProgress { .. }
                 | AgentEvent::Title { .. }
                 | AgentEvent::Compacting

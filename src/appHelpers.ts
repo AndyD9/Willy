@@ -59,8 +59,8 @@ export function turnSummary(blocks: Block[]) {
   return "Tour terminé.";
 }
 
-export function formatTokens(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+export function formatTokens(n: number, digits = n >= 10000 ? 0 : 1) {
+  return n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: digits })}k` : String(n);
 }
 
 /** Estimation « ≈ 1.2k tokens » d'un texte de `chars` caractères, au ratio que Willy prend avant d'avoir mesuré. */

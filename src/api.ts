@@ -8,7 +8,10 @@ export interface Server {
   name: string;
   provider: Provider;
   base_url: string;
-  api_key: string;
+  /** Saisie ici, jamais relue : Willy la range dans le trousseau et n'en rend que la référence (`key`). */
+  api_key?: string;
+  /** Où sa clé est rangée ; "" : il n'en a pas. */
+  key: string;
   context_window: number;
   slots: number;
 }
@@ -25,6 +28,10 @@ export interface Role {
   images: "" | "on" | "off";
   /** Le serveur annonce que ce modèle lit les images : lu par Willy, pas un réglage. */
   vision?: boolean | null;
+  /** Ce modèle sait appeler des outils : le serveur le dit, sinon l'essai des réglages (`tryTools`). */
+  tools?: boolean | null;
+  /** Tokens que ce modèle peut écrire dans une réponse : lu par Willy, pas un réglage. */
+  max_output?: number | null;
 }
 
 export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
@@ -187,6 +194,20 @@ export interface ServerInfo {
   max_context: number | null;
   slots: number | null;
   kind: string | null;
+  /** Ce modèle sait appeler des outils ; null : le serveur n'en dit rien. */
+  tools: boolean | null;
+  /** Dollars par million de tokens, si le serveur annonce ses prix. */
+  price: { input: number; output: number } | null;
+}
+
+/** Ce qu'un bot a consommé d'un modèle dans une session, en tokens (`cached` : la part de `read` déjà en cache). */
+export interface Spent {
+  bot: string;
+  server: string;
+  model: string;
+  read: number;
+  cached: number;
+  written: number;
 }
 
 /** Id du projet caché qui porte les conversations de l'Assistant. */
@@ -366,6 +387,8 @@ export interface SessionData {
   bot: string | null;
   instructions: Instructions;
   usage: ContextUsage | null;
+  /** Tokens consommés, bot par bot. */
+  spent: Spent[];
   supervision: Supervision | null;
 }
 
@@ -421,6 +444,7 @@ export type AgentEvent =
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
   | { type: "stats"; stats: Stats }
+  | { type: "spent"; spent: Spent[] }
   | { type: "prompt_progress"; processed: number; total: number; cache: number }
   | { type: "title"; title: string }
   | { type: "compacting" }
@@ -519,6 +543,8 @@ export const api = {
   listModels: (server: Server) => call<string[]>("list_models", { server }),
   /** `model` : le modèle dont on veut le contexte (LM Studio, Ollama) ; sans lui, le modèle chargé. */
   serverInfo: (server: Server, model?: string) => call<ServerInfo>("server_info", { server, model }),
+  /** Pose une vraie question à ce modèle, pour savoir s'il appelle des outils. */
+  tryTools: (server: Server, model: string) => call<boolean>("try_tools", { server, model }),
   listProjects: () => call<Project[]>("list_projects"),
   /** Projet caché des conversations de l'Assistant, créé au premier appel. */
   assistantProject: () => call<Project>("assistant_project"),

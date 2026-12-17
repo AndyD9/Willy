@@ -180,7 +180,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     name: `Serveur ${s.servers.length + 1}`,
     provider: "openai",
     base_url: "http://localhost:8080/v1",
-    api_key: "",
+    key: "",
     context_window: 8192,
     slots: 1,
   });
@@ -203,16 +203,26 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
   const [phone, setPhone] = useState(false);
   useEffect(() => void api.phonesInfo().then((i) => setPhone(i.available), () => {}), []);
 
+  /** Venu de la fiche d'un bot pour lui ajouter un fournisseur en ligne. */
+  const [addOnline, setAddOnline] = useState(false);
+  useEffect(() => {
+    if (tab !== "models") setAddOnline(false);
+  }, [tab]);
+
   const groups = SECTIONS.filter((g) => assistant || !g.assistant).map((g) => ({ ...g, items: g.items.filter((t) => phone || t.id !== "phone") }));
   const current = groups.flatMap((g) => g.items).find((t) => t.id === tab) ?? SECTIONS[0].items[0];
+  const addProvider = () => {
+    setAddOnline(true);
+    onTab("models");
+  };
   const sections: Record<SettingsTab, () => ReactNode> = {
     models: () => (
       <>
-        <ServersSection servers={s.servers} probes={probes} onTest={test} onSave={saveServer} onRemove={removeServer} onNew={newServer} />
+        <ServersSection servers={s.servers} probes={probes} onTest={test} onSave={saveServer} onRemove={removeServer} onNew={newServer} online={addOnline} />
         <RolesSection settings={s} probes={probes} onChange={setRole} />
       </>
     ),
-    bots: () => <BotsSection settings={s} probes={probes} onChange={patch} onTry={onTry} ask={confirm} />,
+    bots: () => <BotsSection settings={s} probes={probes} onChange={patch} onTry={onTry} onAddOnline={addProvider} ask={confirm} />,
     agent: () => <AgentSections settings={s} onChange={patch} />,
     look: () => <LookSection />,
     system: () => <SystemSection settings={s} onChange={patch} />,

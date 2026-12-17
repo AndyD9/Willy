@@ -3,27 +3,27 @@
 
 use super::server::is_llama_cpp;
 use super::stream::{collect, Accumulator};
-use super::{base, check_status, picture_parts, wire_messages, with_auth, Completion, Delta};
+use super::{base, error_text, extras, picture_parts, send, wire_messages, with_auth, Completion, Delta};
 use crate::types::{Endpoint, Message};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use tokio_util::sync::CancellationToken;
 
 pub(super) async fn complete(
     http: &reqwest::Client,
     ep: &Endpoint,
     messages: &[Message],
     tools: &[Value],
-    cancel: &CancellationToken,
     on_delta: impl FnMut(Delta),
 ) -> Result<Completion> {
-    let body = request(ep, messages, tools);
-    let resp = with_auth(http.post(format!("{}/chat/completions", base(&ep.base_url))), &ep.api_key)
-        .json(&body)
-        .send()
-        .await?;
-    let resp = check_status(resp).await?;
-    collect(resp, cancel, on_delta, read_line).await
+    let mut body = request(ep, messages, tools);
+    let resp = loop {
+        let post = || with_auth(http.post(format!("{}/chat/completions", base(&ep.base_url))), &ep.api_key).json(&body);
+        match send(post).await {
+            Err(e) if extras::give_up(&mut body, ep, &e) => {}
+            sent => break sent?,
+        }
+    };
+    collect(resp, on_delta, read_line).await
 }
 
 fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
@@ -53,11 +53,11 @@ fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
         "messages": msgs,
         "stream": true,
         "stream_options": { "include_usage": true },
-        // Sans ce drapeau, llama.cpp n'autorise qu'un appel d'outil par réponse.
-        "parallel_tool_calls": true,
     });
     if !tools.is_empty() {
         body["tools"] = json!(tools);
+        // Sans ce drapeau, llama.cpp n'autorise qu'un appel d'outil par réponse.
+        body["parallel_tool_calls"] = json!(true);
     }
     if let Some(t) = ep.temperature {
         body["temperature"] = json!(t);
@@ -65,16 +65,13 @@ fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
     if let Some(m) = ep.max_tokens {
         body["max_tokens"] = json!(m);
     }
-    if let Some(on) = ep.thinking {
-        // llama.cpp (--jinja) et vLLM transmettent ces options au modèle de chat (Qwen, etc.).
-        body["chat_template_kwargs"] = json!({ "enable_thinking": on });
-    }
     if let Some(slot) = ep.slot {
         body["id_slot"] = json!(slot);
     }
     if is_llama_cpp(&ep.base_url) {
         body["return_progress"] = json!(true);
     }
+    extras::add(&mut body, ep);
     body
 }
 
@@ -86,8 +83,8 @@ fn read_line(acc: &mut Accumulator<impl FnMut(Delta)>, line: &str) -> Result<boo
         return Ok(false);
     }
     let Ok(v) = serde_json::from_str::<Value>(data) else { return Ok(true) };
-    if let Some(err) = v.get("error") {
-        bail!("erreur du modèle : {err}");
+    if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+        bail!("erreur du modèle : {}", error_text(err));
     }
     let stats = &mut acc.stats;
     if let Some(u) = v["usage"]["prompt_tokens"].as_u64() {
@@ -145,7 +142,7 @@ fn read_line(acc: &mut Accumulator<impl FnMut(Delta)>, line: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
-    use super::super::{complete, server, Looped};
+    use super::super::{server, Looped};
     use super::*;
     use crate::mock_llm::{MockLlm, Reply};
 
@@ -178,7 +175,7 @@ mod tests {
         let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Main);
         let run = |ep: Endpoint| async move {
             let mut seen = Vec::new();
-            complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |d| {
+            complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], |d| {
                 if let Delta::Progress { processed, total, cache } = d {
                     seen.push((processed, total, cache));
                 }
@@ -204,7 +201,7 @@ mod tests {
         let mock = MockLlm::start(|_, _| Reply::text("ok")).await;
         let mut ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Summary);
         ep.slot = Some(1);
-        let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], &CancellationToken::new(), |_| {})
+        let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], |_| {})
             .await
             .unwrap();
         let req = mock.requests.lock().unwrap()[0].clone();
@@ -223,11 +220,11 @@ mod tests {
         })
         .await;
         let ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Main);
-        let (http, msgs, cancel) = (reqwest::Client::new(), [Message::user("hi".into())], CancellationToken::new());
-        let c = complete(&http, &ep, &msgs, &[], &cancel, |_| {}).await.unwrap();
+        let (http, msgs) = (reqwest::Client::new(), [Message::user("hi".into())]);
+        let c = complete(&http, &ep, &msgs, &[], |_| {}).await.unwrap();
         assert!(c.truncated && c.looped.is_none());
         assert_eq!(c.content, "coupé");
-        let e = format!("{:#}", complete(&http, &ep, &msgs, &[], &cancel, |_| {}).await.err().unwrap());
+        let e = format!("{:#}", complete(&http, &ep, &msgs, &[], |_| {}).await.err().unwrap());
         assert!(e.contains("erreur du modèle") && e.contains("plantage"), "{e}");
     }
 

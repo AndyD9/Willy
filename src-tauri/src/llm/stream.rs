@@ -5,9 +5,8 @@
 use super::{new_call_id, Completion, Delta, Looped};
 use crate::loopguard::LoopGuard;
 use crate::types::{Stats, ToolCall};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use futures_util::StreamExt;
-use tokio_util::sync::CancellationToken;
 
 /// Un détecteur par flux : texte, réflexion, arguments de chaque appel d'outil.
 struct Guards {
@@ -160,29 +159,23 @@ impl<F: FnMut(Delta)> Accumulator<F> {
 /// `false`, que le flux se termine ou que la session soit interrompue.
 pub(super) async fn collect<F: FnMut(Delta)>(
     resp: reqwest::Response,
-    cancel: &CancellationToken,
     on_delta: F,
     mut parse: impl FnMut(&mut Accumulator<F>, &str) -> Result<bool>,
 ) -> Result<Completion> {
     let mut acc = Accumulator::new(on_delta);
-    for_each_line(resp, cancel, |line| parse(&mut acc, line)).await?;
+    for_each_line(resp, |line| parse(&mut acc, line)).await?;
     Ok(acc.finish())
 }
 
-/// Lit une réponse ligne par ligne, en s'arrêtant si la session est interrompue.
+/// Lit une réponse ligne par ligne.
 /// `f` renvoie `false` pour arrêter la lecture.
-async fn for_each_line<F>(resp: reqwest::Response, cancel: &CancellationToken, mut f: F) -> Result<()>
+async fn for_each_line<F>(resp: reqwest::Response, mut f: F) -> Result<()>
 where
     F: FnMut(&str) -> Result<bool>,
 {
     let mut stream = resp.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
-    loop {
-        let chunk = tokio::select! {
-            _ = cancel.cancelled() => bail!("interrompu"),
-            c = stream.next() => c,
-        };
-        let Some(chunk) = chunk else { break };
+    while let Some(chunk) = stream.next().await {
         buf.extend_from_slice(&chunk?);
         while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = buf.drain(..=pos).collect();

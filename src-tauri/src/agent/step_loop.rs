@@ -98,10 +98,14 @@ pub(crate) async fn agent_loop(
     max_steps: usize,
     policy: PlanPolicy,
 ) -> Result<LoopEnd> {
+    // Un fournisseur refuse toute la requête si elle donne des outils à un modèle qui n'en veut pas.
+    let specs = if ep.chat_only { &[] } else { specs };
     let mut names: Vec<String> =
         specs.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
     // Avec tool_search, les outils MCP ne sont pas dans la liste mais restent appelables.
-    names.extend(mcp_tools(ctx).into_iter().map(|t| t.full_name));
+    if !ep.chat_only {
+        names.extend(mcp_tools(ctx).into_iter().map(|t| t.full_name));
+    }
     let system = system_prompt(ctx, parent.is_some());
     let mut last_text = String::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -167,6 +171,7 @@ pub(crate) async fn agent_loop(
             }
         };
 
+        ctx.spend(ep, &completion.stats);
         let mut content = completion.content;
         let mut calls = if final_round { Vec::new() } else { completion.tool_calls };
         let looped = completion.looped;

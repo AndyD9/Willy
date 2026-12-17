@@ -24,9 +24,10 @@ export function RolesSection({
       {ROLES.map((r) => {
         const value = s.roles[r.name];
         const tuned = value.thinking !== "" || value.temperature != null || value.max_tokens != null || value.images !== "";
+        const talks = value.tools === false && (r.name === "main" || r.name === "subagent");
         return (
           <Fragment key={r.name}>
-            <Row label={r.label} desc={r.hint}>
+            <Row label={r.label} desc={talks ? <span className="text-warn">Ce modèle ne sait pas se servir d'outils : il discute seulement.</span> : r.hint}>
               <ModelSelect
                 label={`Modèle : ${r.label}`}
                 servers={s.servers}

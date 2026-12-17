@@ -132,6 +132,7 @@ pub fn run() {
             commands::settings::save_settings,
             commands::settings::list_models,
             commands::settings::server_info,
+            commands::settings::try_tools,
             commands::system::system_status,
             commands::system::set_open_at_login,
             commands::projects::list_projects,

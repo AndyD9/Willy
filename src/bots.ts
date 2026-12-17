@@ -1,7 +1,7 @@
 // Les bots : des voix nommées, reliées chacune à l'IA que l'utilisateur lui choisit, modèle ou agent CLI
 // (voir src-tauri/src/bots.rs). Ici, de quoi les retrouver, savoir lesquels peuvent répondre et ce qui
 // sort de chez lui ; leur visage est dans speaker.tsx.
-import { serverOf, type AgentInfo, type Bot, type Server, type Session, type Settings } from "./api";
+import { serverOf, type AgentInfo, type Bot, type Server, type Session, type Settings, type Spent } from "./api";
 import { authorOf, type Block, type UserBlock } from "./blocks";
 
 /** Willy lui-même, par le modèle de l'agent principal : il mène l'Assistant. Il n'est pas dans les réglages. */
@@ -50,7 +50,7 @@ export function serverOfBot({ engine }: Bot, settings: Settings | null): Server 
 }
 
 /** Ce serveur est-il chez l'utilisateur (sa machine, son réseau) ? Une adresse publique part en ligne. */
-export function isHome(server: Server): boolean {
+export function isHome(server: Pick<Server, "base_url">): boolean {
   let host: string;
   try {
     host = new URL(server.base_url).hostname.replace(/^\[|\]$/g, "");
@@ -76,7 +76,23 @@ const SUBSCRIPTION = "ton abonnement";
 export function whereOf(bot: Bot, settings: Settings | null) {
   if (cliOf(bot) !== null) return SUBSCRIPTION;
   const server = serverOfBot(bot, settings);
-  return server && !isHome(server) ? `en ligne, ${server.name}` : "chez toi";
+  if (!server || isHome(server)) return "chez toi";
+  // Avec une clé, c'est elle que le fournisseur facture.
+  return server.key ? `${server.name}, payé à l'usage` : `en ligne, ${server.name}`;
+}
+
+/** Son modèle ne sait pas appeler d'outils : il discute, sans lire ni modifier de fichiers. */
+export function onlyTalks({ engine }: Bot, settings: Settings | null) {
+  if (engine.kind === "cli") return false;
+  return (engine.model ? engine : settings?.roles.main)?.tools === false;
+}
+
+/** Ce que les fournisseurs en ligne ont lu et écrit dans une session : un modèle chez soi ne coûte rien. */
+export function paidUse(spent: Spent[], settings: Settings | null) {
+  return spent.filter((x) => {
+    const server = settings?.servers.find((s) => s.id === x.server);
+    return !server || !isHome(server);
+  });
 }
 
 /** Les bots qui peuvent répondre maintenant. */

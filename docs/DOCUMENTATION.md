@@ -66,7 +66,8 @@ Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
 `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
 elle, les Willy installés ne pourront plus accepter de mise à jour.
 
-Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
+Il faut un serveur de modèles, à régler dans **Réglages** → **Modèles** : llama.cpp, Ollama, LM Studio ou
+vLLM chez toi, ou un fournisseur en ligne avec ta clé (voir plus bas).
 
 Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
 réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
@@ -79,6 +80,26 @@ chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_mo
 le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
 n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
 travaille avec le contexte de son modèle.
+
+### Un fournisseur en ligne, avec ta clé
+
+Réglages → **Modèles** → « Ajouter un serveur » propose **Venice**, **OpenRouter** et **Refuseless** ; « Autre »
+convient à toute API au format OpenAI. Tu crées le compte et la clé chez le fournisseur, qui te facture à
+l'usage : ces conversations sortent de chez toi.
+
+- **La clé** va dans le trousseau du système (sans trousseau : `~/.willy/secrets.json`), jamais dans les réglages ni
+  dans l'interface une fois enregistrée. Elle ne part qu'à l'adresse pour laquelle tu l'as saisie : changer
+  l'adresse du serveur la fait oublier. Les clés des versions précédentes, écrites en clair dans la base, y sont
+  déplacées au premier lancement.
+- **La vérification** : chez ces trois fournisseurs, « Tester et enregistrer » dit tout de suite si la clé est
+  refusée, sans rien dépenser.
+- **Le modèle** : sur la fiche d'un bot, Willy montre le contexte et le prix que le fournisseur annonce, et si le modèle
+  sait se servir d'outils. Quand le fournisseur ne le dit pas, « Vérifier » lui pose une courte question. Un modèle qui
+  ne sait pas discute seulement : il ne lit ni ne modifie aucun fichier, et Willy le dit là où on choisit le bot.
+- **Les tokens** : ce que chaque bot a lu et écrit dans la session chez un fournisseur en ligne est sous le contexte, en bas
+  de la barre latérale, et en détail dans le panneau de la session. Les vecteurs de la recherche par le sens n'y
+  sont pas : l'index sert à tout le projet.
+- **Serveur occupé** : s'il demande d'attendre 30 s au plus, Willy attend et réessaie, deux fois.
 
 ## Lancer Willy depuis un script
 
@@ -287,7 +308,7 @@ Willy en fournit quatre pour commencer, chacun avec son rôle : **Zabrico** (tâ
 **Zandoli** (avis franc, idées) sur le modèle de l'agent principal, **Léza** (écrit le code) sur Claude
 Code, **Pélikan** (relit) sur Codex, donc sur ton compte ChatGPT. Réglages → **Bots** change leur IA, en
 ajoute, en retire et choisit le **bot par défaut**.
-Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles**. « Chez toi » se
+Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles** (voir « Un fournisseur en ligne, avec ta clé »). « Chez toi » se
 lit dans l'adresse du serveur : ta machine, ton réseau local ou un réseau privé (Tailscale).
 
 Une nouvelle session est menée par le bot par défaut. La barre sous la zone de saisie montre les bots de la
@@ -465,7 +486,9 @@ src-tauri/src/           Cœur en Rust
   secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
-                         · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
+                         · server.rs (ce que le serveur dit de lui et de ses modèles) · catalog.rs (les listes des
+                         fournisseurs en ligne, chacune dans son format) · extras.rs (options propres à chaque
+                         serveur, et celles qu'il refuse) · stream.rs · inline.rs
   tools/                 mod.rs (définitions, exécution) · guard.rs (fichiers à ne pas écrire sans demander) · fs.rs (read_file, list_dir, find_files, grep,
                          write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
@@ -474,6 +497,7 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
+                         store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
@@ -726,7 +750,8 @@ WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MO
   cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_bots --skip real_gemini   # contre un llama-server
 ```
 
-`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
+`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_catalogs_…` lit sur internet les listes
+publiques de Venice et d'OpenRouter, sans clé ni dépense. `real_model_reads_a_screenshot`
 demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
 `real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
 Sur un Mac Apple Silicon, ils lancent aussi ceux de la machine (`machine::tests::real_machine`,

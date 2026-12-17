@@ -3,7 +3,21 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+/// Pour un modèle qui ne sait pas appeler d'outils : sans cela, il fait semblant d'avoir lu.
+const CHAT_ONLY: &str = "\n\n[Willy] The model you run on cannot call tools, so none of the tools mentioned above are available \
+    to you. You only talk: you cannot open files, run commands or look anything up. Work from what is written in this \
+    conversation. Never claim to have read or done something; say which file or result you would need, so that the user or \
+    another bot can paste it here.\n";
+
 pub(super) fn system_prompt(ctx: &Ctx, sub_agent: bool) -> String {
+    let mut p = full_prompt(ctx, sub_agent);
+    if ctx.settings.endpoint(if sub_agent { RoleName::Subagent } else { RoleName::Main }).chat_only {
+        p.push_str(CHAT_ONLY);
+    }
+    p
+}
+
+fn full_prompt(ctx: &Ctx, sub_agent: bool) -> String {
     if ctx.state.store.is_assistant(&ctx.session_id) {
         return assistant_prompt(&ctx.state, &ctx.session_id, &ctx.settings);
     }

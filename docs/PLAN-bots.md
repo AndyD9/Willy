@@ -4,7 +4,8 @@ Plan du 17 décembre 2026. **État** : plan et maquette (`docs/maquette-bots.htm
 l'utilisateur, étapes 1 (socle) et 2 (plusieurs bots dans une session) codées et essayées
 avec le vrai Claude Code et Qwen4 (`real_bots_work_together`), puis dans une vraie fenêtre. L'app iPhone (`plusieurs-ecrans`) est fusionnée dans cette branche et nomme
 les bots. Étape 3 (Codex) codée et essayée avec le vrai Codex 0.177 sur un abonnement ChatGPT Go
-(`real_codex_reads_then_writes`). Étape 4 à faire. Écart avec le plan :
+(`real_codex_reads_then_writes`). Étape 4 (fournisseurs en ligne)
+codée, vérifiée avec les listes publiques de Venice et d'OpenRouter, pas encore avec une vraie clé. Étape 5 à faire. Écart avec le plan :
 sans le clavier, les lectures et recherches web d'un bot sur Claude Code passent par ton accord au lieu d'être refusées.
 
 ## L'idée
@@ -112,8 +113,14 @@ N'importe quel bot pourra le choisir, à côté de Claude Code.
 
 ### 4. Fournisseurs en ligne avec une clé
 
-Un serveur au format OpenAI et sa clé marchent déjà comme IA d'un bot, et Willy dit que ses
-conversations sortent de chez toi. Il reste à rendre cela simple et sûr.
+**Fait le 17 décembre 2026**, sauf l'essai d'une conversation avec une vraie clé. Ce qui a été appris :
+
+- Venice et OpenRouter donnent leur liste de modèles à tout le monde : la clé se vérifie ailleurs (`extras::key_check`). Venice répond 402, pas 401, à un message sans clé.
+- Chaque fournisseur décrit ses modèles à sa façon (`catalog.rs`). Refuseless ne dit pas lesquels savent appeler des outils : c'est là que sert l'essai.
+- Sa doc officielle (docs.refuseless.com) a été lue : il est dans la liste. Celle de Mistral demande une clé pour être vérifiée : il passe par « Autre ».
+- Un serveur strict refuse une option qu'il ne connaît pas : Willy la retire, réessaie et s'en souvient (`extras::give_up`).
+
+Le plan d'origine :
 
 - Réglages → Modèles : préréglage **Venice** (`https://api.venice.ai/api/v1`) et serveur libre au format OpenAI. Refuseless n'est ajouté qu'après lecture de sa doc officielle : je n'ai trouvé que des sources tierces.
 - La clé va dans le **trousseau** (`secrets.rs`). Les clés de serveurs sont aujourd'hui dans les réglages : on les y déplace toutes.

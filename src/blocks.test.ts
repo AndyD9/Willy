@@ -14,7 +14,7 @@ function play(view: SessionView, events: (AgentEvent | [string, AgentEvent])[]) 
 }
 
 function stored(messages: SessionData["messages"], running = false): SessionData {
-  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, supervision: null };
+  return { messages, live: [], seq: 0, queued: null, plan: [], running, bot: null, pins: [], carried_files: [], instructions: emptyView().instructions, usage: null, spent: [], supervision: null };
 }
 
 describe("auteur des réponses", () => {

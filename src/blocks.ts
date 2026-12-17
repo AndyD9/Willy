@@ -2,7 +2,7 @@
 // Les vues sont modifiées sur place (rapide pendant le streaming) ; l'interface
 // se redessine via un compteur de version.
 
-import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, SessionData, Stats, Supervision, TodoItem } from "./api";
+import type { AgentEnvelope, ContextUsage, Draft, EventEnvelope, Instructions, SessionData, Spent, Stats, Supervision, TodoItem } from "./api";
 import { visible } from "./visible";
 
 export interface PermissionAsk {
@@ -83,6 +83,8 @@ export interface SessionView {
   round: Round | null;
   usage: ContextUsage | null;
   stats: Stats | null;
+  /** Tokens consommés par la session, bot par bot. */
+  spent: Spent[];
   /** Fichiers d'instructions lus pour la session : celui du projet, celui de tous les projets. */
   instructions: Instructions;
   /** Heure du dernier résumé du contexte vu dans cette fenêtre. */
@@ -114,6 +116,7 @@ export function emptyView(): SessionView {
     round: null,
     usage: null,
     stats: null,
+    spent: [],
     instructions: { name: null, clipped: false, sent: 0, global: false, global_clipped: false, global_sent: 0 },
     lastCompaction: null,
     activity: null,
@@ -149,10 +152,10 @@ function newTool(id: string, name: string, args: string): ToolBlock {
 }
 
 export function fromStored(data: SessionData): SessionView {
-  const { messages, plan, pins, running, bot, usage, instructions, supervision, queued, seq } = data;
+  const { messages, plan, pins, running, bot, usage, spent, instructions, supervision, queued, seq } = data;
   const view: SessionView = {
     ...emptyView(),
-    ...{ plan, pins, running, bot, usage, instructions, supervision, queued, seq },
+    ...{ plan, pins, running, bot, usage, spent, instructions, supervision, queued, seq },
     carriedFiles: data.carried_files,
   };
   for (const { parent, message: m } of messages) {
@@ -342,6 +345,9 @@ function applyTo(view: SessionView, list: Block[], env: AgentEnvelope) {
       break;
     case "stats":
       view.stats = ev.stats;
+      break;
+    case "spent":
+      view.spent = ev.spent;
       break;
     case "compacting":
       list.push({ kind: "summary", text: "", covered: 0, pending: true });

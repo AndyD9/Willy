@@ -163,12 +163,15 @@ async fn run_in(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str) -> Run 
 
 /// Comme `run_in`, avec des pièces jointes.
 async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attachments: Vec<String>) -> Run {
+    run_on(dir, Settings::single("openai", &mock.url, "mock", window), prompt, attachments).await
+}
+
+async fn run_on(dir: PathBuf, settings: Settings, prompt: &str, attachments: Vec<String>) -> Run {
     let big: String = (0..4000).map(|i| format!("ligne {i:05} : du contenu de remplissage pour le test\n")).collect();
     std::fs::write(dir.join("big.txt"), big).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
-    let settings = Settings::single("openai", &mock.url, "mock", window);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
     let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
@@ -185,6 +188,26 @@ async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attac
     };
     run_turn(ctx, prompt.into(), attachments).await;
     Run { state, session: session.id, events, dir }
+}
+
+/// Un modèle qui ne sait pas appeler d'outils n'en reçoit pas, et le sait ; ce qu'il consomme se compte.
+#[tokio::test]
+async fn a_model_without_tools_only_talks_and_its_tokens_are_counted() {
+    let mock = MockLlm::start(|_, _| Reply::text("{\"name\": \"read_file\", \"arguments\": {\"path\": \"big.txt\"}}")).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.roles.main.tools = Some(false);
+    let run = run_on(dir, settings, "Lis big.txt", vec![]).await;
+    let requests = mock.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1, "un appel écrit dans le texte n'est pas exécuté");
+    assert!(requests[0].get("tools").is_none() && requests[0].get("parallel_tool_calls").is_none());
+    assert!(requests[0]["messages"][0]["content"].as_str().unwrap().contains("cannot call tools"));
+    let spent = run.state.store.spent(&run.session).unwrap();
+    assert_eq!((spent.len(), spent[0].bot.as_str(), spent[0].server.as_str()), (1, crate::bots::ZABRICO, "main"));
+    assert!(spent[0].read > 0);
+    assert!(run.events.lock().unwrap().iter().any(|e| matches!(&e.event, AgentEvent::Spent { spent: s } if *s == spent)));
+    std::fs::remove_dir_all(&run.dir).ok();
 }
 
 /// Le modèle lit `big.txt` morceau par morceau pendant `steps` étapes, puis conclut.
@@ -1476,6 +1499,24 @@ async fn a_bot_rereads_the_same_beginning_at_every_turn() {
         assert_eq!(before[..], after[..before.len()]);
         assert_eq!(pair[0]["tools"], pair[1]["tools"]);
     }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// L'utilisateur écrit à un bot juste entre deux tours, alors que c'était à lui de parler : il répond
+/// une fois, pas deux.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_between_two_turns_does_not_make_a_bot_speak_twice() {
+    let mock = MockLlm::start(|_, _| Reply::text("Bien.")).await;
+    let (state, id, dir) = two_bots(&mock);
+    let called = rounds::Call { bot: crate::bots::ZABRICO.into(), by: Some("deux".into()) };
+    state.session(&id, |s| s.round.queue.push_back(called.clone()));
+    crate::runner::send(&state, &id, "@Zabrico alors ?".into()).unwrap();
+    crate::runner::next_bot(&state, &id, Some(called.clone()));
+    until("le tour", || !state.is_running(&id)).await;
+    // Même si la file n'est reprise qu'une fois ce tour terminé.
+    crate::runner::next_bot(&state, &id, Some(called));
+    assert!(!state.is_running(&id));
+    assert_eq!(said(&state, &id), ["user: @Zabrico alors ?", "zabrico: Bien."]);
     std::fs::remove_dir_all(&dir).ok();
 }
 

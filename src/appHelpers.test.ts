@@ -66,7 +66,7 @@ describe("turnSummary", () => {
 describe("formatTokens", () => {
   it("abrège en milliers", () => {
     expect(formatTokens(999)).toBe("999");
-    expect(formatTokens(1500)).toBe("1.5k");
+    expect(formatTokens(1500)).toBe("1,5k");
     expect(formatTokens(65536)).toBe("66k");
   });
 });
@@ -84,7 +84,7 @@ describe("hostOf", () => {
 describe("approxTokens", () => {
   it("estime les tokens d'un texte à partir de sa longueur", () => {
     expect(approxTokens(350)).toBe("≈ 100 tokens");
-    expect(approxTokens(6000)).toBe("≈ 1.7k tokens");
+    expect(approxTokens(6000)).toBe("≈ 1,7k tokens");
   });
 });
 

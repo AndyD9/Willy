@@ -63,6 +63,16 @@ impl Ctx {
         });
     }
 
+    /// Compte les tokens d'un appel au modèle, et annonce le total de la session.
+    pub(crate) fn spend(&self, ep: &Endpoint, stats: &Stats) {
+        let store = &self.state.store;
+        if let Ok(true) = store.spend(&self.session_id, &self.bot, ep, stats)
+            && let Ok(spent) = store.spent(&self.session_id)
+        {
+            self.emit(None, AgentEvent::Spent { spent });
+        }
+    }
+
     /// Enregistre un message, signé du bot s'il ne vient pas de l'utilisateur, et l'annonce (voir
     /// `AppState::recorded`). Renvoie son id.
     pub(crate) fn record(&self, parent: Option<&str>, message: &Message, event: AgentEvent) -> Result<i64> {
@@ -101,8 +111,9 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
             s.round.queue.clear();
         }
         let (queued, leftover) = (s.queued.take(), std::mem::take(&mut s.steer));
-        // Un message passe devant eux : ils parleront à la fin de son tour.
-        let call = if queued.is_none() && leftover.is_empty() { s.round.queue.pop_front() } else { None };
+        // Un message passe devant eux : ils parleront à la fin de son tour. Le suivant reste dans la file
+        // jusqu'à ce que son tour commence (`runner::begin`) : un message arrivé d'ici là le voit encore.
+        let call = if queued.is_none() && leftover.is_empty() { s.round.queue.front().cloned() } else { None };
         (queued, leftover, std::mem::take(&mut s.waited_ms), call)
     });
     // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
@@ -404,6 +415,9 @@ async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
     if ctx.state.store.is_assistant(&ctx.session_id) {
         bail!("/plan sert aux sessions de code, pas à l'Assistant");
     }
+    if main_endpoint(ctx).chat_only {
+        bail!("ce modèle ne sait pas appeler d'outils : il ne peut ni écrire de plan, ni lire les fichiers");
+    }
     let user = Message::user(text.clone());
     say(ctx, &user, message.sent_id)?;
     title_session(ctx, &user)?;
@@ -458,6 +472,7 @@ async fn name_session(ctx: Ctx, first_message: String) {
         Message::user(tools::clip(&first_message, 2000)),
     ];
     let Ok(c) = llm::complete(&ctx.state.http, &ep, &request, &[], &ctx.cancel, |_| {}).await else { return };
+    ctx.spend(&ep, &c.stats);
     let title: String = c
         .content
         .lines()

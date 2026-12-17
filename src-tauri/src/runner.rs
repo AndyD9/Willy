@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
     let settings = state.store.settings()?;
     let lead = model_lead(state, session_id, &settings)?;
-    start_model(state, session_id, settings, &lead, None)
+    start_model(state, session_id, settings, &lead, Opening::Work)
 }
 
 /// Le bot principal, s'il passe par la boucle de Willy. Refusé quand il passe par un agent CLI : ni
@@ -55,10 +55,20 @@ pub fn check_bot(settings: &Settings, id: &str) -> Result<()> {
     }
 }
 
-/// Un tour d'un bot à modèle. `next` : voir `begin`.
-fn start_model(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, next: Option<Vec<String>>) -> Result<agent::Ctx> {
+/// Ce qui ouvre un tour.
+enum Opening {
+    /// L'utilisateur vient d'écrire ; ces bots répondront ensuite.
+    Message(Vec<String>),
+    /// C'est à ce bot de parler, en tête de la file.
+    Called(Call),
+    /// Un travail demandé hors de la conversation : plan, résumé.
+    Work,
+}
+
+/// Un tour d'un bot à modèle.
+fn start_model(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, opening: Opening) -> Result<agent::Ctx> {
     check_bot(&settings, &bot.id)?;
-    begin(state, session_id, settings.for_bot(&bot.id), bot, next)
+    begin(state, session_id, settings.for_bot(&bot.id), bot, opening)
 }
 
 /// Envoie un message de l'utilisateur, d'où qu'il l'ait écrit : il lance un tour si la session est
@@ -134,45 +144,46 @@ fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft) -> Result<(
         check_bot(&settings, bot)?;
     }
     let next = called.split_off(1);
-    launch(state, session_id, settings, &called[0], message.into(), Some(next))
+    launch(state, session_id, settings, &called[0], message.into(), Opening::Message(next))
 }
 
 /// Fin d'un tour : le bot suivant prend la parole.
 pub fn next_bot(state: &Arc<AppState>, session_id: &str, call: Option<Call>) {
     let Some(call) = call else { return };
     let cue = Cue::Turn { by: call.by.clone() };
-    let started = state.store.settings().and_then(|settings| launch(state, session_id, settings, &call.bot, cue, None));
+    let started = state.store.settings().and_then(|settings| launch(state, session_id, settings, &call.bot, cue, Opening::Called(call.clone())));
     if let Err(e) = started {
-        // Un message arrivé entre-temps a lancé un tour : le bot parlera à la fin de celui-là.
-        let waits = state.session(session_id, |s| {
-            let busy = s.running.is_some();
-            if busy {
-                s.round.queue.push_front(call);
-            } else {
+        // Un message arrivé entre-temps a lancé un tour : le bot, toujours dans la file si ce message ne
+        // s'adressait pas à lui, parlera à la fin de celui-là.
+        let (busy, waiting) = state.session(session_id, |s| {
+            let found = (s.running.is_some(), s.round.queue.front() == Some(&call));
+            if !found.0 {
                 s.round.queue.clear();
             }
-            busy
+            found
         });
-        if !waits {
-            not_started(state, session_id, format!("{e:#}"));
+        match (busy, waiting) {
+            (true, _) => {}
+            // Arrêté avant d'avoir commencé : les clients l'attendaient.
+            (false, false) => tell(state, session_id, AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false }),
+            (false, true) => not_started(state, session_id, format!("{e:#}")),
         }
     }
 }
 
-/// Un tour du bot `id`, par la boucle de Willy ou par son agent CLI, dans le même fil. `next` : voir
-/// `begin`.
-fn launch(state: &Arc<AppState>, session_id: &str, settings: Settings, id: &str, cue: Cue, next: Option<Vec<String>>) -> Result<()> {
+/// Un tour du bot `id`, par la boucle de Willy ou par son agent CLI, dans le même fil.
+fn launch(state: &Arc<AppState>, session_id: &str, settings: Settings, id: &str, cue: Cue, opening: Opening) -> Result<()> {
     let bot = settings.known_bot(id)?.clone();
     if state.agent_runs.has(session_id) {
         bail!("Un terminal de cette session est ouvert sur la même conversation : ferme-le pour continuer ici.");
     }
     let Some(agent_id) = bot.cli() else {
-        let ctx = start_model(state, session_id, settings, &bot, next)?;
+        let ctx = start_model(state, session_id, settings, &bot, opening)?;
         spawn(ctx, |ctx| agent::run_turn_as(ctx, cue));
         return Ok(());
     };
     let agent = chat_agent(&settings, agent_id)?.clone();
-    let ctx = begin(state, session_id, settings, &bot, next)?;
+    let ctx = begin(state, session_id, settings, &bot, opening)?;
     tauri::async_runtime::spawn(crate::agents::chat_turn(ctx, agent, cue));
     Ok(())
 }
@@ -186,9 +197,8 @@ fn chat_agent<'a>(settings: &'a Settings, id: &str) -> Result<&'a ExternalAgent>
     Ok(agent)
 }
 
-/// Le contexte d'un tour de ce bot, la session marquée comme occupée. `next` : l'utilisateur vient
-/// d'écrire, et ces bots répondront ensuite.
-fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, next: Option<Vec<String>>) -> Result<agent::Ctx> {
+/// Le contexte d'un tour de ce bot, la session marquée comme occupée.
+fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot, opening: Opening) -> Result<agent::Ctx> {
     let root = state.store.session_root(session_id)?;
     let writes = state.store.session(session_id)?.lead.as_deref() == Some(&bot.id);
     let cancel = CancellationToken::new();
@@ -197,10 +207,14 @@ fn begin(state: &Arc<AppState>, session_id: &str, settings: Settings, bot: &Bot,
         if s.running.is_some() {
             return true;
         }
-        s.running = Some(cancel.clone());
-        if let Some(next) = next {
-            s.round.open(&bot.id, next);
+        match opening {
+            Opening::Message(next) => s.round.open(&bot.id, next),
+            // Un message passé entre-temps a pu le faire parler, ou un arrêt le faire taire.
+            Opening::Called(call) if s.round.queue.front() != Some(&call) => return true,
+            Opening::Called(_) => drop(s.round.queue.pop_front()),
+            Opening::Work => {}
         }
+        s.running = Some(cancel.clone());
         // Il n'a pas lu les fichiers que le bot d'avant connaissait.
         if s.last_bot.as_deref() != Some(&bot.id) {
             s.known_files.clear();

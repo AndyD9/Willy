@@ -160,6 +160,8 @@ pub(crate) struct SessionData {
     /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
     instructions: agent::Instructions,
     usage: Option<ContextUsage>,
+    /// Tokens consommés, bot par bot.
+    spent: Vec<crate::store::Spent>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
 }
@@ -186,6 +188,7 @@ pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<Se
         bot: state.session(id, |s| s.last_bot.clone().filter(|_| s.running.is_some())),
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(state, id, &root, &settings).ok(),
+        spent: state.store.spent(id)?,
         supervision: crate::supervise::supervision_of(state, id),
     })
 }

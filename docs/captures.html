@@ -64,7 +64,7 @@
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
         menus: {
-          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, supervision: null,
+          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, spent: [], supervision: null,
           messages: [
             m({ role: "user", content: "Propose-moi des menus pour la semaine, végétariens, rapides le soir. On est deux." }),
             m({ role: "assistant", content: "Voici une semaine simple, chaque soir en moins de 30 minutes :\n\n| Jour | Dîner |\n|---|---|\n| Lundi | Curry de pois chiches, riz basmati |\n| Mardi | Pâtes au pesto, tomates rôties |\n| Mercredi | Omelette aux herbes, salade de lentilles |\n| Jeudi | Tacos aux haricots noirs |\n| Vendredi | Risotto aux champignons |\n\nJe te fais la liste de courses ?" }),
@@ -93,7 +93,7 @@
             m({ role: "assistant", content: "En bref : les prévisions passent par un cache disque de 10 minutes par ville.\nLes 14 tests passent, dont 4 nouveaux pour le cache.\n\n- **`src/meteo/cache.py`** : décorateur `disk_cache(ttl)`, une entrée JSON par ville dans `~/.cache/meteo-cli/`.\n- **`src/meteo/client.py`** : `fetch_forecast` est décoré avec `ttl=600` (10 minutes).\n- **`tests/test_cache.py`** : 4 tests (hit, expiration, villes distinctes, fichier corrompu ignoré).\n\n`fetch_alerts` n'est pas mis en cache : les alertes doivent rester fraîches." }),
           ],
           plan: todos.map((content) => ({ content, status: "completed" })),
-          running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), supervision: null,
+          running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(12600, 2900), spent: [], supervision: null,
         },
         export: {
           messages: [
@@ -106,7 +106,7 @@
               call("x4", "edit_file", { path: "src/meteo/export.py", old_string: "", new_string: "" }),
             ] }),
           ],
-          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(3400, 2900), supervision: null,
+          plan: [], running: true, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(3400, 2900), spent: [], supervision: null,
         },
         arrondi: {
           messages: [
@@ -117,7 +117,7 @@
             m({ role: "tool", tool_call_id: "s1", content: "Page: Prévisions\nURL: http://localhost:8000/previsions\nViewport: 1280×800\n\n[image image/png]", images: ["capture.png"] }),
             m({ role: "assistant", content: "Voilà la page : les températures sont arrondies au degré dans les deux colonnes." }),
           ],
-          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), supervision: null,
+          plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: usage(2100, 2900), spent: [], supervision: null,
         },
       };
       data.relecture = {
@@ -133,9 +133,9 @@
           m({ role: "assistant", content: "Je relis le client.", tool_calls: [call("q4", "read_file", { path: "src/meteo/client.py" })] }), ok("q4", lines(1, 64)),
           m({ role: "assistant", content: "Oui : une réponse 500 ne lève rien, elle passe pour une ville sans prévisions, et aucun test ne la couvre. @Léza ajoute-le dans `tests/test_client.py`." }),
         ],
-        plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null,
+        plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, spent: [], supervision: null,
       };
-      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, supervision: null });
+      const empty = () => ({ messages: [], plan: [], running: false, instructions: inst("AGENTS.md"), pins: [], carried_files: [], usage: null, spent: [], supervision: null });
       /** Données d'une session, créées vides à la première lecture. */
       const dataOf = (id) => (data[id] ??= empty());
       /** Messages de l'utilisateur d'une session (hors résumés), avec leur place dans le journal. */
@@ -165,8 +165,8 @@
       ].join("\n");
       const role = (model) => ({ server: "srv", model, thinking: "", temperature: null, max_tokens: null, images: "", vision: true });
       let settings = {
-        servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", api_key: "", context_window: 65536, slots: 2 },
-          { id: "venice", name: "Venice", provider: "openai", base_url: "https://api.venice.ai/api/v1", api_key: "", context_window: 131072, slots: 1 }],
+        servers: [{ id: "srv", name: "llama.cpp", provider: "openai", base_url: "http://localhost:8080/v1", key: "", context_window: 65536, slots: 2 },
+          { id: "venice", name: "Venice", provider: "openai", base_url: "https://api.venice.ai/api/v1", key: "server:venice", context_window: 131072, slots: 1 }],
         roles: { main: role("qwen3-coder-30b-a3b"), subagent: role("qwen3-coder-30b-a3b"), summary: role("qwen3-4b"), title: role("qwen3-4b"), embed: role("") },
         permission_mode: "auto", parallel_agents: 2, pin_slots: true, auto_split: true, show_images: true, image_detail: "", useful_context: 65536,
         supervise_enabled: false, supervise_port: 4141, agents: [], keep_awake: true, bot_replies: 6, default_bot: "zabrico",
@@ -238,11 +238,25 @@
           { id: "1765720000-d4e5f6", created: now / 1000 - 86400, auto: true },
         ],
       };
+      const isLocal = (server) => server.base_url.includes("localhost");
       const table = {
         get_settings: () => settings,
-        save_settings: (a) => { settings = a.settings; return null; },
-        list_models: () => ["qwen3-coder-30b-a3b", "qwen3-4b"],
-        server_info: () => ({ context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp" }),
+        // La clé saisie est rangée : il n'en reste que la référence.
+        save_settings: (a) => {
+          settings = structuredClone(a.settings);
+          const typed = settings.servers.filter((x) => x.api_key);
+          for (const x of typed) { x.key = `server:${x.id}`; delete x.api_key; }
+          if (typed.length) signal("settings", "");
+          return null;
+        },
+        list_models: (a) => {
+          if (a.server.api_key === "fausse") throw "clé d'API refusée ou manquante (401) : renseigne-la dans Réglages → Modèles";
+          return isLocal(a.server) ? ["qwen3-coder-30b-a3b", "qwen3-4b"] : ["glm-5-3", "grand-modele", "petit-bavard"];
+        },
+        server_info: (a) => isLocal(a.server)
+          ? { context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp", tools: true, price: null }
+          : { context_window: 200000, max_context: null, slots: null, kind: null, tools: a.model === "glm-5-3" ? true : null, price: { input: 1.75, output: 5.5 } },
+        try_tools: async (a) => { await wait(600); return a.model !== "petit-bavard"; },
         list_projects: () => [
           { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: true },
           { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
@@ -623,6 +637,15 @@
           field.focus();
           document.execCommand("insertText", false, "@");
           await wait(400);
+        },
+        // Un bot par un fournisseur en ligne : sa fiche, son serveur, et ce qu'il a consommé.
+        "fiche-en-ligne": async () => { await click("Relecture du client réseau"); await click("Réglages"); await click("Bots"); await click("Venice, payé à l'usage"); },
+        fournisseur: async () => { await scenes.settings(); await click("Ajouter un serveur"); const type = document.querySelector("[aria-label='Type de serveur']"); type.value = "OpenRouter"; type.dispatchEvent(new Event("change", { bubbles: true })); await wait(300); },
+        consommation: async () => {
+          if (!document.querySelector("[aria-label='Panneau de la session']")) { await click("Cache des prévisions"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Panneau de la session"); }
+          await click("Cache des prévisions");
+          emit("cache", { type: "spent", spent: [{ bot: "zandoli", server: "venice", model: "grand-modele", read: 48210, cached: 31000, written: 3120 }] });
+          await wait(300);
         },
         fiche: async () => { await click("Relecture du client réseau"); await click("Réglages"); await click("Bots"); await click("Claude Code · ton abonnement"); },
         servers: async () => { await click("Arrondi des températures"); },

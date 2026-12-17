@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type { ContextUsage } from "../api";
+import type { ContextUsage, Spent } from "../api";
+import { formatTokens } from "../appHelpers";
 import { Shrink } from "./icons";
 
-const fmt = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}k` : n.toLocaleString("fr-FR");
+/** Une décimale toujours : la carte montre la part qui grandit. */
+const fmt = (n: number) => formatTokens(n, 1);
 const pct = (n: number, total: number) =>
   `${((n / Math.max(total, 1)) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %`;
 
@@ -27,6 +28,7 @@ function ago(t: number) {
 export function ContextCard({
   usage,
   agent,
+  paid,
   lastCompaction,
   busy,
   onCompact,
@@ -36,6 +38,8 @@ export function ContextCard({
   usage: ContextUsage | null;
   /** La session est menée par cet agent CLI : il gère son contexte lui-même. */
   agent?: string;
+  /** Ce que des fournisseurs en ligne ont lu et écrit dans la session (voir `paidUse`). */
+  paid: Spent[];
   lastCompaction: number | null;
   busy: boolean;
   onCompact: () => void;
@@ -51,11 +55,18 @@ export function ContextCard({
 
   const box = "relative flex flex-col gap-2 pl-4 pr-2 pt-2 pb-4 rounded-xl frame frame-edge bg-bg";
   const title = <h2 className="flex-1 text-sm font-semibold">Contexte</h2>;
+  const total = (key: "read" | "written") => fmt(paid.reduce((n, x) => n + x[key], 0));
+  const cost = paid.length > 0 && (
+    <p className="pr-2 text-xs text-faint" title={paid.map((x) => `${x.model} : ${fmt(x.read)} tokens lus, ${fmt(x.written)} écrits`).join("\n")}>
+      Payé à l'usage : {total("read")} lus, {total("written")} écrits
+    </p>
+  );
   if (agent || !usage)
     return (
       <section className={box}>
         <div className="flex items-center h-8">{title}</div>
         <p className="pr-2 text-xs text-faint">{agent ? `Géré par ${agent}.` : "Pas encore mesuré."}</p>
+        {cost}
       </section>
     );
 
@@ -105,6 +116,7 @@ export function ContextCard({
         {before > 0 ? `Résumé automatique dans ${fmt(before)} tokens` : "Résumé au prochain appel"}
         {lastCompaction && ` · dernier ${ago(lastCompaction)}`}
       </p>
+      {cost}
       {onContinue && (
         <button
           disabled={busy}

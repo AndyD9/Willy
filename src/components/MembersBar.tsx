@@ -26,6 +26,8 @@ export interface Members {
   whereOf: (bot: Bot) => string;
   /** Ce qu'il lit sort de chez l'utilisateur. */
   goesOut: (bot: Bot) => boolean;
+  /** Son modèle ne sait pas appeler d'outils. */
+  onlyTalks: (bot: Bot) => boolean;
   /** Les modèles de l'agent principal, quand il se choisit ici : celui des bots qui n'ont pas le leur. */
   models: string[];
   onModel: (model: string) => void;
@@ -97,7 +99,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
       {m.present.map((b) => {
         const lead = b.id === m.lead?.id;
         return (
-          <MemberRow key={b.id} bot={b} note={<>{lead ? "Modifie les fichiers" : "Lit et conseille"} · <Ai bot={b} members={m} running={running} /></>}>
+          <MemberRow key={b.id} bot={b} note={<>{m.onlyTalks(b) ? "Discute seulement" : lead ? "Modifie les fichiers" : "Lit et conseille"} · <Ai bot={b} members={m} running={running} /></>}>
             {lead ? (
               <>
                 {m.onTerminal && (
@@ -125,7 +127,7 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
           <div className="sep" />
           <h2 className="label px-3 pt-1 pb-1">Inviter</h2>
           {m.others.map((b) => (
-            <MemberRow key={b.id} bot={b} note={<span className="truncate">{m.aiOf(b)} · {m.whereOf(b)}</span>}>
+            <MemberRow key={b.id} bot={b} note={<Passes by={[m.onlyTalks(b) ? "discute seulement" : "", m.whereOf(b), m.aiOf(b)]} />}>
               {give(b)}
               <button className="btn btn-sm" title={`${b.name} répondra quand il est cité, sans modifier les fichiers`} onClick={() => m.onInvite(b.id)}>
                 <Plus /> Inviter
@@ -150,6 +152,17 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
         </>
       )}
     </div>
+  );
+}
+
+/** Par où passe un bot à inviter. Le nom de son modèle vient en dernier : c'est lui qui se coupe s'il manque de la place. */
+function Passes({ by }: { by: string[] }) {
+  const all = by.filter(Boolean).join(" · ");
+  const text = all.charAt(0).toUpperCase() + all.slice(1);
+  return (
+    <span className="truncate" title={text}>
+      {text}
+    </span>
   );
 }
 

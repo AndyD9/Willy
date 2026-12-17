@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import type { Project, Session, Stats } from "../api";
+import type { Project, Session, Spent, Stats } from "../api";
 import type { Block, SessionView } from "../blocks";
-import { approxTokens } from "../appHelpers";
+import { approxTokens, formatTokens } from "../appHelpers";
 import { formatWork } from "../time";
 import { HOME_DIR } from "../appId";
 import { Steps } from "./PlanPanel";
@@ -15,6 +15,9 @@ interface Props {
   lead: string;
   ai: string;
   serverName: string;
+  /** Ce que les fournisseurs en ligne ont lu et écrit ici (voir `paidUse`), et le nom d'un bot. */
+  paid: Spent[];
+  nameOf: (bot: string) => string;
   /** Elle est menée par cet agent CLI : il gère lui-même son contexte et son plan. */
   agent?: string;
   onOpenSettings: () => void;
@@ -136,7 +139,7 @@ function changedFiles(blocks: Block[], out = new Set<string>()): Set<string> {
   return out;
 }
 
-export function SidePanel({ view, session, project, lead, ai, serverName, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
+export function SidePanel({ view, session, project, lead, ai, serverName, paid, nameOf, agent, onOpenSettings, onOpenChanges, onOpenFile, onOpenInstructions, onRemovePin, origin, onOpenSession, onSkipStep }: Props) {
   // Une suite de session montre aussi les fichiers modifiés dans celle qu'elle continue.
   const files = [...changedFiles(view.blocks, new Set(view.carriedFiles))];
   const done = view.plan.filter((i) => i.status === "completed").length;
@@ -240,6 +243,26 @@ export function SidePanel({ view, session, project, lead, ai, serverName, agent,
       {view.stats && (
         <Section title="Dernier appel">
           <Speed stats={view.stats} />
+        </Section>
+      )}
+
+      {paid.length > 0 && (
+        <Section title="Payé à l'usage" aside={<span className="text-xs text-faint">tokens</span>}>
+          {paid.map((x) => (
+            <div
+              key={`${x.bot} ${x.server} ${x.model}`}
+              className="py-1 text-xs"
+              title={`${x.read.toLocaleString("fr-FR")} tokens lus, dont ${x.cached.toLocaleString("fr-FR")} repris du cache, et ${x.written.toLocaleString("fr-FR")} écrits depuis le début de la session, d'après le fournisseur`}
+            >
+              <div className="flex items-center h-6 gap-2">
+                <span className="shrink-0">{nameOf(x.bot)}</span>
+                <span className="truncate font-mono text-faint">{x.model}</span>
+              </div>
+              <div className="flex items-center h-6 text-muted">
+                {formatTokens(x.read)} lus <span className="ml-auto">{formatTokens(x.written)} écrits</span>
+              </div>
+            </div>
+          ))}
         </Section>
       )}
 

@@ -2,10 +2,15 @@ use crate::text::fold;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+mod keys;
 mod members;
+mod spent;
+
+pub use spent::Spent;
 
 /// Id du projet caché des conversations de l'Assistant (voir `Store::assistant_project`).
 pub const ASSISTANT_PROJECT: &str = "assistant";
@@ -25,6 +30,8 @@ pub enum LastWord {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Les clés des serveurs déjà lues dans le rangement des secrets, par leur référence (voir `keys.rs`).
+    keys: Mutex<HashMap<String, String>>,
 }
 
 /// Un message tel qu'il est enregistré. Ceux d'avant les bots disent seulement quel agent CLI les a
@@ -89,6 +96,7 @@ impl Store {
         )?;
         conn.execute_batch(crate::index::SCHEMA)?;
         conn.execute_batch(members::SCHEMA)?;
+        conn.execute_batch(spent::SCHEMA)?;
         // Migrations : colonnes ajoutées après la première version.
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(sessions)")?
@@ -102,7 +110,8 @@ impl Store {
         if !cols.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
-        let store = Self { conn: Mutex::new(conn) };
+        let store = Self { conn: Mutex::new(conn), keys: Default::default() };
+        let _ = store.move_keys();
         store.adopt_bots()?;
         Ok(store)
     }
@@ -116,21 +125,18 @@ impl Store {
     // ---------- réglages ----------
 
     pub fn settings(&self) -> Result<Settings> {
-        let c = self.conn.lock().unwrap();
-        let v: Option<String> = c
-            .query_row("SELECT value FROM kv WHERE key='settings'", [], |r| r.get(0))
-            .optional()?;
-        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default())
+        let saved = self.kv_get("settings")?;
+        let mut settings = saved.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default();
+        self.fill_keys(&mut settings);
+        Ok(settings)
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        self.forget_former_agents(&self.settings()?, s)?;
-        let c = self.conn.lock().unwrap();
-        c.execute(
-            "INSERT INTO kv(key, value) VALUES('settings', ?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![serde_json::to_string(s)?],
-        )?;
+        let (before, mut after) = (self.settings()?, s.clone());
+        self.forget_former_agents(&before, s)?;
+        self.keep_keys(&before, &mut after)?;
+        self.kv_set("settings", &serde_json::to_string(&after)?)?;
+        self.drop_keys(&before, &after);
         Ok(())
     }
 

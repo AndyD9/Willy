@@ -39,8 +39,10 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
         return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
     }
     let skills = crate::skills::list(root);
-    let mut specs = tools::specs(true);
-    specs.extend(crate::skills::spec(&skills));
+    let mut specs = if ep.chat_only { vec![] } else { tools::specs(true) };
+    if !ep.chat_only {
+        specs.extend(crate::skills::spec(&skills));
+    }
     let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: true });
     system.push_str(&super::prompt::others_section(settings, &session, &lead, true));
     Ok(context_usage(&system, &specs, &history, None, ep.budget_window))
@@ -293,7 +295,8 @@ pub(super) async fn summarize_into(
     ctx.emit(parent, AgentEvent::Compacting);
     let mut ep = ctx.settings.endpoint(RoleName::Summary);
     ep.slot = slot;
-    let summary = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
+    let (summary, stats) = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
+    ctx.spend(&ep, &stats);
     let facts = if parent.is_none() { compact::facts_text(&tracked_facts(ctx)) } else { String::new() };
     let until = if parent.is_none() { history[..cut].iter().rev().find_map(|m| m.db_id) } else { None };
     let mut msg = compact::summary_message(&summary, &facts, cut, until);
@@ -339,7 +342,8 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
     ctx.emit(None, AgentEvent::Compacting);
     let mut ep = ctx.settings.endpoint(RoleName::Summary);
     ep.slot = main_endpoint(ctx).slot;
-    let summary = compact::summarize(&ctx.state.http, &ep, &history, &ctx.cancel).await?;
+    let (summary, stats) = compact::summarize(&ctx.state.http, &ep, &history, &ctx.cancel).await?;
+    ctx.spend(&ep, &stats);
     let facts = tracked_facts(ctx);
 
     let next = store.create_session(&old.project_id)?;

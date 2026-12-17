@@ -1,5 +1,5 @@
 import { api, serverOf } from "../../api";
-import { activeBots, aiOf, botOf, goesOut, readyBots, serverOfBot, terminalAgents, whereOf, whyMissing } from "../../bots";
+import { activeBots, aiOf, botOf, goesOut, onlyTalks, readyBots, serverOfBot, terminalAgents, whereOf, whyMissing } from "../../bots";
 import { lastUserBlock, pendingPermission, userBlocksAfter } from "../../blocks";
 import { Composer } from "../Composer";
 import { ComposerFooter } from "../ComposerFooter";
@@ -39,6 +39,7 @@ export function SessionInput(p: Props) {
         whyMissing: (bot) => whyMissing(bot, settings, p.agents.agents),
         whereOf: (bot) => whereOf(bot, settings),
         goesOut: (bot) => goesOut(bot, settings),
+        onlyTalks: (bot) => onlyTalks(bot, settings),
         models: server.models,
         onModel: engine.setLocalModel,
         onInvite: engine.invite,

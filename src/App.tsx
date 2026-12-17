@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, ASSISTANT_PROJECT, type PermissionMode } from "./api";
 import { badgeCount, sessionStatus, speakerName } from "./appHelpers";
-import { activeBots, aiOf, botOf, defaultBot, leadChoices, leadName, whereOf } from "./bots";
+import { activeBots, aiOf, botOf, defaultBot, leadChoices, leadName, paidUse, whereOf } from "./bots";
 import { APP_NAME } from "./appId";
 import { AppDialogs } from "./components/AppDialogs";
 import { CommandPalette } from "./components/CommandPalette";
@@ -256,6 +256,7 @@ export default function App() {
             <ContextCard
               usage={open.view.usage ?? null}
               agent={open.agent?.name}
+              paid={paidUse(open.view.spent, settings)}
               lastCompaction={open.view.lastCompaction}
               busy={open.view.running}
               onCompact={() => runCommand("/compact")}
@@ -359,6 +360,8 @@ export default function App() {
                 lead={lead.name}
                 ai={coding.ai}
                 serverName={server.status?.name ?? ""}
+                paid={paidUse(coding.view.spent, settings)}
+                nameOf={(bot) => botOf(settings?.bots ?? [], bot).name}
                 agent={coding.agent?.name}
                 onOpenSettings={nav.openSettings}
                 onOpenChanges={() => panels.openDialog("changes")}

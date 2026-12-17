@@ -9,7 +9,11 @@ pub struct Server {
     /// "ollama" (API native, permet de fixer num_ctx) ou "openai" (llama.cpp, LM Studio, vLLM…)
     pub provider: String,
     pub base_url: String,
+    /// Sa clé, remplie en lisant les réglages (voir `store/keys.rs`) : ni enregistrée avec eux, ni montrée.
+    #[serde(skip_serializing)]
     pub api_key: String,
+    /// Où sa clé est rangée (`secrets.rs`) ; vide = il n'en a pas.
+    pub key: String,
     /// Contexte disponible par requête (llama.cpp : par slot).
     pub context_window: u32,
     /// Requêtes traitées en parallèle (llama.cpp : --parallel).
@@ -24,6 +28,7 @@ impl Default for Server {
             provider: "ollama".into(),
             base_url: "http://localhost:11434".into(),
             api_key: String::new(),
+            key: String::new(),
             context_window: 16384,
             slots: 1,
         }
@@ -51,6 +56,13 @@ pub struct Role {
     /// Le serveur annonce que ce modèle lit les images. Lu avant chaque tour, pas un réglage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Ce modèle sait-il appeler des outils ? Lu avant chaque tour ; si le serveur n'en dit rien, la
+    /// réponse de l'essai des réglages (`llm::try_tools`). Non : le bot discute, sans lire les fichiers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    /// Tokens que ce modèle peut écrire dans une réponse. Lu avant chaque tour, pas un réglage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -175,6 +187,8 @@ pub const AGENT_MAX_TOKENS: u32 = 32768;
 /// Tout ce qu'il faut pour appeler un modèle dans un rôle donné.
 #[derive(Clone, Debug, Default)]
 pub struct Endpoint {
+    /// Id du serveur dans les réglages : c'est à lui que les tokens sont comptés.
+    pub server: String,
     pub provider: String,
     pub base_url: String,
     pub api_key: String,
@@ -192,6 +206,8 @@ pub struct Endpoint {
     pub slot: Option<u32>,
     /// Le modèle reçoit les images des outils (réglage du rôle, sinon ce que le serveur annonce).
     pub vision: bool,
+    /// Le modèle ne sait pas appeler d'outils : il ne reçoit pas leurs définitions.
+    pub chat_only: bool,
 }
 
 impl Settings {
@@ -312,11 +328,13 @@ impl Settings {
             }
         }
         for role in RoleName::AGENTS {
-            let (window, vision) = (live.role(role).context_window, live.role(role).vision);
+            let read = live.role(role).clone();
             let own = role == RoleName::Main && self.bot_role_mut(bot).is_some();
             let to = if own { self.bot_role_mut(bot) } else { Some(self.role_mut(role)) };
             if let Some(to) = to {
-                (to.context_window, to.vision) = (window, vision);
+                (to.context_window, to.vision, to.max_output) = (read.context_window, read.vision, read.max_output);
+                // Un autre modèle a pu être choisi pendant le tour : la réponse n'est pas pour lui.
+                to.tools = if to.model == read.model { read.tools } else { to.tools };
             }
         }
     }
@@ -335,13 +353,18 @@ impl Settings {
     /// Le modèle d'un rôle reçoit les images. Un rôle sans modèle suit l'agent principal, dont
     /// il prend le modèle.
     pub fn sees_images(&self, role: RoleName) -> bool {
-        let own = self.role(role);
-        let r = if own.model.trim().is_empty() { &self.roles.main } else { own };
+        let r = self.model_role(role);
         match r.images.as_str() {
             "on" => true,
             "off" => false,
             _ => r.vision.unwrap_or(false),
         }
+    }
+
+    /// Le rôle qui dit tout du modèle de celui-ci : l'agent principal s'il n'a pas le sien.
+    fn model_role(&self, role: RoleName) -> &Role {
+        let own = self.role(role);
+        if own.model.trim().is_empty() { &self.roles.main } else { own }
     }
 
     /// Le serveur, le modèle et les options d'un rôle. Un rôle sans modèle reprend l'agent
@@ -358,7 +381,16 @@ impl Settings {
             _ if utility => Some(false),
             _ => None,
         };
+        let told = self.model_role(role);
+        let max_tokens = r.max_tokens.or(match role {
+            RoleName::Summary => Some(2000),
+            RoleName::Title => Some(40),
+            RoleName::Embed => None,
+            // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
+            RoleName::Main | RoleName::Subagent => Some(AGENT_MAX_TOKENS),
+        });
         Endpoint {
+            server: server.id,
             provider: server.provider,
             base_url: server.base_url,
             api_key: server.api_key,
@@ -367,16 +399,12 @@ impl Settings {
             budget_window: self.budget_window(window),
             slots: server.slots.max(1),
             temperature: r.temperature.or(if utility { Some(0.2) } else { None }),
-            max_tokens: r.max_tokens.or(match role {
-                RoleName::Summary => Some(2000),
-                RoleName::Title => Some(40),
-                RoleName::Embed => None,
-                // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
-                RoleName::Main | RoleName::Subagent => Some(AGENT_MAX_TOKENS),
-            }),
+            // Un fournisseur en ligne refuse une réponse plus longue que ce que le modèle sait écrire.
+            max_tokens: max_tokens.map(|asked| told.max_output.map_or(asked, |most| asked.min(most))),
             thinking,
             slot: None,
             vision: self.sees_images(role),
+            chat_only: told.tools == Some(false),
         }
     }
 }
@@ -644,6 +672,8 @@ pub enum AgentEvent {
     Plan { items: Vec<TodoItem> },
     Usage { usage: ContextUsage },
     Stats { stats: Stats },
+    /// Ce que la session a consommé jusqu'ici, bot par bot.
+    Spent { spent: Vec<crate::store::Spent> },
     /// llama.cpp : lecture du prompt en cours (tokens lus sur le total, dont repris du cache).
     PromptProgress { processed: u64, total: u64, cache: u64 },
     /// Titre de session proposé par le modèle des titres.

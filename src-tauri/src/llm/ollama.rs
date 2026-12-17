@@ -2,30 +2,29 @@
 //! mesures sur la dernière ligne (`done`).
 
 use super::stream::{collect, Accumulator};
-use super::{base, check_status, new_call_id, wire_messages, Completion, Delta};
+use super::{base, fetch, Refused, new_call_id, wire_messages, Completion, Delta};
 use crate::types::{Endpoint, Message, ToolCall};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use tokio_util::sync::CancellationToken;
 
 pub(super) async fn complete(
     http: &reqwest::Client,
     ep: &Endpoint,
     messages: &[Message],
     tools: &[Value],
-    cancel: &CancellationToken,
     on_delta: impl FnMut(Delta),
 ) -> Result<Completion> {
     let mut body = request(ep, messages, tools);
     let url = format!("{}/api/chat", base(&ep.base_url));
-    let mut resp = http.post(&url).json(&body).send().await?;
-    // Un modèle sans mode de réflexion refuse le paramètre `think` : on réessaie sans.
-    if resp.status() == reqwest::StatusCode::BAD_REQUEST && body.get("think").is_some() {
-        body.as_object_mut().unwrap().remove("think");
-        resp = http.post(&url).json(&body).send().await?;
-    }
-    let resp = check_status(resp).await?;
-    collect(resp, cancel, on_delta, read_line).await
+    let resp = match fetch(http.post(&url).json(&body)).await {
+        // Un modèle sans mode de réflexion refuse le paramètre `think` : on réessaie sans.
+        Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.status == 400) && body.get("think").is_some() => {
+            body.as_object_mut().unwrap().remove("think");
+            fetch(http.post(&url).json(&body)).await?
+        }
+        sent => sent?,
+    };
+    collect(resp, on_delta, read_line).await
 }
 
 fn request(ep: &Endpoint, messages: &[Message], tools: &[Value]) -> Value {
@@ -124,7 +123,7 @@ fn read_line(acc: &mut Accumulator<impl FnMut(Delta)>, line: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
-    use super::super::{complete, Looped};
+    use super::super::Looped;
     use super::*;
     use crate::mock_llm::{MockLlm, Reply};
 
@@ -141,7 +140,7 @@ mod tests {
     async fn ollama(mock: &MockLlm, role: crate::types::RoleName, msgs: &[Message]) -> (Result<Completion>, Streamed) {
         let ep = crate::types::Settings::single("ollama", &mock.url, "m", 8192).endpoint(role);
         let mut seen = Streamed::default();
-        let c = complete(&reqwest::Client::new(), &ep, msgs, &[], &CancellationToken::new(), |d| match d {
+        let c = complete(&reqwest::Client::new(), &ep, msgs, &[], |d| match d {
             Delta::Text(t) => seen.text.push_str(&t),
             Delta::Reasoning(t) => seen.reasoning.push_str(&t),
             Delta::Progress { .. } => {}
