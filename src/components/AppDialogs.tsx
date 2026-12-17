@@ -39,7 +39,7 @@ interface Props {
   running: Set<string>;
   waiting: Set<string>;
   version: string;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   refreshSessions: (projectId: string) => Promise<void>;
   refreshChanges: (sessionId: string) => void;
 }

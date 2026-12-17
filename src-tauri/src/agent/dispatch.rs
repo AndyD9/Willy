@@ -94,7 +94,7 @@ pub(crate) async fn run_tool(
 /// Cet outil est-il de ceux qu'un bot sans clavier reçoit ? Ceux des serveurs MCP ne sont pas tous
 /// dans la liste quand ils se cherchent par `tool_search`.
 fn reads(ctx: &Ctx, name: &str) -> bool {
-    mcp_tools(ctx).iter().any(|t| t.full_name == name && t.read_only)
+    mcp_tools(&ctx.state, &ctx.session_id).iter().any(|t| t.full_name == name && t.read_only)
         || reader_specs(ctx).iter().any(|s| s["function"]["name"] == name)
 }
 
@@ -248,7 +248,7 @@ async fn run_canvas(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -
         ask_permission(ctx, parent, name, title, detail).await?;
     }
     for path in &touched {
-        snapshot(ctx, parent, Some(path));
+        snapshot(ctx, parent, Some(path)).await;
     }
     let text = if name == "canvas_frame" {
         let (canvas, frame) = crate::canvas::put_frame(root, args)?;
@@ -284,7 +284,7 @@ async fn run_server(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -
 
 /// Outil d'un connecteur MCP : ses images sont gardées pour le fil.
 async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Result<ToolOutput> {
-    let tool = mcp_tools(ctx)
+    let tool = mcp_tools(&ctx.state, &ctx.session_id)
         .into_iter()
         .find(|t| t.full_name == name)
         .ok_or_else(|| anyhow!("outil MCP inconnu : {name}. Utilise tool_search pour trouver le bon nom."))?;
@@ -293,7 +293,11 @@ async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Re
         let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
         ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
     }
-    let reply = ctx.state.mcp.call(&project_root(ctx), &tool, &args).await?;
+    let root = own_project_root(ctx);
+    let reply = tokio::select! {
+        reply = ctx.state.mcp.call(&root, &tool, &args) => reply?,
+        _ = ctx.cancel.cancelled() => bail!("interrompu"),
+    };
     let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &reply.pictures);
     Ok(ToolOutput { text: reply.text, handoff: None, images })
 }
@@ -317,10 +321,20 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             let query = args["query"].as_str().ok_or_else(|| anyhow!("argument manquant : query"))?;
             let limit = args["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
             let project_id = ctx.state.store.session(&ctx.session_id)?.project_id;
-            ensure_index(ctx, &project_id).await?;
-            let hits = crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit)
-                .await?;
-            Ok(crate::index::format_hits(&hits))
+            let search = async {
+                let failed = ensure_index(ctx, &project_id).await?;
+                let hits =
+                    crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit).await?;
+                let text = crate::index::format_hits(&hits);
+                Ok(match failed {
+                    Some(why) => format!("{text}\n\n(recherche par mots seulement, le modèle d'embeddings ne répond pas : {why})"),
+                    None => text,
+                })
+            };
+            tokio::select! {
+                found = search => found,
+                _ = ctx.cancel.cancelled() => bail!("interrompu"),
+            }
         }
         "task" => {
             let prompt = args["prompt"].as_str().ok_or_else(|| anyhow!("argument manquant : prompt"))?;
@@ -341,7 +355,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
         }
         "tool_search" => {
             let query = args["query"].as_str().unwrap_or_default();
-            Ok(crate::mcp::search(&mcp_tools(ctx), query))
+            Ok(crate::mcp::search(&mcp_tools(&ctx.state, &ctx.session_id), query))
         }
         name => {
             let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));
@@ -360,8 +374,8 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                 ask_permission_for(ctx, parent, call, name, title, detail, written).await?;
             }
             match (&target, name) {
-                (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)),
-                (_, "bash") => snapshot(ctx, parent, None),
+                (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)).await,
+                (_, "bash") => snapshot(ctx, parent, None).await,
                 _ => {}
             }
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
@@ -382,17 +396,18 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
 /// Garde l'état d'avant pour un retour en arrière : celui du fichier que l'agent va écrire, ou
 /// celui de tout le dossier (`path` absent) avant une commande. Un échec ne bloque pas l'outil :
 /// l'utilisateur est prévenu que ce ne sera pas restaurable.
-fn snapshot(ctx: &Ctx, parent: Option<&str>, path: Option<&std::path::Path>) {
+async fn snapshot(ctx: &Ctx, parent: Option<&str>, path: Option<&std::path::Path>) {
     use crate::checkpoint::{save, save_tree};
-    let (data, id) = (&ctx.state.data_dir, &ctx.session_id);
     // Rangé sous le dernier message de l'utilisateur : celui qui a lancé le tour, même repris
     // après un redémarrage ou relancé sans nouveau message.
-    let saved = ctx.state.store.last_user_id(id).and_then(|turn| match (turn, path) {
-        (Some(turn), Some(path)) => save(data, id, turn, path),
-        (Some(turn), None) => save_tree(data, id, turn, &ctx.root),
+    let (state, id, root, file) = (ctx.state.clone(), ctx.session_id.clone(), ctx.root.clone(), path.map(PathBuf::from));
+    // Git parcourt tout le dossier : hors du fil asynchrone.
+    let saved = tokio::task::spawn_blocking(move || match (state.store.last_user_id(&id)?, file) {
+        (Some(turn), Some(path)) => save(&state.data_dir, &id, turn, &path),
+        (Some(turn), None) => save_tree(&state.data_dir, &id, turn, &root),
         (None, _) => Ok(()),
     });
-    if let Err(e) = saved {
+    if let Err(e) = saved.await.unwrap_or_else(|e| Err(e.into())) {
         let what = path.map_or("le dossier".to_string(), |p| p.display().to_string());
         let message = format!("État d'avant non gardé pour {what} ({e:#}) : un retour en arrière ne pourra pas le restaurer.");
         ctx.emit(parent, AgentEvent::Notice { message });
@@ -408,16 +423,14 @@ pub(super) fn is_known_file(ctx: &Ctx, path: &std::path::Path) -> bool {
 }
 
 /// Met l'index à jour avant une recherche, sauf si une indexation tourne déjà
-/// (on cherche alors dans ce qui est déjà indexé).
-pub(super) async fn ensure_index(ctx: &Ctx, project_id: &str) -> Result<()> {
-    if !ctx.state.indexing.lock().unwrap().insert(project_id.to_string()) {
-        return Ok(());
-    }
+/// (on cherche alors dans ce qui est déjà indexé). Renvoie pourquoi les documents n'ont pas pu être
+/// comparés par le sens, s'ils ne l'ont pas été.
+pub(super) async fn ensure_index(ctx: &Ctx, project_id: &str) -> Result<Option<String>> {
+    let Some(_indexing) = ctx.state.start_indexing(project_id) else { return Ok(None) };
     // L'index couvre le dossier du projet, même si la session travaille dans un worktree.
     let root = std::path::PathBuf::from(ctx.state.store.project(project_id)?.path);
-    let r = crate::index::sync(&ctx.state.store, &ctx.state.http, &ctx.settings, project_id, &root, &|_| {}).await;
-    ctx.state.indexing.lock().unwrap().remove(project_id);
-    r.map(|_| ())
+    let status = crate::index::sync(&ctx.state.store, &ctx.state.http, &ctx.settings, project_id, &root, &|_| {}).await?;
+    Ok(status.embed_error)
 }
 
 pub(super) fn needs_permission(ctx: &Ctx, name: &str) -> bool {

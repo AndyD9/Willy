@@ -27,6 +27,16 @@ pub(crate) mod turns;
 
 type S<'a> = State<'a, Arc<AppState>>;
 
+/// Un travail qui peut durer (git, disque, longue conversation) : hors du fil de la fenêtre, qui se
+/// figerait, et hors du fil asynchrone.
+async fn apart<T: Send + 'static>(
+    state: &S<'_>,
+    work: impl FnOnce(&Arc<AppState>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || work(&state)).await.map_err(e)?
+}
+
 fn e<E: std::fmt::Display>(err: E) -> String {
     format!("{err:#}")
 }

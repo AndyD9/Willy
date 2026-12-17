@@ -4,6 +4,14 @@
 use super::Store;
 use crate::types::{Server, Settings};
 use anyhow::Result;
+use std::time::{Duration, Instant};
+
+/// Une clé introuvable (trousseau verrouillé, ou accès refusé) n'est pas redemandée avant ce temps : les
+/// réglages se relisent à chaque outil, et chaque demande peut ouvrir une fenêtre du système.
+const MISSING: Duration = Duration::from_secs(30);
+
+/// Les clés déjà lues, ou cherchées en vain, et quand.
+pub(super) type Known = std::collections::HashMap<String, (Option<String>, Instant)>;
 
 /// La même machine au bout de ces deux adresses : une clé saisie pour l'une ne part pas vers une autre.
 fn same_host(a: &str, b: &str) -> bool {
@@ -16,11 +24,13 @@ impl Store {
     pub(super) fn fill_keys(&self, settings: &mut Settings) {
         let mut known = self.keys.lock().unwrap();
         for server in settings.servers.iter_mut().filter(|s| !s.key.is_empty() && s.api_key.is_empty()) {
-            let value = known.get(&server.key).cloned().or_else(|| crate::secrets::store().get(&server.key));
-            if let Some(value) = value {
-                known.insert(server.key.clone(), value.clone());
-                server.api_key = value;
-            }
+            let fresh = known.get(&server.key).filter(|(value, read)| value.is_some() || read.elapsed() < MISSING).cloned();
+            let (value, _) = fresh.unwrap_or_else(|| {
+                let found = (crate::secrets::store().get(&server.key), Instant::now());
+                known.insert(server.key.clone(), found.clone());
+                found
+            });
+            server.api_key = value.unwrap_or_default();
         }
     }
 
@@ -37,7 +47,7 @@ impl Store {
                 _ => {
                     let key = format!("server:{}", uuid::Uuid::new_v4());
                     crate::secrets::store().put(&key, typed)?;
-                    self.keys.lock().unwrap().insert(key.clone(), typed.to_string());
+                    self.keys.lock().unwrap().insert(key.clone(), (Some(typed.to_string()), Instant::now()));
                     key
                 }
             };
@@ -84,8 +94,7 @@ mod tests {
     use super::*;
 
     fn store() -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         (Store::open(&dir.join("t.db")).unwrap(), dir)
     }
 

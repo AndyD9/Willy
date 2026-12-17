@@ -126,7 +126,7 @@ pub fn not_started(state: &Arc<AppState>, session_id: &str, message: String) {
 }
 
 /// Un événement de la session hors de tout tour.
-fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
+pub fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
     (state.emitter())(EventEnvelope { session_id: session_id.to_string(), parent: None, bot: None, event });
 }
 
@@ -359,8 +359,7 @@ mod tests {
     /// superviseur ne peuvent en lancer un.
     #[test]
     fn a_session_run_by_a_cli_agent_refuses_local_turns() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         store.save_settings(&test_settings()).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();

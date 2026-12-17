@@ -245,6 +245,12 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
         </span>
       </div>
 
+      {canvas?.error && (
+        <p role="alert" className="shrink-0 px-3 py-2 rule-b bg-bad/5 text-xs text-bad selectable">
+          Ce canevas ne se lit pas, ses cadres ne sont pas affichés : {canvas.error}
+        </p>
+      )}
+
       {/* Étroit, l'inspecteur passe sous le plan. */}
       <div className="flex-1 min-h-0 flex flex-col @xl:flex-row">
       <div
@@ -370,7 +376,7 @@ export function CanvasPanel({ sessionId, overview, width, onResizeWidth, onClose
             );
           })}
 
-        {frames.length === 0 && (
+        {frames.length === 0 && !canvas?.error && (
           <div className="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">
             <p className="max-w-80 text-center text-sm text-muted">
               Aucun cadre pour l'instant. Demande une maquette à Willy : il la dessine ici, un cadre par écran ou par variante.

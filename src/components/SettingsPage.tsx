@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
+import { patched, type Patch } from "../patch";
 import { themeChoice, setThemeChoice, type ThemeChoice } from "../theme";
 import { useConfirm } from "./Confirm";
 import { Check, Cross } from "./icons";
@@ -107,7 +108,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     return () => clearTimeout(timer);
   }, [saved]);
 
-  const patch = (p: Partial<Settings>) => change((cur) => ({ ...cur, ...p }));
+  const patch = (p: Patch<Settings>) => change((cur) => patched(cur, p));
   const setRole = (name: RoleName, p: Partial<Role>) =>
     change((cur) => ({ ...cur, roles: { ...cur.roles, [name]: { ...cur.roles[name], ...p } } }));
 

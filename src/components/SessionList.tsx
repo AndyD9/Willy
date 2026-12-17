@@ -107,36 +107,32 @@ function SessionRow({ s, rows, depth }: { s: Session; rows: SessionRows; depth: 
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      aria-current={active ? "page" : undefined}
       title={`${s.title}\n${about.join(" · ")}\nDouble-clic pour renommer`}
       className={`nav group/row h-8 gap-2 pr-1 cursor-default ${INDENT[depth]} ${active ? "" : "text-muted hover:text-fg"}`}
       onClick={() => rows.onSelect(s)}
       onDoubleClick={() => rows.onStartRename(s.id)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          rows.onSelect(s);
-        }
-      }}
     >
       <span className="flex size-4 shrink-0 text-faint">{icon}</span>
       {rows.renaming === s.id ? (
         <RenameInput s={s} onRename={rows.onRename} />
       ) : (
-        <span className={`flex-1 min-w-0 truncate ${!active && rows.unread.has(s.id) ? "font-semibold text-fg" : ""}`}>{s.title}</span>
+        // Toute la ligne se clique à la souris ; au clavier, c'est le titre.
+        <button
+          aria-current={active ? "page" : undefined}
+          className={`flex-1 min-w-0 text-left truncate cursor-default rounded-sm ${!active && rows.unread.has(s.id) ? "font-semibold text-fg" : ""}`}
+        >
+          {s.title}
+        </button>
       )}
-      <Activity list={[s]} rows={rows} className="pr-2 group-hover/row:hidden group-focus-visible/row:hidden group-has-[:focus-visible]/row:hidden" />
+      <Activity list={[s]} rows={rows} className="pr-2 group-hover/row:hidden group-has-[:focus-visible]/row:hidden" />
       <button
         title="Supprimer la session"
         aria-label={`Supprimer « ${s.title} »`}
-        className="btn-icon btn-icon-sm hidden group-hover/row:inline-flex group-focus-visible/row:inline-flex group-has-[:focus-visible]/row:inline-flex hover:text-bad"
+        className="btn-icon btn-icon-sm hidden group-hover/row:inline-flex group-has-[:focus-visible]/row:inline-flex hover:text-bad"
         onClick={(e) => {
           e.stopPropagation();
           rows.onDelete(s);
         }}
-        onKeyDown={(e) => e.stopPropagation()}
       >
         <Trash />
       </button>

@@ -86,30 +86,71 @@ pub fn shell_command(command: &str) -> tokio::process::Command {
     }
 }
 
+/// Ce que Willy garde du début et de la fin d'une sortie : une commande bavarde ne remplit pas sa mémoire.
+const KEPT: usize = 512 * 1024;
+
+/// Arrête la commande et tout ce qu'elle a lancé si elle n'est pas arrivée au bout.
+struct Running(Option<u32>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            crate::servers::kill_tree(pid, true);
+        }
+    }
+}
+
 pub(super) async fn bash(args: &Value, root: &Path, cancel: &CancellationToken) -> Result<String> {
     let command = str_arg(args, "command")?;
     let secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
-    let child = shell_command(command)
+    let mut shell = shell_command(command);
+    crate::servers::isolate(&mut shell);
+    let mut child = shell
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
-    let output = tokio::select! {
+    let mut running = Running(child.id());
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let all = async { tokio::join!(read_ends(stdout), read_ends(stderr), child.wait()) };
+    let (mut out, err, status) = tokio::select! {
         _ = cancel.cancelled() => bail!("interrompu"),
         _ = tokio::time::sleep(Duration::from_secs(secs)) => bail!("délai de {secs} s dépassé, commande arrêtée"),
-        o = child.wait_with_output() => o?,
+        all = all => all,
     };
-    let mut out = String::from_utf8_lossy(&output.stdout).to_string();
-    let err = String::from_utf8_lossy(&output.stderr);
+    // Ce qu'elle laisse exprès derrière elle (`… &`, sortie redirigée) continue.
+    running.0 = None;
     if !err.trim().is_empty() {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
         out.push_str(&err);
     }
-    Ok(command_report(&out, output.status.code()))
+    Ok(command_report(&out, status?.code()))
+}
+
+/// Lit une sortie jusqu'au bout, et n'en garde que le début et la fin si elle est énorme.
+async fn read_ends(from: Option<impl tokio::io::AsyncRead + Unpin>) -> String {
+    use tokio::io::AsyncReadExt;
+    let Some(mut from) = from else { return String::new() };
+    let (mut head, mut tail, mut lost) = (Vec::new(), Vec::new(), 0);
+    let mut chunk = vec![0; 16 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut chunk).await {
+        let room = (KEPT - head.len()).min(n);
+        head.extend_from_slice(&chunk[..room]);
+        tail.extend_from_slice(&chunk[room..n]);
+        if tail.len() > 2 * KEPT {
+            lost += tail.len() - KEPT;
+            tail.drain(..tail.len() - KEPT);
+        }
+    }
+    if lost > 0 {
+        head.extend_from_slice(format!("\n… [{lost} octets coupés] …\n").as_bytes());
+    }
+    head.extend_from_slice(&tail);
+    String::from_utf8_lossy(&head).into_owned()
 }
 
 /// Ce que `bash` rend au modèle : la sortie (coupée si elle est longue) et le code de sortie,
@@ -118,4 +159,31 @@ pub fn command_report(out: &str, code: Option<i32>) -> String {
     let code = code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
     let out = if out.trim().is_empty() { "(aucune sortie)" } else { out.trim_end() };
     format!("{}\n[code de sortie : {code}]", clip(out, 10_000))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    async fn run(command: &str, secs: u64) -> Result<String> {
+        bash(&json!({ "command": command, "timeout_secs": secs }), &std::env::temp_dir(), &CancellationToken::new()).await
+    }
+
+    /// Le délai passé, ce que la commande a lancé s'arrête aussi.
+    #[tokio::test]
+    async fn a_command_stopped_takes_its_children_with_it() {
+        let file = std::env::temp_dir().join(format!("willy-bash-{}", uuid::Uuid::new_v4()));
+        let late = format!("(sleep 2; echo tard > '{}') & wait", file.display());
+        assert!(run(&late, 1).await.unwrap_err().to_string().contains("délai de 1 s"));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_huge_output_keeps_its_two_ends() {
+        let text = read_ends(Some(&[&b"debut"[..], &vec![b'x'; 4 * KEPT], b"fin"].concat()[..])).await;
+        assert!(text.starts_with("debut") && text.ends_with("fin") && text.contains("octets coupés") && text.len() < 4 * KEPT);
+        let said = run("echo un; echo deux >&2; exit 3", 10).await.unwrap();
+        assert_eq!(said, "un\ndeux\n[code de sortie : 3]");
+    }
 }

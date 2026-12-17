@@ -20,6 +20,9 @@ pub(super) struct Entry {
 #[derive(Default)]
 pub struct Manager {
     entries: tokio::sync::Mutex<HashMap<String, Entry>>,
+    /// Tenu par dossier pendant que ses serveurs démarrent : un seul démarrage à la fois pour un projet,
+    /// sans faire attendre les autres.
+    starts: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     auth: Arc<AuthStore>,
     /// La connexion en cours dans le navigateur, pour pouvoir l'annuler.
     login: Mutex<Option<tokio_util::sync::CancellationToken>>,
@@ -39,6 +42,8 @@ impl Manager {
     /// Lance les serveurs configurés pour ce projet (s'ils ne tournent pas déjà) et renvoie
     /// leurs outils, avec les erreurs à signaler.
     pub async fn tools_for(&self, root: &Path) -> (Vec<McpTool>, Vec<String>) {
+        let start = self.starts.lock().unwrap().entry(root.to_path_buf()).or_default().clone();
+        let _start = start.lock().await;
         let (servers, mut errors) = configured(root);
         let mut entries = self.entries.lock().await;
         // Les serveurs retirés de la configuration sont arrêtés.
@@ -78,25 +83,32 @@ impl Manager {
                 }
                 e.config = s.config.clone();
                 e.client = None;
+                e.tools.clear();
                 e.error = None;
                 e.needs_auth = None;
                 starting.push((k, s.clone(), e.log.clone()));
             }
         }
+        // Rien n'est tenu pendant ce temps : les serveurs déjà prêts répondent aux autres sessions.
+        drop(entries);
         // Démarrage en parallèle : un serveur lent ne retarde pas les autres.
         let auth = &self.auth;
         let started = futures_util::future::join_all(starting.into_iter().map(|(k, s, log)| async move {
             let r = async {
                 let client = Client::spawn(&s.config, root, log, auth.clone()).await?;
-                let tools = client.list_tools().await?;
+                let tools = tokio::time::timeout(START_TIMEOUT, client.list_tools())
+                    .await
+                    .map_err(|_| anyhow!("le serveur n'a pas donné ses outils en {} s", START_TIMEOUT.as_secs()))??;
                 Ok::<_, anyhow::Error>((client, tools))
             }
             .await;
             (k, s, r)
         }))
         .await;
+        let mut entries = self.entries.lock().await;
         for (k, s, r) in started {
-            let e = entries.get_mut(&k).unwrap();
+            // Retiré ou reconnecté pendant qu'il démarrait : il repartira de zéro au prochain tour.
+            let Some(e) = entries.get_mut(&k).filter(|e| e.config == s.config) else { continue };
             match r {
                 Ok((client, raw)) => {
                     e.tools = raw
@@ -129,7 +141,7 @@ impl Manager {
         }
         let mut tools = Vec::new();
         for s in &servers {
-            let e = &entries[&key(root, &s.name)];
+            let Some(e) = entries.get(&key(root, &s.name)) else { continue };
             if let Some(err) = &e.error {
                 errors.push(format!("{} : {err}", s.name));
             }

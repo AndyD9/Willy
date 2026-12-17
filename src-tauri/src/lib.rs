@@ -15,6 +15,7 @@ mod feed;
 mod headless;
 mod images;
 mod index;
+mod json_file;
 mod llm;
 mod loopguard;
 mod machine;
@@ -31,6 +32,8 @@ mod servers;
 mod skills;
 #[cfg(test)]
 mod mock_llm;
+#[cfg(test)]
+mod testing;
 mod state;
 mod store;
 mod supervise;
@@ -75,6 +78,12 @@ pub fn run_cli(args: &[String]) -> i32 {
 /// `willy mcp` : le serveur de pilotage en stdio (voir supervise/bridge.rs).
 pub fn run_mcp() -> i32 {
     supervise::bridge::main()
+}
+
+/// `willy pdf-text <fichier>` : lit un PDF pour l'app qui l'a lancé (voir index/extract.rs).
+pub const PDF_COMMAND: &str = index::PDF_COMMAND;
+pub fn run_pdf(path: &str) -> i32 {
+    index::print_pdf(std::path::Path::new(path))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

@@ -60,19 +60,35 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     return () => window.removeEventListener("focus", onFocus);
   }, []);
 
+  /** Compte les sessions demandées : celle qui finit de se lire après un autre clic ne prend pas sa place. */
+  const asked = useRef(0);
+
+  /** Ouvre la session ; faux si elle n'a pas pu l'être, ou si une autre a été demandée entre-temps. */
   async function selectSession(s: Session) {
-    await threads.open(s.id);
+    const turn = ++asked.current;
+    try {
+      await threads.open(s.id);
+    } catch (e) {
+      if (turn === asked.current) showError(`Impossible d'ouvrir « ${s.title} »`, e);
+      return false;
+    }
+    if (turn !== asked.current) return false;
     if (s.id !== active?.id) onSwitch();
     setUnread((u) => (u.has(s.id) ? new Set([...u].filter((x) => x !== s.id)) : u));
     setActive(s);
+    return true;
   }
 
   async function addProject() {
     const dir = await open({ directory: true, multiple: false });
     if (!dir || Array.isArray(dir)) return;
-    const p = await api.addProject(dir);
-    setProjects(await api.listProjects());
-    await newSession(p.id);
+    try {
+      const p = await api.addProject(dir);
+      setProjects(await api.listProjects());
+      await newSession(p.id);
+    } catch (e) {
+      showError("Impossible d'ajouter ce dossier", e);
+    }
   }
 
   async function removeProject(p: Project) {
@@ -83,9 +99,26 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
       danger: true,
     });
     if (!ok) return;
-    await api.removeProject(p.id);
-    setProjects(await api.listProjects());
-    if (active?.project_id === p.id) setActive(null);
+    try {
+      await api.removeProject(p.id);
+      setProjects(await api.listProjects());
+    } catch (e) {
+      showError(`Impossible de retirer « ${p.name} »`, e);
+      return;
+    }
+    const gone = sessionsRef.current[p.id] ?? [];
+    gone.forEach(forget);
+    setUnread((u) => new Set([...u].filter((id) => !gone.some((s) => s.id === id))));
+    setSessions(({ [p.id]: _, ...rest }) => rest);
+    if (activeRef.current?.project_id === p.id) setActive(null);
+  }
+
+  /** Ce que la fenêtre gardait d'une session supprimée. */
+  function forget(s: Session) {
+    // Les terminaux sont chargés à la demande (src/lazy.tsx) : leur module vient avec eux.
+    void import("../components/TerminalPanel").then((m) => m.disposeTerminal(s.id));
+    void import("../components/AgentTerminal").then((m) => m.disposeAgentTerminal(s.id));
+    views.current.delete(s.id);
   }
 
   /** `lead` : qui la mène, au lieu du bot par défaut. */
@@ -100,6 +133,7 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     }
     views.current.set(s.id, emptyView());
     await refreshSessions(projectId);
+    asked.current++;
     onSwitch();
     setActive(s);
     return s;
@@ -125,7 +159,12 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
       danger: true,
     });
     if (!ok) return;
-    await dropSession(room);
+    try {
+      await dropSession(room);
+    } catch (e) {
+      showError("Impossible de vider le salon", e);
+      return;
+    }
     const fresh = await roomOf(room.project_id);
     if (!fresh) return;
     // Le superviseur garde son rôle, s'il est encore là.
@@ -146,16 +185,13 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
       danger: true,
     });
     if (!ok) return;
-    await dropSession(s);
+    await dropSession(s).catch((e) => showError("Impossible de supprimer la session", e));
   }
 
   /** Supprime la session sans poser de question. */
   async function dropSession(s: Session) {
-    // Les terminaux sont chargés à la demande (src/lazy.tsx) : leur module vient avec eux.
-    void import("../components/TerminalPanel").then((m) => m.disposeTerminal(s.id));
-    void import("../components/AgentTerminal").then((m) => m.disposeAgentTerminal(s.id));
     await api.deleteSession(s.id);
-    views.current.delete(s.id);
+    forget(s);
     if (activeRef.current?.id === s.id) setActive(null);
     await refreshSessions(s.project_id);
   }

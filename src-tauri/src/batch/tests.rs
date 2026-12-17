@@ -103,8 +103,7 @@ async fn a_request_goes_to_each_bot_in_its_own_worktree() {
     .await;
     let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
     settings.permission_mode = "full".into();
-    let tools = std::env::temp_dir().join(format!("willy-test-cli-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&tools).unwrap();
+    let tools = crate::testing::temp_dir();
     let cli = fake_cli(&tools);
     settings.bots.push(crate::bots::Bot::for_agent(&cli));
     settings.agents.push(cli);

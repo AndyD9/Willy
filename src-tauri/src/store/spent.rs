@@ -61,8 +61,7 @@ mod tests {
 
     #[test]
     fn calls_add_up_by_bot_and_model_and_leave_with_the_session() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();

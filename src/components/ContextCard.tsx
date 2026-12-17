@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ContextUsage, Spent } from "../api";
 import { formatTokens } from "../appHelpers";
+import { since } from "../time";
 import { Shrink } from "./icons";
 
 /** Une décimale toujours : la carte montre la part qui grandit. */
@@ -14,11 +15,6 @@ const PARTS: { key: keyof Pick<ContextUsage, "messages" | "summary" | "tools" | 
   { key: "tools", label: "Outils", color: "var(--color-part-tools)" },
   { key: "system", label: "Invite système", color: "var(--color-part-system)" },
 ];
-
-function ago(t: number) {
-  const min = Math.round((Date.now() - t) / 60000);
-  return min < 1 ? "à l'instant" : min === 1 ? "il y a 1 minute" : `il y a ${min} minutes`;
-}
 
 /**
  * Le contexte de la session ouverte, en bas de la barre latérale : la part utilisée et sa jauge par
@@ -114,7 +110,7 @@ export function ContextCard({
       </div>
       <p className="pr-2 text-xs text-faint" title={`Willy résume l'historique à ${Math.round(usage.threshold * 100)} % du contexte`}>
         {before > 0 ? `Résumé automatique dans ${fmt(before)} tokens` : "Résumé au prochain appel"}
-        {lastCompaction && ` · dernier ${ago(lastCompaction)}`}
+        {lastCompaction && ` · dernier ${since(lastCompaction)}`}
       </p>
       {cost}
       {onContinue && (

@@ -44,6 +44,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   fois au plus par tour. Le relais passe par la valeur de retour de la boucle d'agent (`LoopEnd`)
   et par un paramètre (`PlanPolicy`) : `handoff` et `plan_requested` ne sont plus dans
   `SessionState`.
+- **17 décembre 2026, passe sur tout le code** : voir plus bas.
 - **Reste 14 (signature)** : c'est une décision et un coût, pas du code. Il faut un compte Apple
   Developer (99 $/an) pour signer et notariser sous macOS, et un certificat de signature de code
   pour Windows (par exemple Azure Trusted Signing, quelques euros par mois, ou un certificat OV).
@@ -56,6 +57,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 |---|---------|------|---|---|---|-------|
 | 1 | `latest.json` écrasé par la course entre les deux builds ; double déclenchement possible | Infra | 3 | 5 | 1 | **40** |
 | 2 | Aucune CI de tests : ni `cargo test`, ni clippy, ni `tsc` sur les push et PR | Infra / tests | 3 | 4 | 1 | **35** |
+| 15 | Les serveurs MCP d'un projet (`.mcp.json`) se lancent au premier message, sans demander (17 décembre 2026) | Sécurité | 2 | 4 | 2 | **24** |
 | 3 | État par session éparpillé dans 10 tables de `AppState`, jamais nettoyé | Architecture | 2 | 3 | 2 | **20** |
 | 4 | Début et fin de tour recopiés 4 fois (`run_turn`, `run_plan`, `run_compact`, `run_script`) | Code | 2 | 2 | 1 | **20** |
 | 5 | Pas de tests côté interface (`blocks.ts` est pourtant pur et facile à tester) | Tests | 2 | 3 | 2 | **20** |
@@ -68,7 +70,39 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 | 12 | 20 avertissements clippy (16 corrigeables automatiquement) | Code | 1 | 1 | 1 | **10** |
 | 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté (archivé), `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
 | 14 | Builds ni signés (Windows) ni notarisés (macOS) : alertes SmartScreen et Gatekeeper | Infra | 2 | 3 | 4 | **10** |
-| 15 | Les serveurs MCP d'un projet (`.mcp.json`) se lancent au premier message, sans demander (17 décembre 2026) | Sécurité | 2 | 4 | 2 | **24** |
+
+## Passe du 17 décembre 2026, sur tout le code
+
+Cœur en Rust, interface, téléphone, CI et dépendances, relus en entier. Tout ce qui suit est corrigé.
+
+| Élément | Type | I | R | E | Score |
+|---------|------|---|---|---|-------|
+| CI Windows rouge : les tests qui lisent les sources échouent sur des fins de ligne CRLF (`.gitattributes`) | Infra | 4 | 3 | 1 | **35** |
+| Une touche restée enfoncée accordait une demande qu'on n'avait pas lue | Sécurité | 2 | 4 | 1 | **30** |
+| Texte en cours perdu en changeant de session, et sur le téléphone à chaque demande d'accord | Interface | 4 | 2 | 1 | **30** |
+| Un PDF abîmé ferme l'app (`panic = "abort"`) : lu dans un autre processus | Code | 2 | 5 | 2 | **28** |
+| Réglages illisibles en partie : tout revenait aux valeurs d'usine, sans copie | Données | 2 | 5 | 2 | **28** |
+| Projet retiré pendant qu'un tour y travaille : le tour, ses CLI et ses connexions continuaient | Code | 2 | 5 | 2 | **28** |
+| Commande interrompue : ses processus enfants restaient en route | Code | 3 | 4 | 2 | **28** |
+| Échecs muets (ajout ou retrait d'un projet, suppression, documents, téléphone) | Interface | 3 | 2 | 1 | **25** |
+| Serveur muet au démarrage : les projets n'apparaissaient qu'après lui | Interface | 3 | 2 | 1 | **25** |
+| Réponse arrivée trop tard qui s'affiche dans une autre session (changements, canevas, serveur, réglages d'un bot) | Interface | 3 | 3 | 2 | **24** |
+| Commandes lentes sur le fil principal : la fenêtre se figeait (retour en arrière, recherche, suite) | Architecture | 3 | 3 | 2 | **24** |
+| Le contexte maximal d'un modèle Ollama abaissait pour de bon celui du serveur | Code | 3 | 3 | 2 | **24** |
+| Un connecteur lent à démarrer bloquait ceux des autres projets | Architecture | 3 | 3 | 2 | **24** |
+| Aperçu sans Tauri : 31 commandes manquantes, sans que rien ne le dise | Tests | 3 | 2 | 2 | **20** |
+| Fenêtres et menus mal tenus au clavier (Échap, Tab, flèches, nom annoncé) | Accessibilité | 2 | 2 | 2 | **16** |
+
+Restent, avec la raison :
+
+| Élément | Type | I | R | E | Score | Pourquoi pas maintenant |
+|---------|------|---|---|---|-------|-------------------------|
+| 15, connecteurs d'un projet lancés sans demander | Sécurité | 2 | 4 | 2 | **24** | Choix de produit : quand demander, et pour combien de temps |
+| Copies isolées (worktrees) gardées quand on retire leur projet | Données | 2 | 2 | 2 | **16** | Choix de produit : les effacer peut perdre du travail |
+| `rustfmt` jamais appliqué (environ 1 800 écarts) | Code | 2 | 1 | 2 | **12** | Toucherait tout le code : conflits avec la branche des bots, à faire une fois fusionnée |
+| 14, signature | Infra | 2 | 3 | 4 | **10** | Coût et compte à ouvrir |
+| `essais/liaison`, programme d'essai | Code | 1 | 1 | 1 | **10** | Sert encore à l'essai du téléphone entre deux réseaux (docs/PLAN-mobile.md) |
+| 5 dépendances indirectes plus maintenues | Dépendances | 1 | 2 | 3 | **9** | Tirées par d'autres bibliothèques ; aucune faille connue |
 
 ## Détail
 

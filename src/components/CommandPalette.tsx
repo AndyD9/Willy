@@ -20,7 +20,10 @@ export interface PaletteAction {
 interface Props {
   projects: Project[];
   sessions: Record<string, Session[]>;
+  /** La dernière session ouverte : c'est dans son dossier qu'on cherche les fichiers. */
   activeSession: string | null;
+  /** Celle qui est à l'écran, qu'il est inutile de proposer. */
+  shownSession: string | null;
   actions: PaletteAction[];
   onSelectSession: (s: Session) => void;
   /** Ouvrir dans l'éditeur un fichier de la session affichée. */
@@ -59,7 +62,7 @@ function useDeferredSearch<T>(query: string, min: number, search: ((q: string) =
 }
 
 /** ⌘K : aller à une session, ouvrir un fichier ou lancer une action, au clavier. */
-export function CommandPalette({ projects, sessions, activeSession, actions, onSelectSession, onOpenFile, onClose }: Props) {
+export function CommandPalette({ projects, sessions, activeSession, shownSession, actions, onSelectSession, onOpenFile, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -74,7 +77,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
     const names = new Map(projects.map((p) => [p.id, p.name]));
     const all = Object.values(sessions)
       .flat()
-      .filter((s) => s.id !== activeSession)
+      .filter((s) => s.id !== shownSession)
       .sort((a, b) => b.updated_at - a.updated_at);
     const found = all
       .filter((s) => matches(query, s.title, names.get(s.project_id) ?? "", s.branch ?? ""))
@@ -103,7 +106,7 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
     const A = tag(acts, "Actions");
     // Sans recherche : les actions d'abord, puis les sessions récentes.
     return query.trim() ? [...S, ...A, ...tag(toEdit, "Fichiers"), ...tag(inText, "Passages")] : [...A, ...S];
-  }, [query, projects, sessions, activeSession, actions, hits, files]);
+  }, [query, projects, sessions, shownSession, actions, hits, files]);
 
   useEffect(() => setSelected(0), [query]);
   useEffect(() => {
@@ -135,6 +138,10 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Chercher une session, un fichier, un passage ou une action…"
             aria-label="Chercher une session, un fichier, un passage ou une action"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette"
+            aria-activedescendant={items.length > 0 ? `palette-${selected}` : undefined}
             className="flex-1 bg-transparent outline-none focus-visible:shadow-none focus-visible:outline-none text-base placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
@@ -154,12 +161,13 @@ export function CommandPalette({ projects, sessions, activeSession, actions, onS
           />
           <Kbd className="h-6">Échap</Kbd>
         </div>
-        <div ref={list} role="listbox" className="overflow-y-auto p-2">
+        <div ref={list} id="palette" role="listbox" aria-label="Résultats" className="overflow-y-auto p-2">
           {items.length === 0 && <div className="px-3 py-3 text-sm text-faint">Aucun résultat.</div>}
           {items.map((it, i) => (
             <div key={it.id}>
               {it.group && it.group !== items[i - 1]?.group && <div className="label px-3 pt-3 pb-2">{it.group}</div>}
               <button
+                id={`palette-${i}`}
                 data-index={i}
                 onMouseEnter={() => setSelected(i)}
                 onClick={() => run(i)}

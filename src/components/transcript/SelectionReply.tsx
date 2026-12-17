@@ -46,17 +46,17 @@ export function SelectionReply({ onQuote, onPin }: { onQuote: (text: string) => 
   };
   return (
     <div
-      className="fixed z-30 flex -translate-x-1/2 -translate-y-full -mt-2 bg-raised shadow-2xl"
+      className="fixed z-30 flex -translate-x-1/2 -translate-y-full -mt-2 menu p-1"
       style={{ left: at.x, top: at.y }}
       // La sélection doit survivre au clic.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <button className="btn btn-sm text-fg" title="Citer ce passage dans ton prochain message" onClick={run(onQuote)}>
+      <button className="btn btn-sm btn-ghost text-fg" title="Citer ce passage dans ton prochain message" onClick={run(onQuote)}>
         <Quote className="size-3" /> Citer
       </button>
       {onPin && (
         <button
-          className="btn btn-sm text-fg -ml-px"
+          className="btn btn-sm btn-ghost text-fg"
           title="Garder ce passage mot pour mot dans chaque résumé du contexte"
           onClick={run(onPin)}
         >

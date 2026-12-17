@@ -2,7 +2,7 @@
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { ASSISTANT_PROJECT, type AgentInfo, type AgentStatus, type Bot, type FileChange, type Outcome, type PermissionMode, type Session } from "./api";
 import { botOf, leadName } from "./bots";
-import { hasPendingPermission, type Block, type SessionView } from "./blocks";
+import { hasPendingPermission, STOPPED, STOPPED_LINE, type Block, type SessionView } from "./blocks";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
@@ -49,7 +49,7 @@ export function turnEnded(who: string, outcome: Outcome) {
 export function turnSummary(blocks: Block[]) {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i];
-    if (b.kind === "error") return `Erreur : ${b.message}`;
+    if (b.kind === "error") return b.message === STOPPED ? STOPPED_LINE : `Erreur : ${b.message}`;
     if (b.kind === "assistant" && b.text.trim()) {
       const line = b.text.trim().split("\n")[0].replace(/[#*`_>]/g, "").trim();
       return line.length > 140 ? line.slice(0, 140) + "…" : line;

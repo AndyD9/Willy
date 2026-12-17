@@ -325,8 +325,7 @@ mod tests {
 
     async fn run(script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static, slash_plan: bool) -> Run {
         let mock = MockLlm::start(script).await;
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let session = store.create_session(&project.id).unwrap();
@@ -530,8 +529,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn slash_plan_against_local_server() {
-        let dir = std::env::temp_dir().join(format!("willy-live-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let session = store.create_session(&project.id).unwrap();

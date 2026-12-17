@@ -29,6 +29,8 @@ const byId = new Map<string, TermEntry>();
  */
 const early = new Map<string, Uint8Array[]>();
 const EARLY_TERMINALS = 8;
+/** Terminaux finis avant que l'interface connaisse leur id, pour la même raison. */
+const ended = new Set<string>();
 
 export function decode(b64: string) {
   const bin = atob(b64);
@@ -47,13 +49,19 @@ follow<{ id: string; data: string }>("term", ({ id, data: b64 }) => {
   early.set(id, [data]);
 });
 follow("term-exit", (id) => {
-  early.delete(id);
   const e = byId.get(id);
-  if (!e) return;
+  if (e) return exit(e, id);
+  if (ended.size >= EARLY_TERMINALS) ended.delete(ended.values().next().value!);
+  ended.add(id);
+});
+
+function exit(e: TermEntry, id: string) {
   byId.delete(id);
+  // Relancé entre-temps : c'est un autre programme.
+  if (e.id !== id) return;
   e.id = null;
   e.onExit();
-});
+}
 
 /** Couleur du thème (index.css), pour que le terminal suive les mêmes tokens. */
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
@@ -113,6 +121,8 @@ export function bind(e: TermEntry, id: string) {
   byId.set(id, e);
   for (const data of early.get(id) ?? []) e.term.write(data);
   early.delete(id);
+  // Une fois que celui qui l'ouvre a noté qu'il tourne.
+  if (ended.delete(id)) setTimeout(() => exit(e, id));
 }
 
 /** Arrête le programme du terminal, sans toucher à ce qui est affiché. */

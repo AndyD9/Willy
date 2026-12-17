@@ -17,8 +17,9 @@ use std::sync::{Arc, OnceLock};
 use tauri::AppHandle;
 
 const TITLE: &str = "Machine de Willy";
-/// Taille de la fenêtre à l'ouverture : l'écran de la machine (1440×900) aux quatre cinquièmes.
-const OPEN_SIZE: (f64, f64) = (1152.0, 720.0);
+/// L'écran de la machine, et la taille de la fenêtre à l'ouverture : les quatre cinquièmes.
+const SCREEN: (f64, f64) = (super::SCREEN.0 as f64, super::SCREEN.1 as f64);
+const OPEN_SIZE: (f64, f64) = (SCREEN.0 * 0.8, SCREEN.1 * 0.8);
 
 struct Hooks {
     app: AppHandle,
@@ -98,7 +99,7 @@ fn create(mtm: MainThreadMarker) -> Window {
         // Gardée pour être rouverte : fermer la fenêtre la cache seulement.
         window.setReleasedWhenClosed(false);
         window.setContentView(Some(&content));
-        window.setContentAspectRatio(NSSize::new(1440.0, 900.0));
+        window.setContentAspectRatio(NSSize::new(SCREEN.0, SCREEN.1));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.setFrameAutosaveName(&NSString::from_str("WillyMachineScreen"));
     }

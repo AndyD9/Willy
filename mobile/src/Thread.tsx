@@ -1,7 +1,7 @@
 // Le fil : tes messages, les réponses, et les étapes repliées sur une ligne.
 import { useState, type ReactNode } from "react";
 import type { Bot, Proposal } from "../../src/api";
-import { groupBlocks, proposedBy, readReport, type Activity, type Block, type SessionView, type ToolBlock } from "../../src/blocks";
+import { groupBlocks, originLabel, proposedBy, readReport, STOPPED, STOPPED_LINE, type Activity, type Block, type SessionView, type ToolBlock } from "../../src/blocks";
 import { Chevron, Clock } from "../../src/components/icons";
 import { Markdown } from "../../src/components/transcript/Markdown";
 import { splitBrief, splitTurn, toolsLabel } from "../../src/components/transcript/steps";
@@ -89,7 +89,7 @@ function Who({ bot }: { bot: Pick<Bot, "name" | "color" | "icon"> }) {
 function Mine({ text, from, note, images = [], load }: { text: string; from?: string; note?: string; images?: string[]; load?: (name: string) => Promise<ArrayBuffer> }) {
   return (
     <div className="flex flex-col items-end gap-1 self-end max-w-[85%]">
-      {from && <span className="text-xs text-muted">{from === "reveil" ? "Réveil programmé" : from}</span>}
+      {from && <span className="text-xs text-muted">{originLabel(from)}</span>}
       <div className="rounded-lg bg-raised px-4 py-3 whitespace-pre-wrap wrap-anywhere selectable">{text}</div>
       {load && images.map((name) => <Picture key={name} name={name} load={load} />)}
       {note && (
@@ -102,15 +102,12 @@ function Mine({ text, from, note, images = [], load }: { text: string; from?: st
   );
 }
 
-/** Ce que dit le cœur d'un tour arrêté (src-tauri/src/agent/mod.rs). */
-const STOPPED = "Interrompu.";
-
 /** Comment un tour a mal fini. Un arrêt voulu est neutre ; un échec est rouge. */
 function Ending({ message }: { message: string }) {
   const stopped = message === STOPPED;
   return (
     <p className={`rounded-md px-4 py-3 text-sm wrap-anywhere selectable ${stopped ? "bg-raised text-muted" : "bg-bad-soft text-bad"}`}>
-      {stopped ? "Arrêté. Le travail déjà fait est gardé." : message}
+      {stopped ? STOPPED_LINE : message}
     </p>
   );
 }

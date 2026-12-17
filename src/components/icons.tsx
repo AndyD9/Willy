@@ -53,12 +53,6 @@ export const Room = (p: P) => (
     <path d="M2 3h8v5.5H5.5L3.5 10.5v-2H2zM12 6h2v5.5h-1.5v2l-2-2H7V10.5" />
   </Svg>
 );
-/** Chevrons de code « </> ». */
-export const Code = (p: P) => (
-  <Svg {...p}>
-    <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10" />
-  </Svg>
-);
 export const Gear = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="2" />

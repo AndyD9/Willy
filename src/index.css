@@ -223,7 +223,7 @@ select {
   :focus-visible {
     outline: 1px solid var(--color-accent);
     outline-offset: 1px;
-    box-shadow: 0 0 0 0.25rem rgb(250 204 21 / 0.25);
+    box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--color-accent) 25%, transparent);
   }
   textarea:focus-visible,
   input:focus-visible,
@@ -431,7 +431,8 @@ select {
   .nav {
     @apply flex items-center gap-3 w-full h-10 px-3 rounded-md text-sm text-fg text-left hover:bg-fg/4;
   }
-  .nav[aria-current="page"] {
+  .nav[aria-current="page"],
+  .nav:has(> [aria-current="page"]) {
     @apply bg-fg/7 font-semibold;
   }
   /* Choix en piste : quelques options côte à côte, la choisie en relief. 40px de haut en tout. */

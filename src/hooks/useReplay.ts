@@ -19,7 +19,7 @@ interface Options {
   rewindAndSend: (sessionId: string, replacement: undefined, from: { block: UserBlock; back: number; restore: boolean }) => Promise<void>;
   sendTo: (sessionId: string, text: string, attachments: string[]) => Promise<void>;
   refreshSessions: (projectId: string) => Promise<void>;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   showError: (title: string, e: unknown) => Promise<void>;
   /** La conversation va reprendre plus haut : une modification en cours n'a plus de message à viser. */
   onRewind: () => void;

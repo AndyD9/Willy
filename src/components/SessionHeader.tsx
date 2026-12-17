@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
+import { useMenuKeys } from "../hooks/useMenuKeys";
 import type { Changes, Project, Session } from "../api";
 import { changeTotals } from "../diff";
 import { since } from "../time";
@@ -47,7 +48,9 @@ type Item = (icon: ReactNode, label: string, run: () => void, on?: boolean) => R
 export function HeaderMenu({ children }: { children: (item: Item) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   useDismiss(open, box, () => setOpen(false));
+  useMenuKeys(open, menu);
   const item: Item = (icon, label, run, on) => (
     <button
       role={on === undefined ? "menuitem" : "menuitemcheckbox"}
@@ -69,7 +72,7 @@ export function HeaderMenu({ children }: { children: (item: Item) => ReactNode }
         <More />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
+        <div ref={menu} role="menu" className="absolute right-0 top-12 z-40 w-64 menu p-1">
           {children(item)}
         </div>
       )}

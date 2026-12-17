@@ -415,7 +415,10 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, cue: Cue) -> Result<()> {
     let opening = super::open(ctx, cue)?;
     let connections = &ctx.state.connections;
     // Le clavier a changé de main : la conversation est rouverte avec les outils qui vont avec.
-    let shared = connections.ready(ctx, agent, |conn| conn.mode.as_deref() == Some(rights(ctx)), open(ctx, agent)).await?;
+    // La fiche du bot aussi : ses consignes se donnent à l'ouverture.
+    let introduction = ctx.settings.known_bot(&ctx.bot)?.introduction();
+    let fits = |conn: &Connection| conn.mode.as_deref() == Some(rights(ctx)) && conn.introduction == introduction;
+    let shared = connections.ready(ctx, agent, fits, open(ctx, agent)).await?;
     let mut conn = shared.lock().await;
 
     // Ce qu'il a manqué : la suite de la conversation menée sans lui, ou toute la conversation s'il a
@@ -426,6 +429,7 @@ async fn turn(ctx: &Ctx, agent: &ExternalAgent, cue: Cue) -> Result<()> {
         super::relay::announce(ctx, relay);
     }
     let outcome = converse(ctx, agent, &mut conn, &prompt, opening.said).await;
+    connections.rest(ctx, &mut conn);
     if !conn.alive() {
         connections.close(&ctx.session_id, Some(&ctx.bot));
     }
@@ -453,20 +457,17 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
     let mut turn_id: Option<String> = None;
     let mut stop_by = None;
     let mut stopping = false;
-    let ended = loop {
-        let message = match conn.hear(ctx, &mut stop_by).await {
-            Ok(message) => message,
-            Err(e) => break Err(e),
-        };
-        if let Some(message) = message {
+    // Quoi qu'il arrive en route, `finish` garde ensuite ce qui a été affiché.
+    let answered = async { loop {
+        if let Some(message) = conn.hear(ctx, &mut stop_by).await? {
             let params = &message["params"];
             if let Some(result) = response_to(&message, asked) {
                 match result {
                     Ok(started) => turn_id = started["turn"]["id"].as_str().map(String::from),
-                    Err(e) => break Err(anyhow!("{} s'est arrêté sur une erreur : {e:#}", agent.name)),
+                    Err(e) => bail!("{} s'est arrêté sur une erreur : {e:#}", agent.name),
                 }
             } else if message["method"] == "turn/completed" && params["threadId"] == thread.as_str() {
-                break Ok(params["turn"].clone());
+                return Ok(params["turn"].clone());
             } else if message["id"].is_null() {
                 apply(ctx, translator.read(message["method"].as_str().unwrap_or_default(), params))?;
             } else if message["method"].is_string() {
@@ -480,12 +481,14 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
             stopping = true;
             let _ = conn.call("turn/interrupt", json!({ "threadId": thread, "turnId": turn_id })).await;
         }
-    };
-    apply(ctx, translator.finish())?;
+    } };
+    let ended: Result<Value> = answered.await;
+    let finished = apply(ctx, translator.finish());
     if ctx.cancel.is_cancelled() {
         bail!("interrompu");
     }
     let ended = ended?;
+    finished?;
     match ended["status"].as_str() {
         Some("interrupted") => bail!("interrompu"),
         Some("failed") => bail!(failure(agent, &ended["error"], model.as_deref(), &conn.models)),

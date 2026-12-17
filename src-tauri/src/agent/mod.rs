@@ -265,7 +265,7 @@ async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
     }
     // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
     let skills = if origin.is_none() && !assistant && text.trim_start().starts_with('/') {
-        crate::skills::list(&project_root(ctx))
+        crate::skills::list(&own_project_root(ctx))
     } else {
         Vec::new()
     };
@@ -361,22 +361,26 @@ pub fn files_changed(ctx: &Ctx) -> Vec<String> {
 
 /// Dossier du projet de la session (les serveurs MCP y tournent et ses skills y sont lus, même
 /// pour un worktree).
-fn project_root(ctx: &Ctx) -> PathBuf {
-    ctx.state
-        .store
-        .session(&ctx.session_id)
-        .and_then(|s| ctx.state.store.project(&s.project_id))
-        .map(|p| PathBuf::from(p.path))
-        .unwrap_or_else(|_| ctx.root.clone())
+fn project_root(state: &AppState, session_id: &str) -> Option<PathBuf> {
+    let session = state.store.session(session_id).ok()?;
+    state.store.project(&session.project_id).ok().map(|p| PathBuf::from(p.path))
+}
+
+fn own_project_root(ctx: &Ctx) -> PathBuf {
+    project_root(&ctx.state, &ctx.session_id).unwrap_or_else(|| ctx.root.clone())
 }
 
 /// Au début d'un tour : lance les serveurs MCP du projet et lit ses skills, et retient les deux
 /// pour la session. La boucle d'agent et les sous-agents s'en servent sans relire le disque.
 async fn load_extensions(ctx: &Ctx) {
-    let root = project_root(ctx);
+    let root = own_project_root(ctx);
     let skills = crate::skills::list(&root);
     ctx.state.session(&ctx.session_id, |s| s.skills = skills);
-    let (tools, errors) = ctx.state.mcp.tools_for(&root).await;
+    let (tools, errors) = tokio::select! {
+        started = ctx.state.mcp.tools_for(&root) => started,
+        // Le tour s'arrête à l'appel suivant au modèle.
+        _ = ctx.cancel.cancelled() => return,
+    };
     for e in errors {
         if ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(e.to_string())) {
             ctx.emit(None, AgentEvent::Notice { message: format!("Serveur MCP indisponible : {e}") });
@@ -389,15 +393,19 @@ fn skills(ctx: &Ctx) -> Vec<crate::skills::Skill> {
     ctx.state.session(&ctx.session_id, |s| s.skills.clone())
 }
 
-fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
-    ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
+fn mcp_tools(state: &AppState, session_id: &str) -> Vec<crate::mcp::McpTool> {
+    state.session(session_id, |s| s.mcp_tools.clone())
 }
 
 /// Ajoute ce qui dépend du poste et du projet : les serveurs, le canevas de design, le navigateur intégré s'il y a un
 /// navigateur à piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search`
 /// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur, et seulement les outils MCP
 /// sans effet.
-pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+pub(crate) fn with_extensions(ctx: &Ctx, specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+    extended(specs, &skills(ctx), mcp_tools(&ctx.state, &ctx.session_id), read_only)
+}
+
+fn extended(mut specs: Vec<Value>, skills: &[crate::skills::Skill], mcp: Vec<crate::mcp::McpTool>, read_only: bool) -> Vec<Value> {
     if !read_only {
         specs.extend(crate::servers::specs());
         specs.extend(crate::canvas::specs(crate::browser::available()));
@@ -405,8 +413,8 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
     if !read_only && crate::browser::available() {
         specs.extend(crate::browser::specs());
     }
-    specs.extend(crate::skills::spec(&skills(ctx)));
-    let tools: Vec<_> = mcp_tools(ctx).into_iter().filter(|t| !read_only || t.read_only).collect();
+    specs.extend(crate::skills::spec(skills));
+    let tools: Vec<_> = mcp.into_iter().filter(|t| !read_only || t.read_only).collect();
     specs.extend(crate::mcp::specs_for(&tools));
     specs
 }

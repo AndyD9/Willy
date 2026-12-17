@@ -217,10 +217,34 @@ pub struct Endpoint {
 }
 
 impl Settings {
+    /// Ce qui se lit encore de réglages refusés en bloc : un bot ou un serveur abîmé, ou écrit par une
+    /// version plus récente, n'emporte pas les autres avec lui.
+    fn salvage(v: serde_json::Value) -> Settings {
+        let reads = |key: &str, value: &serde_json::Value| serde_json::from_value::<Settings>(serde_json::json!({ key: value })).is_ok();
+        let mut kept = serde_json::Map::new();
+        for (key, mut value) in v.as_object().cloned().into_iter().flatten() {
+            if let Some(list) = value.as_array_mut() {
+                list.retain(|one| reads(&key, &serde_json::json!([one])));
+                if list.is_empty() {
+                    continue;
+                }
+            }
+            if reads(&key, &value) {
+                kept.insert(key, value);
+            }
+        }
+        serde_json::from_value(kept.into()).unwrap_or_default()
+    }
+
+    /// Les réglages enregistrés se lisent-ils en entier ? Sinon `from_json` en perd une partie.
+    pub fn reads_whole(v: &serde_json::Value) -> bool {
+        v.get("servers").is_none() || serde_json::from_value::<Settings>(v.clone()).is_ok()
+    }
+
     /// Lit les réglages enregistrés, y compris l'ancien format à un seul serveur.
     pub fn from_json(v: serde_json::Value) -> Settings {
         if v.get("servers").is_some() {
-            let mut s: Settings = serde_json::from_value(v).unwrap_or_default();
+            let mut s: Settings = serde_json::from_value(v.clone()).unwrap_or_else(|_| Settings::salvage(v));
             // Un préréglage apparu dans une version plus récente rejoint la liste enregistrée.
             for preset in crate::agents::presets() {
                 match s.agents.iter_mut().find(|a| a.id == preset.id) {

@@ -80,16 +80,16 @@ export function PhoneSection() {
               <span className="px-2 font-mono text-xl">{asking.number}</span>
             </Row>
             <Buttons>
-              <button className="btn" onClick={() => api.phoneAnswer(asking.key, false)}>
+              <button className="btn" onClick={() => api.phoneAnswer(asking.key, false).catch(fail)}>
                 Refuser
               </button>
-              <button className="btn btn-primary" onClick={() => api.phoneAnswer(asking.key, true)}>
+              <button className="btn btn-primary" onClick={() => api.phoneAnswer(asking.key, true).catch(fail)}>
                 Autoriser
               </button>
             </Buttons>
           </div>
         )}
-        {waiting && <Invitation key={waiting.link} invite={waiting} onCancel={() => api.phoneInviteCancel()} />}
+        {waiting && <Invitation key={waiting.link} invite={waiting} onCancel={() => api.phoneInviteCancel().catch(fail)} />}
         {phones.map((p) => (
           <Row
             key={p.key}

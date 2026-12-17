@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Proposal, SessionData } from "./api";
-import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, pendingPermission, proposedBy, startTurn, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
+import { applyEvent, authorOf, emptyView, fromStored, groupBlocks, originLabel, pendingPermission, proposedBy, startTurn, STOPPED, userBlocksAfter, type Block, type SessionView, type UserBlock } from "./blocks";
 
 /** Fin ordinaire d'un tour. */
 const END: AgentEvent = { type: "turn_end", outcome: "done", next: false };
@@ -362,4 +362,12 @@ describe("le salon", () => {
     expect(userBlocksAfter(live.blocks, asked)).toBe(0);
     expect(groupBlocks(live.blocks).map((g) => g.kind)).toEqual(["user", "plain"]);
   });
+});
+
+it("reconnaît ce que le cœur dit d'un arrêt et d'un réveil", () => {
+  const rust = import.meta.glob(["../src-tauri/src/agent/mod.rs", "../src-tauri/src/objectives.rs"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  expect(rust["../src-tauri/src/agent/mod.rs"]).toContain(`message: "${STOPPED}".into()`);
+  const [, wake] = /WAKE_ORIGIN: &str = "(.*)"/.exec(rust["../src-tauri/src/objectives.rs"])!;
+  expect(originLabel(wake)).toBe("Réveil programmé");
+  expect(originLabel("Claude Code")).toBe("Superviseur · Claude Code");
 });

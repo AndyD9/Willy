@@ -67,10 +67,12 @@ pub async fn sync(
     let present: std::collections::HashSet<String> = files.iter().map(|f| f.0.to_string_lossy().to_string()).collect();
     let gone: Vec<&String> = known.keys().filter(|k| !present.contains(*k)).collect();
     store.with_conn(|c| {
+        let tx = c.unchecked_transaction()?;
         for p in &gone {
-            c.execute("DELETE FROM doc_chunks WHERE project_id=?1 AND path=?2", params![project_id, p])?;
-            c.execute("DELETE FROM doc_files WHERE project_id=?1 AND path=?2", params![project_id, p])?;
+            tx.execute("DELETE FROM doc_chunks WHERE project_id=?1 AND path=?2", params![project_id, p])?;
+            tx.execute("DELETE FROM doc_files WHERE project_id=?1 AND path=?2", params![project_id, p])?;
         }
+        tx.commit()?;
         Ok(())
     })?;
 
@@ -157,10 +159,13 @@ pub async fn sync(
         }
     }
 
+    // Sans embeddings, les vecteurs déjà calculés restent : le nom de leur modèle aussi, pour les refaire
+    // si un autre est choisi plus tard.
     store.with_conn(|c| {
         c.execute(
             "INSERT INTO doc_meta(project_id, indexed_at, embed_model) VALUES(?1, ?2, ?3)
-             ON CONFLICT(project_id) DO UPDATE SET indexed_at=excluded.indexed_at, embed_model=excluded.embed_model",
+             ON CONFLICT(project_id) DO UPDATE SET indexed_at=excluded.indexed_at,
+             embed_model=coalesce(nullif(excluded.embed_model, ''), doc_meta.embed_model)",
             params![project_id, crate::clock::now_ms(), settings.endpoint(crate::types::RoleName::Embed).model],
         )?;
         Ok(())

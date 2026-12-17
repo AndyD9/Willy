@@ -14,7 +14,7 @@ interface Options {
   sendTo: (sessionId: string, text: string, attachments: string[]) => Promise<void>;
   rewindAndSend: (sessionId: string, replacement: Draft, from: { block: UserBlock; back: number; restore: boolean }) => Promise<void>;
   refreshSessions: (projectId: string) => Promise<void>;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   ask: (o: ConfirmOptions) => Promise<boolean>;
   showError: (title: string, e: unknown) => Promise<void>;
 }
@@ -76,7 +76,7 @@ export function useSending({ active, views, composer, compare, sendTo, rewindAnd
     if (back === null) return;
     composer.startEditing(block);
     // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
-    api.restorableFiles(active.id, block.text, back).then(composer.setRestorable, () => {});
+    api.restorableFiles(active.id, block.text, back).then((files) => composer.offerRestore(block, files), () => {});
   }
 
   function editLast() {

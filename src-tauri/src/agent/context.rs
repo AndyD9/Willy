@@ -11,7 +11,7 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
     let all: usize = parts.iter().sum::<usize>().max(1);
     let (total, estimated) = match total {
         Some(t) => (t, false),
-        None => ((all as f64 / 3.5) as u64, true),
+        None => ((all as f64 / compact::CHARS_PER_TOKEN) as u64, true),
     };
     let share = |c: usize| (total as f64 * c as f64 / all as f64).round() as u64;
     ContextUsage {
@@ -38,15 +38,17 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
         let (prompt, specs) = (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
         return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
     }
-    let skills = crate::skills::list(root);
-    let mut specs = match (ep.chat_only, session.room) {
+    // Les mêmes outils et skills que le tour (voir `with_extensions`) ; les outils des serveurs MCP
+    // s'ajoutent une fois ces serveurs lancés.
+    let skills = crate::skills::list(&project_root(state, session_id).unwrap_or_else(|| root.to_path_buf()));
+    let specs = match (ep.chat_only, session.room) {
         (true, _) => vec![],
-        (_, true) => tools::read_only_specs().into_iter().chain(crate::room::specs(&session, &lead)).collect(),
-        _ => tools::specs(true),
+        (_, true) => extended(tools::read_only_specs(), &skills, mcp_tools(state, session_id), true)
+            .into_iter()
+            .chain(crate::room::specs(&session, &lead))
+            .collect(),
+        _ => extended(tools::specs(true), &skills, mcp_tools(state, session_id), false),
     };
-    if !ep.chat_only {
-        specs.extend(crate::skills::spec(&skills));
-    }
     let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: !session.room });
     system.push_str(&super::prompt::others_section(settings, &session, &lead, !session.room));
     Ok(context_usage(&system, &specs, &history, None, ep.budget_window))
@@ -107,7 +109,7 @@ impl Budget {
         let fixed_chars = system.len() + specs.iter().map(|s| s.to_string().len()).sum::<usize>();
         Budget {
             window: window as f64,
-            ratio: 3.5,
+            ratio: compact::CHARS_PER_TOKEN,
             image_factor: 1.0,
             fixed_chars,
             summaries: 0,
@@ -277,21 +279,16 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
         .collect();
     for m in &messages {
         for t in &m.message.tool_calls {
-            let Ok(args) = serde_json::from_str::<Value>(&t.arguments) else { continue };
-            match t.name.as_str() {
-                "write_file" | "edit_file" => {
-                    if let Some(p) = args["path"].as_str()
-                        && !failed.contains(t.id.as_str())
-                        && !files.iter().any(|f| f == p) {
-                            files.push(p.to_string());
-                        }
-                }
-                "bash" => {
-                    if let Some(c) = args["command"].as_str() {
-                        commands.push(tools::clip(c, 200));
+            let Ok(args) = tools::parse_args(&t.arguments) else { continue };
+            if !failed.contains(t.id.as_str()) {
+                for path in tools::written_paths(&t.name, &args) {
+                    if !files.contains(&path) {
+                        files.push(path);
                     }
                 }
-                _ => {}
+            }
+            if let ("bash", Some(c)) = (t.name.as_str(), args["command"].as_str()) {
+                commands.push(tools::clip(c, 200));
             }
         }
     }

@@ -197,8 +197,11 @@ export interface ServerInfo {
   max_context: number | null;
   slots: number | null;
   kind: string | null;
-  /** Ce modèle sait appeler des outils ; null : le serveur n'en dit rien. */
+  /** Ce modèle lit les images, et sait appeler des outils ; null : le serveur n'en dit rien. */
+  vision: boolean | null;
   tools: boolean | null;
+  /** Tokens qu'il peut écrire dans une réponse, au plus. */
+  max_output: number | null;
   /** Dollars par million de tokens, si le serveur annonce ses prix. */
   price: { input: number; output: number } | null;
 }
@@ -581,7 +584,8 @@ export interface CanvasFrame {
 export interface CanvasOverview {
   /** Les cadres de la session sont servis à `<base_url>/<canevas>/<cadre>.html`. */
   base_url: string;
-  canvases: { name: string; frames: CanvasFrame[] }[];
+  /** `error` : sa description ne se lit pas, ses cadres manquent. */
+  canvases: { name: string; frames: CanvasFrame[]; error: string | null }[];
 }
 
 export const api = {

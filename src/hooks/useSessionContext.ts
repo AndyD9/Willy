@@ -9,7 +9,7 @@ interface Options {
   rerender: () => void;
   continueIn: (sessionId: string) => Promise<Session | null>;
   refreshSessions: (projectId: string) => Promise<void>;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   showError: (title: string, e: unknown) => Promise<void>;
 }
 

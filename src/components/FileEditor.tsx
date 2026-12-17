@@ -61,7 +61,8 @@ export function FileEditor({ sessionId, file, onReveal, onSaved, onClose }: Prop
       setQuestion(null);
     });
 
-  const close = () => (dirty && question !== "leave" ? setQuestion("leave") : onClose());
+  /** La croix ou Échap : rien ne se perd sans le bouton qui le dit ; à la question, on revient au texte. */
+  const close = () => (dirty ? setQuestion(question === "leave" ? null : "leave") : onClose());
 
   return (
     <Dialog

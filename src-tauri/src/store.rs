@@ -2,7 +2,6 @@ use crate::text::fold;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -21,6 +20,8 @@ pub const ASSISTANT_PROJECT: &str = "assistant";
 const UNTITLED: &str = "Nouvelle session";
 /// Pareil pour une conversation de l'Assistant.
 const UNTITLED_CHAT: &str = "Nouvelle conversation";
+/// Copie des derniers réglages qui ne se lisaient pas en entier (voir `Store::settings`).
+const UNREADABLE_SETTINGS: &str = "settings_illisibles";
 
 /// Qui a parlé en dernier dans une session.
 #[derive(Debug, PartialEq)]
@@ -33,7 +34,7 @@ pub enum LastWord {
 pub struct Store {
     conn: Mutex<Connection>,
     /// Les clés des serveurs déjà lues dans le rangement des secrets, par leur référence (voir `keys.rs`).
-    keys: Mutex<HashMap<String, String>>,
+    keys: Mutex<keys::Known>,
 }
 
 /// Un message tel qu'il est enregistré. Ceux d'avant les bots disent seulement quel agent CLI les a
@@ -73,6 +74,17 @@ fn snippet(content: &str, word: &str) -> String {
     let (start, end) = (at.saturating_sub(40), (at + 80).min(chars.len()));
     let text: String = chars[start..end].iter().collect();
     format!("{}{}{}", if start > 0 { "…" } else { "" }, text.trim(), if end < chars.len() { "…" } else { "" })
+}
+
+/// Ajoute un message à la session, qui remonte dans la liste.
+fn insert_message(c: &Connection, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
+    c.execute(
+        "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
+        params![session_id, parent, serde_json::to_string(m)?],
+    )?;
+    let id = c.last_insert_rowid();
+    c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
+    Ok(id)
 }
 
 impl Store {
@@ -125,13 +137,39 @@ impl Store {
         f(&c)
     }
 
+    /// Plusieurs écritures qui vont ensemble : toutes, ou aucune si l'app s'arrête au milieu.
+    fn together<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
+        let c = self.conn.lock().unwrap();
+        let tx = c.unchecked_transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     // ---------- réglages ----------
 
     pub fn settings(&self) -> Result<Settings> {
-        let saved = self.kv_get("settings")?;
-        let mut settings = saved.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default();
+        let mut settings = match self.kv_get("settings")? {
+            Some(saved) => {
+                let read = serde_json::from_str::<serde_json::Value>(&saved).ok();
+                if !read.as_ref().is_some_and(Settings::reads_whole) {
+                    self.set_settings_aside(&saved)?;
+                }
+                read.map(Settings::from_json).unwrap_or_default()
+            }
+            None => Settings::default(),
+        };
         self.fill_keys(&mut settings);
         Ok(settings)
+    }
+
+    /// Garde une copie de réglages qui ne se lisent pas en entier : le prochain enregistrement les remplace.
+    fn set_settings_aside(&self, saved: &str) -> Result<()> {
+        if self.kv_get(UNREADABLE_SETTINGS)?.as_deref() != Some(saved) {
+            eprintln!("une partie des réglages est illisible : copie gardée sous « {UNREADABLE_SETTINGS} » dans la base");
+            self.kv_set(UNREADABLE_SETTINGS, saved)?;
+        }
+        Ok(())
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
@@ -394,24 +432,23 @@ impl Store {
         Ok(())
     }
 
-    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
+    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines, sauf
+    /// Yolo : une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
     /// session ne change pas les autres.
-    /// Mode d'une session, et nouveau mode par défaut — sauf Yolo, qui reste propre à la session :
-    /// une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
         if mode == "yolo" {
             return self.pin_session_mode(id, mode);
         }
         let mut settings = self.settings()?;
-        {
-            let c = self.conn.lock().unwrap();
+        self.together(|c| {
             c.execute(
                 "UPDATE sessions SET permission_mode=?1 WHERE permission_mode IS NULL AND id<>?2",
                 params![settings.permission_mode, id],
             )?;
             c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
-        }
+            Ok(())
+        })?;
         settings.permission_mode = mode.into();
         self.save_settings(&settings)
     }
@@ -505,14 +542,7 @@ impl Store {
 
     /// Enregistre un message et renvoie son id.
     pub fn add_message(&self, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
-        c.execute(
-            "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
-            params![session_id, parent, serde_json::to_string(m)?],
-        )?;
-        let id = c.last_insert_rowid();
-        c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
-        Ok(id)
+        self.together(|c| insert_message(c, session_id, parent, m))
     }
 
     /// Historique de l'agent principal tel que le modèle doit le voir : s'il y a eu un
@@ -601,44 +631,55 @@ impl Store {
     /// retiré ne manque pas : l'historique se relit dans le journal, qui garde les messages qu'il
     /// couvrait.
     pub fn rewind_user(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
-        let c = self.conn.lock().unwrap();
-        let Some(m) = Self::find_user(&c, session_id, back, expected)? else { return Ok(None) };
-        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
-        // Un bot parti qui les avait vus repartira d'une conversation neuve s'il revient.
-        c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE session_id=?1 AND seen>=?2", params![session_id, m.db_id])?;
-        Ok(Some(m))
+        self.together(|c| {
+            let Some(m) = Self::find_user(c, session_id, back, expected)? else { return Ok(None) };
+            c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
+            // Un bot parti qui les avait vus repartira d'une conversation neuve s'il revient.
+            c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE session_id=?1 AND seen>=?2", params![session_id, m.db_id])?;
+            Ok(Some(m))
+        })
     }
 
     /// Le dernier résumé de la session, s'il y en a un.
     pub fn last_summary(&self, session_id: &str) -> Result<Option<String>> {
-        let mut found = None;
-        self.update_last_summary(session_id, |content| {
-            found = Some(content.to_string());
-            content.to_string()
-        })?;
-        Ok(found)
+        Ok(Self::find_summary(&self.conn.lock().unwrap(), session_id)?.map(|(_, m)| m.content))
+    }
+
+    fn find_summary(c: &Connection, session_id: &str) -> Result<Option<(i64, Message)>> {
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(m) = read_message(&body)
+                && m.is_summary == Some(true)
+            {
+                return Ok(Some((id, m)));
+            }
+        }
+        Ok(None)
     }
 
     /// Copie dans la session `to` les messages de `from` antérieurs au message `before`,
     /// sous-agents compris. Les résumés copiés continuent de couvrir les mêmes messages.
     pub fn copy_messages_before(&self, from: &str, to: &str, before: i64) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
-        let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
-        // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
-        let mut ids: Vec<(i64, i64)> = Vec::new();
-        for row in rows {
-            let (id, parent, mut body) = row?;
-            if let Ok(mut m) = read_message(&body)
-                && let Some(until) = m.summary_until
-            {
-                m.summary_until = Some(ids.iter().rev().find(|(old, _)| *old <= until).map_or(0, |(_, new)| *new));
-                body = serde_json::to_string(&m)?;
+        self.together(|c| {
+            let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
+            let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+            // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
+            let mut ids: Vec<(i64, i64)> = Vec::new();
+            for row in rows {
+                let (id, parent, mut body) = row?;
+                if let Ok(mut m) = read_message(&body)
+                    && let Some(until) = m.summary_until
+                {
+                    m.summary_until = Some(ids.iter().rev().find(|(old, _)| *old <= until).map_or(0, |(_, new)| *new));
+                    body = serde_json::to_string(&m)?;
+                }
+                c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![to, parent, body])?;
+                ids.push((id, c.last_insert_rowid()));
             }
-            c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![to, parent, body])?;
-            ids.push((id, c.last_insert_rowid()));
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Sessions dont un message (de l'utilisateur ou du modèle) contient tous les mots de `query`,
@@ -677,16 +718,9 @@ impl Store {
     /// Sans effet s'il n'y a pas encore de résumé.
     pub fn update_last_summary(&self, session_id: &str, rewrite: impl FnOnce(&str) -> String) -> Result<()> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
-        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (id, body) = row?;
-            let Ok(mut m) = read_message(&body) else { continue };
-            if m.is_summary == Some(true) {
-                m.content = rewrite(&m.content);
-                c.execute("UPDATE messages SET body=?2 WHERE id=?1", params![id, serde_json::to_string(&m)?])?;
-                break;
-            }
+        if let Some((id, mut m)) = Self::find_summary(&c, session_id)? {
+            m.content = rewrite(&m.content);
+            c.execute("UPDATE messages SET body=?2 WHERE id=?1", params![id, serde_json::to_string(&m)?])?;
         }
         Ok(())
     }
@@ -729,8 +763,7 @@ mod tests {
 
     #[test]
     fn work_time_and_supervision_are_kept_with_the_session() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -751,8 +784,7 @@ mod tests {
 
     #[test]
     fn the_assistant_project_is_hidden_and_kept() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let code = store.add_project(dir.to_str().unwrap()).unwrap();
         let a = store.assistant_project(&dir.join("assistant")).unwrap();
@@ -774,8 +806,7 @@ mod tests {
 
     #[test]
     fn a_first_message_without_text_titles_the_session_after_its_files() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let title = |id: &str| store.session(id).unwrap().title;
@@ -798,8 +829,7 @@ mod tests {
 
     #[test]
     fn a_session_keeps_its_terminal_agent_and_whether_it_ran() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -824,8 +854,7 @@ mod tests {
 
     #[test]
     fn rewind_removes_last_exchange_only_when_text_matches() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -850,8 +879,7 @@ mod tests {
 
     #[test]
     fn rewind_reaches_an_older_message_and_drops_the_summaries_made_since() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -892,8 +920,7 @@ mod tests {
 
     #[test]
     fn a_fork_keeps_the_messages_before_and_its_summaries_still_cover_them() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
@@ -917,8 +944,7 @@ mod tests {
 
     #[test]
     fn sessions_are_found_by_the_text_of_their_messages() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
@@ -940,8 +966,7 @@ mod tests {
 
     #[test]
     fn the_last_summary_is_rewritten_in_place() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -965,8 +990,7 @@ mod tests {
 
     #[test]
     fn pins_are_kept_with_the_session() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -982,8 +1006,7 @@ mod tests {
 
     #[test]
     fn changing_one_session_mode_leaves_the_others_alone() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let a = store.create_session(&project.id).unwrap();
@@ -1013,8 +1036,7 @@ mod tests {
     /// une base existante se lit et se trie comme avant.
     #[test]
     fn timestamps_stay_integer_milliseconds() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let before = crate::clock::now_ms();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -1045,6 +1067,29 @@ mod tests {
         let sessions = store.sessions(&project.id).unwrap();
         assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [s.id.as_str(), "old"]);
         assert_eq!(sessions[1].created_at, 1_765_100_000_000);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Un bot d'une version plus récente ou un champ abîmé n'efface pas les autres réglages.
+    #[test]
+    fn settings_read_in_part_keep_the_rest_and_a_copy() {
+        let dir = crate::testing::temp_dir();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.servers[0].base_url = "http://ici:1234/v1".into();
+        settings.bots[0].name = "Colibri".into();
+        store.save_settings(&settings).unwrap();
+        assert!(store.kv_get(UNREADABLE_SETTINGS).unwrap().is_none());
+
+        let mut raw: serde_json::Value = serde_json::from_str(&store.kv_get("settings").unwrap().unwrap()).unwrap();
+        raw["bots"].as_array_mut().unwrap().push(serde_json::json!({"id": "futur", "name": "Futur", "engine": {"kind": "inconnu"}}));
+        raw["parallel_agents"] = "beaucoup".into();
+        store.kv_set("settings", &raw.to_string()).unwrap();
+        let read = store.settings().unwrap();
+        assert_eq!((read.servers[0].base_url.as_str(), read.bots[0].name.as_str()), ("http://ici:1234/v1", "Colibri"));
+        assert!(read.bot("futur").is_none());
+        store.save_settings(&read).unwrap();
+        assert_eq!(store.kv_get(UNREADABLE_SETTINGS).unwrap(), Some(raw.to_string()));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

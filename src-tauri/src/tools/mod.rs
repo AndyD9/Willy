@@ -153,6 +153,11 @@ fn floor_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
+/// Le texte est-il passé par `clip`, qui en a retiré le milieu ?
+pub fn is_clipped(s: &str) -> bool {
+    s.contains(" caractères coupés] …\n")
+}
+
 /// Coupe un texte trop long en gardant le début et la fin.
 pub fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {

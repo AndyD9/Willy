@@ -29,7 +29,7 @@ impl From<String> for Output {
 fn target_props() -> Value {
     json!({
         "element": {"type": "integer", "description": "Element number from the last computer_look"},
-        "x": {"type": "integer", "description": "Screen x in pixels (screen is 1440×900), if no element"},
+        "x": {"type": "integer", "description": format!("Screen x in pixels (screen is {}×{}), if no element", super::SCREEN.0, super::SCREEN.1)},
         "y": {"type": "integer", "description": "Screen y in pixels, if no element"}
     })
 }
@@ -178,8 +178,9 @@ pub(crate) fn quoted(s: &str) -> String {
 
 /// Commande de `find_files` : le motif est développé par bash (globstar), depuis /home/willy.
 fn find_command(pattern: &str) -> String {
-    // Le motif reste sans guillemets pour être développé ; ses espaces sont protégés.
-    let pattern = pattern.replace(' ', "\\ ");
+    // Le motif reste sans guillemets pour être développé ; ce qui n'en fait pas partie est protégé.
+    let special = |c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !"*?[]{}!,./-_~+@:=^%".contains(c);
+    let pattern: String = pattern.chars().flat_map(|c| special(c).then_some('\\').into_iter().chain([c])).collect();
     format!("cd {HOME} && shopt -s globstar nullglob dotglob && for f in {pattern}; do echo \"$f\"; done | head -n 500")
 }
 
@@ -378,5 +379,7 @@ mod tests {
         assert!(grep_command(&json!({"pattern": "TODO"})).unwrap().contains("grep -rnIE "));
         let f = find_command("Mes docs/**/*.pdf");
         assert!(f.contains("for f in Mes\\ docs/**/*.pdf; do"), "{f}");
+        let f = find_command("l'été/photo (1).{jpg,png}; rm x");
+        assert!(f.contains(r"for f in l\'été/photo\ \(1\).{jpg,png}\;\ rm\ x; do"), "{f}");
     }
 }

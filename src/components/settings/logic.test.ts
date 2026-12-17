@@ -73,7 +73,7 @@ const probe = (models: string[], kind: string | null): Probe => ({
   loading: false,
   error: null,
   models,
-  info: { context_window: null, max_context: null, slots: null, kind, tools: null, price: null },
+  info: { context_window: null, max_context: null, slots: null, kind, vision: null, tools: null, max_output: null, price: null },
 });
 
 describe("serveur de chaque rôle", () => {
@@ -160,10 +160,11 @@ describe("ce que le serveur annonce", () => {
   });
 
   it("le contexte annoncé remplace celui des réglages, dans la limite du modèle", () => {
-    const info = { context_window: null, max_context: null, slots: null, kind: null, tools: null, price: null };
+    const info = { context_window: null, max_context: null, slots: null, kind: null, vision: null, tools: null, max_output: null, price: null };
     expect(detectedContext(info, 8192)).toBe(8192);
     expect(detectedContext({ ...info, context_window: 32768 }, 8192)).toBe(32768);
-    expect(detectedContext({ ...info, max_context: 4096 }, 8192)).toBe(4096);
+    // La limite d'un modèle n'abaisse pas le contexte demandé au serveur.
+    expect(detectedContext({ ...info, max_context: 4096 }, 8192)).toBe(8192);
     expect(detectedContext({ ...info, max_context: 131072 }, 8192)).toBe(8192);
   });
 });

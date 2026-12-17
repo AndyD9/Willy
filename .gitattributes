@@ -1,0 +1,3 @@
+# Fins de ligne : LF partout, même extraites sous Windows. Des tests relisent les sources
+# (mobile/src/phone.test.ts), et des fichiers sont embarqués tels quels dans l'app.
+* text=auto eol=lf

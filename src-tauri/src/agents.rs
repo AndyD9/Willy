@@ -369,7 +369,7 @@ fn last_words(said: &str) -> &str {
 }
 
 /// Lit la sortie d'erreur au fur et à mesure (un sous-processus du CLI peut la garder ouverte
-/// après lui) et en garde le début.
+/// après lui) et en garde la fin : un agent qui reste ouvert écrit longtemps avant de s'arrêter.
 fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
     let kept: Arc<Mutex<Vec<u8>>> = Arc::default();
     let sink = kept.clone();
@@ -377,9 +377,9 @@ fn collect(mut stderr: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
         let mut chunk = [0u8; 4096];
         while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
             let mut all = sink.lock().unwrap();
-            if all.len() < KEPT_BYTES {
-                all.extend_from_slice(&chunk[..n]);
-            }
+            all.extend_from_slice(&chunk[..n]);
+            let excess = all.len().saturating_sub(KEPT_BYTES);
+            all.drain(..excess);
         }
     });
     (kept, reading)
@@ -607,9 +607,8 @@ mod tests {
     use super::*;
 
     fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-agents-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+
+        crate::testing::temp_dir()
     }
 
     #[test]

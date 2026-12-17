@@ -117,11 +117,20 @@ pub struct Machine {
     inner: Mutex<Inner>,
     /// L'utilisateur a la main ; l'agent attend que ça repasse à false.
     control: tokio::sync::watch::Sender<bool>,
+    /// Internet vient d'être coupé : les connexions ouvertes se ferment (`network.rs`).
+    internet_cut: tokio::sync::Notify,
+    /// Un démarrage à la fois : deux machines ne doivent pas ouvrir le même disque.
+    starting: tokio::sync::Mutex<()>,
 }
 
 impl Default for Machine {
     fn default() -> Self {
-        Machine { inner: Mutex::default(), control: tokio::sync::watch::channel(false).0 }
+        Machine {
+            inner: Mutex::default(),
+            control: tokio::sync::watch::channel(false).0,
+            internet_cut: tokio::sync::Notify::new(),
+            starting: tokio::sync::Mutex::default(),
+        }
     }
 }
 
@@ -267,6 +276,9 @@ impl Machine {
         std::fs::create_dir_all(&paths.dir)?;
         let config = Config { internet: on, ..Config::load(&paths.config()) };
         config.save(&paths.config())?;
+        if !on {
+            self.internet_cut.notify_waiters();
+        }
         #[cfg(target_os = "macos")]
         if let Some(vm) = self.vm() {
             vm.set_network(on);
@@ -535,7 +547,6 @@ impl Machine {
         Ok(g)
     }
 
-    /// `willy-guest` de la machine allumée.
     /// Attend que la machine allumée voie le dossier `name` sous `~/Mac` : juste après un
     /// changement, elle répond « Opération non permise » ou « introuvable » un court instant.
     pub async fn folder_settled(&self, name: &str) {
@@ -549,6 +560,7 @@ impl Machine {
         }
     }
 
+    /// `willy-guest` de la machine allumée.
     pub fn guest(&self) -> Result<guest::Guest> {
         match self.vm() {
             Some(vm) if vm.state() == vz::State::Running => Ok(guest::Guest::new(vm)),
@@ -559,6 +571,7 @@ impl Machine {
 
     /// Démarre la machine (préparée). Une tâche suit ensuite son état jusqu'à son arrêt.
     pub async fn start(state: &Arc<AppState>) -> Result<()> {
+        let _one = state.machine.starting.lock().await;
         let paths = Paths::new(&state.data_dir);
         if let Some(vm) = state.machine.vm() {
             match vm.state() {
