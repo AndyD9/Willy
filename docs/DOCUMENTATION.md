@@ -41,14 +41,25 @@ publier : onglet **Actions** → « Build Windows » → **Run workflow**, puis 
 Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
 PowerShell.
 
+Sous Linux (x86_64) : `Willy_*_amd64.deb` pour Debian et Ubuntu, ou `Willy_*_amd64.AppImage` pour les
+autres distributions. L'AppImage demande FUSE 2 (`sudo apt install libfuse2t64` sur Ubuntu 24.04,
+`libfuse2` avant). Les paquets sont construits sur Ubuntu 22.04 et s'installent sur les distributions
+plus récentes. Les secrets vont dans le trousseau du bureau (GNOME Keyring ou KWallet, par Secret
+Service) ; sans trousseau, dans `secrets.json`, lisible par toi seul. L'Assistant et « Garder éveillé »
+n'existent que sur Mac. Pour construire Willy soi-même, il faut d'abord les bibliothèques de Tauri :
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+```
+
 ### Mises à jour
 
 Willy vérifie au démarrage, puis toutes les 6 heures, s'il existe une release plus récente. Si oui, une
 carte en bas de la barre latérale propose **Installer et redémarrer** (sous Windows, l'installateur
-tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
+tourne sans questions ; sous Linux, le `.deb` demande ton mot de passe, l'AppImage se remplace seule). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
 
-Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
-soient prêts) :
+Publier une version (Windows, macOS et Linux sont construits sur GitHub, en brouillon jusqu'à ce que
+les trois soient prêts) :
 
 ```bash
 npm version patch

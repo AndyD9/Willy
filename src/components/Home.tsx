@@ -4,7 +4,7 @@ import { formatTokens } from "../appHelpers";
 import { formatWork, since } from "../time";
 import type { ServerStatus } from "../hooks/useServer";
 import { ModeSelect } from "./ModeSelect";
-import { Kbd, MOD } from "./Kbd";
+import { isMac, Kbd, MOD } from "./Kbd";
 import { FOLDER_TILES } from "./SessionList";
 import { SelectBox } from "./SelectBox";
 import { ArrowRight, Check, Folder, Plus, Refresh, Spinner } from "./icons";
@@ -271,7 +271,8 @@ export function Home(p: {
               ["Réglages", `${MOD},`],
               ["Modifier le dernier message", "↑"],
               ["Afficher le terminal", "Ctrl+`"],
-              ["Agrandir ou réduire", `${MOD}+ ${MOD}−`],
+              // MOD vaut « Ctrl+ » hors Mac : « Ctrl++ » se lirait mal.
+              ["Agrandir ou réduire", isMac ? "⌘+ ⌘−" : "Ctrl + / −"],
             ].map(([label, key]) => (
               <div key={label} className="flex items-center justify-between h-8 text-sm">
                 <span>{label}</span>

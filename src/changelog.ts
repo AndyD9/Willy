@@ -3,7 +3,10 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "Willy existe aussi pour Linux (x86_64) : un .deb pour Debian et Ubuntu, ou un AppImage, avec les mises à jour automatiques. L'Assistant reste réservé aux Mac.",
+  "Sous Windows et Linux, l'accueil écrit le raccourci de zoom « Ctrl + / − » au lieu de « Ctrl++ Ctrl+− ».",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

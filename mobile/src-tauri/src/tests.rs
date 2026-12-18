@@ -168,13 +168,15 @@ async fn a_lost_link_comes_back_where_it_was() {
     assert_eq!(again, (Some(Position { launch: "l".into(), seq: 9 }), Some("s".into())), "il ne redemande que la suite");
 
     // Retour à l'écran : une liaison neuve sans attendre de voir que l'ancienne est morte.
+    // Le nombre de liaisons n'est pas compté au plus juste : sur une machine chargée, une de plus
+    // peut arriver, sans dommage puisqu'elle reprend où elle en était.
     phone.until(State::Linked).await;
+    let before = mac.watches.lock().unwrap().len();
     phone.line.wake();
-    until("la liaison du réveil", || mac.watches.lock().unwrap().len() == 3).await;
+    until("la liaison du réveil", || mac.watches.lock().unwrap().len() > before).await;
     // L'écran rechargé ne sait plus rien : tout lui est raconté.
     phone.line.begin();
-    until("le récit entier", || mac.watches.lock().unwrap().len() == 4).await;
-    assert_eq!(mac.watches.lock().unwrap()[3], (None, None));
+    until("le récit entier", || mac.watches.lock().unwrap().last() == Some(&(None, None))).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

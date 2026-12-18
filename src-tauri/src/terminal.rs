@@ -54,10 +54,20 @@ fn launch_script(unset: &[String], fish: bool) -> String {
     format!("unset {}; exec \"$@\"", unset.join(" "))
 }
 
-/// Le shell de l'utilisateur.
+/// Le shell de l'utilisateur. Sans `SHELL` (certains lanceurs de bureau Linux ne la posent pas),
+/// celui que le système a sûrement : zsh sur macOS, sh ailleurs, où zsh manque souvent.
 #[cfg(not(windows))]
 pub fn user_shell() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+    shell_from(std::env::var_os("SHELL"))
+}
+
+#[cfg(not(windows))]
+fn shell_from(var: Option<std::ffi::OsString>) -> String {
+    match var.map(|v| v.to_string_lossy().into_owned()) {
+        Some(shell) if !shell.is_empty() => shell,
+        _ if cfg!(target_os = "macos") => "/bin/zsh".into(),
+        _ => "/bin/sh".into(),
+    }
 }
 
 /// Options qui font exécuter un script au shell comme le ferait le terminal de l'utilisateur :
@@ -219,8 +229,17 @@ mod tests {
     use std::time::Duration;
 
     fn temp_dir() -> std::path::PathBuf {
-
         crate::testing::temp_dir()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn without_shell_a_shell_the_system_has() {
+        assert_eq!(shell_from(Some("/usr/bin/fish".into())), "/usr/bin/fish");
+        let default = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
+        assert_eq!(shell_from(None), default);
+        assert_eq!(shell_from(Some("".into())), default);
+        assert!(std::path::Path::new(default).exists());
     }
 
     /// Attend la fin du terminal et renvoie tout ce qu'il a écrit.
