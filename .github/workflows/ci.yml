@@ -17,13 +17,12 @@ concurrency:
 
 jobs:
   check:
-    # macOS et Windows : les deux plateformes des releases, sans paquets système à installer.
-    # Windows vérifie entre autres `willy run` (chemins, console) sur la plateforme où il n'a
-    # jamais été essayé à la main.
+    # Les trois plateformes des releases. Windows et Linux vérifient entre autres ce qui n'y est
+    # jamais essayé à la main : `willy run` (chemins, console), le trousseau, les terminaux.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:

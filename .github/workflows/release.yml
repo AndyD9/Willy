@@ -1,4 +1,4 @@
-# Publication d'une version : installateur Windows et app macOS, signés pour les mises à jour
+# Publication d'une version : installateur Windows, app macOS et paquets Linux, signés pour les mises à jour
 # automatiques, dans une release GitHub avec le latest.json que lit Willy.
 #
 # Lancer : nouveautés dans src/changelog.ts, puis `npm version patch` (ou minor) et
@@ -62,6 +62,7 @@ jobs:
                 "",
                 "- **Windows** : `Willy_*_x64-setup.exe`. Non signé : SmartScreen → « Informations complémentaires » → « Exécuter quand même ».",
                 "- **macOS** (Apple Silicon) : `Willy_*_aarch64.dmg`. Non notarisé : clic droit sur Willy.app → « Ouvrir ».",
+                "- **Linux** (x86_64) : `Willy_*_amd64.deb` pour Debian et Ubuntu, ou `Willy_*_amd64.AppImage` à rendre exécutable (`chmod +x`).",
               ].join("\n"),
               draft: true,
               prerelease: false,
@@ -78,6 +79,10 @@ jobs:
             args: --bundles nsis
           - platform: macos-latest
             args: --bundles app,dmg
+          # La plus ancienne Ubuntu proposée : les paquets demandent la glibc de la machine qui
+          # les construit, ils s'installent donc aussi sur les distributions plus récentes.
+          - platform: ubuntu-22.04
+            args: --bundles appimage,deb
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
@@ -126,6 +131,10 @@ jobs:
             };
             const windows = await entry("_x64-setup.exe");
             const mac = await entry("_aarch64.app.tar.gz");
+            // Chaque Willy Linux se met à jour avec le paquet qui l'a installé (deb par dpkg, via
+            // pkexec ; AppImage en remplaçant le fichier). Sans précision, l'AppImage.
+            const appimage = await entry("_amd64.AppImage");
+            const deb = await entry("_amd64.deb");
             const json = {
               version,
               notes: "",
@@ -135,6 +144,9 @@ jobs:
                 "windows-x86_64-nsis": windows,
                 "darwin-aarch64": mac,
                 "darwin-aarch64-app": mac,
+                "linux-x86_64": appimage,
+                "linux-x86_64-appimage": appimage,
+                "linux-x86_64-deb": deb,
               },
             };
             const old = rel.assets.find((a) => a.name === "latest.json");

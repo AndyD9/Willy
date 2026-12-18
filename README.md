@@ -52,10 +52,13 @@ mémoire et peut mener seul des objectifs sur plusieurs jours.
 ## Installer
 
 1. Télécharge la [dernière version](https://github.com/AndyD9/Willy/releases/latest) :
-   `Willy_…_aarch64.dmg` pour Mac (Apple Silicon), `Willy_…_x64-setup.exe` pour Windows.
+   `Willy_…_aarch64.dmg` pour Mac (Apple Silicon), `Willy_…_x64-setup.exe` pour Windows,
+   `Willy_…_amd64.deb` (Debian, Ubuntu) ou `Willy_…_amd64.AppImage` pour Linux.
 2. Au premier lancement, ton système te prévient (l'app n'est pas signée) :
    - **Mac** : clic droit sur Willy → **Ouvrir**.
    - **Windows** : « Informations complémentaires » → **Exécuter quand même**.
+   - **Linux** : rien à faire pour le `.deb` ; l'AppImage se rend d'abord exécutable
+     (`chmod +x Willy_*.AppImage`).
 3. Il te faut un logiciel qui fait tourner le modèle : [Ollama](https://ollama.com) ou
    [LM Studio](https://lmstudio.ai) sont les plus simples (llama.cpp et vLLM marchent aussi).
    Ouvre ensuite Willy, **Réglages → Modèles**, et choisis-le.

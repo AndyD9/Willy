@@ -50,7 +50,7 @@ pub fn shell_name() -> String {
     }
     #[cfg(not(windows))]
     {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let shell = crate::terminal::user_shell();
         shell.rsplit('/').next().unwrap_or("sh").to_string()
     }
 }
@@ -79,8 +79,7 @@ pub fn shell_command(command: &str) -> tokio::process::Command {
     }
     #[cfg(not(windows))]
     {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let mut c = tokio::process::Command::new(shell);
+        let mut c = tokio::process::Command::new(crate::terminal::user_shell());
         c.arg("-c").arg(command);
         c
     }
