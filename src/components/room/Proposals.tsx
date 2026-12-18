@@ -1,8 +1,9 @@
 // Dans le salon : une session proposée par un bot (une carte, puis une ligne une fois le choix fait), et
 // les nouvelles d'une session qui a fini.
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import type { Proposal } from "../../api";
-import { proposedBy, readReport, type ToolBlock } from "../../blocks";
+import { proposedBy, readReport, waitsFor, type ToolBlock } from "../../blocks";
+import { READ_MS } from "../../hooks/useShortcuts";
 import { BotTile, useSpeakerOf } from "../../speaker";
 import { Dots } from "../Dots";
 import { ArrowRight, Branch, Chat, Check, Cross, Eye, Keyboard, Spinner } from "../icons";
@@ -20,14 +21,16 @@ export function ProposalCard({ tool }: { tool: ToolBlock }) {
   if (!room || !proposal) return <Said>Session proposée : {str(parseArgs(tool.args).title)}</Said>;
   if (proposal.state === "ignored") return <Said>Session ignorée : {proposal.title}</Said>;
   if (proposal.state === "launched") return <Launched proposal={proposal} room={room} />;
-  return <Offer proposal={proposal} room={room} />;
+  return <Offer proposal={proposal} why={waitsFor(tool, room.isolated)} room={room} />;
 }
 
 const Said = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted">{children}</p>;
 
 /** Arrondi `xl` : boutons `md`, à 8 px du bord. */
-function Offer({ proposal: p, room }: { proposal: Proposal; room: RoomActions }) {
+function Offer({ proposal: p, why, room }: { proposal: Proposal; why: string | null; room: RoomActions }) {
   const [whole, setWhole] = useState(false);
+  // La carte arrive juste au-dessus de la zone de saisie, là où l'on s'apprête à cliquer.
+  const since = useRef(performance.now());
   const long = p.task.length > LONG.chars || p.task.trim().split("\n").length > LONG.lines;
   const launching = room.launching === p.id;
   return (
@@ -56,9 +59,10 @@ function Offer({ proposal: p, room }: { proposal: Proposal; room: RoomActions })
             </span>
           )}
         </div>
+        {why && <p className="text-xs text-muted">{why}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={room.launching !== null} onClick={() => room.onLaunch(p)}>
+        <button className="btn btn-primary" disabled={room.launching !== null} onClick={() => performance.now() - since.current >= READ_MS && room.onLaunch(p)}>
           {launching && <Spinner />} Lancer la session
         </button>
         <button className="btn" disabled={launching} onClick={() => room.onEdit(p)}>

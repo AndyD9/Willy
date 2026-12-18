@@ -7,7 +7,6 @@ use crate::{runner, tools as wtools, worktree};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -267,11 +266,7 @@ async fn start(state: &Arc<AppState>, client: &str, args: &Value) -> Result<Stri
     let task = str_arg(args, "task")?.to_string();
     let mode = args["mode"].as_str().unwrap_or("auto");
     check_mode(mode)?;
-    let path = PathBuf::from(&project.path);
-    let isolated = match args["isolated"].as_bool() {
-        Some(i) => i,
-        None => tokio::task::spawn_blocking(move || worktree::is_repo(&path)).await?,
-    };
+    let isolated = args["isolated"].as_bool().unwrap_or(project.is_git);
     let session = runner::create_session(state, &project.id, isolated).await?;
     // Un superviseur ne pilote que la boucle de Willy.
     state.store.choose_only(&session.id, &state.store.settings()?.model_bot().id)?;

@@ -52,6 +52,17 @@ fn read_message(body: &str) -> serde_json::Result<Message> {
     Ok(message)
 }
 
+/// La racine d'un dépôt (voir `Project::is_git`). Un fichier `.git` compte : c'est celui d'un worktree.
+fn is_git(path: &str) -> bool {
+    Path::new(path).join(".git").exists()
+}
+
+/// Une ligne `id, name, path, created_at` de la table des projets.
+fn project_row(r: &rusqlite::Row) -> rusqlite::Result<Project> {
+    let path: String = r.get(2)?;
+    Ok(Project { id: r.get(0)?, name: r.get(1)?, is_git: is_git(&path), path, created_at: r.get(3)? })
+}
+
 fn now() -> i64 {
     crate::clock::now_ms()
 }
@@ -202,26 +213,15 @@ impl Store {
     pub fn projects(&self) -> Result<Vec<Project>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT id, name, path, created_at FROM projects WHERE id != ?1 ORDER BY name COLLATE NOCASE")?;
-        let rows = st.query_map([ASSISTANT_PROJECT], |r| {
-            Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
-        })?;
-        let mut v: Vec<Project> = rows.collect::<Result<_, _>>()?;
-        for p in &mut v {
-            p.is_git = Path::new(&p.path).join(".git").exists();
-        }
-        Ok(v)
+        let rows = st.query_map([ASSISTANT_PROJECT], project_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn project(&self, id: &str) -> Result<Project> {
         let c = self.conn.lock().unwrap();
-        let mut p = c
-            .query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], |r| {
-                Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
-            })
+        c.query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], project_row)
             .optional()?
-            .ok_or_else(|| anyhow!("projet introuvable"))?;
-        p.is_git = Path::new(&p.path).join(".git").exists();
-        Ok(p)
+            .ok_or_else(|| anyhow!("projet introuvable"))
     }
 
     pub fn add_project(&self, path: &str) -> Result<Project> {
@@ -243,7 +243,7 @@ impl Store {
                 name,
                 path: path.into(),
                 created_at: now(),
-                is_git: Path::new(path).join(".git").exists(),
+                is_git: is_git(path),
             };
             c.execute(
                 "INSERT INTO projects(id, name, path, created_at) VALUES(?1, ?2, ?3, ?4)",

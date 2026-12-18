@@ -233,7 +233,7 @@ impl Proposal {
         };
         format!(
             "[proposal {}] {why}{}The user now sees this offer: \"{}\", written by {}{reviewers}. Nothing has started, and it is up to \
-             them: do not do the work here and do not offer it again.",
+             them: do not do the work here and do not offer it again. Tell them in a sentence that it waits for them, and end your answer.",
             self.id,
             if why.is_empty() { "" } else { " " },
             self.plan.title,
@@ -304,9 +304,7 @@ pub async fn launch(state: &Arc<AppState>, id: &str, plan: Option<Plan>) -> Resu
 
 async fn prepare(state: &Arc<AppState>, project: &str, plan: &Plan) -> Result<Session> {
     let store = &state.store;
-    let repo = PathBuf::from(store.project(project)?.path);
-    let isolated = tauri::async_runtime::spawn_blocking(move || worktree::is_repo(&repo)).await?;
-    let session = runner::create_session(state, project, isolated).await?;
+    let session = runner::create_session(state, project, store.project(project)?.is_git).await?;
     store.choose_only(&session.id, &plan.lead)?;
     for bot in &plan.reviewers {
         store.invite(&session.id, bot)?;

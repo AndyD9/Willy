@@ -386,6 +386,10 @@ de fichier ni ne lance de commande.
   demande, qui écrit et qui relit. Rien ne part sans toi : **Lancer**, **Modifier** ou **Ignorer**. La
   session lancée est une session ordinaire, sur sa propre branche si le projet est sous git. Ses bots
   n'ont pas lu le salon : ils n'ont que la demande.
+- **Une seule relecture** : dans une session lancée du salon, chaque relecteur relit une fois, en ne
+  signalant que ce qui bloque. Celui qui écrit corrige, puis la session s'arrête : il ne peut pas le
+  rappeler pour faire approuver sa correction. Pour une autre relecture, écris-la dans la session, ou
+  laisse le superviseur la demander.
 - **Des nouvelles** arrivent dans le salon quand elle a fini : comment, combien de fichiers modifiés, et
   un clic pour l'ouvrir. Les bots du salon reçoivent aussi ce que chacun y a répondu.
 - **Y revenir** : les sessions lancées du salon se rangent sous lui dans la barre latérale, et leur
@@ -402,9 +406,14 @@ de fichier ni ne lance de commande.
 saisie. Au lieu de proposer des sessions, il les lance, vérifie ce qu'elles ont donné, les renvoie au
 travail si quelque chose manque, et te fait le bilan. Son nom porte une étoile.
 
+- **Il demande quand c'est flou** : pour chaque session qu'il veut lancer, il doit dire ce que tu n'as pas
+  décidé et que tu remarquerais dans le résultat. S'il reste une question, rien ne part avant ta réponse ;
+  si ta demande est précise, ou si tu lui dis de choisir, il lance aussitôt.
 - **Ses limites** : 2 sessions à la fois, et 5 lancements ou relances après chacun de tes messages
   (Réglages → Bots). Au-delà, il propose la session et t'attend. Ses sessions travaillent toujours sur
-  leur propre branche, jamais en mode Complet ni Yolo, et il ne fusionne rien. Sans git, il ne peut que proposer.
+  leur propre branche, jamais en mode Complet ni Yolo, et il ne fusionne rien.
+  Sans git, ou dans un sous-dossier d'un dépôt, il ne peut que proposer, et la carte dit pourquoi elle
+  t'attend.
 - **Les demandes d'accord** de ses sessions t'attendent. Une case lui permet d'y répondre pour les
   commandes ; une commande `git` qui fusionne ou publie une branche, `gh`, une commande qui nomme le vrai
   dossier du projet (la session a sa copie), un fichier hors du projet, une
@@ -825,5 +834,5 @@ Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_
 `real_gemini_…`, `real_bots_…`) : ils envoient quelques messages courts sur ton abonnement. Pour en
 lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
 travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
-salon de bout en bout avec ce seul modèle, sans abonnement, et `real_overseer` en fait son superviseur ; `real_bots_use_the_room` le fait avec Claude Code et
-Codex (sept messages courts environ).
+salon de bout en bout avec ce seul modèle, sans abonnement ; `real_overseer` en fait son superviseur, et `real_overseer_asks` lui
+soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ).

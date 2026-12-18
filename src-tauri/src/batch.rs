@@ -31,8 +31,7 @@ pub async fn launch(
         runner::check_bot(&settings, id)?;
     }
     let project = state.store.project(project_id)?;
-    let repo = PathBuf::from(&project.path);
-    if !tauri::async_runtime::spawn_blocking(move || worktree::is_repo(&repo)).await? {
+    if !project.is_git {
         bail!("Comparer plusieurs bots demande un dépôt git : chacun travaille sur sa propre branche.");
     }
 

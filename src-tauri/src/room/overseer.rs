@@ -9,6 +9,7 @@
 //!   fusionne ;
 //! - quelques sessions à la fois, et quelques lancements ou relances par message de l'utilisateur
 //!   (`Settings::overseer_sessions`, `overseer_launches`). Au-delà, il propose comme les autres ;
+//! - ce que l'utilisateur n'a pas décidé lui est demandé : tant qu'il reste une question, rien ne part (`ask_first`) ;
 //! - il ne répond aux demandes d'accord que si l'utilisateur l'a voulu (`Overseer::answers`), et pas à
 //!   toutes (`left_to_user`).
 
@@ -22,6 +23,7 @@ pub const DEFAULT_SESSIONS: u32 = 2;
 pub const DEFAULT_LAUNCHES: u32 = 5;
 
 pub const START: &str = "start_session";
+const QUESTIONS: &str = "questions";
 const LIST: &str = "list_sessions";
 const READ: &str = "read_session";
 const CHANGES: &str = "session_changes";
@@ -97,9 +99,13 @@ pub fn manners(settings: &Settings, overseer: &Overseer) -> String {
     };
     format!(
         "This is the project's room: the user talks here with their bots about the project, and nobody changes files or runs \
-         commands here. The user made you the overseer: when they want something done, have it done with {START}, without asking \
-         first. It opens a separate session, on its own branch, where one bot writes and others review. It works while you are \
-         silent: say in a sentence what you started and end your answer, never wait or poll. You are called back when a session \
+         commands here. The user made you the overseer: you get their work done in sessions, with {START}. \
+         When the result they want is clear, as for a bug to fix, start at once, without asking: do only that, and offer no \
+         extra. When it is still an idea, or leaves open something they would notice in the result (which data, which look, which \
+         features), do not choose for them: ask one to three short questions in their language, each with the answer you suggest, \
+         and end your answer. Start once they have answered, or told you to choose. Never say that a session starts before the \
+         result of {START} says so. It opens a separate session, on its own branch, where one bot writes and others review. It \
+         works while you are silent: say in a sentence what you started and end your answer, never wait or poll. You are called back when a session \
          ends: check what was really done ({CHANGES}, {READ}), then send it back to work with {MESSAGE} if something is missing, \
          or give the user the outcome. Only {} sessions work at a time, and you have {} starts or messages after each message of \
          the user. You never merge a branch: the user does it when they are happy with it. The result stays on the branch: never have a file \
@@ -161,8 +167,8 @@ pub fn specs(answers: bool) -> Vec<Value> {
         crate::tools::spec(
             START,
             "Start a separate session at once, on its own branch, to get a piece of work done in this project. Use it once per piece of \
-             work, when you know what should be done. You are called back when it ends.",
-            parameters(),
+             work, when the user has settled what should be done. You are called back when it ends.",
+            start_parameters(),
         ),
         crate::tools::spec(LIST, "List the sessions of this room and what they are doing.", json!({"type": "object", "properties": {}})),
         tool(
@@ -205,6 +211,40 @@ pub fn specs(answers: bool) -> Vec<Value> {
         ));
     }
     all
+}
+
+/// Ceux d'une proposition, et ce qui n'est pas décidé. Obligatoire, même vide : un petit modèle à qui on ne le
+/// demande pas choisit à la place de l'utilisateur.
+fn start_parameters() -> Value {
+    let mut all = parameters();
+    all["properties"][QUESTIONS] = json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "What the user has not said and would notice in the result, as questions to them (which data, which look, which \
+            features). Compare the task you wrote with their own words: a choice you made for them is a question. Not a question: an extra \
+            they did not ask for (leave it out of the task), a technical detail, or a go-ahead. Empty when something is to be fixed and \
+            the right result is clear, when they answered, or when they told you to choose."
+    });
+    all["required"].as_array_mut().unwrap().push(json!(QUESTIONS));
+    all
+}
+
+/// Les questions qu'il faut d'abord poser à l'utilisateur. Une fois renvoyé vers lui, le superviseur ne lance
+/// plus rien avant sa réponse : sinon il retirerait ses questions, et recommencerait aussitôt.
+fn ask_first(state: &AppState, room: &str, args: &Value) -> Option<String> {
+    let given = args[QUESTIONS].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let open: Vec<&str> = given.map(str::trim).filter(|q| !q.is_empty()).collect();
+    let asking = state.session(room, |s| {
+        s.round.asking |= !open.is_empty();
+        s.round.asking
+    });
+    asking.then(|| {
+        let list: String = open.iter().map(|q| format!("\n- {q}")).collect();
+        format!(
+            "Nothing has started: the user has to answer first. Ask them your questions now (three at most, each with the answer you \
+             suggest), and end your answer. You can start once they have written.{list}"
+        )
+    })
 }
 
 /// Un de ses outils, appelé par `bot`, dont c'est le rôle (voir `room::call`).
@@ -279,9 +319,12 @@ async fn start(state: &Arc<AppState>, room: &str, bot: &str, args: &Value) -> Re
     let _turn = state.launching.lock().await;
     let settings = state.store.settings()?;
     let plan = plan(&settings, args)?;
-    let repo = PathBuf::from(state.store.project(&state.store.session(room)?.project_id)?.path);
-    if !tauri::async_runtime::spawn_blocking(move || worktree::is_repo(&repo)).await? {
-        let why = "This project is not under git: a session could not work on a branch of its own, so it does not start without the user.";
+    if let Some(wait) = ask_first(state, room, args) {
+        return Ok(wait);
+    }
+    if !state.store.project(&state.store.session(room)?.project_id)?.is_git {
+        let why = "This project has no git repository of its own: a session could not work on a branch of its own, so it does not \
+                   start without the user.";
         return Ok(offer(state, room, bot, plan)?.told(&settings, why));
     }
     check_room_left(state, room, bot, &settings)?;

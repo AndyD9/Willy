@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #salon-membres, #superviseur (un bot y lance ses sessions seul), #superviseur-membres, #superviseur-session (une de ses sessions), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #tableau (tableaux étroit et trop large, trait), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #salon-membres, #superviseur (un bot y lance ses sessions seul), #superviseur-membres, #superviseur-session (une de ses sessions), #superviseur-questions (il demande avant de lancer, dans un dossier sans git), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #tableau (tableaux étroit et trop large, trait), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -263,7 +263,7 @@
         ],
       };
       let projects = [
-        { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: true },
+        { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: location.hash !== "#superviseur-questions" },
         { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
       ];
       /** Documents indexés, les mêmes pour chaque projet. */
@@ -822,6 +822,25 @@
         },
         // Une session lancée par le superviseur, à cinq bots : de quoi revenir au salon.
         "superviseur-session": async () => { await scenes.superviseur(); sessionOf("morceaux").bots = ["leza", "zabrico", "pelikan", "zandoli"]; signal("sessions", "meteo"); await click("Export CSV par morceaux"); await wait(300); },
+        // Une idée encore floue : il pose ses questions, puis lance. Sans git, la session attend quand même un accord.
+        "superviseur-questions": async () => {
+          sessionOf("salon").overseer = { bot: "zabrico", answers: false };
+          const task = "Écris `index.html` : la météo d'une ville, une animation par temps (pluie, soleil, vent, neige), des données simulées.";
+          proposals.length = 0;
+          proposals.push({ id: "p4", room: "salon", bot: "zabrico", title: "Appli météo animée", task, lead: "leza", reviewers: ["zandoli"], state: "open", session: null, outcome: null, files: null });
+          const ask = { title: proposals[0].title, task, keyboard: "Léza", reviewers: ["Zandoli"] };
+          const questions = ["Des données réelles ou simulées ?", "Quel style d'animation ?"];
+          Object.assign(data.salon, { messages: [
+            m({ role: "user", content: "Je cherche à créer une appli météo en HTML et JS, avec des animations selon le temps." }),
+            m({ role: "assistant", bot: "zabrico", content: "", tool_calls: [call("sq1", "start_session", { ...ask, questions })] }), ok("sq1", "Nothing has started: the user has to answer first."),
+            m({ role: "assistant", bot: "zabrico", content: "Deux questions avant de lancer :\n\n1. **Des données réelles ou simulées ?** Je te conseille simulées pour commencer : pas de clé à créer.\n2. **Quel style d'animation ?** Je te conseille quelque chose de sobre, en CSS." }),
+            m({ role: "user", content: "Simulées, et sobre." }),
+            m({ role: "assistant", bot: "zabrico", content: "", tool_calls: [call("sq2", "start_session", { ...ask, questions: [] })] }), ok("sq2", "[proposal p4] This project has no git repository of its own."),
+            m({ role: "assistant", bot: "zabrico", content: "La session est prête, elle attend ton accord." }),
+          ] });
+          signal("sessions", "meteo");
+          await scenes.salon();
+        },
         // Des intitulés longs face à des détails très longs, puis un tableau plus large que le fil.
         tableau: async () => {
           const path = "`src/meteo/cache/stockage_des_previsions_sur_disque.py`";

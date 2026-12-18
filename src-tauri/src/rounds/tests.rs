@@ -56,6 +56,22 @@ fn a_called_bot_goes_first_and_calls_are_counted() {
     assert_eq!((waiting(&round), round.used), (vec![("b", None), ("e", Some("d")), ("d", Some("a"))], 0));
 }
 
+/// Une session lancée du salon : un relecteur déjà entendu n'est pas rappelé, celui qui écrit l'est toujours ;
+/// un nouveau message rouvre la relecture.
+#[test]
+fn a_reviewer_reviews_once_per_message() {
+    let mut round = Round::default();
+    round.open("leza", vec!["zandoli".into()]);
+    round.spoken("leza");
+    round.spoken("zandoli");
+    assert_eq!(round.not_heard(vec!["leza".into()], "leza"), ["leza"]);
+    round.spoken("leza");
+    assert!(round.not_heard(vec!["zandoli".into()], "leza").is_empty());
+    assert_eq!(round.not_heard(vec!["pelikan".into(), "zandoli".into()], "leza"), ["pelikan"]);
+    round.open("leza", vec![]);
+    assert_eq!(round.not_heard(vec!["zandoli".into()], "leza"), ["zandoli"]);
+}
+
 /// Les vrais bots, dans un projet jetable : Léza (Claude Code, sur l'abonnement de l'utilisateur, petit
 /// modèle : cinq messages courts) et Zabrico (modèle local, voir `test_settings`). Léza corrige et
 /// fait relire, Zabrico ne peut pas écrire, et chacun sait encore qui a dit quoi après un redémarrage.

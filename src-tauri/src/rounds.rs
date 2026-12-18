@@ -3,7 +3,9 @@
 //! Répondent ceux que l'utilisateur cite avec `@`, sinon le bot principal. Ils parlent l'un après
 //! l'autre, un tour chacun : le suivant a lu les réponses d'avant. Dans sa réponse finale, un bot
 //! peut en citer un autre, qui passe alors devant la file ; ces appels sont comptés, et plafonnés
-//! (`Settings::bot_replies`) jusqu'au prochain message de l'utilisateur.
+//! (`Settings::bot_replies`) jusqu'au prochain message de l'utilisateur. Dans une session lancée du
+//! salon, chaque relecteur ne parle qu'une fois par message : celui qui écrit corrige, puis conclut, et
+//! c'est au superviseur ou à l'utilisateur de demander une autre relecture (`reviewed`).
 //!
 //! Ici : les citations, la file (`Round`, gardée dans `SessionState`) et ce qu'on dit à un bot de sa
 //! place dans la conversation. Les tours sont lancés par `runner.rs`.
@@ -143,13 +145,18 @@ pub struct Round {
     pub used: u32,
     /// Sessions que le superviseur du salon a lancées ou relancées.
     pub launched: u32,
+    /// Le superviseur a des questions pour l'utilisateur : rien ne part avant sa réponse.
+    pub asking: bool,
+    /// Les bots qui ont fini un tour.
+    pub spoke: Vec<String>,
 }
 
 impl Round {
     /// L'utilisateur a écrit : `first` répond, puis `next`, puis ceux qui attendaient encore. Le
     /// compte des appels entre bots repart de zéro.
     pub fn open(&mut self, first: &str, next: Vec<String>) {
-        (self.used, self.launched) = (0, 0);
+        (self.used, self.launched, self.asking) = (0, 0, false);
+        self.spoke.clear();
         self.queue.retain(|c| c.bot != first && !next.contains(&c.bot));
         for bot in next.into_iter().rev() {
             self.queue.push_front(Call { bot, by: By::User });
@@ -177,6 +184,24 @@ impl Round {
         }
         refused
     }
+
+    /// `bot` a fini son tour.
+    pub fn spoken(&mut self, bot: &str) {
+        if !self.spoke.iter().any(|b| b == bot) {
+            self.spoke.push(bot.into());
+        }
+    }
+
+    /// Ceux de `bots` qui peuvent encore parler, si un relecteur ne parle qu'une fois et que `lead`
+    /// écrit (voir `reviewed`).
+    pub fn not_heard(&self, bots: Vec<String>, lead: &str) -> Vec<String> {
+        bots.into_iter().filter(|b| b == lead || !self.spoke.contains(b)).collect()
+    }
+}
+
+/// Une session lancée du salon : son plan dit qui écrit et qui relit, une fois. Celui qui écrit.
+fn reviewed(session: &Session) -> Option<&str> {
+    session.asked_in.as_ref().and(session.lead.as_deref())
 }
 
 pub fn names(settings: &Settings, ids: &[String]) -> String {
@@ -211,6 +236,7 @@ pub fn tell_absent(ctx: &Ctx, text: &str) {
 
 /// Le bot a fini de répondre : ceux qu'il cite passent devant la file, dans la limite du plafond.
 pub fn pass_on(ctx: &Ctx) {
+    ctx.state.session(&ctx.session_id, |s| s.round.spoken(&ctx.bot));
     let store = &ctx.state.store;
     let Ok(session) = store.session(&ctx.session_id) else { return };
     let others: Vec<&Bot> = present(&ctx.settings, &session).into_iter().filter(|b| b.id != ctx.bot).collect();
@@ -226,7 +252,15 @@ pub fn pass_on(ctx: &Ctx) {
     let max = ctx.settings.bot_replies;
     // Sous le même verrou que l'arrêt : un tour arrêté n'appelle plus personne.
     let refused = ctx.state.session(&ctx.session_id, |s| {
-        if ctx.cancel.is_cancelled() { vec![] } else { s.round.call(&ctx.bot, called, max) }
+        if ctx.cancel.is_cancelled() {
+            return vec![];
+        }
+        // Un relecteur rappelé pour approuver la correction : il ne relit pas deux fois.
+        let called = match reviewed(&session) {
+            Some(lead) => s.round.not_heard(called, lead),
+            None => called,
+        };
+        s.round.call(&ctx.bot, called, max)
     });
     if !refused.is_empty() {
         let message = format!(
@@ -252,12 +286,24 @@ pub fn situation(settings: &Settings, session: &Session, bot: &str, writes: bool
     let keyboard = if session.room {
         crate::room::manners(settings, session, bot)
     } else if writes {
-        "You hold the keyboard: you are the only one who can change files and run commands here.".to_string()
+        let once = match reviewed(session) {
+            Some(_) => " The others review your work once: fix what they report, then conclude, without calling them back.",
+            None => "",
+        };
+        format!("You hold the keyboard: you are the only one who can change files and run commands here.{once}")
     } else {
         let lead = session.lead.as_deref().map_or("another bot", |id| settings.bot_name(id));
+        let review = match reviewed(session) {
+            Some(_) => format!(
+                " You review once. Report only what blocks: a bug, or something the request asked for and did not get, each \
+                 with its fix. Leave out style, old browsers and anything nobody asked for. If something blocks, call @{lead} \
+                 to fix it; if nothing does, say so in a sentence and call no one."
+            ),
+            None => String::new(),
+        };
         format!(
             "{lead} holds the keyboard: only {lead} can change files or run commands. Your tools only read: look, check \
-             and advise, and say precisely what should change."
+             and advise, and say precisely what should change.{review}"
         )
     };
     let call = match settings.bot_replies {
