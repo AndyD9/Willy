@@ -17,7 +17,7 @@ export const UPCOMING: string[] = [
   "Les réponses portent le nom, la couleur et le pictogramme de leur bot.",
   "Plusieurs bots dans une même session : cite-les avec @, ils répondent l'un après l'autre et peuvent se relire. Un seul a le clavier et modifie les fichiers, les autres lisent et conseillent.",
   "Quatre bots prêts à l'emploi, chacun avec son rôle : Zabrico, Léza, Pélikan et Zandoli.",
-  "Un salon par projet : tes bots y lisent le code et en discutent avec toi, sans rien modifier. Ils te proposent des sessions, que tu lances, retouches ou ignores, et le résultat revient dans le salon.",
+  "Un salon par projet : tes bots y lisent le code et en discutent avec toi, sans rien modifier. Ils te proposent des sessions, que tu lances, retouches ou ignores, et le résultat revient dans le salon. Chaque relecteur y relit une fois, sans allers-retours sans fin.",
   "Un superviseur dans le salon : le bot que tu nommes te demande ce qui n'est pas clair, puis lance les sessions, vérifie leur travail et te fait le bilan. Deux à la fois, chacune sur sa branche, et c'est toi qui fusionnes.",
   "Pélikan répond avec ton compte ChatGPT, par Codex : dans le fil, avec les mêmes cartes et les mêmes demandes d'accord que les autres, et un modèle que ton abonnement accepte.",
   "Réglages → Modèles : ajoute Venice, OpenRouter, Refuseless ou toute API au format OpenAI avec ta clé. Elle est vérifiée, puis rangée dans le trousseau ; celles qui étaient dans les réglages y sont déplacées.",

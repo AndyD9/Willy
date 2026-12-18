@@ -386,6 +386,10 @@ de fichier ni ne lance de commande.
   demande, qui écrit et qui relit. Rien ne part sans toi : **Lancer**, **Modifier** ou **Ignorer**. La
   session lancée est une session ordinaire, sur sa propre branche si le projet est sous git. Ses bots
   n'ont pas lu le salon : ils n'ont que la demande.
+- **Une seule relecture** : dans une session lancée du salon, chaque relecteur relit une fois, en ne
+  signalant que ce qui bloque. Celui qui écrit corrige, puis la session s'arrête : il ne peut pas le
+  rappeler pour faire approuver sa correction. Pour une autre relecture, écris-la dans la session, ou
+  laisse le superviseur la demander.
 - **Des nouvelles** arrivent dans le salon quand elle a fini : comment, combien de fichiers modifiés, et
   un clic pour l'ouvrir. Les bots du salon reçoivent aussi ce que chacun y a répondu.
 - **Y revenir** : les sessions lancées du salon se rangent sous lui dans la barre latérale, et leur

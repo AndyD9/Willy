@@ -154,6 +154,38 @@ async fn a_session_is_offered_launched_and_reported() {
     assert_eq!(f.said(&room.id).iter().filter(|m| m.report.is_some()).count(), 1);
 }
 
+/// Dans une session lancée du salon, le relecteur relit une fois : celui qui écrit corrige, et son rappel
+/// pour faire approuver la correction ne relance pas la relecture. Un nouveau message, si.
+#[tokio::test]
+async fn a_launched_session_is_reviewed_once() {
+    let mock = MockLlm::start(|req, _| {
+        let writes = req["tools"].as_array().into_iter().flatten().any(|t| t["function"]["name"] == "write_file");
+        let told = req["messages"][0]["content"].as_str().unwrap_or_default();
+        match writes {
+            true => {
+                assert!(told.contains("without calling them back"), "{told}");
+                Reply::text("Fait. @Zandoli, tu valides ?")
+            }
+            false => {
+                assert!(told.contains("You review once"), "{told}");
+                Reply::text("Il manque les tests. @Zabrico, ajoute-les.")
+            }
+        }
+    })
+    .await;
+    let f = Fixture::new(&mock.url);
+    let room = open(&f.state, &f.project).unwrap();
+    let offered = f.offer(&room.id, json!({"title": "Lecture", "task": "Écris lecture.py.", "keyboard": "Zabrico", "reviewers": ["Zandoli"]})).unwrap();
+    let session = launch(&f.state, &offered.id, None).await.unwrap();
+    let replies = |f: &Fixture| f.said(&session.id).into_iter().filter(|m| m.role == "assistant").map(|m| m.bot.unwrap()).collect::<Vec<_>>();
+    f.until("la fin", |s| s.store.proposal(&offered.id).unwrap().outcome.is_some()).await;
+    assert_eq!(replies(&f), [ZABRICO, ZANDOLI, ZABRICO]);
+
+    runner::send(&f.state, &session.id, "@Zandoli relis encore.".into()).unwrap();
+    f.idle(&session.id).await;
+    assert_eq!(replies(&f)[3..], [ZANDOLI, ZABRICO]);
+}
+
 /// Des nouvelles arrivées pendant qu'un bot parle attendent la fin de son tour.
 #[tokio::test]
 async fn news_wait_until_nobody_speaks() {
@@ -558,7 +590,11 @@ async fn real_room() {
     f.ask(&room, "moyenne([2, 4]) dans calc.py donne 6. Regarde pourquoi, et fais-le corriger ; Zandoli relira.").await;
     let offered = store.proposals(&room).unwrap().pop().expect("pas de proposition");
     assert!(git(&f.repo(), &["status", "--porcelain"]).unwrap().trim().is_empty(), "rien ne change depuis le salon");
-    assert_eq!(f.play(&offered).await.files, Some(1));
+    let played = f.play(&offered).await;
+    assert_eq!(played.files, Some(1));
+    let said = f.said(played.session.as_deref().unwrap());
+    let reviews = said.iter().filter(|m| m.role == "assistant" && m.tool_calls.is_empty() && m.bot.as_deref() == Some(ZANDOLI)).count();
+    assert_eq!(reviews, 1, "Zandoli relit une fois");
     // Le salon sait ce qui s'est fait.
     f.ask(&room, "C'est corrigé ? Réponds en une phrase.").await;
     assert_eq!(store.proposals(&room).unwrap().len(), 1, "il ne repropose pas un travail fait");
