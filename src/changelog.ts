@@ -3,18 +3,22 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "Les bots : Zabrico, Léza, Pélikan et Zandoli, ou les tiens, chacun avec l'IA que tu lui choisis (modèle local, API en ligne avec ta clé, Claude Code ou Codex sur ton abonnement). Cite-les avec @ dans une session : ils répondent l'un après l'autre et se relisent, et un seul modifie les fichiers.",
-  "Un salon par projet : tes bots y discutent du code avec toi et proposent les sessions à lancer. Un superviseur peut aussi les lancer lui-même, après t'avoir demandé ce qui n'est pas clair, puis vérifier leur travail et te faire le bilan.",
-  "Interface reprise : réglages refaits, fil bien plus calme (ce que fait l'agent tient sur une ligne grise à déplier), une seule barre latérale où chaque dossier se déplie sur son salon et ses sessions, et ⌘+ / ⌘− pour la taille de l'interface.",
-  "Plus sûr : Willy demande avant de toucher aux fichiers qui peuvent lancer des commandes, une demande d'accord ne s'accepte plus par accident, et « Arrêter » agit tout de suite. Gemini CLI n'est plus proposé : Google en a coupé l'accès aux abonnements personnels.",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
  * Court et concret : 1 à 4 lignes par version.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.7.0",
+    changes: [
+      "Les bots : Zabrico, Léza, Pélikan et Zandoli, ou les tiens, chacun avec l'IA que tu lui choisis (modèle local, API en ligne avec ta clé, Claude Code ou Codex sur ton abonnement). Cite-les avec @ dans une session : ils répondent l'un après l'autre et se relisent, et un seul modifie les fichiers.",
+      "Un salon par projet : tes bots y discutent du code avec toi et proposent les sessions à lancer. Un superviseur peut aussi les lancer lui-même, après t'avoir demandé ce qui n'est pas clair, puis vérifier leur travail et te faire le bilan.",
+      "Interface reprise : réglages refaits, fil bien plus calme (ce que fait l'agent tient sur une ligne grise à déplier), une seule barre latérale où chaque dossier se déplie sur son salon et ses sessions, et ⌘+ / ⌘− pour la taille de l'interface.",
+      "Plus sûr : Willy demande avant de toucher aux fichiers qui peuvent lancer des commandes, une demande d'accord ne s'accepte plus par accident, et « Arrêter » agit tout de suite. Gemini CLI n'est plus proposé : Google en a coupé l'accès aux abonnements personnels.",
+    ],
+  },
   {
     version: "0.6.3",
     changes: [
