@@ -104,9 +104,11 @@ export function useEngine({ active, setActive, projects, settings, setSettings, 
     if (s) setInTerminal(s.id, false);
   }
 
-  /** Nomme le superviseur du salon ouvert ; null : plus aucun. */
+  /** Nomme le superviseur du salon ouvert ; null : plus aucun. Un bot absent du salon y est d'abord invité. */
   async function setOverseer(overseer: Overseer | null) {
-    if (active) await change(() => api.setOverseer(active.id, overseer));
+    if (!active) return;
+    if (overseer && !active.bots.includes(overseer.bot) && !(await invite(overseer.bot))) return;
+    await change(() => api.setOverseer(active.id, overseer));
   }
 
   /** Choisit le modèle local, celui de l'agent principal. */

@@ -414,7 +414,8 @@ de fichier ni ne lance de commande.
   propose une session, l'un corrige, l'autre relit, et le salon en connaît le résultat.
 
 **Le superviseur d'un salon** : un bot que tu nommes dans la liste des bots du salon, sous la zone de
-saisie. Au lieu de proposer des sessions, il les lance, vérifie ce qu'elles ont donné, les renvoie au
+saisie. Tout bot prêt peut l'être, même absent du salon : il y est invité en même temps. Seul un bot
+dont le modèle ne sait pas appeler d'outils ne peut pas, il reste grisé dans la liste. Au lieu de proposer des sessions, il les lance, vérifie ce qu'elles ont donné, les renvoie au
 travail si quelque chose manque, et te fait le bilan. Son nom porte une étoile.
 
 - **Il demande quand c'est flou** : pour chaque session qu'il veut lancer, il doit dire ce que tu n'as pas
