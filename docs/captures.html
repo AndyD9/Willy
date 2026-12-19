@@ -338,7 +338,7 @@
           });
           return structuredClone(x);
         },
-        set_overseer: (a) => { const x = sessionOf(a.roomId); x.overseer = a.overseer; return structuredClone(x); },
+        set_overseer: (a) => { const x = sessionOf(a.roomId); if (a.overseer && !x.bots.includes(a.overseer.bot)) throw "Ce bot n'est pas dans le salon : invite-le d'abord."; x.overseer = a.overseer; return structuredClone(x); },
         ignore_proposal: (a) => proposed(proposals.find((x) => x.id === a.id), { state: "ignored" }),
         delete_session: (a) => { for (const list of Object.values(sessions)) { const at = list.findIndex((x) => x.id === a.id); if (at >= 0) list.splice(at, 1); } delete data[a.id]; },
         set_session_lead: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: a.bot, agent: null, bots: [...new Set([...x.bots, a.bot])] }); return structuredClone(x); },

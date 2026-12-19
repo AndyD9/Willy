@@ -174,9 +174,13 @@ function MembersMenu({ members: m, running, onClose }: { members: Members; runni
   );
 }
 
-/** Qui lance des sessions sans attendre l'utilisateur. Se change en plein tour : c'est aussi de quoi l'arrêter. */
+/**
+ * Qui lance des sessions sans attendre l'utilisateur. Se change en plein tour : c'est aussi de quoi l'arrêter.
+ * Tout bot prêt se choisit, présent ou non : un absent entre dans le salon en même temps. Un bot dont le
+ * modèle ne sait pas appeler d'outils reste visible, grisé, pour qu'on sache pourquoi il ne se choisit pas.
+ */
 function OverseerChoice({ members: m }: { members: Members }) {
-  const able = m.present.filter((b) => !m.onlyTalks(b));
+  const candidates = [...m.present, ...m.others];
   const { sessions, launches } = m.limits;
   return (
     <>
@@ -190,9 +194,9 @@ function OverseerChoice({ members: m }: { members: Members }) {
           onChange={(e) => m.onOverseer(e.target.value ? { bot: e.target.value, answers: false } : null)}
         >
           <option value="">Personne</option>
-          {able.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
+          {candidates.map((b) => (
+            <option key={b.id} value={b.id} disabled={m.onlyTalks(b)}>
+              {m.onlyTalks(b) ? `${b.name} · discute seulement` : m.present.some((p) => p.id === b.id) ? b.name : `${b.name} · sera invité`}
             </option>
           ))}
         </SelectBox>
