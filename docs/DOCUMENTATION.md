@@ -38,7 +38,9 @@ Pour Windows et macOS, le plus simple est la dernière [release](https://github.
 demande « Informations complémentaires » → **Exécuter quand même**. Pour un build d'essai Windows sans
 publier : onglet **Actions** → « Build Windows » → **Run workflow**, puis l'artefact « Willy-windows ».
 Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
-PowerShell.
+PowerShell. Un programme installé pendant que Willy tourne (Claude Code, Codex, Node, Git…) est
+trouvé sans relancer Willy : il relit le PATH du système avant chaque lancement. L'app installée ne
+tourne qu'en un exemplaire : la relancer réaffiche sa fenêtre.
 
 ### Mises à jour
 
@@ -252,7 +254,7 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   outils de plus : `schedule_wake` (dans N minutes, à « HH:MM » ou à une date, répété chaque heure,
   jour ou semaine), `objective_log` (journal de bord) et `objective_done`. L'app le relance à
   l'heure dite tant qu'elle tourne : avec un réveil en attente, fermer la fenêtre la cache (le
-  Dock la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
+  Dock, ou relancer Willy, la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
   retard. Budget de travail seul par jour (60 min par défaut) : le tour est arrêté au bout, et le
   réveil suivant attend le lendemain. En tête de la conversation : état, prochain réveil, budget,
   « Réveiller », « Pause » et le journal ; sur l'accueil, ce qui a été fait depuis ta dernière

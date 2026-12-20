@@ -85,3 +85,9 @@ dispatch2 = "0.3"
 tauri-plugin-updater = "2"
 # « Ouvrir Willy à la connexion » (commands/system.rs).
 tauri-plugin-autostart = "2"
+# Une seule copie de Willy : relancée, elle réaffiche la fenêtre de la première (lib.rs).
+tauri-plugin-single-instance = "2"
+
+# PATH à jour, relu dans le registre (agents.rs, `user_path`).
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

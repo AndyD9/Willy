@@ -16,6 +16,8 @@ fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> R
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // Git installé pendant que Willy tourne : trouvé sans relance.
+        crate::agents::refresh_path();
         cmd.creation_flags(crate::tools::CREATE_NO_WINDOW);
     }
     // Ce que la configuration du dépôt ferait lancer pour une simple lecture. Un diff passé par un

@@ -65,6 +65,7 @@ pub(super) fn launcher(command: &str) -> Command {
     #[cfg(windows)]
     {
         // cmd /C trouve aussi les scripts .cmd (npx.cmd, uvx…), sans fenêtre de console.
+        crate::agents::refresh_path();
         let mut c = Command::new("cmd.exe");
         c.arg("/C").arg(command);
         c.creation_flags(crate::tools::CREATE_NO_WINDOW);

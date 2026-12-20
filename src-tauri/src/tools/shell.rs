@@ -61,6 +61,7 @@ pub fn shell_name() -> String {
 pub fn shell_command(command: &str) -> tokio::process::Command {
     #[cfg(windows)]
     {
+        crate::agents::refresh_path();
         let mut c = match git_bash() {
             Some(bash) => {
                 let mut c = tokio::process::Command::new(bash);
