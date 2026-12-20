@@ -1,6 +1,7 @@
 mod agent;
 mod agents;
 mod app_id;
+mod assess;
 mod awake;
 mod batch;
 mod browser;

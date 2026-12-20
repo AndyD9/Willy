@@ -69,6 +69,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
 | 13 | Docs et versions qui dérivent : `docs/PLAN.md` daté (archivé), `changelog.ts` tenu à la main, `Cargo.toml` en 0.1.0 | Documentation | 1 | 1 | 1 | **10** |
 | 14 | Builds ni signés (Windows) ni notarisés (macOS) : alertes SmartScreen et Gatekeeper | Infra | 2 | 3 | 4 | **10** |
 | 15 | Les serveurs MCP d'un projet (`.mcp.json`) se lancent au premier message, sans demander (17 décembre 2026) | Sécurité | 2 | 4 | 2 | **24** |
+| 16 | Test instable : `agents::tests::a_fake_agent_writes_rings_then_exits` a échoué une fois dans la suite complète (20 décembre 2026), jamais reproduit | Tests | 1 | 2 | 2 | **12** |
 
 ## Détail
 
@@ -137,6 +138,12 @@ démarches, à décider quand Willy sort de l'alpha.
 son `.mcp.json` demande. Le modèle ne peut plus l'écrire sans accord, mais un dépôt peut l'apporter.
 Claude Code demande une fois par projet s'il faut s'y fier. À décider : la même question dans Willy, ou
 seulement un avertissement.
+
+**16. Test du faux agent instable.** Le 20 décembre 2026, `a_fake_agent_writes_rings_then_exits`
+a échoué une fois dans `cargo test --lib` (dernier statut vu différent de « attend », `agents.rs`),
+puis a passé seul, dans la suite complète trois fois et lancé 12 fois en parallèle. L'ordre lecture
+puis `on_exit` de `terminal.rs` est bon ; la cause reste inconnue. À reprendre s'il échoue de nouveau,
+en notant le statut obtenu.
 
 ## Plan par étapes, à côté des fonctionnalités
 

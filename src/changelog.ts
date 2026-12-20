@@ -15,6 +15,7 @@ export const UPCOMING: string[] = [
   "Demandes d'autorisation : les caractères invisibles se voient, et une modification hors du projet est signalée.",
   "Arrêt d'urgence : un message en attente ne relance plus un tour juste après.",
   "Dans le fil, chaque outil a un nom lisible : écran de la machine, canevas, objectifs et réveils compris.",
+  "Un plan exécuté étape par étape se termine par une vérification : chaque point demandé doit être prouvé par ce que les outils ont montré, sinon Willy reprend le travail ou te dit ce qui manque.",
   "Windows : un CLI installé pendant que Willy tourne (Claude Code, Codex…) apparaît sans relancer Willy.",
   "Relancer Willy alors qu'il tourne déjà réaffiche sa fenêtre au lieu d'en ouvrir une deuxième.",
 ];

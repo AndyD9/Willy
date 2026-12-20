@@ -386,6 +386,7 @@ src-tauri/src/           Cœur en Rust
                          contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  assess.rs              Vérification sur preuves à la fin d'un plan : exigences, examinateur, contrôle des citations
   agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
@@ -587,6 +588,14 @@ ignore les marges d'un `<select>` nu.
   chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
   étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
   sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
+  À la fin, le résultat est **vérifié sur preuves** : avant le plan, le modèle liste les exigences de
+  la demande ; une fois le travail conclu, un examinateur au contexte neuf et sans outils dit pour
+  chacune si une sortie d'outil (commande, lecture, écriture, de l'agent ou d'un sous-agent) la
+  montre, en la citant. Le rapport d'un sous-agent ne compte pas. Willy contrôle que chaque exigence a
+  son verdict et que chaque preuve citée existe, et redemande sinon (deux fois au plus). S'il manque
+  des preuves, l'agent est renvoyé au travail une fois ; ce qui reste sans preuve est dit dans le fil.
+  L'examinateur prend le modèle principal, sur le dernier slot quand les slots sont épinglés, pour ne
+  pas écraser le cache de l'agent principal (`assess.rs`).
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
   note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
   `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description

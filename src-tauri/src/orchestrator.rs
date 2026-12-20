@@ -3,6 +3,7 @@
 //! tâche courte avec un contexte propre, mal sur une longue tâche où le contexte s'encombre.
 
 use crate::agent::{self, Ctx};
+use crate::assess::{self, Finding, Status};
 use crate::tools;
 use crate::types::*;
 use anyhow::{anyhow, Result};
@@ -14,6 +15,8 @@ pub const MIN_STEPS: usize = 4;
 const REPORT_CHARS: usize = 1500;
 /// Nombre de fois où le modèle peut confier un nouveau plan après la vérification, dans un même tour.
 const MAX_REPLANS: usize = 2;
+/// Nombre de fois où l'agent principal est renvoyé au travail quand des exigences restent sans preuve.
+const MAX_FOLLOWUPS: usize = 1;
 
 /// Ce que devient un plan écrit par le modèle pendant une boucle d'agent.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,6 +46,11 @@ pub fn should_take_over(ctx: &Ctx, policy: PlanPolicy, items: &[TodoItem]) -> bo
 /// l'agent principal vérifier le résultat et répondre. S'il écrit un nouveau plan pendant la
 /// vérification (il manque des choses), ce plan est exécuté à son tour, `MAX_REPLANS` fois au plus.
 /// `policy` est celle du tour : elle vaut aussi pour les plans écrits pendant la vérification.
+///
+/// Quand l'agent conclut, sa conclusion est contrôlée sur preuves (`assess`) : les exigences de la
+/// demande, listées avant le plan, doivent chacune être montrées par une sortie d'outil. S'il en
+/// manque, l'agent est renvoyé au travail (`MAX_FOLLOWUPS` fois) ; ce qui reste sans preuve est
+/// dit à l'utilisateur.
 pub async fn after_turn(
     ctx: &Ctx,
     history: &mut Vec<Message>,
@@ -50,25 +58,106 @@ pub async fn after_turn(
     policy: PlanPolicy,
     mut handoff: Option<Vec<TodoItem>>,
 ) -> Result<()> {
-    for round in 0..=MAX_REPLANS {
-        let Some(items) = handoff.take() else { return Ok(()) };
-        ctx.state.session(&ctx.session_id, |s| s.skipped.clear());
-        if !run(ctx, history, items, goal).await? {
-            return Ok(());
+    if handoff.is_none() {
+        return Ok(());
+    }
+    // Les preuves : ce qui est enregistré après le dernier message déjà dans le journal.
+    let since = history.iter().rev().find_map(|m| m.db_id).unwrap_or(0);
+    let requirements = match assess::requirements(ctx, goal).await {
+        Ok(r) => Some(r),
+        Err(e) if ctx.cancel.is_cancelled() => return Err(e),
+        Err(e) => {
+            ctx.emit(None, AgentEvent::Notice { message: format!("Pas de vérification sur preuves : exigences non listées ({e:#}).") });
+            None
         }
-        history.push(Message::user(
-            "[Willy] Every step of the plan has been done by a sub-agent; their reports are above. \
-             If the project has tests or a build, run them to check the result and fix what is needed. \
-             Then give the user a short summary of what was done."
-                .into(),
-        ));
+    };
+    let (mut replans, mut followups) = (0, 0);
+    loop {
+        if let Some(items) = handoff.take() {
+            ctx.state.session(&ctx.session_id, |s| s.skipped.clear());
+            if !run(ctx, history, items, goal).await? {
+                return Ok(());
+            }
+            history.push(Message::user(
+                "[Willy] Every step of the plan has been done by a sub-agent; their reports are above. \
+                 If the project has tests or a build, run them to check the result and fix what is needed. \
+                 Then give the user a short summary of what was done."
+                    .into(),
+            ));
+        } else {
+            let Some(requirements) = &requirements else { return Ok(()) };
+            let gaps = match check(ctx, goal, requirements, since).await {
+                Ok(gaps) => gaps,
+                Err(e) if ctx.cancel.is_cancelled() => return Err(e),
+                Err(e) => {
+                    ctx.emit(None, AgentEvent::Notice { message: format!("Vérification sur preuves impossible : {e:#}") });
+                    return Ok(());
+                }
+            };
+            if gaps.is_empty() {
+                let n = requirements.len();
+                let message = format!("Vérifié sur preuves : {n} exigence{} sur {n}.", plural(n));
+                ctx.emit(None, AgentEvent::Notice { message });
+                return Ok(());
+            }
+            if followups == MAX_FOLLOWUPS {
+                return unproven(ctx, history, requirements.len(), &gaps);
+            }
+            followups += 1;
+            history.push(Message::user(gaps_note(&gaps)));
+        }
         let specs = agent::with_extensions(ctx, tools::specs(true), false);
         // Dernier passage : un plan écrit pendant la vérification reste au modèle.
-        let policy = if round == MAX_REPLANS { PlanPolicy::Keep } else { policy };
+        let policy = if replans == MAX_REPLANS { PlanPolicy::Keep } else { policy };
         let ep = agent::main_endpoint(ctx);
         handoff = agent::agent_loop(ctx, None, history, &specs, &ep, agent::MAIN_MAX_STEPS, policy).await?.handoff;
+        if handoff.is_some() {
+            replans += 1;
+        }
     }
+}
+
+/// Les exigences que les sorties d'outils enregistrées après le message `since` ne montrent pas.
+async fn check(ctx: &Ctx, goal: &str, requirements: &[String], since: i64) -> Result<Vec<Finding>> {
+    let evidence = assess::evidence(&ctx.state.store, &ctx.session_id, since)?;
+    let findings = assess::assess(ctx, goal, requirements, &evidence).await?;
+    Ok(findings.into_iter().filter(|f| f.status != Status::Satisfied).collect())
+}
+
+/// Ce que l'agent principal reçoit quand il manque des preuves.
+fn gaps_note(gaps: &[Finding]) -> String {
+    let mut text = String::from(
+        "[Willy] An independent check compared the result with the request. The tool outputs do not show:\n",
+    );
+    for g in gaps {
+        let why = if g.status == Status::Unmet { "shown as not done" } else { "nothing shows it" };
+        let note = if g.note.is_empty() { String::new() } else { format!(": {}", g.note) };
+        text.push_str(&format!("- {} ({why}{note})\n", g.requirement));
+    }
+    text.push_str(
+        "Do what is missing, or check it with a tool (run the tests or the program, read the file) so that \
+         its output shows it. Then give the user a short summary.",
+    );
+    text
+}
+
+/// Dit à l'utilisateur ce qui reste sans preuve, dans le fil (le message est gardé).
+fn unproven(ctx: &Ctx, history: &mut Vec<Message>, total: usize, gaps: &[Finding]) -> Result<()> {
+    let mut text = format!("Vérification sur preuves : {} exigence{} sur {total} sans preuve.\n", gaps.len(), plural(gaps.len()));
+    for g in gaps {
+        let why = if g.status == Status::Unmet { "pas faite" } else { "rien ne le montre" };
+        let note = if g.note.is_empty() { String::new() } else { format!(" ({})", g.note) };
+        text.push_str(&format!("\n- {} : {why}{note}", g.requirement));
+    }
+    ctx.emit(None, AgentEvent::TextDelta { text: text.clone() });
+    let mut msg = Message { role: "assistant".into(), content: text, ..Default::default() };
+    msg.db_id = Some(ctx.record(None, &msg, AgentEvent::AssistantEnd)?);
+    history.push(msg);
     Ok(())
+}
+
+fn plural(n: usize) -> &'static str {
+    if n > 1 { "s" } else { "" }
 }
 
 fn plan_text(items: &[TodoItem], current: &[usize]) -> String {
@@ -285,9 +374,23 @@ mod tests {
         session: String,
         mock: MockLlm,
         dir: std::path::PathBuf,
+        events: Vec<EventEnvelope>,
     }
 
+    fn is_requirements(req: &Value) -> bool {
+        system(req).starts_with("You read a task request")
+    }
+    fn is_assessment(req: &Value) -> bool {
+        system(req).starts_with("You check whether a task was really done")
+    }
+
+    /// Sans vérification sur preuves : la liste des exigences est illisible, Willy s'en passe.
     async fn run(script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static, slash_plan: bool) -> Run {
+        run_checked(move |req, n| if is_requirements(req) { Reply::text("pas de liste") } else { script(req, n) }, slash_plan).await
+    }
+
+    /// Le script répond aussi à la liste des exigences et à l'examinateur.
+    async fn run_checked(script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static, slash_plan: bool) -> Run {
         let mock = MockLlm::start(script).await;
         let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -315,12 +418,17 @@ mod tests {
         } else {
             agent::run_turn(ctx, "Fais la grosse tâche.".into(), vec![]).await;
         }
-        for e in events.lock().unwrap().iter() {
+        let events = std::mem::take(&mut *events.lock().unwrap());
+        for e in &events {
             if let AgentEvent::Error { message } = &e.event {
                 println!("erreur : {message}");
             }
         }
-        Run { state, session: session.id, mock, dir }
+        Run { state, session: session.id, mock, dir, events }
+    }
+
+    fn notices(r: &Run) -> Vec<String> {
+        r.events.iter().filter_map(|e| match &e.event { AgentEvent::Notice { message } => Some(message.clone()), _ => None }).collect()
     }
 
     fn sub_requests(r: &Run) -> Vec<Value> {
@@ -413,6 +521,115 @@ mod tests {
         .await;
         assert_eq!(sub_requests(&r).len(), 4 * (1 + MAX_REPLANS));
         assert_eq!(final_answer(&r), "Je termine moi-même.");
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    /// Un sous-agent qui regarde le dossier : sa sortie d'outil sert de preuve.
+    fn looking_sub_agent(req: &Value) -> Reply {
+        if has_tool_results(req) { Reply::text("fait") } else { Reply::call("list_dir", json!({"path": "."})) }
+    }
+
+    /// Agent principal : un plan de 4 étapes, puis « Tout est fait. » à chaque fin de travail.
+    fn main_agent(req: &Value) -> Reply {
+        if !has_tool_results(req) { plan(4) } else { Reply::text("Tout est fait.") }
+    }
+
+    fn assessments(r: &Run) -> Vec<Value> {
+        r.mock.requests.lock().unwrap().iter().filter(|q| is_assessment(q)).cloned().collect()
+    }
+
+    fn sent_back(r: &Run) -> usize {
+        let reqs = r.mock.requests.lock().unwrap();
+        reqs.iter().filter(|q| last_text(q).contains("An independent check")).count()
+    }
+
+    #[tokio::test]
+    async fn a_result_shown_by_tool_outputs_is_announced_as_proven() {
+        let r = run_checked(
+            |req, _| {
+                if is_requirements(req) {
+                    return Reply::text("{\"requirements\": [\"Le dossier est listé\", \"Le résumé est donné\"]}");
+                }
+                if is_assessment(req) {
+                    return Reply::text(
+                        "{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"E1\"]}, \
+                         {\"requirement\": 2, \"status\": \"satisfied\", \"evidence\": [\"E4\"]}]}",
+                    );
+                }
+                if system(req).starts_with("You are a sub-agent") {
+                    return looking_sub_agent(req);
+                }
+                main_agent(req)
+            },
+            false,
+        )
+        .await;
+        let a = assessments(&r);
+        assert_eq!(a.len(), 1);
+        let shown = first_user(&a[0]);
+        // Les sorties d'outils des sous-agents sont des preuves ; leurs rapports n'en sont pas.
+        assert!(shown.contains("[E4] list_dir .") && !shown.contains("[E5]"), "{shown}");
+        assert!(!shown.contains("fait"), "un rapport de sous-agent est donné comme preuve : {shown}");
+        assert_eq!(sent_back(&r), 0);
+        assert!(notices(&r).contains(&"Vérifié sur preuves : 2 exigences sur 2.".to_string()), "{:?}", notices(&r));
+        assert_eq!(final_answer(&r), "Tout est fait.");
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    /// Sans preuve, l'agent principal est renvoyé au travail une fois, puis l'utilisateur est prévenu.
+    #[tokio::test]
+    async fn what_stays_unproven_sends_the_agent_back_then_is_told() {
+        let r = run_checked(
+            |req, _| {
+                if is_requirements(req) {
+                    return Reply::text("{\"requirements\": [\"Les tests passent\"]}");
+                }
+                if is_assessment(req) {
+                    return Reply::text("{\"verdicts\": [{\"requirement\": 1, \"status\": \"unknown\", \"note\": \"aucun test lancé\"}]}");
+                }
+                if system(req).starts_with("You are a sub-agent") {
+                    return Reply::text("fait");
+                }
+                main_agent(req)
+            },
+            false,
+        )
+        .await;
+        assert_eq!(assessments(&r).len(), 1 + MAX_FOLLOWUPS);
+        assert_eq!(sent_back(&r), MAX_FOLLOWUPS);
+        let note = r.mock.requests.lock().unwrap().iter().map(last_text).find(|t| t.contains("An independent check")).unwrap();
+        assert!(note.contains("Les tests passent (nothing shows it: aucun test lancé)"), "{note}");
+        let answer = final_answer(&r);
+        assert!(answer.contains("1 exigence sur 1 sans preuve") && answer.contains("Les tests passent : rien ne le montre"), "{answer}");
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
+    /// Un verdict qui cite une preuve inexistante est redemandé, pas cru.
+    #[tokio::test]
+    async fn a_verdict_citing_missing_evidence_is_asked_again() {
+        let r = run_checked(
+            |req, _| {
+                if is_requirements(req) {
+                    return Reply::text("{\"requirements\": [\"Le dossier est listé\"]}");
+                }
+                if is_assessment(req) {
+                    let cited = if req["messages"].as_array().unwrap().len() > 2 { "E1" } else { "E99" };
+                    return Reply::text(&format!(
+                        "{{\"verdicts\": [{{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"{cited}\"]}}]}}"
+                    ));
+                }
+                if system(req).starts_with("You are a sub-agent") {
+                    return looking_sub_agent(req);
+                }
+                main_agent(req)
+            },
+            false,
+        )
+        .await;
+        let a = assessments(&r);
+        assert_eq!(a.len(), 2);
+        assert!(last_text(&a[1]).contains("E99, which is not an observation id"), "{}", last_text(&a[1]));
+        assert!(notices(&r).contains(&"Vérifié sur preuves : 1 exigence sur 1.".to_string()), "{:?}", notices(&r));
         std::fs::remove_dir_all(&r.dir).ok();
     }
 

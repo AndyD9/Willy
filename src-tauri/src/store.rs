@@ -415,11 +415,10 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines.
+    /// Choisit le mode d'une session ; il devient aussi le mode par défaut des prochaines, sauf
+    /// Yolo : une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     /// Les sessions qui suivaient l'ancien défaut le gardent : changer de mode dans une
     /// session ne change pas les autres.
-    /// Mode d'une session, et nouveau mode par défaut — sauf Yolo, qui reste propre à la session :
-    /// une nouvelle session ne doit jamais démarrer en autonome sans qu'on l'ait choisi.
     pub fn set_session_mode(&self, id: &str, mode: &str) -> Result<()> {
         if mode == "yolo" {
             return self.pin_session_mode(id, mode);
@@ -716,6 +715,30 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             let (parent, body) = row?;
             if let Ok(message) = serde_json::from_str(&body) {
                 out.push(StoredMessage { parent, message });
+            }
+        }
+        Ok(out)
+    }
+
+    /// La conversation d'un sous-agent : les messages rangés sous l'appel `task` qui l'a lancé.
+    pub fn messages_under(&self, session_id: &str, parent: &str) -> Result<Vec<Message>> {
+        self.bodies("SELECT body FROM messages WHERE session_id=?1 AND parent=?2 ORDER BY id", params![session_id, parent])
+    }
+
+    /// Les messages de l'agent principal enregistrés après le message `after` (id), même si un
+    /// résumé les a depuis retirés de ce que voit le modèle.
+    pub fn messages_after(&self, session_id: &str, after: i64) -> Result<Vec<Message>> {
+        self.bodies("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL AND id>?2 ORDER BY id", params![session_id, after])
+    }
+
+    fn bodies(&self, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Message>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(sql)?;
+        let rows = st.query_map(args, |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for body in rows {
+            if let Ok(m) = serde_json::from_str(&body?) {
+                out.push(m);
             }
         }
         Ok(out)
