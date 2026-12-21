@@ -4,6 +4,7 @@
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
 export const UPCOMING: string[] = [
+  "Un sous-agent de recherche voit tous les outils des serveurs MCP, plus seulement les rares marqués « lecture seule ».",
   "Réglages refaits : les sections dans une colonne à gauche, une ligne par réglage, les explications derrière un ⓘ. Chaque changement s'applique tout de suite ; un serveur se teste avant d'être enregistré.",
   "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
   "Menus déroulants redessinés : sur l'accueil, l'icône du dossier ne passe plus sous son nom.",

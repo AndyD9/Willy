@@ -98,8 +98,12 @@ pub fn specs_for(tools: &[McpTool]) -> Vec<Value> {
     if tools.len() <= MAX_DIRECT_TOOLS {
         return tools.iter().map(McpTool::spec).collect();
     }
-    let mut servers: Vec<&str> = tools.iter().map(|t| t.server.as_str()).collect();
-    servers.dedup();
+    let mut servers: Vec<&str> = Vec::new();
+    for t in tools {
+        if !servers.contains(&t.server.as_str()) {
+            servers.push(&t.server);
+        }
+    }
     vec![json!({ "type": "function", "function": {
         "name": "tool_search",
         "description": format!(
@@ -112,6 +116,9 @@ pub fn specs_for(tools: &[McpTool]) -> Vec<Value> {
         }, "required": ["query"]},
     }})]
 }
+
+/// Noms listés quand `tool_search` ne trouve rien : un serveur peut en avoir des centaines.
+const SHOWN_WHEN_NO_MATCH: usize = 40;
 
 /// `tool_search` : les outils les plus proches de la requête, avec leur schéma.
 pub fn search(tools: &[McpTool], query: &str) -> String {
@@ -128,8 +135,10 @@ pub fn search(tools: &[McpTool], query: &str) -> String {
         .collect();
     scored.sort_by_key(|x| std::cmp::Reverse(x.0));
     if scored.is_empty() {
-        let names: Vec<&str> = tools.iter().map(|t| t.full_name.as_str()).collect();
-        return format!("Aucun outil ne correspond. Outils disponibles : {}", names.join(", "));
+        let names: Vec<&str> = tools.iter().take(SHOWN_WHEN_NO_MATCH).map(|t| t.full_name.as_str()).collect();
+        let more = tools.len().saturating_sub(SHOWN_WHEN_NO_MATCH);
+        let more = if more > 0 { format!(" … et {more} autres : essaie d'autres mots") } else { String::new() };
+        return format!("Aucun outil ne correspond. Outils disponibles : {}{more}", names.join(", "));
     }
     scored
         .iter()

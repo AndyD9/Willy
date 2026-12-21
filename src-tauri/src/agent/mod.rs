@@ -328,8 +328,9 @@ fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
 
 /// Ajoute ce qui dépend du poste et du projet : les serveurs, le canevas de design, le navigateur intégré s'il y a un
 /// navigateur à piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search`
-/// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur, et seulement les outils MCP
-/// sans effet.
+/// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur. Les outils MCP sont
+/// les mêmes partout : peu de serveurs les marquent « lecture seule », et ne garder que ceux-là privait
+/// un sous-agent de recherche de presque tous. Ceux qui ne le sont pas demandent l'autorisation comme ailleurs.
 pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
     if !read_only {
         specs.extend(crate::servers::specs());
@@ -339,8 +340,7 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
         specs.extend(crate::browser::specs());
     }
     specs.extend(crate::skills::spec(&skills(ctx)));
-    let tools: Vec<_> = mcp_tools(ctx).into_iter().filter(|t| !read_only || t.read_only).collect();
-    specs.extend(crate::mcp::specs_for(&tools));
+    specs.extend(crate::mcp::specs_for(&mcp_tools(ctx)));
     specs
 }
 

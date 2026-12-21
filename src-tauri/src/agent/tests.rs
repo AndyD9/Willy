@@ -580,6 +580,47 @@ async fn real_model_uses_the_browser() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Un serveur dont un seul outil sur treize se dit « lecture seule » (le cas courant) : le sous-agent
+/// de recherche trouve quand même les autres et peut les appeler.
+#[tokio::test]
+async fn a_research_sub_agent_gets_every_mcp_tool() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        let results = req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").count();
+        if system.starts_with("You are a sub-agent") {
+            return match results {
+                0 => Reply::call("tool_search", serde_json::json!({"query": "weather forecast"})),
+                _ => Reply::text("Rapport : trouvé."),
+            };
+        }
+        if results > 0 { Reply::text("Fini.") } else {
+            Reply::call("task", serde_json::json!({"description": "météo", "prompt": "Trouve l'outil météo", "mode": "research"}))
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Quel outil donne la météo ?".into(), vec![]).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sub: Vec<&Value> = reqs.iter().filter(|r| r["messages"][0]["content"].as_str().unwrap_or("").starts_with("You are a sub-agent")).collect();
+    let names: Vec<&str> = sub[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"tool_search") && !names.contains(&"bash"), "{names:?}");
+    let found = sub[1]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
+    assert!(found.contains("mcp__fake__weather_"), "{found}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn mcp_tools_are_found_with_tool_search_and_called() {
     let script = |req: &Value, _n: usize| -> Reply {
