@@ -3,7 +3,10 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = ["Chaque bot d'une conversation peut changer de modèle pour elle seule, Claude Code et Codex compris."];
+export const UPCOMING: string[] = [
+  "Chaque bot d'une conversation peut changer de modèle pour elle seule, Claude Code et Codex compris.",
+  "Une session peut partir de zéro, sans dossier : Willy lui en crée un, et tu la ranges dans Dossiers quand tu veux.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

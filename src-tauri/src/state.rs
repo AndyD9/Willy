@@ -82,6 +82,8 @@ pub struct AppState {
     pub interactive: bool,
     /// Dossier de données de l'application (base, worktrees).
     pub data_dir: PathBuf,
+    /// Où naissent les dossiers des sessions sans dossier : `~/Willy/Sessions`, dans les données en test.
+    pub loose_dir: PathBuf,
     pub http: reqwest::Client,
     /// État de chaque session (voir `SessionState`).
     sessions: Mutex<HashMap<String, SessionState>>,
@@ -148,10 +150,12 @@ impl AppState {
     }
 
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
+        let loose_dir = if cfg!(test) { data_dir.join("Sessions") } else { crate::tools::home_dir().unwrap_or_default().join(crate::app_id::NAME).join("Sessions") };
         Self {
             store,
             interactive: true,
             data_dir,
+            loose_dir,
             http: reqwest::Client::new(),
             sessions: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),

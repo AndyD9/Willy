@@ -65,7 +65,7 @@ export function SessionPane(p: SessionProps & { machine: Machine }) {
   );
 }
 
-function Header({ open, speakers, machine, lead, changes, panels, nav, dot, terminalToggle, onRename, onResetRoom }: SessionProps & { machine: Machine }) {
+function Header({ open, speakers, machine, lead, changes, panels, nav, dot, terminalToggle, onRename, onResetRoom, onKeepLoose }: SessionProps & { machine: Machine }) {
   const { session, project } = open;
   if (open.chat)
     return (
@@ -99,6 +99,7 @@ function Header({ open, speakers, machine, lead, changes, panels, nav, dot, term
       onToggleCanvas={panels.toggleCanvas}
       onTogglePanel={panels.togglePanel}
       onRename={() => onRename(session.id)}
+      onKeep={project.loose ? onKeepLoose : undefined}
     />
   );
 }

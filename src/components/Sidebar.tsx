@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../hooks/useDismiss";
 import { useMenuKeys } from "../hooks/useMenuKeys";
-import type { Folds } from "../hooks/useFolds";
+import { LOOSE_FOLD, type Folds } from "../hooks/useFolds";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { Lead, LeadChoice } from "../bots";
 import type { ServerStatus } from "../hooks/useServer";
 import { BotFace } from "../speaker";
 import { APP_NAME } from "../appId";
 import { isMac, MOD } from "./Kbd";
-import { Activity, FOLDER_DOTS, SessionList, type SessionRows } from "./SessionList";
+import { Activity, FOLDER_DOTS, LOOSE_DOT, SessionList, type SessionRows } from "./SessionList";
 import {
   Bot,
   Branch,
@@ -19,6 +19,7 @@ import {
   Folder,
   Home,
   More,
+  Note,
   PanelLeft,
   Plug,
   Plus,
@@ -57,6 +58,8 @@ interface Props {
   projects: Project[];
   /** Sans les salons, qui ont leur ligne. */
   sessions: Record<string, Session[]>;
+  /** Les sessions sans dossier, la plus récente en tête. */
+  loose: Session[];
   /** Le salon de chaque projet, s'il a déjà été ouvert. */
   rooms: Record<string, Session>;
   /** Les lignes de sessions : ce qui s'y passe, et ce qu'on peut y faire. */
@@ -76,6 +79,10 @@ interface Props {
   onRevealProject: (p: Project) => void;
   /** `lead` : qui la mène, au lieu du bot par défaut. */
   onNewSession: (projectId: string, isolated: boolean, lead?: Lead) => void;
+  /** Une session sans dossier : Willy lui en crée un. */
+  onNewLoose: () => void;
+  /** Range une session sans dossier dans Dossiers, avec son dossier. */
+  onKeepLoose: (s: Session) => void;
   onTool: (tab: ToolTab) => void;
   onOpenSettings: () => void;
   onRetryServer: () => void;
@@ -321,6 +328,57 @@ function FolderRow({ proj, p, collapsed, dot, onExpand }: { proj: Project; p: Pr
   );
 }
 
+/** Les sessions sans dossier, chacune dans celui que Willy lui a créé : un clic les déplie, ou en commence une s'il n'y en a pas. */
+function LooseRow({ p, collapsed, onExpand }: { p: Props; collapsed: boolean; onExpand: () => void }) {
+  const list = p.loose;
+  const open = !collapsed && p.folds.isOpen(LOOSE_FOLD);
+  // Replié, il tient la place de la session affichée.
+  const current = !open && list.some((s) => s.id === p.rows.shown);
+  const label = "Nouvelle session sans dossier";
+  return (
+    <div role="group" aria-label="Sans dossier" className="flex flex-col">
+      <div className="group relative">
+        <button
+          className="nav relative group-hover:pr-10 group-has-[:focus-visible]:pr-10"
+          aria-current={current ? "page" : undefined}
+          aria-expanded={list.length > 0 ? open : undefined}
+          title={list.length > 0 ? "Sessions sans dossier : Willy en crée un pour chacune, dans ~/Willy/Sessions" : `${label} : Willy lui crée un dossier dans ~/Willy/Sessions`}
+          onClick={() => {
+            if (list.length === 0) return p.onNewLoose();
+            if (collapsed) {
+              onExpand();
+              p.folds.unfold(LOOSE_FOLD);
+            } else p.folds.toggle(LOOSE_FOLD);
+          }}
+        >
+          {collapsed ? <Note className="text-faint" /> : <span className={`size-2 mx-1 shrink-0 rounded-sm ${LOOSE_DOT}`} aria-hidden="true" />}
+          {!collapsed && (
+            <span className="flex-1 min-w-0 flex items-center gap-1">
+              <span className="truncate">Sans dossier</span>
+              {list.length > 0 && <Chevron open={open} className="shrink-0 text-faint" />}
+            </span>
+          )}
+          {collapsed && <Activity list={list} rows={p.rows} className={UNDER} />}
+          {!collapsed && !open && (
+            <span className="flex items-center gap-2 font-mono text-xs text-faint font-normal group-hover:hidden group-has-[:focus-visible]:hidden">
+              <Activity list={list} rows={p.rows} />
+              {list.length > 0 && list.length}
+            </span>
+          )}
+        </button>
+        {!collapsed && (
+          <div className="absolute right-1 inset-y-0 flex items-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100">
+            <button title={label} aria-label={label} className="btn-icon" onClick={p.onNewLoose}>
+              <Plus />
+            </button>
+          </div>
+        )}
+      </div>
+      {open && <SessionList list={list} rows={p.rows} depth="folder" onKeep={p.onKeepLoose} />}
+    </div>
+  );
+}
+
 /** Carte du serveur de modèles : son état ; un clic ouvre ses réglages. */
 function ServerCard({ server, collapsed, onOpen, onRetry }: { server: ServerStatus; collapsed: boolean; onOpen: () => void; onRetry: () => void }) {
   return (
@@ -369,7 +427,7 @@ export function Sidebar(p: Props) {
     const s = renaming && Object.values(p.sessions).flat().find((s) => s.id === renaming);
     if (!s) return;
     setCollapsed(false);
-    p.folds.unfold(s.project_id, ...(s.asked_in ? [s.asked_in] : []));
+    p.folds.unfold(p.loose.some((x) => x.id === s.id) ? LOOSE_FOLD : s.project_id, ...(s.asked_in ? [s.asked_in] : []));
   }, [renaming]);
   const tool = p.page === "settings" && TOOLS.some((t) => t.tab === p.settingsTab) ? p.settingsTab : null;
   const label = (text: string) => !collapsed && <span className="flex-1 truncate">{text}</span>;
@@ -454,6 +512,7 @@ export function Sidebar(p: Props) {
             <Plus />
           </button>,
         )}
+        <LooseRow p={p} collapsed={collapsed} onExpand={() => setCollapsed(false)} />
         {p.projects.map((proj, i) => (
           <FolderRow key={proj.id} proj={proj} p={p} collapsed={collapsed} dot={FOLDER_DOTS[i % FOLDER_DOTS.length]} onExpand={() => setCollapsed(false)} />
         ))}

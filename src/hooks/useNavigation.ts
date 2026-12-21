@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
 import type { SettingsTab } from "../components/SettingsPage";
+import { newSessionPlace } from "../appHelpers";
 
 /** Clé du stockage local qui garde la partie affichée. */
 const SPACE_KEY = "willy.space";
@@ -14,8 +15,9 @@ interface Options {
   setActive: (s: Session | null) => void;
   selectSession: (s: Session) => Promise<boolean>;
   newSession: (projectId: string) => Promise<Session | undefined>;
+  /** Une session sans dossier : Willy lui en crée un. */
+  newLooseSession: () => Promise<Session | undefined>;
   roomOf: (projectId: string) => Promise<Session | undefined>;
-  addProject: () => Promise<void>;
   /** La machine de l'Assistant peut tourner ici ; inconnu tant que le cœur n'a pas répondu. */
   assistantSupported: boolean | undefined;
 }
@@ -23,7 +25,7 @@ interface Options {
 export type Navigation = ReturnType<typeof useNavigation>;
 
 /** Où l'on est : accueil, sessions ou réglages, dans la partie Code ou Assistant, sur quel dossier. */
-export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, roomOf, addProject, assistantSupported }: Options) {
+export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, newLooseSession, roomOf, assistantSupported }: Options) {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
@@ -65,10 +67,9 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
   function openNewSession() {
     setShowSettings(false);
     if (chatting) return newChat();
-    const open = active?.project_id === ASSISTANT_PROJECT ? null : active?.project_id;
-    const pid = folder ?? open ?? projects[0]?.id;
+    const pid = newSessionPlace(projects, folder, active);
     if (pid) newSession(pid);
-    else addProject();
+    else newLooseSession();
   }
 
   /** Ouvre une session depuis une liste, en quittant l'accueil (même si c'est déjà la session ouverte). */

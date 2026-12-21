@@ -1679,3 +1679,32 @@ async fn a_message_for_another_bot_is_not_read_by_the_one_working() {
     assert!(heard("Deux"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Une session commencée sans dossier travaille dans celui que Willy lui a créé : ce qu'un bot y
+/// écrit y reste, rangée ensuite dans Dossiers comme avant.
+#[tokio::test]
+async fn a_session_without_a_folder_writes_in_the_one_willy_made_for_it() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        let done = req["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+        if done { Reply::text("C'est écrit.") } else { Reply::call("write_file", json!({"path": "idee.md", "content": "# Une idée\n"})) }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = crate::testing::temp_dir();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let session = crate::runner::create_loose_session(&state).unwrap();
+    let root = state.store.session_root(&session.id).unwrap();
+    assert!(root.starts_with(dir.join("Sessions")), "{}", root.display());
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: root.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Note une idée.".into(), vec![]).await;
+
+    assert_eq!(std::fs::read_to_string(root.join("idee.md")).unwrap(), "# Une idée\n");
+    assert!(crate::runner::create_session(&state, &session.project_id, false).await.is_err(), "une seule session par dossier créé");
+    assert!(crate::room::open(&state, &session.project_id).is_err(), "pas de salon sans dossier");
+    let kept = state.store.keep_loose_project(&session.project_id).unwrap();
+    assert_eq!(PathBuf::from(&kept.path), root);
+    crate::runner::create_session(&state, &kept.id, false).await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}

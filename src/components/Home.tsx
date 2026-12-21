@@ -19,8 +19,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-/** Lance une session dans ce dossier, avec ce mode d'autorisation, et y envoie la demande. */
-type Launch = (projectId: string, text: string, mode: PermissionMode) => Promise<void>;
+/** Lance une session dans ce dossier (null : sans dossier), avec ce mode d'autorisation, et y envoie la demande. */
+type Launch = (projectId: string | null, text: string, mode: PermissionMode) => Promise<void>;
+
+/** Valeur du choix « Sans dossier » dans le lanceur. */
+const LOOSE = "";
 
 /** Le bot par défaut, qui mènera la session : son nom, son IA et par où elle passe. */
 export interface Who {
@@ -29,27 +32,27 @@ export interface Who {
   where: string;
 }
 
-/** Lancer une session : la demande, le dossier, le mode, et c'est parti. */
-function Launcher({ projects, initial, defaultMode, who, onLaunch, onAddProject }: {
+/** Lancer une session : la demande, le dossier (ou aucun), le mode, et c'est parti. */
+function Launcher({ projects, initial, defaultMode, who, onLaunch }: {
   projects: Project[];
   initial: string | null;
   defaultMode: PermissionMode;
   who: Who;
   onLaunch: Launch;
-  onAddProject: () => void;
 }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState(defaultMode);
-  const [pid, setPid] = useState(initial ?? projects[0]?.id ?? "");
+  const [pid, setPid] = useState(initial ?? projects[0]?.id ?? LOOSE);
   const [busy, setBusy] = useState(false);
-  const project = projects.find((p) => p.id === pid) ?? projects[0];
-  const ready = !!project && !!text.trim() && !busy;
+  // Un dossier retiré entre-temps : le premier, sinon aucun.
+  const project = pid === LOOSE ? null : (projects.find((p) => p.id === pid) ?? projects[0] ?? null);
+  const ready = !!text.trim() && !busy;
 
   async function launch() {
     if (!ready) return;
     setBusy(true);
     try {
-      await onLaunch(project.id, text.trim(), mode);
+      await onLaunch(project?.id ?? null, text.trim(), mode);
       setText("");
     } finally {
       setBusy(false);
@@ -66,41 +69,37 @@ function Launcher({ projects, initial, defaultMode, who, onLaunch, onAddProject 
     <section className="card overflow-hidden">
       <div className="p-6 pb-4">
         <h2 className="text-xl font-semibold tracking-tight">Sur quoi on travaille ?</h2>
-        <p className="mt-1 text-sm text-muted">Choisis un dossier, décris la tâche. {who.name} s'en charge{who.ai && `, avec ${who.ai} (${who.where})`}.</p>
+        <p className="mt-1 text-sm text-muted">Choisis un dossier, ou aucun, décris la tâche. {who.name} s'en charge{who.ai && `, avec ${who.ai} (${who.where})`}.</p>
       </div>
       {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (`md` dans `xl`). */}
       <div className="rule-t bg-panel">
         <textarea
           rows={3}
           value={text}
-          disabled={!project}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           aria-label="Demande pour la nouvelle session"
-          placeholder={project ? `Demande quelque chose à ${who.name}…` : "Ajoute d'abord un dossier de travail."}
+          placeholder={`Demande quelque chose à ${who.name}…`}
           className="block w-full resize-none bg-transparent outline-none focus-visible:outline-none focus-visible:shadow-none px-4 py-3 text-sm placeholder:text-faint"
         />
         <div className="flex items-center gap-2 px-2 pb-2">
-          {project ? (
-            <SelectBox
-              aria-label="Dossier"
-              icon={<Folder />}
-              box="min-w-0 max-w-64"
-              className="ctl font-medium"
-              value={project.id}
-              onChange={(e) => setPid(e.target.value)}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </SelectBox>
-          ) : (
-            <button className="btn" onClick={onAddProject}>
-              <Plus /> Ajouter un dossier
-            </button>
-          )}
+          <SelectBox
+            aria-label="Dossier"
+            icon={<Folder />}
+            box="min-w-0 max-w-64"
+            className="ctl font-medium"
+            value={project?.id ?? LOOSE}
+            onChange={(e) => setPid(e.target.value)}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+            <option value={LOOSE} title="Willy lui crée un dossier dans ~/Willy/Sessions">
+              Sans dossier
+            </option>
+          </SelectBox>
           <ModeSelect mode={mode} onMode={setMode} label="Mode d'autorisation de la nouvelle session" />
           <span className="flex-1" />
           <button className="btn btn-primary" disabled={!ready} onClick={launch}>
@@ -119,6 +118,8 @@ function Launcher({ projects, initial, defaultMode, who, onLaunch, onAddProject 
  */
 export function Home(p: {
   projects: Project[];
+  /** Les projets cachés des sessions sans dossier. */
+  loose: Project[];
   sessions: Record<string, Session[]>;
   /** Dossier proposé dans le lanceur (celui de la dernière session ouverte). */
   folder: string | null;
@@ -134,8 +135,8 @@ export function Home(p: {
   onTestServer: () => void;
   onOpenModels: () => void;
 }) {
-  const nameOf = new Map(p.projects.map((proj) => [proj.id, proj.name]));
-  const recent = p.projects
+  const nameOf = new Map([...p.projects, ...p.loose].map((proj) => [proj.id, proj.name]));
+  const recent = [...p.projects, ...p.loose]
     .flatMap((proj) => p.sessions[proj.id] ?? [])
     .sort((a, b) => b.updated_at - a.updated_at)
     .slice(0, 6);
@@ -145,7 +146,7 @@ export function Home(p: {
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="flex flex-wrap items-start gap-6 p-6">
         <div className="flex-[999_1_32rem] min-w-0 flex flex-col gap-6">
-          <Launcher projects={p.projects} initial={p.folder} defaultMode={p.defaultMode} who={p.who} onLaunch={p.onLaunch} onAddProject={p.onAddProject} />
+          <Launcher projects={p.projects} initial={p.folder} defaultMode={p.defaultMode} who={p.who} onLaunch={p.onLaunch} />
 
           <section className="flex flex-col gap-3">
             <div className="flex items-center justify-between">

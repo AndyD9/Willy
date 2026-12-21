@@ -575,6 +575,9 @@ pub struct Project {
     /// Le dossier est la racine d'un dépôt git (sessions isolées possibles). Pas un de ses sous-dossiers : la
     /// copie d'une session est celle du dépôt entier, elle n'y travaillerait pas au bon endroit.
     pub is_git: bool,
+    /// Dossier créé par Willy pour une session commencée sans dossier (`store/loose.rs`) : le projet
+    /// n'a qu'elle, et il n'est pas dans Dossiers tant qu'on ne l'y range pas.
+    pub loose: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

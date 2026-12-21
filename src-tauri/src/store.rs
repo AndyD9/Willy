@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 mod keys;
+mod loose;
 mod members;
 mod proposals;
 mod spent;
@@ -57,10 +58,28 @@ fn is_git(path: &str) -> bool {
     Path::new(path).join(".git").exists()
 }
 
-/// Une ligne `id, name, path, created_at` de la table des projets.
+/// Les colonnes de la table `table`.
+fn columns(c: &Connection, table: &str) -> Result<Vec<String>> {
+    Ok(c.prepare(&format!("PRAGMA table_info({table})"))?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?)
+}
+
+/// Ajoute à `table` celles des colonnes texte `cols` qu'elle n'a pas encore (bases d'une version précédente).
+fn add_text_columns(c: &Connection, table: &str, cols: &[&str]) -> Result<()> {
+    let have = columns(c, table)?;
+    for col in cols.iter().filter(|col| !have.iter().any(|h| h == *col)) {
+        c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT"), [])?;
+    }
+    Ok(())
+}
+
+/// Colonnes lues par `project_row`, dans l'ordre.
+const PROJECT_COLS: &str = "id, name, path, created_at, loose";
+
+/// Une ligne `PROJECT_COLS` de la table des projets.
 fn project_row(r: &rusqlite::Row) -> rusqlite::Result<Project> {
     let path: String = r.get(2)?;
-    Ok(Project { id: r.get(0)?, name: r.get(1)?, is_git: is_git(&path), path, created_at: r.get(3)? })
+    let loose = r.get::<_, Option<String>>(4)?.is_some();
+    Ok(Project { id: r.get(0)?, name: r.get(1)?, is_git: is_git(&path), path, created_at: r.get(3)?, loose })
 }
 
 fn now() -> i64 {
@@ -124,18 +143,11 @@ impl Store {
         members::migrate(&conn)?;
         conn.execute_batch(spent::SCHEMA)?;
         // Migrations : colonnes ajoutées après la première version.
-        let cols: Vec<String> = conn
-            .prepare("PRAGMA table_info(sessions)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind", "overseer"] {
-            if !cols.iter().any(|c| c == col) {
-                conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
-            }
-        }
-        if !cols.iter().any(|c| c == "work_ms") {
+        add_text_columns(&conn, "sessions", &["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind", "overseer"])?;
+        if !columns(&conn, "sessions")?.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
+        add_text_columns(&conn, "projects", &["loose"])?;
         conn.execute_batch(proposals::SCHEMA)?;
         let store = Self { conn: Mutex::new(conn), keys: Default::default() };
         let _ = store.move_keys();
@@ -210,17 +222,21 @@ impl Store {
 
     // ---------- projets ----------
 
-    /// Projets de l'utilisateur, sans celui de l'Assistant.
+    /// Projets de l'utilisateur, sans celui de l'Assistant : ses dossiers, puis ses sessions sans
+    /// dossier (`Project::loose`), de la plus récente à la plus ancienne.
     pub fn projects(&self) -> Result<Vec<Project>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, name, path, created_at FROM projects WHERE id != ?1 ORDER BY name COLLATE NOCASE")?;
+        let mut st = c.prepare(&format!(
+            "SELECT {PROJECT_COLS} FROM projects WHERE id != ?1 ORDER BY loose IS NOT NULL, \
+             CASE WHEN loose IS NULL THEN name END COLLATE NOCASE, created_at DESC, rowid DESC"
+        ))?;
         let rows = st.query_map([ASSISTANT_PROJECT], project_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn project(&self, id: &str) -> Result<Project> {
         let c = self.conn.lock().unwrap();
-        c.query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], project_row)
+        c.query_row(&format!("SELECT {PROJECT_COLS} FROM projects WHERE id=?1"), [id], project_row)
             .optional()?
             .ok_or_else(|| anyhow!("projet introuvable"))
     }
@@ -236,6 +252,8 @@ impl Store {
                 .query_row("SELECT id FROM projects WHERE path=?1", [path], |r| r.get::<_, String>(0))
                 .optional()?
             {
+                // Le dossier d'une session sans dossier, ajouté à la main : elle y est rangée.
+                c.execute("UPDATE projects SET loose=NULL, name=?2 WHERE id=?1 AND loose IS NOT NULL", params![id, name])?;
                 drop(c);
                 return self.project(&id);
             }
@@ -245,6 +263,7 @@ impl Store {
                 path: path.into(),
                 created_at: now(),
                 is_git: is_git(path),
+                loose: false,
             };
             c.execute(
                 "INSERT INTO projects(id, name, path, created_at) VALUES(?1, ?2, ?3, ?4)",

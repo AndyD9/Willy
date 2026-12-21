@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Bot, Session } from "../api";
-import { listOf } from "../appHelpers";
+import { homePath, listOf } from "../appHelpers";
 import { ago } from "../time";
 import { Chat, Clock } from "./icons";
 import { SinceLastVisit } from "./objectives/SinceLastVisit";
@@ -89,8 +89,11 @@ export function EmptyRoom({ projectName, online }: { projectName: string; online
   );
 }
 
-/** Session ouverte mais encore vide : le titre, au-dessus de la zone de saisie. */
-export function EmptySession({ projectName, branch }: { projectName: string; branch: string | null }) {
+/**
+ * Session ouverte mais encore vide : le titre, au-dessus de la zone de saisie. `looseDir` : le dossier
+ * que Willy a créé pour une session sans dossier.
+ */
+export function EmptySession({ projectName, branch, looseDir }: { projectName: string; branch: string | null; looseDir?: string }) {
   return (
     <div className="pt-[12vh] pb-4 text-center">
       <div className="label mb-3">
@@ -98,11 +101,25 @@ export function EmptySession({ projectName, branch }: { projectName: string; bra
         {branch && ` · ${branch}`}
       </div>
       <h1 className="text-2xl font-medium tracking-tight mb-2">
-        Que fait-on dans <span className="font-mono tracking-tighter">{projectName}</span> ?
+        {looseDir ? (
+          "Sur quoi on part ?"
+        ) : (
+          <>
+            Que fait-on dans <span className="font-mono tracking-tighter">{projectName}</span> ?
+          </>
+        )}
       </h1>
       <div className="text-sm text-muted">
-        Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou glisse-les depuis le
-        Finder.
+        {looseDir ? (
+          <>
+            Ce que les bots écrivent va dans <span className="font-mono text-fg">{homePath(looseDir)}</span>.
+          </>
+        ) : (
+          <>
+            Tape <span className="font-mono text-fg">@</span> pour joindre un fichier ou un dossier, ou glisse-les depuis le
+            Finder.
+          </>
+        )}
       </div>
     </div>
   );

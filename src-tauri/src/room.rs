@@ -46,6 +46,9 @@ pub fn open(state: &Arc<AppState>, project_id: &str) -> Result<Session> {
         bail!("L'Assistant n'a pas de salon.");
     }
     let store = &state.store;
+    if store.project(project_id)?.loose {
+        bail!("Une session sans dossier n'a pas de salon : range-la d'abord dans Dossiers.");
+    }
     if let Some(room) = store.room(project_id)? {
         // Des nouvelles ont pu rester en attente si Willy a été quitté pendant qu'un bot y parlait.
         deliver(state, &room.id)?;
