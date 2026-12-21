@@ -96,7 +96,7 @@ export interface SessionView {
   supervision: Supervision | null;
   /** Les sessions proposées dans ce salon. */
   proposals: Proposal[];
-  /** Message qui partira à la fin du tour. */
+  /** Message écrit pendant le tour : voir `whenQueuedLeaves`. */
   queued: Draft | null;
   /** Dernier événement du cœur compris dans ce fil. */
   seq: number;

@@ -3,7 +3,14 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [];
+export const UPCOMING: string[] = [
+  "Un message envoyé pendant qu'un bot travaille est lu dès son étape suivante, sans attendre la fin de sa réponse.",
+  "« / » pour un skill et « @ » pour un connecteur marchent aussi au milieu d'une phrase, là où est le curseur.",
+  "Un sous-agent de recherche peut se servir de tous les connecteurs MCP.",
+  "Un plan exécuté étape par étape se termine par une vérification : chaque point demandé doit être prouvé par ce que les outils ont montré, sinon Willy reprend le travail ou te dit ce qui manque.",
+  "Windows : un CLI installé pendant que Willy tourne (Claude Code, Codex…) apparaît sans relancer Willy.",
+  "Relancer Willy alors qu'il tourne déjà réaffiche sa fenêtre au lieu d'en ouvrir une deuxième.",
+];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).

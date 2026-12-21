@@ -107,6 +107,8 @@ pub fn argv(p: &Program) -> Vec<String> {
 
 /// La commande du terminal : le shell de l'utilisateur, ou un programme lancé par lui.
 fn command(program: Option<&Program>) -> CommandBuilder {
+    // CommandBuilder copie l'environnement de Willy : le PATH à jour d'abord (Windows).
+    crate::agents::refresh_path();
     let Some(p) = program else {
         #[cfg(windows)]
         return CommandBuilder::new("powershell.exe");

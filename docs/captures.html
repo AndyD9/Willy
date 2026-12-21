@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #salon-membres, #superviseur (un bot y lance ses sessions seul), #superviseur-membres, #superviseur-session (une de ses sessions), #superviseur-questions (il demande avant de lancer, dans un dossier sans git), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #tableau (tableaux étroit et trop large, trait), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #bots (deux bots au travail), #salon, #salon-vide, #salon-modifier (retoucher une session proposée), #salon-membres, #superviseur (un bot y lance ses sessions seul), #superviseur-membres, #superviseur-session (une de ses sessions), #superviseur-questions (il demande avant de lancer, dans un dossier sans git), #membres, #citer, #fiche, #sous-agent, #echec (une étape ratée), #tableau (tableaux étroit et trop large, trait), #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #saisie-skill, #saisie-connecteur, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -690,6 +690,7 @@
       async function answer(id, text, attachments) {
         const t = turns[id];
         if (t.waiting.length) emit(id, { type: "round", queue: t.waiting, used: 0, max: settings.bot_replies });
+        let last = text;
         if (text.includes("accord")) {
           const call = { id: "call" + Date.now(), name: "bash", arguments: JSON.stringify({ command: "pytest -q" }) };
           record(id, { role: "assistant", content: "", tool_calls: [call] }, { type: "assistant_end" });
@@ -698,8 +699,16 @@
           if (turns[id] !== t) return;
           const content = ok ? "24 passed" : "Refusé par l'utilisateur.";
           record(id, { role: "tool", tool_call_id: call.id, content, is_error: !ok }, { type: "tool_result", id: call.id, content, is_error: !ok });
+          // Comme `take_waiting` (agent/step_loop.rs) : le message écrit entre-temps est lu à l'étape suivante.
+          if (t.queued) {
+            const q = t.queued;
+            t.queued = null;
+            emit(id, { type: "queued", message: null });
+            record(id, { role: "user", content: q.text, attachments: q.attachments }, { type: "user_message", text: q.text, attachments: q.attachments });
+            last = q.text;
+          }
         }
-        const reply = text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : text ? "Réponse de démonstration à : " + text.split("\n").pop() : "Tu m'envoies " + attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
+        const reply = text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : last ? "Réponse de démonstration à : " + last.split("\n").pop() : "Tu m'envoies " + attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
         for (const word of text.includes("lent") ? reply.match(/\S+\s*/g) : [reply]) {
           emit(id, { type: "text_delta", text: word });
           if (word !== reply) await wait(400);
@@ -709,7 +718,7 @@
         record(id, { role: "assistant", content: reply }, { type: "assistant_end" });
         endTurn(id);
       }
-      /** Fin d'un tour ; le message en attente part aussitôt. */
+      /** Fin d'un tour ; le message encore en attente (arrivé pendant la réponse finale) part aussitôt. */
       function endTurn(id) {
         const t = turns[id];
         delete turns[id];
@@ -731,6 +740,15 @@
           await wait(100);
         }
         throw new Error(`introuvable : ${text}`);
+      }
+      /** Tape `text` dans la zone de saisie, curseur à `caret` (au bout par défaut), comme au clavier. */
+      async function typeInComposer(text, caret = text.length) {
+        const el = document.querySelector("[data-composer]");
+        el.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, text);
+        el.setSelectionRange(caret, caret);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        await wait(300);
       }
       /** Fenêtre ouverte en plein tour : l'agent attendait déjà un accord, et un message attend la fin. */
       async function resumed() {
@@ -874,6 +892,9 @@
         },
         fiche: async () => { await click("Relecture du client réseau"); await click("Réglages"); await click("Bots"); await click("Claude Code · ton abonnement"); },
         servers: async () => { await click("Arrondi des températures"); },
+        // Menus de la zone de saisie ouverts au milieu d'une phrase : « / » (skills) et « @ » (connecteurs, fichiers).
+        "saisie-skill": async () => { await click("Cache des prévisions"); await typeInComposer("Relis le cache puis /no avant de livrer", 23); },
+        "saisie-connecteur": async () => { await click("Cache des prévisions"); await typeInComposer("Compare le rendu avec @ puis corrige l'écart", 23); },
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {
           await click("Export CSV par semaine");

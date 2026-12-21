@@ -8,14 +8,22 @@ export interface Speaker {
   name: string;
   /** Son visage ; null : Willy. */
   face: Pick<Bot, "color" | "icon"> | null;
+  /** Il parle par un agent CLI : un message écrit pendant son tour lui arrive à la fin du tour. */
+  cli?: boolean;
 }
 
 export const WILLY: Speaker = { name: "Willy", face: null };
 
 /** L'agent CLI d'une session en terminal : aucun bot ne parle par lui. */
-export const speakerOfAgent = (name: string): Speaker => ({ name, face: { color: "gray", icon: "bot" } });
+export const speakerOfAgent = (name: string): Speaker => ({ name, face: { color: "gray", icon: "bot" }, cli: true });
 
-export const speakerOfBot = (bot: Bot): Speaker => ({ name: bot.name, face: bot });
+export const speakerOfBot = (bot: Bot): Speaker => ({ name: bot.name, face: bot, cli: bot.engine.kind === "cli" });
+
+/** Quand part un message écrit pendant un tour : un bot de la boucle de Willy le lit à son étape
+ * suivante (`agent/step_loop.rs`), un agent CLI le reçoit à la fin du tour. */
+export function whenQueuedLeaves(speaker: Speaker): string {
+  return speaker.cli ? "il partira à la fin du tour" : `${speaker.name} le lira à sa prochaine étape`;
+}
 
 /** Les voix d'une session : celle qui répond en ce moment, et celle de chaque bot. */
 export interface Speakers {

@@ -11,7 +11,8 @@ partent nulle part.
 ## Ce que Willy sait faire
 
 - **Travailler dans tes projets.** Décris ce que tu veux, Willy fait un plan, s'en charge étape par
-  étape et répartit le travail entre plusieurs petits agents.
+  étape et répartit le travail entre plusieurs petits agents. Tu peux le reprendre en route : un
+  message envoyé pendant qu'il travaille est lu dès son étape suivante.
 - **Te demander avant de toucher à quoi que ce soit.** En mode Manuel, chaque modification te montre
   ce qui va changer avant d'être appliquée. Tu autorises ou tu refuses, d'une touche.
 - **Te montrer ce qu'il a fait.** Sous chaque réponse : un résumé en tête, les fichiers modifiés et
@@ -20,7 +21,8 @@ partent nulle part.
   toucher à ton travail en cours.
 - **Naviguer et dessiner.** Il ouvre des pages web, teste ton site, et dessine des maquettes que tu
   retouches à la souris.
-- **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic.
+- **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic, et se
+  citent avec `@` au fil de ta phrase.
 - **Réunir plusieurs IA.** Tes bots, chacun avec l'IA que tu lui choisis (modèle local, serveur en
   ligne, Claude ou ChatGPT sur ton abonnement), parlent dans la même session : tu les cites avec `@`,
   ils se relisent, et un seul modifie les fichiers à la fois. Dans le salon d'un projet, ils en

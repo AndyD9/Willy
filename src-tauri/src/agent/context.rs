@@ -43,7 +43,7 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
     let skills = crate::skills::list(&project_root(state, session_id).unwrap_or_else(|| root.to_path_buf()));
     let specs = match (ep.chat_only, session.room) {
         (true, _) => vec![],
-        (_, true) => extended(tools::read_only_specs(), &skills, mcp_tools(state, session_id), true)
+        (_, true) => extended(tools::read_only_specs(), &skills, harmless(mcp_tools(state, session_id), true), true)
             .into_iter()
             .chain(crate::room::specs(&session, &lead))
             .collect(),

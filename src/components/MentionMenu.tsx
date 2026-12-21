@@ -1,4 +1,6 @@
-// Ce que propose « @ » dans la zone de saisie : les bots de la conversation, puis les fichiers du projet.
+// Ce que propose « @ » dans la zone de saisie : les bots de la conversation, les connecteurs MCP du
+// projet, puis ses fichiers.
+import type { MenuItem } from "../composerMenu";
 import type { MentionChoice } from "../mentions";
 import { BotTile } from "../speaker";
 import { FileIcon, Folder, Plus } from "./icons";
@@ -12,10 +14,11 @@ const gist = (card: string) => /^[^.\n]*/.exec(card.trim())![0];
 export const MENTION_MENU = "mentions";
 export const mentionOption = (i: number) => `${MENTION_MENU}-${i}`;
 
-export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
+export function MentionMenu({ bots, connectors, files, selected, onSelect, onPick }: {
   bots: MentionChoice[];
+  connectors: MenuItem[];
   files: string[];
-  /** Le choix en surbrillance : les bots, puis les fichiers. */
+  /** Le choix en surbrillance : les bots, les connecteurs, puis les fichiers. */
   selected: number;
   onSelect: (i: number) => void;
   onPick: (i: number) => void;
@@ -33,7 +36,7 @@ export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
   });
   const tone = (i: number) => (i === selected ? "bg-hover text-fg" : "text-muted");
   return (
-    <div id={MENTION_MENU} role="listbox" aria-label="Bots et fichiers" className="menu over-composer inset-x-0 max-h-96 overflow-auto">
+    <div id={MENTION_MENU} role="listbox" aria-label="Bots, connecteurs et fichiers" className="menu over-composer inset-x-0 max-h-96 overflow-auto">
       {bots.length > 0 && <div className="label px-3 pt-2 pb-1">Bots</div>}
       {bots.map((c, i) => (
         <button key={c.name} {...option(i)} className={`w-full flex items-center gap-3 h-10 px-2 rounded-sm text-left ${tone(i)}`}>
@@ -47,14 +50,26 @@ export function MentionMenu({ bots, files, selected, onSelect, onPick }: {
           )}
         </button>
       ))}
-      {bots.length > 0 && files.length > 0 && (
+      {connectors.length > 0 && (
+        <>
+          {bots.length > 0 && <div className="sep" />}
+          <div className="label px-3 pt-1 pb-1">Connecteurs</div>
+        </>
+      )}
+      {connectors.map((c, n) => (
+        <button key={c.label} {...option(bots.length + n)} className={`w-full flex items-center gap-3 px-3 h-8 rounded-sm text-left text-xs ${tone(bots.length + n)}`}>
+          <span className="font-mono text-fg shrink-0">{c.label}</span>
+          <span className="truncate">{c.hint}</span>
+        </button>
+      ))}
+      {bots.length + connectors.length > 0 && files.length > 0 && (
         <>
           <div className="sep" />
           <div className="label px-3 pt-1 pb-1">Fichiers</div>
         </>
       )}
       {files.map((path, n) => (
-        <button key={path} {...option(bots.length + n)} className={`w-full flex items-center gap-2 px-3 h-8 rounded-sm text-left text-xs font-mono ${tone(bots.length + n)}`}>
+        <button key={path} {...option(bots.length + connectors.length + n)} className={`w-full flex items-center gap-2 px-3 h-8 rounded-sm text-left text-xs font-mono ${tone(bots.length + connectors.length + n)}`}>
           <FileOrFolder path={path} />
           <span className="truncate">{path}</span>
         </button>

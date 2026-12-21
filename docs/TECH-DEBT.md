@@ -99,6 +99,7 @@ Restent, avec la raison :
 |---------|------|---|---|---|-------|-------------------------|
 | 15, connecteurs d'un projet lancés sans demander | Sécurité | 2 | 4 | 2 | **24** | Choix de produit : quand demander, et pour combien de temps |
 | Copies isolées (worktrees) gardées quand on retire leur projet | Données | 2 | 2 | 2 | **16** | Choix de produit : les effacer peut perdre du travail |
+| Test instable : `agents::tests::a_fake_agent_writes_rings_then_exits` a échoué une fois dans la suite complète (20 décembre 2026) | Tests | 1 | 2 | 2 | **12** | Jamais reproduit seul : à surveiller |
 | `rustfmt` jamais appliqué (environ 1 800 écarts) | Code | 2 | 1 | 2 | **12** | Toucherait tout le code : conflits avec la branche des bots, à faire une fois fusionnée |
 | 14, signature | Infra | 2 | 3 | 4 | **10** | Coût et compte à ouvrir |
 | `essais/liaison`, programme d'essai | Code | 1 | 1 | 1 | **10** | Sert encore à l'essai du téléphone entre deux réseaux (docs/PLAN-mobile.md) |
@@ -171,6 +172,12 @@ démarches, à décider quand Willy sort de l'alpha.
 son `.mcp.json` demande. Le modèle ne peut plus l'écrire sans accord, mais un dépôt peut l'apporter.
 Claude Code demande une fois par projet s'il faut s'y fier. À décider : la même question dans Willy, ou
 seulement un avertissement.
+
+**16. Test du faux agent instable.** Le 20 décembre 2026, `a_fake_agent_writes_rings_then_exits`
+a échoué une fois dans `cargo test --lib` (dernier statut vu différent de « attend », `agents.rs`),
+puis a passé seul, dans la suite complète trois fois et lancé 12 fois en parallèle. L'ordre lecture
+puis `on_exit` de `terminal.rs` est bon ; la cause reste inconnue. À reprendre s'il échoue de nouveau,
+en notant le statut obtenu.
 
 ## Plan par étapes, à côté des fonctionnalités
 

@@ -1,6 +1,7 @@
 mod agent;
 mod agents;
 mod app_id;
+mod assess;
 mod awake;
 mod batch;
 mod bots;
@@ -20,6 +21,7 @@ mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
+mod mentions;
 mod mcp_http;
 mod objectives;
 mod orchestrator;
@@ -80,6 +82,16 @@ pub fn run_mcp() -> i32 {
     supervise::bridge::main()
 }
 
+/// Remet la fenêtre principale devant, cachée ou réduite.
+#[cfg_attr(all(not(target_os = "macos"), debug_assertions), allow(dead_code))]
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 /// `willy pdf-text <fichier>` : lit un PDF pour l'app qui l'a lancé (voir index/extract.rs).
 pub const PDF_COMMAND: &str = index::PDF_COMMAND;
 pub fn run_pdf(path: &str) -> i32 {
@@ -88,7 +100,14 @@ pub fn run_pdf(path: &str) -> i32 {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Une seule copie de l'app installée : relancée, elle réaffiche la fenêtre de la première au
+    // lieu d'en ouvrir une seconde sur la même base. C'est aussi le seul moyen, hors macOS (pas de
+    // Dock), de retrouver une fenêtre cachée par un objectif qui attend. Pas en développement :
+    // `pnpm tauri dev` a le même identifiant et doit tourner à côté de l'app installée.
+    #[cfg(all(desktop, not(debug_assertions)))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -267,8 +286,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Willy")
         .run(|app, event| match event {
-            // Un objectif attend un réveil : fermer la fenêtre la cache, l'app continue (le Dock
-            // la rouvre). Quitter (⌘Q) arrête tout ; les réveils manqués passent au lancement suivant.
+            // Un objectif attend un réveil : fermer la fenêtre la cache, l'app continue (le Dock,
+            // ou relancer l'app, la rouvre). Quitter (⌘Q) arrête tout ; les réveils manqués passent
+            // au lancement suivant.
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
                 let state = app.state::<Arc<AppState>>();
                 if state.objectives.has_wakes(&state.data_dir) && let Some(w) = app.get_webview_window("main") {
@@ -277,12 +297,7 @@ pub fn run() {
                 }
             }
             #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            }
+            tauri::RunEvent::Reopen { .. } => show_main(app),
             // Les navigateurs sans fenêtre et les serveurs lancés par l'agent ne doivent pas
             // survivre à l'app ; la machine s'éteint proprement avec elle.
             tauri::RunEvent::Exit => {

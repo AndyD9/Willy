@@ -139,7 +139,7 @@ pub fn specs(main_agent: bool) -> Vec<Value> {
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "Short title, 3-6 words"},
                 "prompt": {"type": "string", "description": "Full instructions for the sub-agent"},
-                "mode": {"type": "string", "enum": ["research", "edit"], "description": "research: read and search tools only (faster, safe). edit: can also write files and run commands. Default edit."}
+                "mode": {"type": "string", "enum": ["research", "edit"], "description": "research: read and search tools, plus the MCP tools (faster, cannot write files or run commands). edit: can also write files and run commands. Default edit."}
             }, "required": ["description", "prompt"]}),
         ));
     }

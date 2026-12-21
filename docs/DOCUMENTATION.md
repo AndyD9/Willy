@@ -39,7 +39,9 @@ Pour Windows et macOS, le plus simple est la dernière [release](https://github.
 demande « Informations complémentaires » → **Exécuter quand même**. Pour un build d'essai Windows sans
 publier : onglet **Actions** → « Build Windows » → **Run workflow**, puis l'artefact « Willy-windows ».
 Sous Windows, l'outil `bash` passe par le bash de Git for Windows s'il est installé, sinon par
-PowerShell.
+PowerShell. Un programme installé pendant que Willy tourne (Claude Code, Codex, Node, Git…) est
+trouvé sans relancer Willy : il relit le PATH du système avant chaque lancement. L'app installée ne
+tourne qu'en un exemplaire : la relancer réaffiche sa fenêtre.
 
 Sous Linux (x86_64) : `Willy_*_amd64.deb` pour Debian et Ubuntu, ou `Willy_*_amd64.AppImage` pour les
 autres distributions. L'AppImage demande FUSE 2 (`sudo apt install libfuse2t64` sur Ubuntu 24.04,
@@ -286,7 +288,7 @@ les dépôts Debian, quelques minutes) ; ensuite son bureau est prêt en une diz
   outils de plus : `schedule_wake` (dans N minutes, à « HH:MM » ou à une date, répété chaque heure,
   jour ou semaine), `objective_log` (journal de bord) et `objective_done`. L'app le relance à
   l'heure dite tant qu'elle tourne : avec un réveil en attente, fermer la fenêtre la cache (le
-  Dock la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
+  Dock, ou relancer Willy, la rouvre), ⌘Q la quitte, et un réveil manqué part au lancement suivant, signalé en
   retard. Budget de travail seul par jour (60 min par défaut) : le tour est arrêté au bout, et le
   réveil suivant attend le lendemain. En tête de la conversation : état, prochain réveil, budget,
   « Réveiller », « Pause » et le journal ; sur l'accueil, ce qui a été fait depuis ta dernière
@@ -501,8 +503,8 @@ src/                     Interface React + Tailwind
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Assistant, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
-                         Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
-                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@bot, @connecteur, @fichier, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
@@ -525,6 +527,7 @@ src-tauri/src/           Cœur en Rust
                          contexte, résumés) · prompt.rs (prompt système, celui de l'Assistant compris)
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
+  assess.rs              Vérification sur preuves à la fin d'un plan : exigences, examinateur, contrôle des citations
   agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
@@ -560,6 +563,7 @@ src-tauri/src/           Cœur en Rust
                          et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
   secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
+  mentions.rs            « /skill » et « @connecteur » cités n'importe où dans un message
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (ce que le serveur dit de lui et de ses modèles) · catalog.rs (les listes des
                          fournisseurs en ligne, chacune dans son format) · extras.rs (options propres à chaque
@@ -696,7 +700,9 @@ ignore les marges d'un `<select>` nu.
   chose n'accorde rien. La demande est rappelée au-dessus de la zone de saisie.
 - **Brouillons** : ce que tu écris dans une session t'y attend si tu passes à une autre, jusqu'à la
   fermeture de Willy.
-- **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
+- **Pendant un tour** : Entrée met le message en attente. Un bot qui passe par la boucle de Willy le lit avant son
+  étape suivante et en tient compte dans le tour en cours. Il part à la fin du tour s'il cite un autre bot, dans un
+  salon, si le bot est en train de conclure, ou si le bot passe par un agent CLI. Échap interrompt.
 - **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
   « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
   conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone
@@ -748,11 +754,19 @@ ignore les marges d'un `<select>` nu.
   étape qui échoue est retentée une fois, puis Willy s'arrête, dit pourquoi en une phrase et demande
   quoi faire ; le rapport complet reste dans le sous-agent. Les plans de 4 étapes ou plus
   sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
+  À la fin, le résultat est **vérifié sur preuves** : avant le plan, le modèle liste les exigences de
+  la demande ; une fois le travail conclu, un examinateur au contexte neuf et sans outils dit pour
+  chacune si une sortie d'outil (commande, lecture, écriture, de l'agent ou d'un sous-agent) la
+  montre, en la citant. Le rapport d'un sous-agent ne compte pas. Willy contrôle que chaque exigence a
+  son verdict et que chaque preuve citée existe, et redemande sinon (deux fois au plus). S'il manque
+  des preuves, l'agent est renvoyé au travail une fois ; ce qui reste sans preuve est dit dans le fil.
+  L'examinateur prend le modèle principal, sur le dernier slot quand les slots sont épinglés, pour ne
+  pas écraser le cache de l'agent principal (`assess.rs`).
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
   note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
   `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description
-  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`
-  au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
+  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`,
+  en tête d'un message ou au milieu d'une phrase, les lui donne d'office (`mentions.rs`). Willy les lit dans `~/.willy/skills` (tous les projets),
   et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
   ou en supprimer.
 - **Navigateur intégré** : les outils `browser_open`, `browser_click`, `browser_type` et `browser_look`
@@ -818,7 +832,8 @@ ignore les marges d'un `<select>` nu.
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
-  `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
+  `tool_search`. `@nom-du-connecteur` dans un message, à n'importe quelle place, dit au modèle d'utiliser
+  ses outils pour cette partie de la demande. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
   Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil.
   Réglages → **Agent** → « Afficher les images dans le fil » pour s'en passer.
 

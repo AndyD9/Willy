@@ -332,7 +332,7 @@ pub fn remove_server(path: &Path, name: &str) -> Result<()> {
     write_config(path, &v)
 }
 
-pub(super) fn sanitize(s: &str) -> String {
+pub(crate) fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
 }
 

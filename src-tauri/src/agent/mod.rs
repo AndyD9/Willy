@@ -256,6 +256,19 @@ async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
             return answer(ctx, &mut history, "").await;
         }
     };
+    let user = user_message(ctx, text.clone(), attachments, origin).await?;
+    say(ctx, &user, sent_id)?;
+    if user.origin.is_none() {
+        rounds::tell_absent(ctx, &text);
+    }
+    title_session(ctx, &user)?;
+    answer(ctx, &mut own_history(ctx)?, &text).await
+}
+
+/// Le message de l'utilisateur tel que le modèle le reçoit : ses pièces jointes, les skills et
+/// connecteurs qu'il cite, ses images. Sert au message qui ouvre un tour comme à celui qui attendait
+/// et que le tour en cours lit à son étape suivante.
+pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<Message> {
     // L'Assistant n'a ni skills ni /init : ce sont des outils de projet.
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
@@ -263,20 +276,24 @@ async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
     if text.trim().is_empty() && let Some(c) = &mut context {
         c.push_str(FILES_ONLY_NOTE);
     }
-    // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
-    let skills = if origin.is_none() && !assistant && text.trim_start().starts_with('/') {
-        crate::skills::list(&own_project_root(ctx))
-    } else {
-        Vec::new()
-    };
-    // Skill ou /init : leurs instructions partent avec le message. Un skill du projet nommé
-    // « init » passe avant la commande de Willy.
-    let loaded = match crate::skills::invoked(&skills, &text) {
-        Some(skill) => Some(crate::skills::invocation_context(skill)?),
-        None if origin.is_none() && !assistant && is_init(&text) => Some(init_context(&ctx.root)),
-        None => None,
-    };
-    if let Some(loaded) = loaded {
+    // Ce que l'utilisateur cite, en tête du message ou au milieu d'une phrase : les instructions des
+    // skills (« /nom ») et la consigne des connecteurs MCP (« @nom ») partent avec le message, et y
+    // restent. /init aussi, en tête ; un skill du projet nommé « init » passe avant la commande de Willy.
+    let mut loaded = Vec::new();
+    if origin.is_none() && !assistant {
+        let root = own_project_root(ctx);
+        let skills = if text.contains('/') { crate::skills::list(&root) } else { Vec::new() };
+        let invoked = crate::skills::invoked(&skills, &text);
+        if is_init(&text) && !invoked.iter().any(|s| s.name == "init") {
+            loaded.push(init_context(&ctx.root));
+        }
+        if !invoked.is_empty() {
+            loaded.push(crate::skills::invocation_context(&invoked)?);
+        }
+        loaded.extend(crate::mentions::mcp_context(&root, &text));
+    }
+    if !loaded.is_empty() {
+        let loaded = loaded.join("\n\n");
         context = Some(match context {
             Some(c) => format!("{c}\n\n{loaded}"),
             None => loaded,
@@ -285,15 +302,9 @@ async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
-    let mut user =
-        Message { role: "user".into(), content: text.clone(), attachments, context, origin, ..Default::default() };
+    let mut user = Message { role: "user".into(), content: text, attachments, context, origin, ..Default::default() };
     attach_images(ctx, &mut user);
-    say(ctx, &user, sent_id)?;
-    if user.origin.is_none() {
-        rounds::tell_absent(ctx, &text);
-    }
-    title_session(ctx, &user)?;
-    answer(ctx, &mut own_history(ctx)?, &text).await
+    Ok(user)
 }
 
 /// Répond au dernier message de `history`, auquel Willy joint ce que le bot doit savoir de ce tour
@@ -326,7 +337,8 @@ async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<
     }
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
-    crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
+    let goal = step_loop::request_of_turn(goal, history);
+    crate::orchestrator::after_turn(ctx, history, &goal, PlanPolicy::Auto, end.handoff).await
 }
 
 /// Consigne ajoutée (sans être enregistrée) au message d'un tour autonome : mode Yolo ou `willy run`.
@@ -402,7 +414,13 @@ fn mcp_tools(state: &AppState, session_id: &str) -> Vec<crate::mcp::McpTool> {
 /// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur, et seulement les outils MCP
 /// sans effet.
 pub(crate) fn with_extensions(ctx: &Ctx, specs: Vec<Value>, read_only: bool) -> Vec<Value> {
-    extended(specs, &skills(ctx), mcp_tools(&ctx.state, &ctx.session_id), read_only)
+    extended(specs, &skills(ctx), harmless(mcp_tools(&ctx.state, &ctx.session_id), read_only), read_only)
+}
+
+/// Outils MCP de qui ne doit rien changer (un bot sans clavier, `/plan`) : ceux qui se disent sans
+/// effet. Les autres les ont tous.
+fn harmless(tools: Vec<crate::mcp::McpTool>, read_only: bool) -> Vec<crate::mcp::McpTool> {
+    tools.into_iter().filter(|t| !read_only || t.read_only).collect()
 }
 
 fn extended(mut specs: Vec<Value>, skills: &[crate::skills::Skill], mcp: Vec<crate::mcp::McpTool>, read_only: bool) -> Vec<Value> {
@@ -414,8 +432,7 @@ fn extended(mut specs: Vec<Value>, skills: &[crate::skills::Skill], mcp: Vec<cra
         specs.extend(crate::browser::specs());
     }
     specs.extend(crate::skills::spec(skills));
-    let tools: Vec<_> = mcp.into_iter().filter(|t| !read_only || t.read_only).collect();
-    specs.extend(crate::mcp::specs_for(&tools));
+    specs.extend(crate::mcp::specs_for(&mcp));
     specs
 }
 

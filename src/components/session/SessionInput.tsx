@@ -82,6 +82,7 @@ export function SessionInput(p: Props) {
       <Composer
         key={session.id}
         sessionId={session.id}
+        projectId={project.id}
         projectPath={project.path}
         running={view.running}
         disabled={agent ? null : noModel}

@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::{ChildStderr, Command};
@@ -102,7 +102,7 @@ fn complete_or_bundled(command: &str, from_path: Option<PathBuf>) -> Option<Path
 }
 
 fn in_path(command: &str) -> Option<PathBuf> {
-    find_in(command, std::env::split_paths(user_path()), EXTENSIONS)
+    find_in(command, std::env::split_paths(&user_path()), EXTENSIONS)
 }
 
 /// Chemin, dans une app, d'un CLI qu'elle installe hors du PATH : l'app ChatGPT embarque Codex.
@@ -153,16 +153,93 @@ fn incomplete_npm_codex(path: &Path) -> bool {
 
 /// Le PATH du terminal de l'utilisateur. Une app lancée du Dock ou du Finder n'a qu'un PATH
 /// minimal : on demande le sien au shell de connexion, une fois.
-pub fn user_path() -> &'static str {
-    static PATH: OnceLock<String> = OnceLock::new();
-    PATH.get_or_init(|| {
-        shell_path().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
-    })
+#[cfg(not(windows))]
+pub fn user_path() -> String {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| shell_path().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())).clone()
 }
 
+/// Le PATH du poste, à jour : celui que Windows donnerait à un programme lancé maintenant. Un
+/// programme garde le PATH de son lancement ; sans cela, un CLI installé pendant que Willy tourne
+/// (Claude Code, Codex, Node…) resterait introuvable jusqu'à sa relance. Le PATH de Willy est
+/// remplacé au passage : les commandes, terminaux et connecteurs lancés ensuite en héritent.
 #[cfg(windows)]
-fn shell_path() -> Option<String> {
-    None
+pub fn user_path() -> String {
+    let current = std::env::var("PATH").unwrap_or_default();
+    let Some(fresh) = registry_path() else { return current };
+    let merged = merge_paths(&fresh, &current, ';');
+    if merged != current {
+        // SAFETY : sous Windows, changer l'environnement est sûr même avec d'autres fils
+        // (documentation de `std::env::set_var`).
+        unsafe { std::env::set_var("PATH", &merged) };
+    }
+    merged
+}
+
+/// Remet à jour le PATH de Willy avant de lancer un programme (voir `user_path`). Ailleurs que
+/// sous Windows, rien : le PATH du shell de connexion est passé à chaque lancement.
+pub fn refresh_path() {
+    #[cfg(windows)]
+    user_path();
+}
+
+/// Le PATH tel que Windows le compose pour un nouveau programme : celui du système, puis celui
+/// de l'utilisateur, avec leurs variables (`%USERPROFILE%`…) remplacées.
+#[cfg(windows)]
+fn registry_path() -> Option<String> {
+    use winreg::{RegKey, enums::*};
+    let read = |root, key: &str| RegKey::predef(root).open_subkey(key).and_then(|k| k.get_value::<String, _>("Path")).ok();
+    let parts: Vec<String> = [
+        read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        read(HKEY_CURRENT_USER, "Environment"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| expand_vars(&parts.join(";"), |name| std::env::var(name).ok()))
+}
+
+/// Remplace les `%NOM%` par leur valeur ; un nom inconnu reste tel quel, comme sous Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn expand_vars(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                match lookup(name) {
+                    Some(value) => out.push_str(&value),
+                    None => out.push_str(&rest[start..start + end + 2]),
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Le PATH à jour (`fresh`) d'abord, puis ce que le PATH actuel avait en plus (ajouté par le
+/// programme qui a lancé Willy). Sans doublon ni dossier vide ; les dossiers se comparent sans la
+/// casse ni le séparateur final, comme sous Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn merge_paths(fresh: &str, current: &str, sep: char) -> String {
+    let key = |dir: &str| dir.trim_end_matches(['\\', '/']).to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    fresh
+        .split(sep)
+        .chain(current.split(sep))
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty() && seen.insert(key(dir)))
+        .collect::<Vec<_>>()
+        .join(&sep.to_string())
 }
 
 /// Demande son PATH au shell de l'utilisateur (voir `terminal::RUN_SCRIPT`). Le shell peut
@@ -611,6 +688,25 @@ mod tests {
     fn temp_dir() -> PathBuf {
 
         crate::testing::temp_dir()
+    }
+
+    #[test]
+    fn expands_windows_variables_and_keeps_unknown_ones() {
+        let lookup = |name: &str| (name == "USERPROFILE").then(|| r"C:\Users\andy".to_string());
+        assert_eq!(expand_vars(r"%USERPROFILE%\.local\bin;%NOPE%\bin", lookup), r"C:\Users\andy\.local\bin;%NOPE%\bin");
+        assert_eq!(expand_vars("100% sûr", lookup), "100% sûr");
+        assert_eq!(expand_vars("%%;%", lookup), "%%;%");
+    }
+
+    #[test]
+    fn fresh_path_comes_first_and_keeps_what_willy_was_given() {
+        let fresh = r"C:\Windows;C:\Users\andy\AppData\Roaming\npm;;C:\Users\andy\.local\bin";
+        let current = r"C:\WINDOWS\;C:\Tools;C:\Users\andy\AppData\Roaming\npm";
+        assert_eq!(
+            merge_paths(fresh, current, ';'),
+            r"C:\Windows;C:\Users\andy\AppData\Roaming\npm;C:\Users\andy\.local\bin;C:\Tools"
+        );
+        assert_eq!(merge_paths(current, current, ';'), current, "rien de nouveau : le PATH ne change pas");
     }
 
     #[test]

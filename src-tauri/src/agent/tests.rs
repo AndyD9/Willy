@@ -605,6 +605,47 @@ async fn real_model_uses_the_browser() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Un serveur dont un seul outil sur treize se dit « lecture seule » (le cas courant) : le sous-agent
+/// de recherche trouve quand même les autres et peut les appeler.
+#[tokio::test]
+async fn a_research_sub_agent_gets_every_mcp_tool() {
+    let script = |req: &Value, _n: usize| -> Reply {
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        let results = req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").count();
+        if system.starts_with("You are a sub-agent") {
+            return match results {
+                0 => Reply::call("tool_search", serde_json::json!({"query": "weather forecast"})),
+                _ => Reply::text("Rapport : trouvé."),
+            };
+        }
+        if results > 0 { Reply::text("Fini.") } else {
+            Reply::call("task", serde_json::json!({"description": "météo", "prompt": "Trouve l'outil météo", "mode": "research"}))
+        }
+    };
+    let mock = MockLlm::start(script).await;
+    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
+    run_turn(ctx, "Quel outil donne la météo ?".into(), vec![]).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sub: Vec<&Value> = reqs.iter().filter(|r| r["messages"][0]["content"].as_str().unwrap_or("").starts_with("You are a sub-agent")).collect();
+    let names: Vec<&str> = sub[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"tool_search") && !names.contains(&"bash"), "{names:?}");
+    let found = sub[1]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
+    assert!(found.contains("mcp__fake__weather_"), "{found}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn mcp_tools_are_found_with_tool_search_and_called() {
     let script = |req: &Value, _n: usize| -> Reply {
@@ -731,6 +772,27 @@ async fn init_asks_for_the_instructions_file_without_showing_the_request() {
     assert!(sent.contains("write or update AGENTS.md") && sent.ends_with("/init surtout les tests"), "{sent}");
     let msgs = run.state.store.all_messages(&run.session).unwrap();
     assert_eq!(msgs[0].message.content, "/init surtout les tests");
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
+/// La zone de saisie insère « /skill » et « @connecteur » au curseur : cités au milieu d'une phrase,
+/// ils partent avec leurs consignes, et le texte reste tel qu'il a été écrit.
+#[tokio::test]
+async fn a_skill_and_a_connector_cited_mid_sentence_reach_the_model() {
+    let dir = project_with_skill();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture]}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let ask = "Écris sur la pluie façon /haiku, puis range-le avec @fake.";
+    let run = run_in(dir, &mock, 32768, ask).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sent = last_user_text(&reqs[0]);
+    assert!(sent.contains("cites /haiku") && sent.contains("Trois vers : 5, 7 puis 5 syllabes."), "{sent}");
+    assert!(sent.contains("MCP server @fake (tools mcp__fake__…)") && sent.ends_with(ask), "{sent}");
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    assert_eq!(msgs[0].message.content, ask);
     std::fs::remove_dir_all(&run.dir).ok();
 }
 
@@ -1326,7 +1388,9 @@ fn watch(state: &AppState) -> (crate::feed::Subscription, Arc<Mutex<Vec<AgentEve
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
+/// Envoyés pendant le tour, les messages sont lus à l'étape suivante : le modèle en tient compte
+/// sans attendre la fin du tour.
+async fn messages_sent_during_a_turn_are_read_at_its_next_step() {
     let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
     let (state, id, dir) = app_with(&mock, "manual");
     let (_link, seen) = watch(&state);
@@ -1351,7 +1415,14 @@ async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
     assert!(!answer(Verdict::Deny));
 
     let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
-    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+    until("fin du tour", || ends() == 1 && !state.is_running(&id)).await;
+    // Le modèle les reçoit juste après le résultat de l'outil, avec la mention qu'ils sont arrivés en route.
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2, "un seul tour");
+    let last = reqs[1]["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].as_str().unwrap().starts_with("Puis ceci.\n\nEt cela.\n\n[Willy] The user sent this while you were working"), "{last}");
+    assert!(state.session(&id, |s| s.queued.is_none()));
     let asked: Vec<String> =
         state.store.all_messages(&id).unwrap().into_iter().filter(|m| m.message.role == "user").map(|m| m.message.content).collect();
     assert_eq!(asked, ["Lance true.", "Puis ceci.\n\nEt cela."]);
@@ -1366,7 +1437,9 @@ async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
     assert_eq!(said, [("Lance true.", Some("a1")), ("Puis ceci.\n\nEt cela.", None)]);
     let ended: Vec<(Outcome, bool)> =
         seen.iter().filter_map(|e| if let AgentEvent::TurnEnd { outcome, next } = e { Some((*outcome, *next)) } else { None }).collect();
-    assert_eq!(ended, [(Outcome::Done, true), (Outcome::Done, false)]);
+    assert_eq!(ended, [(Outcome::Done, false)]);
+    let queued: Vec<bool> = seen.iter().filter_map(|e| if let AgentEvent::Queued { message } = e { Some(message.is_some()) } else { None }).collect();
+    assert_eq!(queued.last(), Some(&false), "la file se vide à l'écran : {queued:?}");
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::PermissionResolved { allowed: true, .. })));
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1400,7 +1473,11 @@ async fn a_waiting_message_that_cannot_leave_stays_in_the_thread_with_the_reason
 
 /// Une session menée par Zabrico où Deux, un autre bot à modèle, est invité.
 fn two_bots(mock: &MockLlm) -> (Arc<AppState>, String, PathBuf) {
-    let (state, id, dir) = app_with(mock, "full");
+    two_bots_in(mock, "full")
+}
+
+fn two_bots_in(mock: &MockLlm, mode: &str) -> (Arc<AppState>, String, PathBuf) {
+    let (state, id, dir) = app_with(mock, mode);
     let mut settings = state.store.settings().unwrap();
     settings.bots.push(crate::bots::Bot { id: "deux".into(), name: "Deux".into(), ..crate::bots::presets().remove(0) });
     state.store.save_settings(&settings).unwrap();
@@ -1561,4 +1638,44 @@ fn a_repeated_call_only_counts_when_nothing_has_changed() {
     assert_eq!(times(&seen, &tests), 1, "une écriture ratée ne change rien");
     note_result(&mut seen, &edit, 4, false);
     assert_eq!((times(&seen, &tests), times(&seen, &edit)), (0, 1));
+}
+
+/// Une correction lue pendant le tour compte dans la demande que le plan et la vérification suivent ;
+/// les messages des tours d'avant, non.
+#[test]
+fn the_request_of_a_turn_includes_what_was_added_on_the_way() {
+    use super::step_loop::{request_of_turn, SENT_DURING_TURN};
+    let history = vec![
+        Message::user("Ancienne demande.".into()),
+        Message::user("Lance tous les tests.".into()),
+        Message::user(format!("Seulement le dossier api.{SENT_DURING_TURN}")),
+    ];
+    assert_eq!(request_of_turn("Lance tous les tests.", &history), "Lance tous les tests.\n\nSeulement le dossier api.");
+}
+
+/// Un message écrit pendant le tour de Zabrico qui cite Deux ne lui est pas lu en route : il attend la
+/// fin du tour, puis Deux le reçoit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_another_bot_is_not_read_by_the_one_working() {
+    let mock = MockLlm::start(|req, _| match speaker(req).as_str() {
+        "Deux" => Reply::text("Moi aussi."),
+        _ if req["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool") => Reply::text("Fait."),
+        _ => Reply::call("bash", json!({"command": "true"})),
+    })
+    .await;
+    let (state, id, dir) = two_bots_in(&mock, "manual");
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "Lance true.".into()).unwrap();
+    until("demande d'accord", || !state.feed.asks(&id).is_empty()).await;
+    assert!(!crate::runner::send(&state, &id, "@deux et toi ?".into()).unwrap());
+    let request = state.feed.asks(&id).remove(0);
+    let _ = state.pending.lock().unwrap().remove(&request).unwrap().send(Decision::from_user(Verdict::Allow));
+    let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
+    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+
+    let requests = mock.requests.lock().unwrap().clone();
+    let heard = |who: &str| requests.iter().filter(|r| speaker(r) == who).any(|r| r.to_string().contains("et toi ?"));
+    assert!(!heard("Zabrico"), "Zabrico a lu un message pour Deux");
+    assert!(heard("Deux"));
+    std::fs::remove_dir_all(&dir).ok();
 }

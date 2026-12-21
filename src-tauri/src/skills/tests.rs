@@ -62,9 +62,14 @@ fn project_skills_win_over_global_ones_and_load_lists_their_files() {
     let err = find(&skills, "inconnu").unwrap_err().to_string();
     assert!(err.contains("commit, notes"), "{err}");
 
-    assert_eq!(invoked(&skills, "/commit le correctif").map(|s| s.name.as_str()), Some("commit"));
-    assert_eq!(invoked(&skills, "/commit").map(|s| s.name.as_str()), Some("commit"));
-    assert!(invoked(&skills, "/compact").is_none() && invoked(&skills, "voir /commit").is_none());
+    let names = |text: &str| invoked(&skills, text).iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names("/commit le correctif"), ["commit"]);
+    assert_eq!(names("/commit"), ["commit"]);
+    // Au milieu d'une phrase aussi, plusieurs à la fois, dans l'ordre où ils sont cités.
+    assert_eq!(names("relis puis /notes et /commit."), ["notes", "commit"]);
+    assert!(names("/compact").is_empty() && names("voir src/commit").is_empty());
+    let both = invocation_context(&invoked(&skills, "/notes puis /commit")).unwrap();
+    assert!(both.contains("cites /notes") && both.contains("cites /commit") && both.contains("Suis `modele.txt`."), "{both}");
     for d in [global, project] {
         std::fs::remove_dir_all(d).ok();
     }

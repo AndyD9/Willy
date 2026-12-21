@@ -740,6 +740,30 @@ impl Store {
         Ok(out)
     }
 
+    /// La conversation d'un sous-agent : les messages rangés sous l'appel `task` qui l'a lancé.
+    pub fn messages_under(&self, session_id: &str, parent: &str) -> Result<Vec<Message>> {
+        self.bodies("SELECT body FROM messages WHERE session_id=?1 AND parent=?2 ORDER BY id", params![session_id, parent])
+    }
+
+    /// Les messages de l'agent principal enregistrés après le message `after` (id), même si un
+    /// résumé les a depuis retirés de ce que voit le modèle.
+    pub fn messages_after(&self, session_id: &str, after: i64) -> Result<Vec<Message>> {
+        self.bodies("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL AND id>?2 ORDER BY id", params![session_id, after])
+    }
+
+    fn bodies(&self, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Message>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(sql)?;
+        let rows = st.query_map(args, |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for body in rows {
+            if let Ok(m) = serde_json::from_str(&body?) {
+                out.push(m);
+            }
+        }
+        Ok(out)
+    }
+
     /// Qui a parlé en dernier dans la conversation de l'agent principal, et sa réponse si c'est lui.
     pub fn last_word(&self, session_id: &str) -> Result<LastWord> {
         let c = self.conn.lock().unwrap();

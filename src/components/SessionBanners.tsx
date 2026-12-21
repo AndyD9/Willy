@@ -6,7 +6,7 @@ import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { RestoreChoice } from "./RestoreChoice";
 import { PermissionButtons } from "./transcript/Permission";
-import { useSpeaker } from "../speaker";
+import { useSpeaker, whenQueuedLeaves } from "../speaker";
 import { useOnScreen } from "../hooks/useOnScreen";
 
 /**
@@ -99,7 +99,7 @@ export function SessionBanners(p: {
         <Banner tone="plain">
           <ListCheck className="text-muted shrink-0" />
           <span className="flex-1 min-w-0 truncate">
-            <span className="text-muted">En file, partira à la fin du tour : </span>
+            <span className="text-muted">En attente, {whenQueuedLeaves(speaker)} : </span>
             {p.queued.text}
           </span>
           <button className="btn btn-sm btn-ghost hover:text-bad" onClick={p.onCancelQueued}>

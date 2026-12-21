@@ -342,8 +342,14 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             ctx.state.store.add_message(&ctx.session_id, Some(&call.id), &first)?;
             let mut sub_history = vec![first];
             let research = args["mode"] == "research";
-            let base = if research { tools::read_only_specs() } else { tools::specs(false) };
-            let specs = with_extensions(ctx, base, research);
+            // Le sous-agent de recherche d'un bot qui a le clavier : de quoi lire, et tous les outils MCP. Peu
+            // de serveurs marquent les leurs « lecture seule » : ne garder que ceux-là l'en privait presque
+            // tous. Les autres demandent l'autorisation comme ailleurs.
+            let specs = if research {
+                extended(tools::read_only_specs(), &skills(ctx), mcp_tools(&ctx.state, &ctx.session_id), true)
+            } else {
+                with_extensions(ctx, tools::specs(false), false)
+            };
             let mut sub_ep = ctx.settings.endpoint(RoleName::Subagent);
             sub_ep.slot = sub_slot;
             let report = sub_agent_loop(ctx, &call.id, &mut sub_history, &specs, &sub_ep).await?;

@@ -38,7 +38,8 @@ fn candidates() -> Vec<PathBuf> {
 #[cfg(not(any(target_os = "macos", windows)))]
 fn candidates() -> Vec<PathBuf> {
     let names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
-    let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    // Le PATH du shell de l'utilisateur : celui d'une app lancée du bureau est minimal.
+    let dirs: Vec<PathBuf> = std::env::split_paths(&crate::agents::user_path()).collect();
     names.iter().flat_map(|name| dirs.iter().map(move |dir| dir.join(name))).collect()
 }
 

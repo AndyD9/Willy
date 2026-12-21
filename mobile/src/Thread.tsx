@@ -69,7 +69,7 @@ export function Thread({ phone, view, session, unsent }: { phone: Phone; view: S
       {silent && recent?.outcome === "failed" && <Ending message={recent.error ?? "Échec, sans plus de détail."} />}
       {silent && recent?.outcome === "stopped" && <Ending message={STOPPED} />}
       {view.running && view.activity && view.activity.phase !== "tool" && phone.asksOf(session).length === 0 && <Doing activity={view.activity} live={live} />}
-      {view.queued && <Mine text={view.queued.text} note="Partira à la fin du tour" />}
+      {view.queued && <Mine text={view.queued.text} note="En attente" />}
       {unsent.map((m) => (
         <Mine key={m.id} text={m.text} note={phone.linked ? "Envoi…" : "Pas encore envoyé"} />
       ))}

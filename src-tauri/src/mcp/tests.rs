@@ -59,6 +59,16 @@ fn many_tools_are_replaced_by_tool_search() {
     assert_eq!(specs[0]["function"]["name"], "tool_search");
     let found = search(&tools, "open an issue on github");
     assert!(found.starts_with("mcp__srv__create_issue"), "{found}");
+    // Rien ne correspond : une liste bornée, pas des centaines de noms.
+    let many: Vec<McpTool> = (0..300).map(|i| t(&format!("tool_{i}"), "Something.")).collect();
+    let none = search(&many, "zzz");
+    assert!(none.contains("mcp__srv__tool_39 …") && !none.contains("tool_40"), "{none}");
+    assert!(none.ends_with("et 260 autres : essaie d'autres mots"), "{none}");
+    // Serveurs nommés une fois, même quand leurs outils sont mêlés.
+    let mut mixed = tools.clone();
+    mixed.insert(1, McpTool { server: "autre".into(), ..t("x", "X.") });
+    let desc = specs_for(&mixed)[0]["function"]["description"].as_str().unwrap().to_string();
+    assert!(desc.contains("(srv, autre: 13 tools"), "{desc}");
     assert_eq!(full_name("my server", "a.b"), "mcp__my_server__a_b");
     unsafe { std::env::set_var("WILLY_TEST_TOKEN", "abc") };
     assert_eq!(expand("Bearer ${WILLY_TEST_TOKEN} ${NOPE:-x}"), "Bearer abc x");
