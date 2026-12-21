@@ -95,6 +95,9 @@ struct Inner {
     pairing: Option<JoinHandle<()>>,
     /// Demandes d'accord que le Mac dit ordinaires : elles seules se passent de Face ID.
     ordinary: HashSet<String>,
+    /// Récit en cours, compté à chaque écran rechargé (`begin`) : une liaison ouverte pour un récit
+    /// d'avant ne remet plus de position et ne raconte plus rien, sans quoi l'écran neuf n'aurait que la suite.
+    story: u64,
 }
 
 pub struct Line {
@@ -114,7 +117,7 @@ impl Line {
         let mac = shelf.mac();
         let state = if mac.is_some() { State::Connecting } else { State::Alone };
         let status = Status { state, mac, refusal: None };
-        let inner = Inner { status, link: None, endpoint: None, at: None, show: None, shows: None, pairing: None, ordinary: HashSet::new() };
+        let inner = Inner { status, link: None, endpoint: None, at: None, show: None, shows: None, pairing: None, ordinary: HashSet::new(), story: 0 };
         Arc::new(Line {
             shelf,
             reach,
@@ -135,6 +138,7 @@ impl Line {
         let mut inner = self.inner.lock().unwrap();
         inner.at = None;
         inner.show = None;
+        inner.story += 1;
         self.nudge.notify_one();
         inner.status.clone()
     }
@@ -230,10 +234,10 @@ impl Line {
         let open = Link::open(&endpoint, self.address_of(mac.key), NAME, None);
         let link = Arc::new(timeout(PATIENCE, open).await.map_err(|_| lost("Le Mac ne répond pas."))??);
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let (from, show) = {
+        let (from, show, story) = {
             let mut inner = self.inner.lock().unwrap();
             inner.shows = Some(tx);
-            (inner.at.clone(), inner.show.clone())
+            (inner.at.clone(), inner.show.clone(), inner.story)
         };
         let (mut watch, mut shown) = link.watch(from, show).await?;
         self.inner.lock().unwrap().link = Some(link.clone());
@@ -242,8 +246,9 @@ impl Line {
         let telling = async {
             loop {
                 let update = watch.next().await?;
-                self.follow(&update);
-                (self.tell)(Told::Update { update });
+                if self.follow(&update, story) {
+                    (self.tell)(Told::Update { update });
+                }
             }
         };
         let showing = async {
@@ -258,8 +263,12 @@ impl Line {
         }
     }
 
-    fn follow(&self, update: &Update) {
+    /// Retient où en est le récit ; faux si la liaison sert un récit d'avant : l'écran ne l'attend plus.
+    fn follow(&self, update: &Update, story: u64) -> bool {
         let mut inner = self.inner.lock().unwrap();
+        if inner.story != story {
+            return false;
+        }
         match update {
             Update::Here { at, asks, .. } => {
                 inner.at = Some(at.clone());
@@ -273,6 +282,7 @@ impl Line {
             }
             Update::Session { .. } | Update::Unreadable { .. } => {}
         }
+        true
     }
 
     /// Cette demande est-elle une modification ordinaire ? Non si le Mac ne l'a pas dit.

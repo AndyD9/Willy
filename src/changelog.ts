@@ -4,6 +4,7 @@
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
 export const UPCOMING: string[] = [
+  "App iPhone : revenue à l'écran, elle reçoit bien toute la session, même sur un réseau lent.",
   "Un message envoyé pendant qu'un bot travaille est lu dès son étape suivante, sans attendre la fin de sa réponse.",
   "« / » pour un skill et « @ » pour un connecteur marchent aussi au milieu d'une phrase, là où est le curseur.",
   "Un sous-agent de recherche peut se servir de tous les connecteurs MCP.",
