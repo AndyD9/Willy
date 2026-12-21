@@ -26,6 +26,12 @@ export const useSpeaker = () => useContext(Context).current;
 /** L'auteur d'une réponse passée : le moteur peut avoir changé depuis. */
 export const useSpeakerOf = (agent: string | null) => useContext(Context).of(agent);
 
+/** Quand part un message écrit pendant un tour : le modèle local le lit à son étape suivante
+ * (`agent/step_loop.rs`), un agent CLI le reçoit à la fin du tour. */
+export function whenQueuedLeaves(speaker: Speaker): string {
+  return speaker.agent ? "il partira à la fin du tour" : `${speaker.name} le lira à sa prochaine étape`;
+}
+
 /** L'agent qui a son icône et sa couleur à lui (id du préréglage, `agents.rs`). */
 const CLAUDE = "claude";
 

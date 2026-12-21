@@ -476,6 +476,7 @@
         await wait(300);
         emit(id, { type: "turn_start" });
         record(id, { role: "user", content: text, attachments }, { type: "user_message", text, attachments, sent_id });
+        let last = text;
         if (text.includes("accord")) {
           const call = { id: "call" + Date.now(), name: "bash", arguments: JSON.stringify({ command: "pytest -q" }) };
           record(id, { role: "assistant", content: "", tool_calls: [call] }, { type: "assistant_end" });
@@ -483,8 +484,16 @@
           const ok = await askFor(id, { call: call.id, tool: "bash", title: "Exécuter une commande", detail: "pytest -q" });
           const content = ok ? "24 passed" : "Refusé par l'utilisateur.";
           record(id, { role: "tool", tool_call_id: call.id, content, is_error: !ok }, { type: "tool_result", id: call.id, content, is_error: !ok });
+          // Comme `take_waiting` (agent/step_loop.rs) : le message écrit entre-temps est lu à l'étape suivante.
+          if (t.queued) {
+            const q = t.queued;
+            t.queued = null;
+            emit(id, { type: "queued", message: null });
+            record(id, { role: "user", content: q.text, attachments: q.attachments }, { type: "user_message", text: q.text, attachments: q.attachments });
+            last = q.text;
+          }
         }
-        const reply = text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : text ? "Réponse de démonstration à : " + text.split("\n").pop() : "Tu m'envoies " + attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
+        const reply = text.startsWith("/init") ? "J'ai exploré le projet et complété AGENTS.md." : last ? "Réponse de démonstration à : " + last.split("\n").pop() : "Tu m'envoies " + attachments.join(", ") + " sans message : qu'est-ce que j'en fais ?";
         for (const word of text.includes("lent") ? reply.match(/\S+\s*/g) : [reply]) {
           emit(id, { type: "text_delta", text: word });
           if (word !== reply) await wait(400);
@@ -492,7 +501,7 @@
         record(id, { role: "assistant", content: reply }, { type: "assistant_end" });
         endTurn(id);
       }
-      /** Fin d'un tour ; le message en attente part aussitôt. */
+      /** Fin d'un tour ; le message encore en attente (arrivé pendant la réponse finale) part aussitôt. */
       function endTurn(id) {
         const t = turns[id];
         delete turns[id];

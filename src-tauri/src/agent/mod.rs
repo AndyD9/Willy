@@ -190,6 +190,24 @@ fn attach_images(ctx: &Ctx, user: &mut Message) {
 
 async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
     let Draft { text, attachments, sent_id } = message;
+    let user = user_message(ctx, text.clone(), attachments, origin).await?;
+    say(ctx, &user, sent_id)?;
+    title_session(ctx, &user)?;
+    let mut history = ctx.state.store.history(&ctx.session_id)?;
+    let handoff = handoff_note(&ctx.settings, &history);
+    if let Some(last) = history.last_mut() {
+        if permission_mode(ctx) == "yolo" && !ctx.state.store.is_assistant(&ctx.session_id) {
+            last.content.push_str(AUTONOMOUS_NOTE);
+        }
+        last.content.push_str(&handoff.unwrap_or_default());
+    }
+    main_turn(ctx, &mut history, &text).await
+}
+
+/// Le message de l'utilisateur tel que le modèle le reçoit : ses pièces jointes, les skills et
+/// connecteurs qu'il cite, ses images. Sert au message qui ouvre un tour comme à celui qui attendait
+/// et que le tour en cours lit à son étape suivante.
+pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<String>, origin: Option<String>) -> Result<Message> {
     // L'Assistant n'a ni skills ni /init : ce sont des outils de projet.
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
@@ -223,20 +241,9 @@ async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
     for a in &attachments {
         remember_file(ctx, &tools::resolve(&ctx.root, a));
     }
-    let mut user =
-        Message { role: "user".into(), content: text.clone(), attachments, context, origin, ..Default::default() };
+    let mut user = Message { role: "user".into(), content: text, attachments, context, origin, ..Default::default() };
     attach_images(ctx, &mut user);
-    say(ctx, &user, sent_id)?;
-    title_session(ctx, &user)?;
-    let mut history = ctx.state.store.history(&ctx.session_id)?;
-    let handoff = handoff_note(&ctx.settings, &history);
-    if let Some(last) = history.last_mut() {
-        if permission_mode(ctx) == "yolo" && !assistant {
-            last.content.push_str(AUTONOMOUS_NOTE);
-        }
-        last.content.push_str(&handoff.unwrap_or_default());
-    }
-    main_turn(ctx, &mut history, &text).await
+    Ok(user)
 }
 
 /// Consigne ajoutée (sans être enregistrée) au premier message que le modèle local reçoit après
@@ -263,7 +270,8 @@ async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<
     load_extensions(ctx).await;
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
-    crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end.handoff).await
+    let goal = step_loop::request_of_turn(goal, history);
+    crate::orchestrator::after_turn(ctx, history, &goal, PlanPolicy::Auto, end.handoff).await
 }
 
 /// Consigne ajoutée (sans être enregistrée) au message d'un tour autonome : mode Yolo ou `willy run`.

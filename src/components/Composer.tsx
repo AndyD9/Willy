@@ -17,7 +17,7 @@ import {
   type Trigger,
 } from "../composerMenu";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
-import { useSpeaker } from "../speaker";
+import { useSpeaker, whenQueuedLeaves } from "../speaker";
 import { rem } from "../resize";
 
 interface Props {
@@ -388,7 +388,7 @@ export function Composer({
           placeholder={
             disabled ??
             (running
-              ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
+              ? `${speaker.name} travaille… Entrée met ton message en attente, ${whenQueuedLeaves(speaker)}`
               : chat
                 ? `Demande quelque chose à ${speaker.name}… (↑ pour modifier)`
                 : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ fichiers et connecteurs, / commandes et skills, ↑ pour modifier" : "@ pour joindre"})`)

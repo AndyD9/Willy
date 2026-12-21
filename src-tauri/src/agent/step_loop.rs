@@ -34,21 +34,42 @@ pub(super) fn loop_messages(kind: &llm::Looped) -> (String, String) {
     }
 }
 
-/// Messages du superviseur arrivés pendant le tour : ajoutés à l'historique (et enregistrés)
-/// avant l'appel suivant au modèle, qu'il soit en train de lire, d'écrire ou de tester.
-fn take_steer(ctx: &Ctx, history: &mut Vec<Message>) -> Result<()> {
-    let texts = ctx.state.session(&ctx.session_id, |s| std::mem::take(&mut s.steer));
-    if texts.is_empty() {
-        return Ok(());
-    }
-    let origin = crate::runner::supervisor_name(&ctx.state, &ctx.session_id);
-    for text in texts {
-        let mut msg = Message::supervisor(text, &origin);
+/// Ce qui est arrivé pendant le tour, ajouté à l'historique (et enregistré) avant l'appel suivant
+/// au modèle, qu'il soit en train de lire, d'écrire ou de tester : le message que l'utilisateur a
+/// envoyé entre-temps, puis ceux du superviseur. Le modèle en tient compte sans attendre la fin du
+/// tour. Renvoie true si l'utilisateur a écrit.
+async fn take_waiting(ctx: &Ctx, history: &mut Vec<Message>) -> Result<bool> {
+    let queued = ctx.state.session(&ctx.session_id, |s| s.queued.take());
+    if let Some(Draft { text, attachments, .. }) = &queued {
+        ctx.emit(None, AgentEvent::Queued { message: None });
+        let mut msg = user_message(ctx, text.clone(), attachments.clone(), None).await?;
         msg.db_id = Some(say(ctx, &msg, None)?);
+        msg.content.push_str(SENT_DURING_TURN);
         history.push(msg);
     }
-    Ok(())
+    let texts = ctx.state.session(&ctx.session_id, |s| std::mem::take(&mut s.steer));
+    if !texts.is_empty() {
+        let origin = crate::runner::supervisor_name(&ctx.state, &ctx.session_id);
+        for text in texts {
+            let mut msg = Message::supervisor(text, &origin);
+            msg.db_id = Some(say(ctx, &msg, None)?);
+            history.push(msg);
+        }
+    }
+    Ok(queued.is_some())
 }
+
+/// La demande du tour, avec ce que l'utilisateur a ajouté en route : c'est ce que le plan doit
+/// accomplir et ce que la vérification sur preuves contrôle. Les messages lus pendant le tour
+/// portent `SENT_DURING_TURN`, qui n'est jamais enregistré : ils ne viennent que de ce tour.
+pub(super) fn request_of_turn(text: &str, history: &[Message]) -> String {
+    let added = history.iter().filter_map(|m| m.content.strip_suffix(SENT_DURING_TURN)).filter(|t| !t.trim().is_empty());
+    std::iter::once(text).chain(added).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Ajouté (sans être enregistré) au message que l'utilisateur a envoyé pendant le tour.
+pub(super) const SENT_DURING_TURN: &str = "\n\n[Willy] The user sent this while you were working. Take it into account \
+    in what you are doing now: it may correct, narrow or add to the task.";
 
 /// Clé d'un appel d'outil, pour repérer les répétitions à l'identique.
 pub(super) fn call_key(call: &ToolCall) -> String {
@@ -121,8 +142,10 @@ pub(crate) async fn agent_loop(
 
     for step in 0..max_steps {
         manage_context(ctx, parent, history, ep.slot, &mut budget, step).await?;
-        if parent.is_none() {
-            take_steer(ctx, history)?;
+        // Au dernier passage, plus d'outils : un message en attente partira plutôt avec le tour suivant.
+        if parent.is_none() && step + 1 < max_steps && take_waiting(ctx, history).await? {
+            // Une demande neuve : le modèle n'est plus réputé tourner en rond.
+            (blocked, stale) = (0, 0);
         }
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
         let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;

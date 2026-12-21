@@ -81,7 +81,7 @@ export interface SessionView {
   supervision: Supervision | null;
   /** Moteur actuel de la session (agent CLI, ou null pour le modèle local) : l'auteur des blocs à venir. */
   agent: string | null;
-  /** Message qui partira à la fin du tour. */
+  /** Message écrit pendant le tour : voir `whenQueuedLeaves`. */
   queued: Draft | null;
   /** Dernier événement du cœur compris dans ce fil. */
   seq: number;

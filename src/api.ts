@@ -279,7 +279,7 @@ export interface Instructions {
   global_sent: number;
 }
 
-/** Un message à envoyer, ou qui attend la fin du tour. */
+/** Un message à envoyer, ou écrit pendant un tour. */
 export interface Draft {
   text: string;
   attachments: string[];
@@ -331,7 +331,7 @@ export interface SessionData {
   live: AgentEnvelope[];
   /** Dernier événement compris dans cette lecture : seuls les suivants s'y ajoutent. */
   seq: number;
-  /** Message qui partira à la fin du tour. */
+  /** Message écrit pendant le tour : le modèle local le lit à son étape suivante, un agent CLI à la fin du tour. */
   queued: Draft | null;
   plan: TodoItem[];
   /** Passages épinglés par l'utilisateur : recopiés tels quels dans chaque résumé du contexte. */
@@ -580,7 +580,7 @@ export const api = {
   runningSessions: () => call<string[]>("running_sessions"),
   /** Envoie un message. false : un tour est en cours, le message partira à sa fin. */
   sendMessage: (sessionId: string, message: Draft) => call<boolean>("send_message", { sessionId, message }),
-  /** Retire le message qui attend la fin du tour. */
+  /** Retire le message en attente. */
   cancelQueued: (sessionId: string) => call<void>("cancel_queued", { sessionId }),
   /**
    * Retire un message de l'utilisateur et la suite, s'il a bien le texte `expected`.

@@ -540,7 +540,7 @@ ignore les marges d'un `<select>` nu.
   d'écrire dans `.git`, `.mcp.json`, `.claude`, `.willy`, `.husky`, ou hors du projet en suivant un lien.
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
   toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
-- **Pendant un tour** : Entrée met le message en file, il part à la fin du tour ; Échap interrompt.
+- **Pendant un tour** : Entrée met le message en attente. Willy le lit avant son étape suivante et en tient compte dans le tour en cours (s'il est en train de conclure, le message ouvre le tour suivant) ; un agent CLI le reçoit à la fin de son tour. Échap interrompt.
 - **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
   « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
   conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone

@@ -1362,7 +1362,9 @@ fn watch(state: &AppState) -> (crate::feed::Subscription, Arc<Mutex<Vec<AgentEve
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
+/// Envoyés pendant le tour, les messages sont lus à l'étape suivante : le modèle en tient compte
+/// sans attendre la fin du tour.
+async fn messages_sent_during_a_turn_are_read_at_its_next_step() {
     let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
     let (state, id, dir) = app_with(&mock, "manual");
     let (_link, seen) = watch(&state);
@@ -1387,7 +1389,14 @@ async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
     assert!(!answer(Verdict::Deny));
 
     let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
-    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+    until("fin du tour", || ends() == 1 && !state.is_running(&id)).await;
+    // Le modèle les reçoit juste après le résultat de l'outil, avec la mention qu'ils sont arrivés en route.
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2, "un seul tour");
+    let last = reqs[1]["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].as_str().unwrap().starts_with("Puis ceci.\n\nEt cela.\n\n[Willy] The user sent this while you were working"), "{last}");
+    assert!(state.session(&id, |s| s.queued.is_none()));
     let asked: Vec<String> =
         state.store.all_messages(&id).unwrap().into_iter().filter(|m| m.message.role == "user").map(|m| m.message.content).collect();
     assert_eq!(asked, ["Lance true.", "Puis ceci.\n\nEt cela."]);
@@ -1402,7 +1411,9 @@ async fn messages_sent_during_a_turn_wait_for_its_end_then_leave_together() {
     assert_eq!(said, [("Lance true.", Some("a1")), ("Puis ceci.\n\nEt cela.", None)]);
     let ended: Vec<(Outcome, bool)> =
         seen.iter().filter_map(|e| if let AgentEvent::TurnEnd { outcome, next } = e { Some((*outcome, *next)) } else { None }).collect();
-    assert_eq!(ended, [(Outcome::Done, true), (Outcome::Done, false)]);
+    assert_eq!(ended, [(Outcome::Done, false)]);
+    let queued: Vec<bool> = seen.iter().filter_map(|e| if let AgentEvent::Queued { message } = e { Some(message.is_some()) } else { None }).collect();
+    assert_eq!(queued.last(), Some(&false), "la file se vide à l'écran : {queued:?}");
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::PermissionResolved { allowed: true, .. })));
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1430,4 +1441,17 @@ async fn a_waiting_message_that_cannot_leave_stays_in_the_thread_with_the_reason
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::Error { message } if message.contains("Aucun modèle choisi"))));
     assert!(!state.is_running(&id));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Une correction lue pendant le tour compte dans la demande que le plan et la vérification suivent ;
+/// les messages des tours d'avant, non.
+#[test]
+fn the_request_of_a_turn_includes_what_was_added_on_the_way() {
+    use super::step_loop::{request_of_turn, SENT_DURING_TURN};
+    let history = vec![
+        Message::user("Ancienne demande.".into()),
+        Message::user("Lance tous les tests.".into()),
+        Message::user(format!("Seulement le dossier api.{SENT_DURING_TURN}")),
+    ];
+    assert_eq!(request_of_turn("Lance tous les tests.", &history), "Lance tous les tests.\n\nSeulement le dossier api.");
 }

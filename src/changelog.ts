@@ -4,6 +4,7 @@
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
 export const UPCOMING: string[] = [
+  "Un message envoyé pendant que Willy travaille est lu dès son étape suivante : il corrige ou complète la tâche en cours, sans attendre la fin du tour.",
   "Zone de saisie : « / » pour un skill et « @ » pour un connecteur MCP marchent aussi au milieu d'une phrase, et s'insèrent là où est le curseur.",
   "Un sous-agent de recherche voit tous les outils des serveurs MCP, plus seulement les rares marqués « lecture seule ».",
   "Réglages refaits : les sections dans une colonne à gauche, une ligne par réglage, les explications derrière un ⓘ. Chaque changement s'applique tout de suite ; un serveur se teste avant d'être enregistré.",
