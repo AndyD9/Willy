@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, ASSISTANT_PROJECT, type PermissionMode } from "./api";
-import { badgeCount, sessionStatus, speakerName, splitRooms } from "./appHelpers";
+import { api, ASSISTANT_PROJECT, type PermissionMode, type Session } from "./api";
+import { badgeCount, looseSessions, sessionStatus, speakerName, splitRooms } from "./appHelpers";
 import { activeBots, aiOf, botOf, defaultBot, leadChoices, leadName, paidUse, whereOf } from "./bots";
 import { APP_NAME } from "./appId";
 import { AppDialogs } from "./components/AppDialogs";
@@ -16,7 +16,7 @@ import { ObjectiveBar } from "./components/objectives/ObjectiveBar";
 import { objectivesApi, useObjectives } from "./components/objectives/objectivesApi";
 import { PageHeader } from "./components/PageHeader";
 import { SessionPane } from "./components/session/SessionPane";
-import { FOLDER_DOTS, type SessionRows } from "./components/SessionList";
+import { FOLDER_DOTS, LOOSE_DOT, type SessionRows } from "./components/SessionList";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
 import { UpdateCard } from "./components/UpdateCard";
@@ -67,7 +67,7 @@ export default function App() {
   const server = useServer();
   const { settings } = server;
   const store = useSessions({ views, threads, ask, showError, onSwitch: composer.stopEditing });
-  const { projects, assistant, sessions, sessionsRef, active, activeRef, setActive, unread, setUnread, refreshSessions, selectSession, newSession } = store;
+  const { projects, loose, assistant, sessions, sessionsRef, active, activeRef, setActive, unread, setUnread, refreshSessions, selectSession, newSession } = store;
   const { work, rooms } = useMemo(() => splitRooms(sessions), [sessions]);
   const room = useRoom(showError);
   const agents = useAgents({ activeRef, setUnread });
@@ -86,7 +86,7 @@ export default function App() {
 
   // La session ouverte, et ce qu'on peut y faire.
   const chat = active?.project_id === ASSISTANT_PROJECT;
-  const project = active ? (chat ? (assistant ?? undefined) : projects.find((p) => p.id === active.project_id)) : undefined;
+  const project = active ? (chat ? (assistant ?? undefined) : [...projects, ...loose].find((p) => p.id === active.project_id)) : undefined;
   const { changes, refreshChanges } = useChanges(active?.id, activeRef);
   const devServers = useDevServers(active?.id);
   // Le canevas s'ouvre de lui-même quand l'agent y dessine.
@@ -149,12 +149,16 @@ export default function App() {
     setActive,
     selectSession,
     newSession,
+    newLooseSession: store.newLooseSession,
     roomOf: store.roomOf,
-    addProject: store.addProject,
     assistantSupported: machine.status?.supported,
   });
 
-  const folds = useFolds(active);
+  const folds = useFolds(active, !!project?.loose);
+  /** Range la session sans dossier dans Dossiers, et déplie son dossier : on voit où elle est allée. */
+  async function keepLoose(s: Session) {
+    if (await store.keepLoose(s)) folds.unfold(s.project_id);
+  }
 
   const view = active ? views.current.get(active.id) : undefined;
   const open = describeSession(active, { project, view, settings, agents: agents.agents, sessions, inTerminal: engine.inTerminal });
@@ -195,9 +199,9 @@ export default function App() {
     openNewSession: nav.openNewSession,
   });
 
-  /** Lance une session depuis l'accueil, dans le mode choisi : elle s'ouvre et la demande part tout de suite. */
-  async function launch(projectId: string, text: string, mode: PermissionMode) {
-    const s = await newSession(projectId);
+  /** Lance une session depuis l'accueil (sans dossier si `projectId` est null), dans le mode choisi : elle s'ouvre et la demande part tout de suite. */
+  async function launch(projectId: string | null, text: string, mode: PermissionMode) {
+    const s = await (projectId ? newSession(projectId) : store.newLooseSession());
     if (!s) return;
     if (mode !== (s.permission_mode ?? settings?.permission_mode ?? "manual") && !(await engine.setModeOf(s.id, mode))) return;
     await sendTo(s.id, text, []);
@@ -238,6 +242,7 @@ export default function App() {
         assistant={assistantOk}
         projects={projects}
         sessions={work}
+        loose={looseSessions(loose, work)}
         rooms={rooms}
         rows={rows}
         folds={folds}
@@ -254,6 +259,11 @@ export default function App() {
           nav.closeSettings();
           newSession(...args);
         }}
+        onNewLoose={() => {
+          nav.closeSettings();
+          store.newLooseSession();
+        }}
+        onKeepLoose={keepLoose}
         onTool={nav.openSettingsAt}
         onOpenSettings={nav.reopenSettings}
         onRetryServer={() => server.checkServer()}
@@ -311,7 +321,7 @@ export default function App() {
                   panels={panels}
                   room={room}
                   nav={nav}
-                  dot={FOLDER_DOTS[Math.max(0, projects.findIndex((x) => x.id === open.project.id)) % FOLDER_DOTS.length]}
+                  dot={open.project.loose ? LOOSE_DOT : FOLDER_DOTS[Math.max(0, projects.findIndex((x) => x.id === open.project.id)) % FOLDER_DOTS.length]}
                   terminalToggle={terminalToggle}
                   newSession={newSession}
                   selectSession={selectSession}
@@ -319,6 +329,7 @@ export default function App() {
                   refreshChanges={refreshChanges}
                   onRename={store.setRenaming}
                   onResetRoom={() => store.resetRoom(open.session)}
+                  onKeepLoose={() => keepLoose(open.session)}
                   runCommand={runCommand}
                   onRetry={() => rewindAndSend(open.session.id)}
                   showError={showError}
@@ -382,6 +393,7 @@ export default function App() {
             </PageHeader>
             <Home
               projects={projects}
+              loose={loose}
               sessions={work}
               folder={nav.folder}
               server={server.status}
@@ -459,6 +471,8 @@ export default function App() {
               newObjective: () => panels.setNewObjective(true),
               stopAll: () => objectivesApi.stopAll().catch((e) => showError("Arrêt d'urgence impossible", e)),
               addProject: store.addProject,
+              newLooseSession: store.newLooseSession,
+              keepLoose,
               toggleTerminal: panels.toggleTerminal,
               toggleCanvas: panels.toggleCanvas,
               openDialog: panels.openDialog,

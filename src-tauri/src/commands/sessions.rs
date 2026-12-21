@@ -28,11 +28,29 @@ pub(crate) async fn create_session(
         return crate::runner::create_session(&state, &project_id, isolated).await.map_err(e);
     };
     // Le bot est vérifié avant de créer la session (et son worktree).
-    let settings = state.store.settings().map_err(e)?;
-    crate::runner::check_bot(&settings, &bot).map_err(e)?;
+    crate::runner::check_bot(&state.store.settings().map_err(e)?, &bot).map_err(e)?;
     let session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
-    state.store.choose_only(&session.id, &bot).map_err(e)?;
-    super::bots::renewed(&state, &session.id)
+    led_by(&state, &session, &bot)
+}
+
+/// Une session sans dossier : Willy lui en crée un dans `~/Willy/Sessions`. `bot` : comme pour
+/// `create_session`.
+#[tauri::command]
+pub(crate) fn create_loose_session(state: S, bot: Option<String>) -> Result<Session, String> {
+    if let Some(bot) = &bot {
+        crate::runner::check_bot(&state.store.settings().map_err(e)?, bot).map_err(e)?;
+    }
+    let session = crate::runner::create_loose_session(&state).map_err(e)?;
+    match bot {
+        Some(bot) => led_by(&state, &session, &bot),
+        None => Ok(session),
+    }
+}
+
+/// La session neuve est menée par `bot`, seul présent, au lieu du bot par défaut.
+fn led_by(state: &S, session: &Session, bot: &str) -> Result<Session, String> {
+    state.store.choose_only(&session.id, bot).map_err(e)?;
+    super::bots::renewed(state, &session.id)
 }
 
 /// Lance la même demande chez plusieurs bots, une session isolée par bot : voir `batch.rs`.
@@ -68,6 +86,7 @@ pub(crate) async fn delete_session(
             .map_err(e)?;
     }
     state.store.delete_session(&id).map_err(e)?;
+    state.store.drop_if_loose(&session.project_id).map_err(e)?;
     // Un objectif disparaît avec sa conversation.
     state.objectives.with(&state.data_dir, |l| l.retain(|o| o.session_id != id));
     state.signal("objectives", "");

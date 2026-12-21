@@ -230,6 +230,8 @@ export interface Project {
   path: string;
   created_at: number;
   is_git: boolean;
+  /** Dossier créé par Willy pour une session commencée sans dossier : elle seule y travaille, hors de Dossiers. */
+  loose: boolean;
 }
 
 export interface Session {
@@ -611,10 +613,14 @@ export const api = {
   assistantProject: () => call<Project>("assistant_project"),
   addProject: (path: string) => call<Project>("add_project", { path }),
   removeProject: (id: string) => call<void>("remove_project", { id }),
+  /** Range une session sans dossier dans Dossiers, sous son titre : son dossier ne bouge pas. */
+  keepLooseProject: (id: string) => call<Project>("keep_loose_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
   /** `bot` : la session est menée par ce bot au lieu du bot par défaut. */
   createSession: (projectId: string, isolated: boolean, bot: string | null = null) =>
     call<Session>("create_session", { projectId, isolated, bot }),
+  /** Une session sans dossier : Willy lui en crée un dans ~/Willy/Sessions. `bot` : comme pour `createSession`. */
+  createLooseSession: (bot: string | null = null) => call<Session>("create_loose_session", { bot }),
   /** Le salon du projet, créé à sa première ouverture avec tous les bots prêts à répondre. */
   openRoom: (projectId: string) => call<Session>("open_room", { projectId }),
   /** Lance la session proposée ; `plan` : telle qu'on l'a retouchée. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Session } from "./api";
-import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, locateFile, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, shortList, splitRooms, turnEnded, turnSummary } from "./appHelpers";
+import type { Project, Session } from "./api";
+import { appendQuote, approxTokens, awaitsYou, badgeCount, batchOf, formatTokens, hostOf, later, homePath, locateFile, looseSessions, newSessionPlace, projectsOf, replayLoss, replayNeedsChoice, restoredNote, sessionStatus, sessionTitle, shortList, splitRooms, turnEnded, turnSummary } from "./appHelpers";
 import { changeTotals } from "./diff";
 import { clockOrAgo, formatWork } from "./time";
 import { emptyView, type Block, type SessionView } from "./blocks";
@@ -285,5 +285,37 @@ describe("salons", () => {
     const { work, rooms } = splitRooms({ p: [session("a", "p"), room], q: [session("b", "q")] });
     expect(Object.values(work).flat().map((s) => s.id)).toEqual(["a", "b"]);
     expect(rooms).toEqual({ p: room });
+  });
+});
+
+describe("sessions sans dossier", () => {
+  const folder = (id: string, loose = false) => ({ id, name: id, path: `/${id}`, created_at: 0, is_git: false, loose }) as Project;
+  const s = (id: string, project_id: string, updated_at = 0) => ({ id, project_id, updated_at }) as Session;
+  const folders = [folder("a"), folder("b")];
+
+  it("⌘N va au dossier choisi, à celui de la session ouverte, sinon au premier", () => {
+    expect(newSessionPlace(folders, "b", s("x", "a"))).toBe("b");
+    expect(newSessionPlace(folders, null, s("x", "b"))).toBe("b");
+    expect(newSessionPlace(folders, null, null)).toBe("a");
+    expect(newSessionPlace(folders, null, s("x", "assistant"))).toBe("a");
+    // Un dossier retiré de Willy n'en reçoit plus.
+    expect(newSessionPlace(folders, "parti", null)).toBe("a");
+  });
+
+  it("⌘N commence sans dossier quand il n'y en a aucun, ou depuis une session qui n'en a pas", () => {
+    expect(newSessionPlace([], null, null)).toBeNull();
+    expect(newSessionPlace(folders, null, s("x", "cache"))).toBeNull();
+  });
+
+  it("écrit le dossier personnel avec ~", () => {
+    expect(homePath("/Users/lea/Willy/Sessions/2026-12-21 09h12")).toBe("~/Willy/Sessions/2026-12-21 09h12");
+    expect(homePath("/home/lea/Willy")).toBe("~/Willy");
+    expect(homePath("/Volumes/Disque/Willy")).toBe("/Volumes/Disque/Willy");
+  });
+
+  it("réunit les sessions sans dossier, la plus récente en tête", () => {
+    const loose = [folder("l1", true), folder("l2", true), folder("l3", true)];
+    const sessions = { l1: [s("vieille", "l1", 1)], l2: [s("neuve", "l2", 5)], a: [s("ailleurs", "a", 9)] };
+    expect(looseSessions(loose, sessions).map((x) => x.id)).toEqual(["neuve", "vieille"]);
   });
 });

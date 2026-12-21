@@ -3,7 +3,7 @@ import type { Project, Session, Space } from "./api";
 import type { Lead, LeadChoice } from "./bots";
 import { MOD } from "./components/Kbd";
 import type { PaletteAction } from "./components/CommandPalette";
-import { Book, Branch, Chat as ChatIcon, Clock, Diff, Folder, Frames, Gear, ListCheck, Pencil, Plus, Refresh, Room, Stop, Terminal as TermIcon } from "./components/icons";
+import { Book, Branch, Chat as ChatIcon, Clock, Diff, Folder, Frames, Gear, ListCheck, Note, Pencil, Plus, Refresh, Room, Stop, Terminal as TermIcon } from "./components/icons";
 import type { OpenSession } from "./openSession";
 import { BotFace } from "./speaker";
 
@@ -24,6 +24,8 @@ interface Options {
   version: string;
   run: {
     newSession: (projectId: string, isolated?: boolean, lead?: Lead) => void;
+    newLooseSession: () => void;
+    keepLoose: (s: Session) => void;
     openRoom: (projectId: string) => void;
     newChat: () => void;
     newObjective: () => void;
@@ -41,7 +43,9 @@ interface Options {
 
 export function paletteActions({ open, projects, rooms, space, assistant, objectiveActive, leads, showTerminal, showCanvas, version, run }: Options): PaletteAction[] {
   const actions: PaletteAction[] = [];
-  const here = (open && !open.chat ? open.project : undefined) ?? projects[0];
+  // Depuis une session sans dossier, ⌘N en commence une autre sans dossier (voir `newSessionPlace`).
+  const inLoose = !!open?.project.loose;
+  const here = inLoose ? undefined : ((open && !open.chat ? open.project : undefined) ?? projects[0]);
   if (assistant) {
     actions.push(
       { id: "chat", label: "Nouvelle conversation avec l'Assistant", icon: <ChatIcon />, hint: space === "assistant" ? `${MOD}N` : undefined, run: run.newChat },
@@ -60,6 +64,8 @@ export function paletteActions({ open, projects, rooms, space, assistant, object
         run: () => run.newSession(here.id, here.is_git, l.lead),
       });
   }
+  actions.push({ id: "new-loose", label: "Nouvelle session sans dossier", icon: <Note />, hint: space === "code" && !here ? `${MOD}N` : undefined, run: run.newLooseSession });
+  if (open && inLoose) actions.push({ id: "keep", label: "Ranger cette session dans Dossiers", icon: <Folder />, run: () => run.keepLoose(open.session) });
   for (const p of projects) if (!rooms[p.id]) actions.push({ id: `room-${p.id}`, label: `Ouvrir le salon de ${p.name}`, icon: <Room />, run: () => run.openRoom(p.id) });
   for (const p of projects)
     if (p.id !== here?.id) actions.push({ id: `new-${p.id}`, label: `Nouvelle session dans ${p.name}`, icon: <Plus />, run: () => run.newSession(p.id) });

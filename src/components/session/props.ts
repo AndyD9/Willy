@@ -51,6 +51,8 @@ export interface SessionProps {
   onRename: (sessionId: string) => void;
   /** Vide le salon ouvert. */
   onResetRoom: () => void;
+  /** Range la session sans dossier ouverte dans Dossiers. */
+  onKeepLoose: () => void;
   /** `/compact`, `/plan …` dans cette session. */
   runCommand: (command: string) => void;
   /** Renvoie le dernier message de l'utilisateur. */

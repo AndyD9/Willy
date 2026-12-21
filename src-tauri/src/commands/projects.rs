@@ -25,6 +25,12 @@ pub(crate) fn add_project(state: S, path: String) -> Result<Project, String> {
     state.store.add_project(&path).map_err(e)
 }
 
+/// Range une session sans dossier dans Dossiers : son dossier devient un dossier comme les autres.
+#[tauri::command]
+pub(crate) fn keep_loose_project(state: S, id: String) -> Result<Project, String> {
+    state.store.keep_loose_project(&id).map_err(e)
+}
+
 /// Retire le projet et ses sessions de Willy. Son dossier n'est pas touché, ni ceux de ses sessions
 /// isolées : ils peuvent contenir du travail que rien d'autre ne garde.
 #[tauri::command]

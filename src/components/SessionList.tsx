@@ -5,7 +5,7 @@ import { botOf, leadName } from "../bots";
 import { clockOrAgo, formatWork } from "../time";
 import { BotFace } from "../speaker";
 import { Dots } from "./Dots";
-import { Branch, Clock, Terminal, Trash } from "./icons";
+import { Branch, Clock, Folder, Terminal, Trash } from "./icons";
 
 /** Ce que les lignes de sessions de la barre latérale ont besoin de savoir, et ce qu'on peut y faire. */
 export interface SessionRows {
@@ -35,6 +35,8 @@ export interface SessionRows {
 export const FOLDER_TILES = ["tile-y", "tile-b", "tile-g"];
 /** La même, en point (barre latérale, en-tête de session). */
 export const FOLDER_DOTS = ["bg-accent", "bg-info", "bg-ok"];
+/** Le point des sessions sans dossier : vide, faute de dossier à colorer. */
+export const LOOSE_DOT = "border border-line-strong";
 
 /** Retrait d'une ligne : sous un dossier, ou sous son salon. */
 const INDENT = { folder: "pl-6", room: "pl-10" } as const;
@@ -89,7 +91,7 @@ function RenameInput({ s, onRename }: { s: Session; onRename: SessionRows["onRen
 }
 
 /** Une session sur une ligne : qui la mène (ou ce qu'elle a de particulier), son titre, ce qui s'y passe. Le reste est dans l'infobulle. */
-function SessionRow({ s, rows, depth }: { s: Session; rows: SessionRows; depth: Depth }) {
+function SessionRow({ s, rows, depth, onKeep }: { s: Session; rows: SessionRows; depth: Depth; onKeep?: (s: Session) => void }) {
   const active = s.id === rows.shown;
   // Dans l'Assistant, c'est Willy qui parle ; le bot par défaut, lui, va de soi.
   const chat = s.project_id === ASSISTANT_PROJECT;
@@ -125,6 +127,19 @@ function SessionRow({ s, rows, depth }: { s: Session; rows: SessionRows; depth: 
         </button>
       )}
       <Activity list={[s]} rows={rows} className="pr-2 group-hover/row:hidden group-has-[:focus-visible]/row:hidden" />
+      {onKeep && (
+        <button
+          title="Ranger dans Dossiers, avec son dossier"
+          aria-label={`Ranger « ${s.title} » dans Dossiers`}
+          className="btn-icon btn-icon-sm hidden group-hover/row:inline-flex group-has-[:focus-visible]/row:inline-flex"
+          onClick={(e) => {
+            e.stopPropagation();
+            onKeep(s);
+          }}
+        >
+          <Folder />
+        </button>
+      )}
       <button
         title="Supprimer la session"
         aria-label={`Supprimer « ${s.title} »`}
@@ -140,8 +155,11 @@ function SessionRow({ s, rows, depth }: { s: Session; rows: SessionRows; depth: 
   );
 }
 
-/** Des sessions, la plus récente en tête : quelques-unes, puis les autres à la demande. `empty` : quand il n'y en a pas. */
-export function SessionList({ list, rows, depth, empty }: { list: Session[]; rows: SessionRows; depth: Depth; empty?: ReactNode }) {
+/**
+ * Des sessions, la plus récente en tête : quelques-unes, puis les autres à la demande. `empty` : quand il
+ * n'y en a pas. `onKeep` : chacune se range dans Dossiers (sessions sans dossier).
+ */
+export function SessionList({ list, rows, depth, empty, onKeep }: { list: Session[]; rows: SessionRows; depth: Depth; empty?: ReactNode; onKeep?: (s: Session) => void }) {
   const [all, setAll] = useState(false);
   const keep = (s: Session) => s.id === rows.shown || s.id === rows.renaming || rows.running.has(s.id) || rows.waiting.has(s.id) || rows.unread.has(s.id);
   const { shown, hidden } = shortList(list, all ? Infinity : FEW, keep);
@@ -149,7 +167,7 @@ export function SessionList({ list, rows, depth, empty }: { list: Session[]; row
   return (
     <>
       {shown.map((s) => (
-        <SessionRow key={s.id} s={s} rows={rows} depth={depth} />
+        <SessionRow key={s.id} s={s} rows={rows} depth={depth} onKeep={onKeep} />
       ))}
       {(hidden > 0 || (all && list.length > FEW)) && (
         <button className={`nav h-8 gap-2 text-xs text-faint hover:text-fg ${INDENT[depth]}`} aria-expanded={all} onClick={() => setAll(!all)}>

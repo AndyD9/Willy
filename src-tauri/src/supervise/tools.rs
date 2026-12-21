@@ -243,7 +243,9 @@ fn projects(state: &AppState) -> Result<String> {
     if projects.is_empty() {
         return Ok("No project yet: the user must add one in the Willy app.".into());
     }
-    Ok(projects.iter().map(|p| format!("{} — {} — {}", p.id, p.name, p.path)).collect::<Vec<_>>().join("\n"))
+    // Une session sans dossier a le sien à elle seule : on n'y en lance pas d'autre.
+    let note = |p: &crate::types::Project| if p.loose { " (session without a folder: no other session can start in it)" } else { "" };
+    Ok(projects.iter().map(|p| format!("{} — {}{} — {}", p.id, p.name, note(p), p.path)).collect::<Vec<_>>().join("\n"))
 }
 
 fn sessions(state: &AppState, args: &Value) -> Result<String> {

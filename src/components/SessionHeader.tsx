@@ -5,7 +5,7 @@ import type { Changes, Project, Session } from "../api";
 import { changeTotals } from "../diff";
 import { since } from "../time";
 import { BotFace, type Speaker } from "../speaker";
-import { ArrowLeft, Book, Branch, Columns, Diff, Frames, More, PanelLeft, Pencil } from "./icons";
+import { ArrowLeft, Book, Branch, Columns, Diff, Folder, Frames, More, PanelLeft, Pencil } from "./icons";
 
 /** Étiquette en mono de l'en-tête (dossier, branche, bot) ; sans place, elle la laisse au titre. */
 export function Tag({ children, title }: { children: ReactNode; title?: string }) {
@@ -107,6 +107,8 @@ export function SessionHeader(p: {
   onToggleCanvas: () => void;
   onTogglePanel: () => void;
   onRename: () => void;
+  /** Session sans dossier : la ranger dans Dossiers. */
+  onKeep?: () => void;
 }) {
   const { session, project, changes } = p;
   const total = changeTotals(changes);
@@ -158,6 +160,7 @@ export function SessionHeader(p: {
             {item(<PanelLeft className="-scale-x-100" />, "Panneau de la session", p.onTogglePanel, p.showPanel)}
             <div className="sep" />
             {item(<Pencil />, "Renommer la session", p.onRename)}
+            {p.onKeep && item(<Folder />, "Ranger dans Dossiers", p.onKeep)}
           </>
         )}
       </HeaderMenu>

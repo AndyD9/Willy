@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, ASSISTANT_PROJECT, type Draft, type Project, type Session } from "../api";
 import type { Lead } from "../bots";
+import { homePath } from "../appHelpers";
 import { emptyView, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
 import type { SessionViews } from "../sessionViews";
@@ -17,7 +18,10 @@ interface Options {
 
 /** Projets, sessions, session ouverte et sessions non lues ; création, suppression, renommage. */
 export function useSessions({ views, threads, ask, showError, onSwitch }: Options) {
-  const [projects, setProjects] = useState<Project[]>([]);
+  /** Les dossiers, puis les sessions sans dossier (`Project.loose`), comme le cœur les liste. */
+  const [listed, setProjects] = useState<Project[]>([]);
+  /** Les dossiers ; à part, le projet caché de chaque session sans dossier. */
+  const [projects, loose] = useMemo(() => [listed.filter((p) => !p.loose), listed.filter((p) => p.loose)], [listed]);
   /** Projet caché des conversations de l'Assistant ; ses sessions sont dans `sessions` sous son id. */
   const [assistant, setAssistant] = useState<Project | null>(null);
   const [sessions, setSessions] = useState<Record<string, Session[]>>({});
@@ -122,21 +126,47 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
   }
 
   /** `lead` : qui la mène, au lieu du bot par défaut. */
-  async function newSession(projectId: string, isolated = false, lead: Lead | null = null) {
+  function newSession(projectId: string, isolated = false, lead: Lead | null = null) {
+    return opened(() => api.createSession(projectId, isolated, lead && "bot" in lead ? lead.bot : null), lead);
+  }
+
+  /** Une session sans dossier : Willy lui en crée un. `lead` : comme pour `newSession`. */
+  function newLooseSession(lead: Lead | null = null) {
+    return opened(async () => {
+      const s = await api.createLooseSession(lead && "bot" in lead ? lead.bot : null);
+      setProjects(await api.listProjects());
+      return s;
+    }, lead);
+  }
+
+  /** Crée la session (`create`) et l'ouvre, vide ; un agent en terminal la mène si `lead` le dit. */
+  async function opened(create: () => Promise<Session>, lead: Lead | null) {
     let s: Session;
     try {
-      s = await api.createSession(projectId, isolated, lead && "bot" in lead ? lead.bot : null);
+      s = await create();
       if (lead && "agent" in lead) s = await api.setSessionAgent(s.id, lead.agent);
     } catch (e) {
       showError("Impossible de créer la session", e);
       return;
     }
     views.current.set(s.id, emptyView());
-    await refreshSessions(projectId);
+    await refreshSessions(s.project_id);
     asked.current++;
     onSwitch();
     setActive(s);
     return s;
+  }
+
+  /** Range la session sans dossier dans Dossiers : son dossier devient un dossier comme les autres. Vrai si c'est fait. */
+  async function keepLoose(s: Session) {
+    try {
+      await api.keepLooseProject(s.project_id);
+      setProjects(await api.listProjects());
+      return true;
+    } catch (e) {
+      showError(`Impossible de ranger « ${s.title} » dans Dossiers`, e);
+      return false;
+    }
   }
 
   /** Le salon du projet, créé s'il n'a jamais été ouvert. */
@@ -174,10 +204,13 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
   }
 
   async function deleteSession(s: Session) {
+    const own = loose.find((p) => p.id === s.project_id);
     const ok = await ask({
       title: `Supprimer « ${s.title} » ?`,
       message: s.project_id === ASSISTANT_PROJECT
         ? "La conversation est effacée."
+        : own
+        ? `La conversation est effacée. Son dossier, ${homePath(own.path)}, est supprimé s'il est vide : les fichiers écrits dedans restent.`
         : s.worktree
         ? `La conversation est effacée et le dossier de travail de cette session isolée est supprimé, avec les modifications non commitées. La branche ${s.branch} est conservée.`
         : "La conversation est effacée. Les fichiers du dossier ne sont pas touchés.",
@@ -193,7 +226,11 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     await api.deleteSession(s.id);
     forget(s);
     if (activeRef.current?.id === s.id) setActive(null);
-    await refreshSessions(s.project_id);
+    // Une session sans dossier emporte son projet caché.
+    if (loose.some((p) => p.id === s.project_id)) {
+      setProjects(await api.listProjects());
+      setSessions(({ [s.project_id]: _, ...rest }) => rest);
+    } else await refreshSessions(s.project_id);
   }
 
   /**
@@ -226,6 +263,7 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
 
   return {
     projects,
+    loose,
     assistant,
     sessions,
     sessionsRef,
@@ -242,6 +280,8 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
     addProject,
     removeProject,
     newSession,
+    newLooseSession,
+    keepLoose,
     roomOf,
     resetRoom,
     deleteSession,

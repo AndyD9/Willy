@@ -31,6 +31,8 @@
           sess("salon", "meteo", "Salon", 12 * MIN, { room: true, bots: ["zabrico", "leza", "pelikan", "zandoli"] }),
         ],
         notes: [sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * DAY)],
+        // Une session sans dossier : Willy lui en a créé un dans ~/Willy/Sessions.
+        libre: [sess("fete", "libre", "Fête des voisins", 5 * HOUR, { lead: "leza", bots: ["leza"], work_ms: 23000 })],
         assistant: [
           sess("menus", "assistant", "Menus de la semaine", 20 * MIN, { lead: "willy", bots: ["willy"] }),
           sess("lettre", "assistant", "Lettre au syndic", 2 * DAY, { lead: "willy", bots: ["willy"] }),
@@ -65,6 +67,15 @@
       const inst = (name) => ({ name, clipped: false, sent: name ? 2400 : 0, global: false, global_clipped: false, global_sent: 0 });
       const usage = (messages, tools) => ({ prompt_tokens: messages + tools + 3100, context_window: 65500, system: 3100, tools, messages, summary: 0, threshold: 0.75, estimated: false });
       const data = {
+        fete: {
+          plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, spent: [], supervision: null,
+          messages: [
+            m({ role: "user", content: "Prépare l'invitation pour la fête des voisins, samedi 18 h dans la cour, chacun apporte un plat." }),
+            m({ bot: "leza", role: "assistant", content: "", tool_calls: [call("f1", "write_file", { path: "invitation.md", content: filler(14) })] }),
+            ok("f1"),
+            m({ bot: "leza", role: "assistant", content: "L'invitation est dans `invitation.md`, prête à imprimer : la date, le lieu, et une ligne pour que chacun note son plat." }),
+          ],
+        },
         menus: {
           plan: [], running: false, instructions: inst(null), pins: [], carried_files: [], usage: null, spent: [], supervision: null,
           messages: [
@@ -263,8 +274,9 @@
         ],
       };
       let projects = [
-        { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: location.hash !== "#superviseur-questions" },
-        { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false },
+        { id: "meteo", name: "meteo-cli", path: "/Users/demo/Projets/meteo-cli", created_at: now, is_git: location.hash !== "#superviseur-questions", loose: false },
+        { id: "notes", name: "notes-recherche", path: "/Users/demo/Documents/notes-recherche", created_at: now, is_git: false, loose: false },
+        { id: "libre", name: "Sans dossier", path: "/Users/demo/Willy/Sessions/2026-12-21 09h12", created_at: now - 5 * HOUR, is_git: false, loose: true },
       ];
       /** Documents indexés, les mêmes pour chaque projet. */
       const docs = { files: 42, chunks: 318, embedded: 318, errors: 0, indexed_at: now - HOUR, sources: ["/Users/demo/Documents/meteo"], embed_error: null };
@@ -292,9 +304,10 @@
           ? { context_window: 65536, max_context: null, slots: 2, kind: "llama.cpp", vision: null, tools: true, max_output: null, price: null }
           : { context_window: 200000, max_context: null, slots: null, kind: null, vision: null, max_output: null, tools: a.model === "glm-5-3" ? true : null, price: { input: 1.75, output: 5.5 } },
         try_tools: async (a) => { await wait(600); return a.model !== "petit-bavard"; },
-        list_projects: () => structuredClone(projects),
+        // Comme le cœur : les dossiers par nom, puis les sessions sans dossier, la plus récente en tête.
+        list_projects: () => structuredClone([...projects].sort((a, b) => a.loose - b.loose || (a.loose ? b.created_at - a.created_at : a.name.localeCompare(b.name, "fr", { sensitivity: "base" })))),
         list_sessions: (a) => sessions[a.projectId] ?? [],
-        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
+        assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false, loose: false }),
         list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: true, chat: a.chat !== "", models: ["claude", "codex"].includes(a.chat) })),
         // Les messages en base, ce qui ne l'est pas encore, et le dernier numéro d'événement : comme le cœur.
         get_session_data: (a) => {
@@ -316,7 +329,23 @@
         },
         phone_remove: (a) => phonesChanged({ phones: phones.phones.filter((p) => p.key !== a.key) }),
         create_session: (a) => { const lead = a.bot ?? (a.projectId === "assistant" ? "willy" : settings.default_bot); const x = sess("s" + Date.now(), a.projectId, a.projectId === "assistant" ? "Nouvelle conversation" : "Nouvelle session", 0, { lead, bots: [lead] }); (sessions[a.projectId] ??= []).unshift(x); return x; },
+        // Comme le cœur (store/loose.rs) : un projet caché et son dossier, à cette session seule.
+        create_loose_session: (a) => {
+          const at = new Date();
+          const stamp = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")} ${String(at.getHours()).padStart(2, "0")}h${String(at.getMinutes()).padStart(2, "0")}`;
+          const p = { id: "l" + Date.now(), name: "Sans dossier", path: `/Users/demo/Willy/Sessions/${stamp}`, created_at: Date.now(), is_git: false, loose: true };
+          projects.push(p);
+          return table.create_session({ projectId: p.id, bot: a.bot });
+        },
+        keep_loose_project: (a) => {
+          const p = projects.find((x) => x.id === a.id && x.loose);
+          if (!p) throw "ce n'est pas une session sans dossier";
+          const titled = (sessions[p.id] ?? []).find((x) => x.title !== "Nouvelle session");
+          Object.assign(p, { loose: false, name: titled?.title ?? p.path.split("/").pop() });
+          return structuredClone(p);
+        },
         open_room: (a) => {
+          if (projects.find((p) => p.id === a.projectId)?.loose) throw "Une session sans dossier n'a pas de salon : range-la d'abord dans Dossiers.";
           const list = (sessions[a.projectId] ??= []);
           let room = list.find((x) => x.room);
           if (!room) list.unshift((room = sess("s" + Date.now(), a.projectId, "Salon", 0, { room: true, bots: settings.bots.map((b) => b.id) })));
@@ -340,7 +369,13 @@
         },
         set_overseer: (a) => { const x = sessionOf(a.roomId); if (a.overseer && !x.bots.includes(a.overseer.bot)) throw "Ce bot n'est pas dans le salon : invite-le d'abord."; x.overseer = a.overseer; return structuredClone(x); },
         ignore_proposal: (a) => proposed(proposals.find((x) => x.id === a.id), { state: "ignored" }),
-        delete_session: (a) => { for (const list of Object.values(sessions)) { const at = list.findIndex((x) => x.id === a.id); if (at >= 0) list.splice(at, 1); } delete data[a.id]; },
+        delete_session: (a) => {
+          const pid = projectOf(a.id);
+          for (const list of Object.values(sessions)) { const at = list.findIndex((x) => x.id === a.id); if (at >= 0) list.splice(at, 1); }
+          delete data[a.id];
+          // Une session sans dossier emporte son projet caché.
+          if (projects.find((p) => p.id === pid)?.loose) { projects = projects.filter((p) => p.id !== pid); delete sessions[pid]; }
+        },
         set_session_lead: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: a.bot, agent: null, bots: [...new Set([...x.bots, a.bot])] }); return structuredClone(x); },
         invite_bot: (a) => { const x = sessionOf(a.id); x.bots = [...new Set([...x.bots, a.bot])]; return structuredClone(x); },
         dismiss_bot: (a) => { const x = sessionOf(a.id); x.bots = x.bots.filter((b) => b !== a.bot); return structuredClone(x); },
@@ -525,7 +560,11 @@
         "plugin:event|unlisten": (a) => { handlers[a.event] = (handlers[a.event] ?? []).filter((id) => id !== a.eventId); return null; },
         "plugin:app|version": async () => (await (await fetch("/package.json")).json()).version,
         add_project: (a) => {
-          const p = { id: "p" + Date.now(), name: a.path.split("/").filter(Boolean).pop(), path: a.path, created_at: Date.now(), is_git: false };
+          const name = a.path.split("/").filter(Boolean).pop();
+          // Le dossier d'une session sans dossier, ajouté à la main : elle y est rangée.
+          const known = projects.find((p) => p.path === a.path);
+          if (known) return structuredClone(Object.assign(known, known.loose ? { loose: false, name } : {}));
+          const p = { id: "p" + Date.now(), name, path: a.path, created_at: Date.now(), is_git: false, loose: false };
           projects.push(p);
           return p;
         },
@@ -770,6 +809,9 @@
         session: async () => { await click("Cache des prévisions"); await click("3 modifications, "); },
         changes: async () => { await click("Cache des prévisions"); await click("3 fichiers"); },
         settings: async () => { await click("Cache des prévisions"); await click("Réglages"); },
+        // Une session sans dossier, sa ligne dépliée dans la barre latérale.
+        // Cliquée avant que ses sessions ne soient lues, la ligne vide en commencerait une : elle part dépliée.
+        "sans-dossier": async () => { await click("Fête des voisins"); },
         assistant: async () => { await click("Menus de la semaine"); },
         machine: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Machine"); },
         telephone: async () => { await click("Cache des prévisions"); await click("Réglages"); await click("Téléphone"); await click("Ajouter un téléphone"); },
@@ -912,7 +954,7 @@
       // Partie affichée au chargement : l'Assistant pour l'accueil et sa scène, Code pour les autres.
       localStorage.setItem("willy.space", ["", "assistant"].includes(location.hash.slice(1)) ? "assistant" : "code");
       // Tout est déplié dans la barre latérale : les scènes ouvrent leurs sessions de là.
-      localStorage.setItem("willy.folds", JSON.stringify({ meteo: true, notes: true, salon: true, assistant: true }));
+      localStorage.setItem("willy.folds", JSON.stringify({ meteo: true, notes: true, salon: true, assistant: true, loose: location.hash === "#sans-dossier" }));
       window.addEventListener("load", async () => {
         const scene = scenes[location.hash.slice(1)];
         if (scene) await scene();

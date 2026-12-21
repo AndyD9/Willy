@@ -9,7 +9,9 @@ import { modeText } from "./words";
 const budgetLabel = (min: number) => (min < 60 ? `${min} min` : `${min / 60} h`);
 
 export function New({ phone, onClose, onLaunched }: { phone: Phone; onClose: () => void; onLaunched: (id: string) => void }) {
-  const { projects, mac } = phone.known;
+  const { mac } = phone.known;
+  // Une session sans dossier a le sien à elle seule : on n'y en lance pas d'autre.
+  const projects = phone.known.projects.filter((p) => !p.loose);
   const [inProject, setInProject] = useState(false);
   const [text, setText] = useState("");
   const [goal, setGoal] = useState(false);

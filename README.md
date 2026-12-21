@@ -12,7 +12,8 @@ partent nulle part.
 
 - **Travailler dans tes projets.** Décris ce que tu veux, Willy fait un plan, s'en charge étape par
   étape et répartit le travail entre plusieurs petits agents. Tu peux le reprendre en route : un
-  message envoyé pendant qu'il travaille est lu dès son étape suivante.
+  message envoyé pendant qu'il travaille est lu dès son étape suivante. Pas encore de dossier ?
+  Pars de zéro : Willy en crée un pour la session.
 - **Te demander avant de toucher à quoi que ce soit.** En mode Manuel, chaque modification te montre
   ce qui va changer avant d'être appliquée. Tu autorises ou tu refuses, d'une touche.
 - **Te montrer ce qu'il a fait.** Sous chaque réponse : un résumé en tête, les fichiers modifiés et

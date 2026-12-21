@@ -21,7 +21,21 @@ fn millis(t: SystemTime) -> i64 {
 
 /// Date du jour à l'heure locale, AAAA-MM-JJ ; en UTC si le fuseau de la machine est introuvable.
 pub fn today() -> String {
-    ymd(OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc()).date())
+    ymd(local_now().date())
+}
+
+/// Date et heure locales, « AAAA-MM-JJ 14h05 » : le nom du dossier d'une session sans dossier.
+pub fn stamp() -> String {
+    hm(local_now())
+}
+
+/// L'heure locale ; en UTC si le fuseau de la machine est introuvable.
+fn local_now() -> OffsetDateTime {
+    OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
+}
+
+fn hm(t: OffsetDateTime) -> String {
+    format!("{} {:02}h{:02}", ymd(t.date()), t.hour(), t.minute())
 }
 
 /// Même rendu que `%Y-%m-%d` de chrono (année sur 4 chiffres au moins).
@@ -52,5 +66,12 @@ mod tests {
         assert_eq!(ymd(Date::from_calendar_date(999, Month::January, 1).unwrap()), "0999-01-01");
         let t = today();
         assert_eq!((t.len(), &t[4..5], &t[7..8]), (10, "-", "-"), "{t}");
+    }
+
+    #[test]
+    fn stamp_names_a_folder() {
+        let t = Date::from_calendar_date(2026, Month::December, 7).unwrap().with_hms(9, 5, 0).unwrap().assume_utc();
+        assert_eq!(hm(t), "2026-12-07 09h05");
+        assert_eq!(stamp().len(), 16);
     }
 }

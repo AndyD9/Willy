@@ -18,13 +18,7 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS session_bots(
 
 /// Colonnes ajoutées à `session_bots` après sa première version.
 pub fn migrate(c: &Connection) -> Result<()> {
-    let cols: Vec<String> = c.prepare("PRAGMA table_info(session_bots)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-    for col in ["model", "server"] {
-        if !cols.iter().any(|c| c == col) {
-            c.execute(&format!("ALTER TABLE session_bots ADD COLUMN {col} TEXT"), [])?;
-        }
-    }
-    Ok(())
+    add_text_columns(c, "session_bots", &["model", "server"])
 }
 
 /// Les bots présents d'une session, en JSON (sous-requête de `SESSION_COLS`).

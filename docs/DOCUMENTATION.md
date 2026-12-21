@@ -508,7 +508,7 @@ src/                     Interface React + Tailwind
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
-  components/            Sidebar (Accueil, Assistant, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
+  components/            Sidebar (Accueil, Assistant, sessions sans dossier, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@bot, @connecteur, @fichier, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
                          ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
@@ -583,6 +583,7 @@ src-tauri/src/           Cœur en Rust
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
                          store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
+                         · store/loose.rs (sessions sans dossier : un projet caché et son dossier dans ~/Willy/Sessions)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
@@ -684,6 +685,15 @@ ignore les marges d'un `<select>` nu.
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
   worktree mais garde la branche.
+- **Sessions sans dossier** : « Sans dossier », en tête de Dossiers dans la barre latérale (son « + »,
+  ou un clic tant qu'elle est vide), « Sans dossier » dans le lanceur de l'accueil, ou ⌘K. Willy crée
+  à la session son propre dossier, `~/Willy/Sessions/AAAA-MM-JJ 14h05` : les bots y écrivent, avec
+  tous leurs outils. Sans git ni projet, elle n'a ni session isolée, ni comparaison, ni salon. ⌘N en
+  commence une quand aucun dossier n'est ouvert, ou depuis une session sans dossier. « Ranger dans
+  Dossiers » (au survol de sa ligne, ou menu « ⋯ » de l'en-tête) en fait un dossier comme les autres,
+  sous le titre de la session, avec son salon : le dossier ne bouge pas, et Claude Code ou Codex y
+  reprennent leur conversation. Supprimer la session supprime son dossier s'il est vide ; ce que les
+  bots y ont écrit reste.
 - **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
@@ -748,7 +758,7 @@ ignore les marges d'un `<select>` nu.
   session (Environnement ; menu « ⋯ » de l'en-tête),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
   à la fin de chaque tour.
-- **Sessions** : dépliées sous leur dossier, les plus récentes d'abord ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+- **Sessions** : dépliées sous leur dossier (ou sous « Sans dossier »), les plus récentes d'abord ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
   ouverte, et devient le mode des prochaines sessions.

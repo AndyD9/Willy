@@ -334,6 +334,9 @@ pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: b
     if isolated && !project.is_git {
         bail!("Une session isolée demande que le dossier ait son propre dépôt git.");
     }
+    if project.loose && !state.store.sessions(project_id)?.is_empty() {
+        bail!("Le dossier d'une session sans dossier n'en accueille pas d'autre : range-la d'abord dans Dossiers.");
+    }
     let session = state.store.create_session(project_id)?;
     if isolated {
         let (data_dir, sid) = (state.data_dir.clone(), session.id.clone());
@@ -351,6 +354,16 @@ pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: b
     }
     state.signal("sessions", project_id);
     state.store.session(&session.id)
+}
+
+/// Une session sans dossier : Willy lui en crée un, à elle seule, dans `~/Willy/Sessions`.
+pub fn create_loose_session(state: &Arc<AppState>) -> Result<Session> {
+    let project = state.store.add_loose_project(&state.loose_dir, &crate::clock::stamp())?;
+    let session = state.store.create_session(&project.id).inspect_err(|_| {
+        let _ = state.store.drop_if_loose(&project.id);
+    })?;
+    state.signal("sessions", &project.id);
+    Ok(session)
 }
 
 #[cfg(test)]

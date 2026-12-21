@@ -1,6 +1,6 @@
 // Petites fonctions et constantes de l'écran principal.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { ASSISTANT_PROJECT, type AgentInfo, type AgentStatus, type Bot, type FileChange, type Outcome, type PermissionMode, type Session } from "./api";
+import { ASSISTANT_PROJECT, type AgentInfo, type AgentStatus, type Bot, type FileChange, type Outcome, type PermissionMode, type Project, type Session } from "./api";
 import { botOf, leadName } from "./bots";
 import { hasPendingPermission, STOPPED, STOPPED_LINE, type Block, type SessionView } from "./blocks";
 
@@ -131,6 +131,24 @@ export function splitRooms(sessions: Record<string, Session[]>) {
     if (room) rooms[project] = room;
   }
   return { work, rooms };
+}
+
+/** Un chemin de dossier personnel écrit avec `~` : `~/Willy/Sessions/…`. */
+export const homePath = (path: string) => path.replace(/^\/(Users|home)\/[^/]+/, "~");
+
+/** Les sessions sans dossier, une par projet caché, la plus récente en tête. */
+export function looseSessions(loose: Project[], sessions: Record<string, Session[]>) {
+  return loose.flatMap((p) => sessions[p.id] ?? []).sort((a, b) => b.updated_at - a.updated_at);
+}
+
+/**
+ * Où une nouvelle session commence (⌘N) : dans le dossier choisi, sinon celui de la session ouverte,
+ * sinon le premier. Null : sans dossier, quand il n'y en a aucun ou que la session ouverte n'en a pas.
+ */
+export function newSessionPlace(projects: Project[], folder: string | null, active: Session | null): string | null {
+  const known = (id: string | null | undefined) => (projects.some((p) => p.id === id) ? id! : null);
+  const inLoose = !!active && active.project_id !== ASSISTANT_PROJECT && !known(active.project_id);
+  return known(folder) ?? known(active?.project_id) ?? (inLoose ? null : (projects[0]?.id ?? null));
 }
 
 /**

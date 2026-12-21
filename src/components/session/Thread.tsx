@@ -42,7 +42,7 @@ export function Thread({ open, server, composer, sending, replay, context, files
             pr-3 sous le fil, pour que la zone de saisie reste alignée sur la colonne. */}
         <div className={`${COLUMN} min-h-full pt-6 pb-4`}>
           {empty ? (
-            chat ? <EmptyChat /> : room ? <EmptyRoom projectName={project.name} online={open.members.filter((b) => goesOut(b, server.settings))} /> : <EmptySession projectName={project.name} branch={session.branch} />
+            chat ? <EmptyChat /> : room ? <EmptyRoom projectName={project.name} online={open.members.filter((b) => goesOut(b, server.settings))} /> : <EmptySession projectName={project.name} branch={session.branch} looseDir={project.loose ? project.path : undefined} />
           ) : (
             <TranscriptActionsProvider
               value={{
