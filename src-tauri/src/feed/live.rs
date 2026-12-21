@@ -5,12 +5,15 @@ use crate::types::*;
 
 struct Writing {
     parent: Option<String>,
+    bot: Option<String>,
     reasoning: String,
     text: String,
 }
 
 #[derive(Default)]
 pub struct Live {
+    /// Les bots qui suivent celui du tour.
+    round: Option<EventEnvelope>,
     /// Outils en route.
     calls: Vec<EventEnvelope>,
     /// Résumés du contexte en cours.
@@ -40,9 +43,9 @@ impl Live {
         match &env.event {
             AgentEvent::TurnStart => *self = Live::default(),
             AgentEvent::TurnEnd { outcome, .. } => *self = Live { error: self.error.take(), outcome: Some(*outcome), ..Live::default() },
-            AgentEvent::TextDelta { text } => self.writing(&env.parent).text.push_str(text),
-            AgentEvent::ReasoningDelta { text } => self.writing(&env.parent).reasoning.push_str(text),
-            AgentEvent::ClearText => self.writing(&env.parent).text.clear(),
+            AgentEvent::TextDelta { text } => self.writing(env).text.push_str(text),
+            AgentEvent::ReasoningDelta { text } => self.writing(env).reasoning.push_str(text),
+            AgentEvent::ClearText => self.writing(env).text.clear(),
             AgentEvent::AssistantEnd => self.writing.retain(|w| w.parent != env.parent),
             AgentEvent::ToolCall { name, arguments, .. } => {
                 if env.parent.is_none() {
@@ -59,14 +62,16 @@ impl Live {
             AgentEvent::Compacted { .. } => self.compacting.retain(|c| c.parent != env.parent),
             AgentEvent::PermissionRequest { .. } => self.asks.push(env.clone()),
             AgentEvent::PermissionResolved { request_id, .. } => self.asks.retain(|a| request_of(a) != request_id),
+            AgentEvent::Round { .. } => self.round = Some(env.clone()),
             AgentEvent::Error { .. } => self.error = Some(env.clone()),
             _ => {}
         }
     }
 
-    fn writing(&mut self, parent: &Option<String>) -> &mut Writing {
-        let at = self.writing.iter().position(|w| &w.parent == parent).unwrap_or_else(|| {
-            self.writing.push(Writing { parent: parent.clone(), reasoning: String::new(), text: String::new() });
+    fn writing(&mut self, env: &EventEnvelope) -> &mut Writing {
+        let at = self.writing.iter().position(|w| w.parent == env.parent).unwrap_or_else(|| {
+            let (parent, bot) = (env.parent.clone(), env.bot.clone());
+            self.writing.push(Writing { parent, bot, reasoning: String::new(), text: String::new() });
             self.writing.len() - 1
         });
         &mut self.writing[at]
@@ -74,9 +79,9 @@ impl Live {
 
     /// Les événements qui refont cet état, le texte en un seul morceau par réponse.
     pub fn replay(&self, session: &str) -> Vec<EventEnvelope> {
-        let mut out: Vec<EventEnvelope> = self.calls.iter().chain(&self.compacting).cloned().collect();
+        let mut out: Vec<EventEnvelope> = self.round.iter().chain(&self.calls).chain(&self.compacting).cloned().collect();
         for w in &self.writing {
-            let mut push = |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), event });
+            let mut push = |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), bot: w.bot.clone(), event });
             if !w.reasoning.is_empty() {
                 push(AgentEvent::ReasoningDelta { text: w.reasoning.clone() });
             }

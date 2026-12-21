@@ -20,7 +20,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-pub use extract::{extract_text, is_document};
+pub use extract::{PDF_COMMAND, extract_text, is_document, print_pdf};
 pub use search::{format_hits, search};
 pub use sources::{add_source, remove_source, status};
 pub use sync::sync;

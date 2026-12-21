@@ -51,6 +51,21 @@ pub(crate) async fn run_tool(
         }
         return run_in_machine(ctx, parent, &call.name, &args).await;
     }
+    if !ctx.writes && !reads(ctx, &call.name) {
+        let session = ctx.state.store.session(&ctx.session_id)?;
+        if session.room {
+            let way = crate::room::specs(&session, &ctx.bot)[0]["function"]["name"].as_str().unwrap_or_default().to_string();
+            bail!("Dans le salon, personne ne modifie de fichier ni ne lance de commande : passe par une session, avec {way}.");
+        }
+        let lead = session.lead.unwrap_or_default();
+        bail!(
+            "{} a le clavier dans cette session : tes outils ne font que lire. Dis précisément ce qu'il faudrait changer ou lancer.",
+            ctx.settings.bot_name(&lead)
+        );
+    }
+    if ctx.in_room() && crate::room::every_spec().iter().any(|s| s["function"]["name"] == call.name.as_str()) {
+        return crate::room::call(&ctx.state, &ctx.session_id, &ctx.bot, &call.name, &args).await.map(ToolOutput::from);
+    }
     if call.name == "todo_write" {
         return write_plan(ctx, policy, &args);
     }
@@ -74,6 +89,13 @@ pub(crate) async fn run_tool(
         return read_image(ctx, &path, mime);
     }
     Ok(run_parsed(ctx, parent, call, args, sub_slot).await?.into())
+}
+
+/// Cet outil est-il de ceux qu'un bot sans clavier reçoit ? Ceux des serveurs MCP ne sont pas tous
+/// dans la liste quand ils se cherchent par `tool_search`.
+fn reads(ctx: &Ctx, name: &str) -> bool {
+    mcp_tools(&ctx.state, &ctx.session_id).iter().any(|t| t.full_name == name && t.read_only)
+        || reader_specs(ctx).iter().any(|s| s["function"]["name"] == name)
 }
 
 /// Outil de l'Assistant : il agit dans sa machine, allumée s'il le faut, sans demander
@@ -226,7 +248,7 @@ async fn run_canvas(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -
         ask_permission(ctx, parent, name, title, detail).await?;
     }
     for path in &touched {
-        snapshot(ctx, parent, Some(path));
+        snapshot(ctx, parent, Some(path)).await;
     }
     let text = if name == "canvas_frame" {
         let (canvas, frame) = crate::canvas::put_frame(root, args)?;
@@ -262,7 +284,7 @@ async fn run_server(ctx: &Ctx, parent: Option<&str>, name: &str, args: &Value) -
 
 /// Outil d'un connecteur MCP : ses images sont gardées pour le fil.
 async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Result<ToolOutput> {
-    let tool = mcp_tools(ctx)
+    let tool = mcp_tools(&ctx.state, &ctx.session_id)
         .into_iter()
         .find(|t| t.full_name == name)
         .ok_or_else(|| anyhow!("outil MCP inconnu : {name}. Utilise tool_search pour trouver le bon nom."))?;
@@ -271,7 +293,11 @@ async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Re
         let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
         ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
     }
-    let reply = ctx.state.mcp.call(&project_root(ctx), &tool, &args).await?;
+    let root = own_project_root(ctx);
+    let reply = tokio::select! {
+        reply = ctx.state.mcp.call(&root, &tool, &args) => reply?,
+        _ = ctx.cancel.cancelled() => bail!("interrompu"),
+    };
     let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &reply.pictures);
     Ok(ToolOutput { text: reply.text, handoff: None, images })
 }
@@ -295,10 +321,20 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             let query = args["query"].as_str().ok_or_else(|| anyhow!("argument manquant : query"))?;
             let limit = args["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
             let project_id = ctx.state.store.session(&ctx.session_id)?.project_id;
-            ensure_index(ctx, &project_id).await?;
-            let hits = crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit)
-                .await?;
-            Ok(crate::index::format_hits(&hits))
+            let search = async {
+                let failed = ensure_index(ctx, &project_id).await?;
+                let hits =
+                    crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit).await?;
+                let text = crate::index::format_hits(&hits);
+                Ok(match failed {
+                    Some(why) => format!("{text}\n\n(recherche par mots seulement, le modèle d'embeddings ne répond pas : {why})"),
+                    None => text,
+                })
+            };
+            tokio::select! {
+                found = search => found,
+                _ = ctx.cancel.cancelled() => bail!("interrompu"),
+            }
         }
         "task" => {
             let prompt = args["prompt"].as_str().ok_or_else(|| anyhow!("argument manquant : prompt"))?;
@@ -306,8 +342,14 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             ctx.state.store.add_message(&ctx.session_id, Some(&call.id), &first)?;
             let mut sub_history = vec![first];
             let research = args["mode"] == "research";
-            let base = if research { tools::read_only_specs() } else { tools::specs(false) };
-            let specs = with_extensions(ctx, base, research);
+            // Le sous-agent de recherche d'un bot qui a le clavier : de quoi lire, et tous les outils MCP. Peu
+            // de serveurs marquent les leurs « lecture seule » : ne garder que ceux-là l'en privait presque
+            // tous. Les autres demandent l'autorisation comme ailleurs.
+            let specs = if research {
+                extended(tools::read_only_specs(), &skills(ctx), mcp_tools(&ctx.state, &ctx.session_id), true)
+            } else {
+                with_extensions(ctx, tools::specs(false), false)
+            };
             let mut sub_ep = ctx.settings.endpoint(RoleName::Subagent);
             sub_ep.slot = sub_slot;
             let report = sub_agent_loop(ctx, &call.id, &mut sub_history, &specs, &sub_ep).await?;
@@ -319,7 +361,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
         }
         "tool_search" => {
             let query = args["query"].as_str().unwrap_or_default();
-            Ok(crate::mcp::search(&mcp_tools(ctx), query))
+            Ok(crate::mcp::search(&mcp_tools(&ctx.state, &ctx.session_id), query))
         }
         name => {
             let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));
@@ -338,8 +380,8 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
                 ask_permission_for(ctx, parent, call, name, title, detail, written).await?;
             }
             match (&target, name) {
-                (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)),
-                (_, "bash") => snapshot(ctx, parent, None),
+                (Some(path), "edit_file" | "write_file") => snapshot(ctx, parent, Some(path)).await,
+                (_, "bash") => snapshot(ctx, parent, None).await,
                 _ => {}
             }
             let out = tools::execute(name, &args, &ctx.root, &ctx.cancel).await?;
@@ -360,17 +402,18 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
 /// Garde l'état d'avant pour un retour en arrière : celui du fichier que l'agent va écrire, ou
 /// celui de tout le dossier (`path` absent) avant une commande. Un échec ne bloque pas l'outil :
 /// l'utilisateur est prévenu que ce ne sera pas restaurable.
-fn snapshot(ctx: &Ctx, parent: Option<&str>, path: Option<&std::path::Path>) {
+async fn snapshot(ctx: &Ctx, parent: Option<&str>, path: Option<&std::path::Path>) {
     use crate::checkpoint::{save, save_tree};
-    let (data, id) = (&ctx.state.data_dir, &ctx.session_id);
     // Rangé sous le dernier message de l'utilisateur : celui qui a lancé le tour, même repris
     // après un redémarrage ou relancé sans nouveau message.
-    let saved = ctx.state.store.last_user_id(id).and_then(|turn| match (turn, path) {
-        (Some(turn), Some(path)) => save(data, id, turn, path),
-        (Some(turn), None) => save_tree(data, id, turn, &ctx.root),
+    let (state, id, root, file) = (ctx.state.clone(), ctx.session_id.clone(), ctx.root.clone(), path.map(PathBuf::from));
+    // Git parcourt tout le dossier : hors du fil asynchrone.
+    let saved = tokio::task::spawn_blocking(move || match (state.store.last_user_id(&id)?, file) {
+        (Some(turn), Some(path)) => save(&state.data_dir, &id, turn, &path),
+        (Some(turn), None) => save_tree(&state.data_dir, &id, turn, &root),
         (None, _) => Ok(()),
     });
-    if let Err(e) = saved {
+    if let Err(e) = saved.await.unwrap_or_else(|e| Err(e.into())) {
         let what = path.map_or("le dossier".to_string(), |p| p.display().to_string());
         let message = format!("État d'avant non gardé pour {what} ({e:#}) : un retour en arrière ne pourra pas le restaurer.");
         ctx.emit(parent, AgentEvent::Notice { message });
@@ -386,16 +429,14 @@ pub(super) fn is_known_file(ctx: &Ctx, path: &std::path::Path) -> bool {
 }
 
 /// Met l'index à jour avant une recherche, sauf si une indexation tourne déjà
-/// (on cherche alors dans ce qui est déjà indexé).
-pub(super) async fn ensure_index(ctx: &Ctx, project_id: &str) -> Result<()> {
-    if !ctx.state.indexing.lock().unwrap().insert(project_id.to_string()) {
-        return Ok(());
-    }
+/// (on cherche alors dans ce qui est déjà indexé). Renvoie pourquoi les documents n'ont pas pu être
+/// comparés par le sens, s'ils ne l'ont pas été.
+pub(super) async fn ensure_index(ctx: &Ctx, project_id: &str) -> Result<Option<String>> {
+    let Some(_indexing) = ctx.state.start_indexing(project_id) else { return Ok(None) };
     // L'index couvre le dossier du projet, même si la session travaille dans un worktree.
     let root = std::path::PathBuf::from(ctx.state.store.project(project_id)?.path);
-    let r = crate::index::sync(&ctx.state.store, &ctx.state.http, &ctx.settings, project_id, &root, &|_| {}).await;
-    ctx.state.indexing.lock().unwrap().remove(project_id);
-    r.map(|_| ())
+    let status = crate::index::sync(&ctx.state.store, &ctx.state.http, &ctx.settings, project_id, &root, &|_| {}).await?;
+    Ok(status.embed_error)
 }
 
 pub(super) fn needs_permission(ctx: &Ctx, name: &str) -> bool {
@@ -416,7 +457,7 @@ pub(crate) fn permission_mode(ctx: &Ctx) -> String {
 }
 
 /// Les modes où rien ne se demande.
-fn acts_alone(ctx: &Ctx) -> bool {
+pub(crate) fn acts_alone(ctx: &Ctx) -> bool {
     matches!(permission_mode(ctx).as_str(), "full" | "yolo")
 }
 
@@ -452,6 +493,13 @@ pub(crate) async fn ask_permission(ctx: &Ctx, parent: Option<&str>, tool: &str, 
     ask_permission_for(ctx, parent, call, tool, title, detail, None).await
 }
 
+/// L'utilisateur a-t-il répondu « toujours » pour cet outil d'un agent CLI ? Ne vaut jamais pour
+/// l'écriture (`written`) d'un fichier gardé (voir `tools::guarded`).
+pub(crate) fn always_allowed(ctx: &Ctx, tool: &str, written: Option<&std::path::Path>) -> bool {
+    written.and_then(|path| tools::guarded(&ctx.root, path)).is_none()
+        && ctx.state.session(&ctx.session_id, |s| s.always_allowed.contains(tool))
+}
+
 /// La même, quand on sait quel appel (`call`) la demande : un agent CLI peut en avoir plusieurs en
 /// route. `written` : le fichier à modifier, si ce n'est que cela.
 pub(crate) async fn ask_permission_for(
@@ -478,6 +526,7 @@ pub(crate) async fn ask_permission_for(
         parent,
         AgentEvent::PermissionRequest { request_id: request_id.clone(), call, tool: tool.into(), title: title.clone(), detail, ordinary },
     );
+    crate::room::overseer::asked(&ctx.state, &ctx.session_id);
     let asked = std::time::Instant::now();
     let decision = tokio::select! {
         r = rx => r.unwrap_or_else(|_| Decision::default()),

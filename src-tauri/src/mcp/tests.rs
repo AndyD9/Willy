@@ -2,8 +2,7 @@ use super::*;
 use tokio::io::AsyncReadExt;
 
 fn project_with_fake(many: bool) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
     let cfg = json!({"mcpServers": {
         "fake": {"command": "python3", "args": [script], "env": {"FAKE_MCP_MANY": if many { "1" } else { "0" }}},
@@ -124,8 +123,7 @@ async fn http_server_keeps_its_session() {
             });
         }
     });
-    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::testing::temp_dir();
     std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"type": "http", "url": url}}}).to_string()).unwrap();
     let m = Manager::default();
     let (tools, errors) = m.tools_for(&root).await;
@@ -210,8 +208,7 @@ async fn a_typed_token_or_client_secret_stays_out_of_the_config_file() {
 /// dit au lieu d'échouer sur un 401, et repart une fois le secret saisi.
 #[tokio::test]
 async fn a_missing_secret_is_reported_then_typed_in() {
-    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::testing::temp_dir();
     let server = json!({"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer ${secret:venu-d-ailleurs}"}});
     std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"partage": server}}).to_string()).unwrap();
     let m = Manager::default();
@@ -237,8 +234,7 @@ async fn a_missing_secret_is_reported_then_typed_in() {
 /// Des secrets écrits à la main dans le fichier sont signalés, puis déplacés à la demande.
 #[tokio::test]
 async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
-    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::testing::temp_dir();
     let path = root.join(".mcp.json");
     unsafe { std::env::set_var("WILLY_TEST_KEY", "par-variable") };
     let server = json!({
@@ -271,8 +267,7 @@ async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
 /// d'un serveur local ; ce qui n'en est pas un reste dans le fichier.
 #[tokio::test]
 async fn secrets_are_recognised_by_name_or_by_value_in_headers_and_env() {
-    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::testing::temp_dir();
     let path = root.join(".mcp.json");
     let server = json!({
         "command": "npx", "args": ["-y", "serveur"],
@@ -447,8 +442,7 @@ mod oauth {
 
     /// Un projet dont le connecteur « web » pointe sur le faux serveur.
     fn project(server: Value) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::testing::temp_dir();
         std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": server}}).to_string()).unwrap();
         root
     }

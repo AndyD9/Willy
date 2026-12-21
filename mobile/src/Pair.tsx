@@ -59,7 +59,7 @@ function Scan({ phone }: { phone: Phone }) {
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            className="p-3 rounded-lg bg-bg frame frame-line-strong font-mono text-sm resize-none wrap-anywhere"
+            className="p-3 rounded-md bg-bg frame frame-line-strong font-mono text-sm resize-none wrap-anywhere"
             placeholder="willy://telephone/…"
             value={link}
             onChange={(e) => setLink(e.target.value)}
@@ -84,7 +84,7 @@ function Scan({ phone }: { phone: Phone }) {
     );
   return (
     <Frame title="Relie ton Mac" text="Sur le Mac, ouvre Willy, puis Réglages et Téléphone. Vise le QR code qui s'affiche.">
-      <div data-viewfinder role="img" aria-label="Image de l'appareil photo" className="flex flex-1 items-center justify-center min-h-48 rounded-2xl text-white">
+      <div data-viewfinder role="img" aria-label="Image de l'appareil photo" className="flex flex-1 items-center justify-center min-h-48 rounded-xl text-white">
         <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={0.3} strokeLinecap="round" strokeLinejoin="round" className="size-52">
           <path d="M1 4V2.5A1.5 1.5 0 0 1 2.5 1H4M12 1h1.5A1.5 1.5 0 0 1 15 2.5V4M15 12v1.5a1.5 1.5 0 0 1-1.5 1.5H12M4 15H2.5A1.5 1.5 0 0 1 1 13.5V12" />
         </svg>

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use willy_remote::protocol::{Doing, MacStatus, Recent};
+use willy_remote::protocol::{BotFace, Doing, MacStatus, Recent};
 
 /// Sessions au plus : un accueil n'en montre pas davantage, « Toutes les conversations » a le reste.
 const MOST: usize = 50;
@@ -27,7 +27,8 @@ pub(super) async fn mac_status(state: &AppState) -> Result<MacStatus> {
     let (server, model) = settings.role_target(RoleName::Main);
     let asked = tokio::time::timeout(PATIENCE, llm::list_models(&state.http, &server)).await;
     let ready = matches!(asked, Ok(Ok(models)) if !models.is_empty());
-    Ok(MacStatus { model, ready, permission_mode: settings.permission_mode })
+    let bots = settings.bots.into_iter().map(|b| BotFace { id: b.id, name: b.name, color: b.color, icon: b.icon }).collect();
+    Ok(MacStatus { model, ready, permission_mode: settings.permission_mode, bots })
 }
 
 pub(super) fn list(state: &Arc<AppState>, since: i64) -> Result<Vec<Recent>> {

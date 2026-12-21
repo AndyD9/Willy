@@ -1,6 +1,7 @@
 //! Embeddings : appel au serveur (API compatible OpenAI) et stockage des vecteurs.
 
 use super::*;
+use anyhow::Context as _;
 
 pub(super) fn embeddings_enabled(s: &Settings) -> bool {
     !s.endpoint(crate::types::RoleName::Embed).model.trim().is_empty()
@@ -14,20 +15,8 @@ fn embed_base(ep: &crate::types::Endpoint) -> String {
 
 pub(super) async fn embed(http: &reqwest::Client, s: &Settings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
     let ep = s.endpoint(crate::types::RoleName::Embed);
-    let key = ep.api_key.trim();
-    let mut req = http
-        .post(format!("{}/embeddings", embed_base(&ep)))
-        .json(&json!({ "model": ep.model, "input": inputs }));
-    if !key.is_empty() {
-        req = req.bearer_auth(key);
-    }
-    let resp = req.send().await?;
-    if !resp.status().is_success() {
-        let st = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        bail!("serveur d'embeddings : {st} {}", body.chars().take(300).collect::<String>());
-    }
-    let v: Value = resp.json().await?;
+    let post = http.post(format!("{}/embeddings", embed_base(&ep))).json(&json!({ "model": ep.model, "input": inputs }));
+    let v: Value = crate::llm::fetch(crate::llm::with_auth(post, &ep.api_key)).await.context("serveur d'embeddings")?.json().await?;
     let mut data: Vec<(usize, Vec<f32>)> = v["data"]
         .as_array()
         .ok_or_else(|| anyhow!("réponse d'embeddings inattendue"))?

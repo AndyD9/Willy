@@ -1,6 +1,6 @@
 //! Sessions : création (isolée ou non), suppression, modifications, contenu affiché.
 
-use super::{e, S};
+use super::{apart, e, S};
 use crate::state::AppState;
 use crate::terminal::Terminals;
 use crate::types::*;
@@ -16,34 +16,34 @@ pub(crate) fn list_sessions(state: S, project_id: String) -> Result<Vec<Session>
 }
 
 /// `isolated` : la session travaille dans son propre worktree git, sur sa propre branche.
-/// `agent` : elle est menée par cet agent CLI au lieu de la boucle de Willy.
+/// `bot` : elle est menée par ce bot au lieu du bot par défaut.
 #[tauri::command]
 pub(crate) async fn create_session(
     state: S<'_>,
     project_id: String,
     isolated: bool,
-    agent: Option<String>,
+    bot: Option<String>,
 ) -> Result<Session, String> {
-    // L'agent est vérifié avant de créer la session (et son worktree).
-    let agent = agent.map(|a| super::agents::known(&state, &a)).transpose()?;
-    let mut session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
-    if let Some(agent) = agent {
-        session = super::agents::assign(&state, &session, &agent)?;
-        state.signal("sessions", &project_id);
-    }
-    Ok(session)
+    let Some(bot) = bot else {
+        return crate::runner::create_session(&state, &project_id, isolated).await.map_err(e);
+    };
+    // Le bot est vérifié avant de créer la session (et son worktree).
+    let settings = state.store.settings().map_err(e)?;
+    crate::runner::check_bot(&settings, &bot).map_err(e)?;
+    let session = crate::runner::create_session(&state, &project_id, isolated).await.map_err(e)?;
+    state.store.choose_only(&session.id, &bot).map_err(e)?;
+    super::bots::renewed(&state, &session.id)
 }
 
-/// Lance la même demande sur plusieurs moteurs (null = le modèle local), une session isolée par
-/// moteur : voir `batch.rs`.
+/// Lance la même demande chez plusieurs bots, une session isolée par bot : voir `batch.rs`.
 #[tauri::command]
 pub(crate) async fn launch_batch(
     state: S<'_>,
     project_id: String,
-    engines: Vec<Option<String>>,
+    bots: Vec<String>,
     message: Draft,
 ) -> Result<Vec<Session>, String> {
-    crate::batch::launch(&state, &project_id, engines, message).await.map_err(e)
+    crate::batch::launch(&state, &project_id, bots, message).await.map_err(e)
 }
 
 /// Garde le travail d'une session isolée : fusionne sa branche dans la branche courante du projet.
@@ -58,12 +58,7 @@ pub(crate) async fn delete_session(
     terms: State<'_, Terminals>,
     id: String,
 ) -> Result<(), String> {
-    state.cancel(&id);
-    // Le CLI de la session s'arrête avec elle.
-    if let Some(term) = state.agent_runs.remove(&id) {
-        terms.close(&term);
-    }
-    state.acp.close(&id);
+    halt(&state, &terms, &id)?;
     let session = state.store.session(&id).map_err(e)?;
     if let Some(wt) = session.worktree.clone() {
         let project = state.store.project(&session.project_id).map_err(e)?;
@@ -78,6 +73,20 @@ pub(crate) async fn delete_session(
     state.signal("objectives", "");
     state.forget(&id);
     state.signal("sessions", &session.project_id);
+    Ok(())
+}
+
+/// Arrête tout ce qui travaille dans une session qu'on va supprimer : son tour, son CLI, ses agents.
+pub(super) fn halt(state: &Arc<AppState>, terms: &Terminals, id: &str) -> Result<(), String> {
+    state.cancel(id);
+    // Le salon supprimé, plus personne ne suit les sessions de son superviseur.
+    if state.store.session(id).map_err(e)?.overseer.is_some() {
+        crate::room::overseer::appoint(state, id, None).map_err(e)?;
+    }
+    if let Some(term) = state.agent_runs.remove(id) {
+        terms.close(&term);
+    }
+    state.connections.close(id, None);
     Ok(())
 }
 
@@ -149,6 +158,8 @@ pub(crate) struct SessionData {
     /// Fichiers modifiés dans la session dont celle-ci est la suite.
     carried_files: Vec<String>,
     running: bool,
+    /// Le bot dont c'est le tour.
+    bot: Option<String>,
     /// Ce qui n'est pas encore en base : réponse en cours d'écriture, demandes d'accord, erreur du
     /// dernier tour. À rejouer après `messages`, puis les événements de numéro supérieur à `seq`.
     live: Vec<EventEnvelope>,
@@ -158,22 +169,27 @@ pub(crate) struct SessionData {
     /// Fichiers d'instructions lus pour cette session : celui du projet, celui de tous les projets.
     instructions: agent::Instructions,
     usage: Option<ContextUsage>,
+    /// Tokens consommés, bot par bot.
+    spent: Vec<crate::store::Spent>,
+    /// Dans un salon, les sessions que les bots y ont proposées.
+    proposals: Vec<crate::store::Proposal>,
     /// Agent CLI qui pilote la session, s'il y en a un.
     supervision: Option<crate::supervise::Supervision>,
-    /// Moteur actuel de la session : un agent CLI, ou le modèle local (None).
-    agent: Option<String>,
 }
 
 #[tauri::command]
-pub(crate) fn get_session_data(state: S, id: String) -> Result<SessionData, String> {
-    session_data(&state, &id).map_err(e)
+pub(crate) async fn get_session_data(state: S<'_>, id: String) -> Result<SessionData, String> {
+    apart(&state, move |state| {
+        session_data(state, &id).map_err(e)
+    })
+    .await
 }
 
 /// Tout ce qu'il faut pour afficher une session, même en plein tour.
 pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
     let root = state.store.session_root(id)?;
     let settings = state.store.settings()?;
-    let (now, messages) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id)));
+    let (now, messages, proposals) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id), state.store.proposals(id)));
     Ok(SessionData {
         messages: messages?,
         live: now.live,
@@ -183,10 +199,12 @@ pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<Se
         pins: state.store.pins(id)?,
         carried_files: state.store.carried_files(id)?,
         running: state.is_running(id),
+        bot: state.session(id, |s| s.last_bot.clone().filter(|_| s.running.is_some())),
         instructions: agent::instructions_state(&root),
         usage: agent::estimate_usage(state, id, &root, &settings).ok(),
+        spent: state.store.spent(id)?,
+        proposals: proposals?,
         supervision: crate::supervise::supervision_of(state, id),
-        agent: state.store.session(id)?.agent,
     })
 }
 
@@ -214,8 +232,11 @@ pub(crate) fn instructions_state(state: S, session_id: String) -> Result<agent::
 
 /// Sessions dont un message contient tous les mots cherchés (⌘K).
 #[tauri::command]
-pub(crate) fn search_messages(state: S, query: String) -> Result<Vec<crate::store::MessageHit>, String> {
-    state.store.search_messages(&query, 20).map_err(e)
+pub(crate) async fn search_messages(state: S<'_>, query: String) -> Result<Vec<crate::store::MessageHit>, String> {
+    apart(&state, move |state| {
+        state.store.search_messages(&query, 20).map_err(e)
+    })
+    .await
 }
 
 /// Chemins du dossier de la session qui correspondent à la saisie (pièces jointes).
@@ -241,8 +262,7 @@ mod tests {
             if n == 0 { Reply::call("bash", serde_json::json!({"command": "echo bonjour"})) } else { Reply::text("Fait.") }
         })
         .await;
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let id = store.create_session(&project.id).unwrap().id;
@@ -284,8 +304,7 @@ mod tests {
     /// cours d'écriture, jamais les deux ni aucune.
     #[test]
     fn a_reply_is_never_read_twice_nor_missed() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let id = store.create_session(&project.id).unwrap().id;
@@ -294,6 +313,8 @@ mod tests {
             emitter: state.emitter(),
             state: state.clone(),
             session_id: id.clone(),
+            bot: crate::bots::ZABRICO.into(),
+            writes: true,
             root: dir.clone(),
             settings: Settings::default(),
             cancel: Default::default(),

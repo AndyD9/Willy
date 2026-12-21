@@ -1,8 +1,17 @@
+use crate::text::fold;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
+
+mod keys;
+mod members;
+mod proposals;
+mod spent;
+
+pub use proposals::{Choice, Plan, Proposal};
+pub use spent::Spent;
 
 /// Id du projet caché des conversations de l'Assistant (voir `Store::assistant_project`).
 pub const ASSISTANT_PROJECT: &str = "assistant";
@@ -11,6 +20,8 @@ pub const ASSISTANT_PROJECT: &str = "assistant";
 const UNTITLED: &str = "Nouvelle session";
 /// Pareil pour une conversation de l'Assistant.
 const UNTITLED_CHAT: &str = "Nouvelle conversation";
+/// Copie des derniers réglages qui ne se lisaient pas en entier (voir `Store::settings`).
+const UNREADABLE_SETTINGS: &str = "settings_illisibles";
 
 /// Qui a parlé en dernier dans une session.
 #[derive(Debug, PartialEq)]
@@ -22,6 +33,34 @@ pub enum LastWord {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Les clés des serveurs déjà lues dans le rangement des secrets, par leur référence (voir `keys.rs`).
+    keys: Mutex<keys::Known>,
+}
+
+/// Un message tel qu'il est enregistré. Ceux d'avant les bots disent seulement quel agent CLI les a
+/// échangés (`agent`), ou rien pour le modèle local : ils reçoivent le bot correspondant.
+fn read_message(body: &str) -> serde_json::Result<Message> {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        agent: Option<String>,
+    }
+    let mut message: Message = serde_json::from_str(body)?;
+    if message.bot.is_none() && message.role != "user" {
+        let Before { agent } = serde_json::from_str(body)?;
+        message.bot = Some(agent.as_deref().map_or(crate::bots::ZABRICO, crate::bots::of_agent).to_string());
+    }
+    Ok(message)
+}
+
+/// La racine d'un dépôt (voir `Project::is_git`). Un fichier `.git` compte : c'est celui d'un worktree.
+fn is_git(path: &str) -> bool {
+    Path::new(path).join(".git").exists()
+}
+
+/// Une ligne `id, name, path, created_at` de la table des projets.
+fn project_row(r: &rusqlite::Row) -> rusqlite::Result<Project> {
+    let path: String = r.get(2)?;
+    Ok(Project { id: r.get(0)?, name: r.get(1)?, is_git: is_git(&path), path, created_at: r.get(3)? })
 }
 
 fn now() -> i64 {
@@ -37,22 +76,6 @@ pub struct MessageHit {
     pub by_user: bool,
 }
 
-/// Minuscules sans accents, caractère pour caractère : « Réglages » se cherche comme « reglages ».
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
-            'ç' => 'c',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            c => c,
-        })
-        .collect()
-}
-
 /// Une ligne d'environ 120 caractères de `content` autour de `word` (déjà plié par `fold`).
 fn snippet(content: &str, word: &str) -> String {
     let chars: Vec<char> = content.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
@@ -62,6 +85,17 @@ fn snippet(content: &str, word: &str) -> String {
     let (start, end) = (at.saturating_sub(40), (at + 80).min(chars.len()));
     let text: String = chars[start..end].iter().collect();
     format!("{}{}{}", if start > 0 { "…" } else { "" }, text.trim(), if end < chars.len() { "…" } else { "" })
+}
+
+/// Ajoute un message à la session, qui remonte dans la liste.
+fn insert_message(c: &Connection, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
+    c.execute(
+        "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
+        params![session_id, parent, serde_json::to_string(m)?],
+    )?;
+    let id = c.last_insert_rowid();
+    c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
+    Ok(id)
 }
 
 impl Store {
@@ -86,12 +120,14 @@ impl Store {
              CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         conn.execute_batch(crate::index::SCHEMA)?;
+        conn.execute_batch(members::SCHEMA)?;
+        conn.execute_batch(spent::SCHEMA)?;
         // Migrations : colonnes ajoutées après la première version.
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(sessions)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from"] {
+        for col in ["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind", "overseer"] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col} TEXT"), [])?;
             }
@@ -99,7 +135,11 @@ impl Store {
         if !cols.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
-        Ok(Self { conn: Mutex::new(conn) })
+        conn.execute_batch(proposals::SCHEMA)?;
+        let store = Self { conn: Mutex::new(conn), keys: Default::default() };
+        let _ = store.move_keys();
+        store.adopt_bots()?;
+        Ok(store)
     }
 
     /// Accès direct à la connexion, pour les modules qui ont leurs propres tables (index).
@@ -108,23 +148,47 @@ impl Store {
         f(&c)
     }
 
+    /// Plusieurs écritures qui vont ensemble : toutes, ou aucune si l'app s'arrête au milieu.
+    fn together<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
+        let c = self.conn.lock().unwrap();
+        let tx = c.unchecked_transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     // ---------- réglages ----------
 
     pub fn settings(&self) -> Result<Settings> {
-        let c = self.conn.lock().unwrap();
-        let v: Option<String> = c
-            .query_row("SELECT value FROM kv WHERE key='settings'", [], |r| r.get(0))
-            .optional()?;
-        Ok(v.and_then(|s| serde_json::from_str(&s).ok()).map(Settings::from_json).unwrap_or_default())
+        let mut settings = match self.kv_get("settings")? {
+            Some(saved) => {
+                let read = serde_json::from_str::<serde_json::Value>(&saved).ok();
+                if !read.as_ref().is_some_and(Settings::reads_whole) {
+                    self.set_settings_aside(&saved)?;
+                }
+                read.map(Settings::from_json).unwrap_or_default()
+            }
+            None => Settings::default(),
+        };
+        self.fill_keys(&mut settings);
+        Ok(settings)
+    }
+
+    /// Garde une copie de réglages qui ne se lisent pas en entier : le prochain enregistrement les remplace.
+    fn set_settings_aside(&self, saved: &str) -> Result<()> {
+        if self.kv_get(UNREADABLE_SETTINGS)?.as_deref() != Some(saved) {
+            eprintln!("une partie des réglages est illisible : copie gardée sous « {UNREADABLE_SETTINGS} » dans la base");
+            self.kv_set(UNREADABLE_SETTINGS, saved)?;
+        }
+        Ok(())
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute(
-            "INSERT INTO kv(key, value) VALUES('settings', ?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![serde_json::to_string(s)?],
-        )?;
+        let (before, mut after) = (self.settings()?, s.clone());
+        self.forget_former_agents(&before, s)?;
+        self.keep_keys(&before, &mut after)?;
+        self.kv_set("settings", &serde_json::to_string(&after)?)?;
+        self.drop_keys(&before, &after);
         Ok(())
     }
 
@@ -149,26 +213,15 @@ impl Store {
     pub fn projects(&self) -> Result<Vec<Project>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT id, name, path, created_at FROM projects WHERE id != ?1 ORDER BY name COLLATE NOCASE")?;
-        let rows = st.query_map([ASSISTANT_PROJECT], |r| {
-            Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
-        })?;
-        let mut v: Vec<Project> = rows.collect::<Result<_, _>>()?;
-        for p in &mut v {
-            p.is_git = Path::new(&p.path).join(".git").exists();
-        }
-        Ok(v)
+        let rows = st.query_map([ASSISTANT_PROJECT], project_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn project(&self, id: &str) -> Result<Project> {
         let c = self.conn.lock().unwrap();
-        let mut p = c
-            .query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], |r| {
-                Ok(Project { id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, created_at: r.get(3)?, is_git: false })
-            })
+        c.query_row("SELECT id, name, path, created_at FROM projects WHERE id=?1", [id], project_row)
             .optional()?
-            .ok_or_else(|| anyhow!("projet introuvable"))?;
-        p.is_git = Path::new(&p.path).join(".git").exists();
-        Ok(p)
+            .ok_or_else(|| anyhow!("projet introuvable"))
     }
 
     pub fn add_project(&self, path: &str) -> Result<Project> {
@@ -190,7 +243,7 @@ impl Store {
                 name,
                 path: path.into(),
                 created_at: now(),
-                is_git: Path::new(path).join(".git").exists(),
+                is_git: is_git(path),
             };
             c.execute(
                 "INSERT INTO projects(id, name, path, created_at) VALUES(?1, ?2, ?3, ?4)",
@@ -228,33 +281,16 @@ impl Store {
 
     /// Colonnes lues par `row_session`, dans l'ordre.
     const SESSION_COLS: &str = "id, project_id, title, created_at, updated_at, worktree, branch, base, \
-        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from";
+        permission_mode, supervisor, supervision_off, work_ms, agent, agent_started, batch, continued_from, lead, kind, overseer";
 
-    /// Un agent CLI donne sa réponse par morceaux, enregistrés un par un : un texte, puis chaque appel
-/// d'outil. Pour le modèle local qui reprend la conversation, ils redeviennent un seul message
-/// suivi des résultats, la forme qu'attendent les serveurs de modèles. L'id gardé est celui du
-/// dernier morceau : un résumé qui couvre le message couvre tous ses morceaux.
-fn merge_agent_replies(all: Vec<Message>) -> Vec<Message> {
-    let mut out: Vec<Message> = Vec::with_capacity(all.len());
-    for m in all {
-        match out.last_mut() {
-            Some(last) if m.role == "assistant" && last.role == "assistant" && m.agent.is_some() && m.agent == last.agent => {
-                if !m.content.is_empty() {
-                    if !last.content.is_empty() {
-                        last.content.push_str("\n\n");
-                    }
-                    last.content.push_str(&m.content);
-                }
-                last.tool_calls.extend(m.tool_calls);
-                last.db_id = m.db_id;
-            }
-            _ => out.push(m),
-        }
+    /// Lit des sessions : `rest` est la suite de la requête, après `FROM sessions`.
+    fn select_sessions(c: &Connection, rest: &str, args: impl rusqlite::Params) -> Result<Vec<Session>> {
+        let mut st = c.prepare(&format!("SELECT {}, {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT, proposals::ASKED_IN))?;
+        let rows = st.query_map(args, Self::row_session)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
-    out
-}
 
-fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+    fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(Session {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -268,6 +304,11 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             supervisor: r.get(9)?,
             supervision_off: r.get::<_, Option<String>>(10)?.is_some(),
             work_ms: r.get(11)?,
+            lead: r.get(16)?,
+            room: r.get::<_, Option<String>>(17)?.as_deref() == Some(proposals::ROOM),
+            overseer: r.get::<_, Option<String>>(18)?.and_then(|o| serde_json::from_str(&o).ok()),
+            bots: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
+            asked_in: r.get(20)?,
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
             batch: r.get(14)?,
@@ -276,28 +317,27 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     }
 
     pub fn sessions(&self, project_id: &str) -> Result<Vec<Session>> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!(
-            "SELECT {} FROM sessions WHERE project_id=?1 ORDER BY updated_at DESC",
-            Self::SESSION_COLS
-        ))?;
-        let rows = st.query_map([project_id], Self::row_session)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Self::select_sessions(&self.conn.lock().unwrap(), "WHERE project_id=?1 ORDER BY updated_at DESC", [project_id])
     }
 
     pub fn session(&self, id: &str) -> Result<Session> {
-        let c = self.conn.lock().unwrap();
-        c.query_row(&format!("SELECT {} FROM sessions WHERE id=?1", Self::SESSION_COLS), [id], Self::row_session)
-        .optional()?
-        .ok_or_else(|| anyhow!("session introuvable"))
+        Self::select_sessions(&self.conn.lock().unwrap(), "WHERE id=?1", [id])?.pop().ok_or_else(|| anyhow!("session introuvable"))
     }
 
+    /// Une session vide, menée par le bot par défaut ; dans l'Assistant, par Willy.
     pub fn create_session(&self, project_id: &str) -> Result<Session> {
+        self.add_session(project_id, false)
+    }
+
+    fn add_session(&self, project_id: &str, room: bool) -> Result<Session> {
         let t = now();
+        // L'Assistant est Willy lui-même, quelle que soit l'IA des bots.
+        let assistant = project_id == ASSISTANT_PROJECT;
+        let lead = if assistant { crate::bots::WILLY.to_string() } else { self.settings()?.default_bot().id.clone() };
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.into(),
-            title: if project_id == ASSISTANT_PROJECT { UNTITLED_CHAT } else { UNTITLED }.into(),
+            title: if room { proposals::ROOM_TITLE } else if assistant { UNTITLED_CHAT } else { UNTITLED }.into(),
             created_at: t,
             updated_at: t,
             worktree: None,
@@ -308,16 +348,22 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             supervisor: None,
             supervision_off: false,
             work_ms: 0,
+            lead: Some(lead.clone()),
+            bots: vec![lead.clone()],
             agent: None,
             agent_started: false,
             batch: None,
             continued_from: None,
+            room,
+            overseer: None,
+            asked_in: None,
         };
         self.conn.lock().unwrap().execute(
-            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode],
+            "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode, kind)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![s.id, s.project_id, s.title, s.created_at, s.updated_at, s.permission_mode, room.then_some(proposals::ROOM)],
         )?;
+        self.set_lead(&s.id, &lead)?;
         Ok(s)
     }
 
@@ -335,7 +381,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Agent CLI qui pilote la session.
+    /// Qui pilote la session.
     pub fn set_supervisor(&self, id: &str, name: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE sessions SET supervisor=?2 WHERE id=?1", params![id, name])?;
         Ok(())
@@ -348,17 +394,6 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         Ok(())
     }
 
-    /// Change le moteur de la session : un agent CLI, ou le modèle local (None). `title` : titre
-    /// donné à la session si elle n'en a pas encore.
-    pub fn set_agent(&self, id: &str, agent: Option<&str>, title: Option<&str>) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute("UPDATE sessions SET agent=?2 WHERE id=?1", params![id, agent])?;
-        if let Some(title) = title {
-            c.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title='Nouvelle session'", params![id, title])?;
-        }
-        Ok(())
-    }
-
     /// Range la session dans un lot (voir `batch.rs`).
     pub fn set_batch(&self, id: &str, batch: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE sessions SET batch=?2 WHERE id=?1", params![id, batch])?;
@@ -367,16 +402,10 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
 
     /// Les sessions d'un lot, dans l'ordre de leur création.
     pub fn batch_sessions(&self, batch: &str) -> Result<Vec<Session>> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!(
-            "SELECT {} FROM sessions WHERE batch=?1 ORDER BY created_at, rowid",
-            Self::SESSION_COLS
-        ))?;
-        let rows = st.query_map([batch], Self::row_session)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Self::select_sessions(&self.conn.lock().unwrap(), "WHERE batch=?1 ORDER BY created_at, rowid", [batch])
     }
 
-    /// Le CLI de la session a été lancé : la prochaine fois, on reprend sa conversation.
+    /// L'agent en terminal de la session a été lancé : la prochaine fois, on reprend sa conversation.
     pub fn set_agent_started(&self, id: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute("UPDATE sessions SET agent_started='1', updated_at=?2 WHERE id=?1", params![id, now()])?;
@@ -387,15 +416,6 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     pub fn has_messages(&self, id: &str) -> Result<bool> {
         let c = self.conn.lock().unwrap();
         Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1)", [id], |r| r.get(0))?)
-    }
-    /// Agent CLI qui a échangé le dernier message de la conversation (None : le modèle local, ou
-    /// une conversation vide).
-    pub fn last_message_agent(&self, id: &str) -> Result<Option<String>> {
-        let c = self.conn.lock().unwrap();
-        let body: Option<String> = c
-            .query_row("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC LIMIT 1", [id], |r| r.get(0))
-            .optional()?;
-        Ok(body.and_then(|b| serde_json::from_str::<Message>(&b).ok()).and_then(|m| m.agent))
     }
 
     /// Dossier de travail d'une session : son worktree, ou le dossier du projet.
@@ -408,10 +428,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     }
 
     pub fn delete_session(&self, id: &str) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute("DELETE FROM sessions WHERE id=?1", [id])?;
-        // Les conversations que des agents CLI tenaient pour cette session (`agents/acp.rs`).
-        c.execute("DELETE FROM kv WHERE key LIKE ?1", [format!("agent_session:{id}:%")])?;
+        self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE id=?1", [id])?;
         Ok(())
     }
 
@@ -424,14 +441,14 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             return self.pin_session_mode(id, mode);
         }
         let mut settings = self.settings()?;
-        {
-            let c = self.conn.lock().unwrap();
+        self.together(|c| {
             c.execute(
                 "UPDATE sessions SET permission_mode=?1 WHERE permission_mode IS NULL AND id<>?2",
                 params![settings.permission_mode, id],
             )?;
             c.execute("UPDATE sessions SET permission_mode=?2 WHERE id=?1", params![id, mode])?;
-        }
+            Ok(())
+        })?;
         settings.permission_mode = mode.into();
         self.save_settings(&settings)
     }
@@ -525,14 +542,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
 
     /// Enregistre un message et renvoie son id.
     pub fn add_message(&self, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
-        c.execute(
-            "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
-            params![session_id, parent, serde_json::to_string(m)?],
-        )?;
-        let id = c.last_insert_rowid();
-        c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
-        Ok(id)
+        self.together(|c| insert_message(c, session_id, parent, m))
     }
 
     /// Historique de l'agent principal tel que le modèle doit le voir : s'il y a eu un
@@ -544,12 +554,11 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         let mut all: Vec<Message> = Vec::new();
         for row in rows {
             let (id, body) = row?;
-            if let Ok(mut m) = serde_json::from_str::<Message>(&body) {
+            if let Ok(mut m) = read_message(&body) {
                 m.db_id = Some(id);
                 all.push(m);
             }
         }
-        let all = Self::merge_agent_replies(all);
         let last_summary = all.iter().rposition(|m| m.summary_until.is_some());
         let Some(si) = last_summary else { return Ok(all) };
         let until = all[si].summary_until.unwrap_or(0);
@@ -563,8 +572,8 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
 
     /// Le message de l'utilisateur qui est `back` messages avant le dernier (0 = le dernier), avec son
     /// id, s'il a bien le texte attendu (l'interface affiche parfois un message qui n'a jamais été
-    /// enregistré). Refuse si un agent CLI a pris part à ce message ou à la suite : il garde sa
-    /// propre conversation, que Willy ne peut pas raccourcir.
+    /// enregistré). Refuse si un bot présent l'a vu et garde sa propre conversation (agent CLI) :
+    /// Willy ne peut pas la raccourcir.
     pub fn user_message(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
         Self::find_user(&self.conn.lock().unwrap(), session_id, back, expected)
     }
@@ -574,12 +583,17 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             "SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC",
         )?;
         let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        let (mut skipped, mut by_agent) = (0, false);
+        // Le dernier message qu'un bot présent garde dans sa propre conversation.
+        let kept: Option<i64> = c.query_row(
+            "SELECT max(seen) FROM session_bots WHERE session_id=?1 AND position IS NOT NULL",
+            [session_id],
+            |r| r.get(0),
+        )?;
+        let mut skipped = 0;
         for row in rows {
             let (id, body) = row?;
-            let Ok(mut m) = serde_json::from_str::<Message>(&body) else { continue };
-            by_agent |= m.agent.is_some();
-            if m.role != "user" || m.is_summary == Some(true) {
+            let Ok(mut m) = read_message(&body) else { continue };
+            if !m.is_from_user() {
                 continue;
             }
             if skipped < back {
@@ -589,8 +603,8 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             if m.content != expected {
                 return Ok(None);
             }
-            if by_agent {
-                bail!("Un agent CLI a pris part à ces échanges : ils ne se rembobinent pas.");
+            if kept.is_some_and(|seen| seen >= id) {
+                bail!("Un bot qui garde sa propre mémoire a suivi ces échanges : ils ne se rembobinent pas.");
             }
             m.db_id = Some(id);
             return Ok(Some(m));
@@ -605,7 +619,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (id, body) = row?;
-            if serde_json::from_str::<Message>(&body).is_ok_and(|m| m.role == "user" && m.is_summary != Some(true)) {
+            if read_message(&body).is_ok_and(|m| m.is_from_user()) {
                 return Ok(Some(id));
             }
         }
@@ -617,42 +631,55 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     /// retiré ne manque pas : l'historique se relit dans le journal, qui garde les messages qu'il
     /// couvrait.
     pub fn rewind_user(&self, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
-        let c = self.conn.lock().unwrap();
-        let Some(m) = Self::find_user(&c, session_id, back, expected)? else { return Ok(None) };
-        c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
-        Ok(Some(m))
+        self.together(|c| {
+            let Some(m) = Self::find_user(c, session_id, back, expected)? else { return Ok(None) };
+            c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
+            // Un bot parti qui les avait vus repartira d'une conversation neuve s'il revient.
+            c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE session_id=?1 AND seen>=?2", params![session_id, m.db_id])?;
+            Ok(Some(m))
+        })
     }
 
     /// Le dernier résumé de la session, s'il y en a un.
     pub fn last_summary(&self, session_id: &str) -> Result<Option<String>> {
-        let mut found = None;
-        self.update_last_summary(session_id, |content| {
-            found = Some(content.to_string());
-            content.to_string()
-        })?;
-        Ok(found)
+        Ok(Self::find_summary(&self.conn.lock().unwrap(), session_id)?.map(|(_, m)| m.content))
+    }
+
+    fn find_summary(c: &Connection, session_id: &str) -> Result<Option<(i64, Message)>> {
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
+        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(m) = read_message(&body)
+                && m.is_summary == Some(true)
+            {
+                return Ok(Some((id, m)));
+            }
+        }
+        Ok(None)
     }
 
     /// Copie dans la session `to` les messages de `from` antérieurs au message `before`,
     /// sous-agents compris. Les résumés copiés continuent de couvrir les mêmes messages.
     pub fn copy_messages_before(&self, from: &str, to: &str, before: i64) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
-        let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
-        // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
-        let mut ids: Vec<(i64, i64)> = Vec::new();
-        for row in rows {
-            let (id, parent, mut body) = row?;
-            if let Ok(mut m) = serde_json::from_str::<Message>(&body)
-                && let Some(until) = m.summary_until
-            {
-                m.summary_until = Some(ids.iter().rev().find(|(old, _)| *old <= until).map_or(0, |(_, new)| *new));
-                body = serde_json::to_string(&m)?;
+        self.together(|c| {
+            let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
+            let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+            // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
+            let mut ids: Vec<(i64, i64)> = Vec::new();
+            for row in rows {
+                let (id, parent, mut body) = row?;
+                if let Ok(mut m) = read_message(&body)
+                    && let Some(until) = m.summary_until
+                {
+                    m.summary_until = Some(ids.iter().rev().find(|(old, _)| *old <= until).map_or(0, |(_, new)| *new));
+                    body = serde_json::to_string(&m)?;
+                }
+                c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![to, parent, body])?;
+                ids.push((id, c.last_insert_rowid()));
             }
-            c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![to, parent, body])?;
-            ids.push((id, c.last_insert_rowid()));
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Sessions dont un message (de l'utilisateur ou du modèle) contient tous les mots de `query`,
@@ -671,7 +698,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             if hits.iter().any(|h| h.session_id == session_id) {
                 continue;
             }
-            let Ok(m) = serde_json::from_str::<Message>(&body) else { continue };
+            let Ok(m) = read_message(&body) else { continue };
             if !matches!(m.role.as_str(), "user" | "assistant") || m.is_summary == Some(true) {
                 continue;
             }
@@ -679,7 +706,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
             if !words.iter().all(|w| folded.contains(w.as_str())) {
                 continue;
             }
-            hits.push(MessageHit { session_id, snippet: snippet(&m.content, first), by_user: m.role == "user" });
+            hits.push(MessageHit { session_id, snippet: snippet(&m.content, first), by_user: m.is_from_user() });
             if hits.len() >= limit {
                 break;
             }
@@ -691,16 +718,9 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     /// Sans effet s'il n'y a pas encore de résumé.
     pub fn update_last_summary(&self, session_id: &str, rewrite: impl FnOnce(&str) -> String) -> Result<()> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
-        let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (id, body) = row?;
-            let Ok(mut m) = serde_json::from_str::<Message>(&body) else { continue };
-            if m.is_summary == Some(true) {
-                m.content = rewrite(&m.content);
-                c.execute("UPDATE messages SET body=?2 WHERE id=?1", params![id, serde_json::to_string(&m)?])?;
-                break;
-            }
+        if let Some((id, mut m)) = Self::find_summary(&c, session_id)? {
+            m.content = rewrite(&m.content);
+            c.execute("UPDATE messages SET body=?2 WHERE id=?1", params![id, serde_json::to_string(&m)?])?;
         }
         Ok(())
     }
@@ -713,7 +733,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         let mut out = Vec::new();
         for row in rows {
             let (parent, body) = row?;
-            if let Ok(message) = serde_json::from_str(&body) {
+            if let Ok(message) = read_message(&body) {
                 out.push(StoredMessage { parent, message });
             }
         }
@@ -751,7 +771,7 @@ fn row_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         for body in st.query_map([session_id], |r| r.get::<_, String>(0))? {
             let Ok(m) = serde_json::from_str::<Message>(&body?) else { continue };
             match m.role.as_str() {
-                _ if m.is_summary == Some(true) => {}
+                _ if m.is_summary == Some(true) || m.report.is_some() => {}
                 "assistant" if !m.content.trim().is_empty() => return Ok(LastWord::Agent(m.content)),
                 "user" => return Ok(LastWord::User),
                 _ => {}
@@ -767,8 +787,7 @@ mod tests {
 
     #[test]
     fn work_time_and_supervision_are_kept_with_the_session() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -789,8 +808,7 @@ mod tests {
 
     #[test]
     fn the_assistant_project_is_hidden_and_kept() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let code = store.add_project(dir.to_str().unwrap()).unwrap();
         let a = store.assistant_project(&dir.join("assistant")).unwrap();
@@ -810,66 +828,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Un agent CLI donne sa réponse par morceaux ; le modèle local qui reprend la conversation la
-    /// lit comme une seule réponse suivie de ses résultats. Le fil, lui, garde tout tel quel.
-    #[test]
-    fn an_agent_reply_reads_as_one_message_in_the_history() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("t.db")).unwrap();
-        let project = store.add_project(dir.to_str().unwrap()).unwrap();
-        let s = store.create_session(&project.id).unwrap();
-        store.set_agent(&s.id, Some("claude"), None).unwrap();
-        let by = |m: Message| Message { agent: Some("claude".into()), ..m };
-        let said = |text: &str| Message { role: "assistant".into(), content: text.into(), ..Default::default() };
-        let call = |id: &str| Message {
-            role: "assistant".into(),
-            tool_calls: vec![ToolCall { id: id.into(), name: "read_file".into(), arguments: "{}".into() }],
-            ..Default::default()
-        };
-        for m in [by(Message::user("Lis".into())), by(said("Je lis.")), by(call("t1")), by(call("t2"))] {
-            store.add_message(&s.id, None, &m).unwrap();
-        }
-        store.add_message(&s.id, None, &by(Message::tool_result("t1", "read_file", "a".into(), false))).unwrap();
-        store.add_message(&s.id, None, &by(Message::tool_result("t2", "read_file", "b".into(), false))).unwrap();
-        let last = store.add_message(&s.id, None, &by(said("Voilà."))).unwrap();
-        assert_eq!(store.last_message_agent(&s.id).unwrap().as_deref(), Some("claude"));
-
-        // Retour au modèle local : la session n'a plus d'agent, ses messages gardent leur auteur.
-        store.set_agent(&s.id, None, None).unwrap();
-        assert_eq!(store.session(&s.id).unwrap().agent, None);
-        store.add_message(&s.id, None, &Message::user("Continue".into())).unwrap();
-        // Deux réponses du modèle local à la suite ne sont pas fusionnées.
-        store.add_message(&s.id, None, &said("Un")).unwrap();
-        store.add_message(&s.id, None, &said("Deux")).unwrap();
-        assert_eq!(store.last_message_agent(&s.id).unwrap(), None);
-
-        let history = store.history(&s.id).unwrap();
-        let shape: Vec<(&str, &str, usize)> =
-            history.iter().map(|m| (m.role.as_str(), m.content.as_str(), m.tool_calls.len())).collect();
-        assert_eq!(
-            shape,
-            [
-                ("user", "Lis", 0),
-                ("assistant", "Je lis.", 2),
-                ("tool", "a", 0),
-                ("tool", "b", 0),
-                ("assistant", "Voilà.", 0),
-                ("user", "Continue", 0),
-                ("assistant", "Un", 0),
-                ("assistant", "Deux", 0),
-            ]
-        );
-        // La réponse fusionnée porte l'id de son dernier morceau.
-        assert_eq!(history[1].db_id, Some(last - 3));
-        assert_eq!(store.all_messages(&s.id).unwrap().len(), 10);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
     #[test]
     fn a_first_message_without_text_titles_the_session_after_its_files() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let title = |id: &str| store.session(id).unwrap().title;
@@ -891,25 +852,24 @@ mod tests {
     }
 
     #[test]
-    fn a_session_keeps_its_agent_and_whether_it_ran() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn a_session_keeps_its_terminal_agent_and_whether_it_ran() {
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
         assert_eq!((s.agent.as_deref(), s.agent_started), (None, false));
         assert!(!store.has_messages(&s.id).unwrap());
-        store.set_agent(&s.id, Some("claude"), Some("Claude Code")).unwrap();
+        store.set_terminal_agent(&s.id, "opencode", "OpenCode").unwrap();
         store.set_agent_started(&s.id).unwrap();
         // Une session déjà nommée garde son titre.
         let named = store.create_session(&project.id).unwrap();
         store.rename_session(&named.id, "Mon titre").unwrap();
-        store.set_agent(&named.id, Some("codex"), Some("Codex")).unwrap();
+        store.set_terminal_agent(&named.id, "codex", "Codex").unwrap();
         store.add_message(&named.id, None, &Message::user("bonjour".into())).unwrap();
         drop(store);
         let store = Store::open(&dir.join("t.db")).unwrap();
         let s = store.session(&s.id).unwrap();
-        assert_eq!((s.agent.as_deref(), s.agent_started, s.title.as_str()), (Some("claude"), true, "Claude Code"));
+        assert_eq!((s.agent.as_deref(), s.agent_started, s.title.as_str()), (Some("opencode"), true, "OpenCode"));
         let named = store.session(&named.id).unwrap();
         assert_eq!((named.agent.as_deref(), named.agent_started, named.title.as_str()), (Some("codex"), false, "Mon titre"));
         assert!(store.has_messages(&named.id).unwrap());
@@ -918,8 +878,7 @@ mod tests {
 
     #[test]
     fn rewind_removes_last_exchange_only_when_text_matches() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -944,8 +903,7 @@ mod tests {
 
     #[test]
     fn rewind_reaches_an_older_message_and_drops_the_summaries_made_since() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -968,19 +926,25 @@ mod tests {
         let seen: Vec<String> = store.history(&s.id).unwrap().into_iter().map(|m| m.content).collect();
         assert_eq!(seen, ["un", "réponse 1"]);
 
-        // Un agent CLI a répondu depuis : sa conversation ne se raccourcit pas d'ici.
+        // Un bot qui garde sa propre conversation a répondu depuis : elle ne se raccourcit pas d'ici.
+        store.invite(&s.id, "leza").unwrap();
         store.add_message(&s.id, None, &Message::user("quatre".into())).unwrap();
-        store.add_message(&s.id, None, &Message { agent: Some("claude".into()), ..reply("réponse du CLI") }).unwrap();
+        let told = store.add_message(&s.id, None, &Message { bot: Some("leza".into()), ..reply("réponse du CLI") }).unwrap();
+        store.set_conversation(&s.id, "leza", "chez-claude").unwrap();
+        store.set_seen(&s.id, "leza", told).unwrap();
         store.add_message(&s.id, None, &Message::user("cinq".into())).unwrap();
         assert!(store.rewind_user(&s.id, 1, "quatre").is_err());
         assert!(store.rewind_user(&s.id, 0, "cinq").unwrap().is_some());
+        // Parti, il n'empêche plus rien ; s'il revient, sa conversation repart de zéro.
+        store.dismiss(&s.id, "leza").unwrap();
+        assert!(store.rewind_user(&s.id, 0, "quatre").unwrap().is_some());
+        assert_eq!(store.memory(&s.id, "leza").unwrap().seen, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn a_fork_keeps_the_messages_before_and_its_summaries_still_cover_them() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
@@ -1004,8 +968,7 @@ mod tests {
 
     #[test]
     fn sessions_are_found_by_the_text_of_their_messages() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let (a, b) = (store.create_session(&project.id).unwrap(), store.create_session(&project.id).unwrap());
@@ -1027,8 +990,7 @@ mod tests {
 
     #[test]
     fn the_last_summary_is_rewritten_in_place() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -1052,8 +1014,7 @@ mod tests {
 
     #[test]
     fn pins_are_kept_with_the_session() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
@@ -1069,8 +1030,7 @@ mod tests {
 
     #[test]
     fn changing_one_session_mode_leaves_the_others_alone() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let a = store.create_session(&project.id).unwrap();
@@ -1100,8 +1060,7 @@ mod tests {
     /// une base existante se lit et se trie comme avant.
     #[test]
     fn timestamps_stay_integer_milliseconds() {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let before = crate::clock::now_ms();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -1132,6 +1091,29 @@ mod tests {
         let sessions = store.sessions(&project.id).unwrap();
         assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [s.id.as_str(), "old"]);
         assert_eq!(sessions[1].created_at, 1_765_100_000_000);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Un bot d'une version plus récente ou un champ abîmé n'efface pas les autres réglages.
+    #[test]
+    fn settings_read_in_part_keep_the_rest_and_a_copy() {
+        let dir = crate::testing::temp_dir();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.servers[0].base_url = "http://ici:1234/v1".into();
+        settings.bots[0].name = "Colibri".into();
+        store.save_settings(&settings).unwrap();
+        assert!(store.kv_get(UNREADABLE_SETTINGS).unwrap().is_none());
+
+        let mut raw: serde_json::Value = serde_json::from_str(&store.kv_get("settings").unwrap().unwrap()).unwrap();
+        raw["bots"].as_array_mut().unwrap().push(serde_json::json!({"id": "futur", "name": "Futur", "engine": {"kind": "inconnu"}}));
+        raw["parallel_agents"] = "beaucoup".into();
+        store.kv_set("settings", &raw.to_string()).unwrap();
+        let read = store.settings().unwrap();
+        assert_eq!((read.servers[0].base_url.as_str(), read.bots[0].name.as_str()), ("http://ici:1234/v1", "Colibri"));
+        assert!(read.bot("futur").is_none());
+        store.save_settings(&read).unwrap();
+        assert_eq!(store.kv_get(UNREADABLE_SETTINGS).unwrap(), Some(raw.to_string()));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

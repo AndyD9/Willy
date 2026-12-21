@@ -2,8 +2,8 @@
 
 use super::*;
 
-pub(super) fn hash_of(s: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
+pub(super) fn hash_of(s: &(impl std::hash::Hash + ?Sized)) -> u64 {
+    use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
@@ -37,13 +37,23 @@ pub(super) fn loop_messages(kind: &llm::Looped) -> (String, String) {
 /// Ce qui est arrivé pendant le tour, ajouté à l'historique (et enregistré) avant l'appel suivant
 /// au modèle, qu'il soit en train de lire, d'écrire ou de tester : le message que l'utilisateur a
 /// envoyé entre-temps, puis ceux du superviseur. Le modèle en tient compte sans attendre la fin du
-/// tour. Renvoie true si l'utilisateur a écrit.
+/// tour. Un message qui cite un autre bot, ou écrit dans un salon, attend la fin du tour : il ne
+/// s'adresse pas qu'au bot en train de parler. Renvoie true si l'utilisateur a écrit.
 async fn take_waiting(ctx: &Ctx, history: &mut Vec<Message>) -> Result<bool> {
-    let queued = ctx.state.session(&ctx.session_id, |s| s.queued.take());
+    let session = ctx.state.store.session(&ctx.session_id)?;
+    let bots = rounds::present(&ctx.settings, &session);
+    let queued = ctx.state.session(&ctx.session_id, |s| {
+        let for_me = |d: &Draft| rounds::cited(&d.text, &bots).iter().all(|b| *b == ctx.bot);
+        if session.room || !s.queued.as_ref().is_some_and(for_me) {
+            return None;
+        }
+        s.queued.take()
+    });
     if let Some(Draft { text, attachments, .. }) = &queued {
         ctx.emit(None, AgentEvent::Queued { message: None });
         let mut msg = user_message(ctx, text.clone(), attachments.clone(), None).await?;
         msg.db_id = Some(say(ctx, &msg, None)?);
+        rounds::tell_absent(ctx, text);
         msg.content.push_str(SENT_DURING_TURN);
         history.push(msg);
     }
@@ -75,6 +85,25 @@ pub(super) const SENT_DURING_TURN: &str = "\n\n[Willy] The user sent this while 
 pub(super) fn call_key(call: &ToolCall) -> String {
     let args = tools::parse_args(&call.arguments).map(|v| v.to_string()).unwrap_or_default();
     format!("{}:{args}", call.name)
+}
+
+/// Retient ce qu'un appel vient de donner. Un fichier changé remet les autres appels à zéro : relancer les
+/// mêmes tests après une correction n'est pas tourner en rond.
+pub(super) fn note_result(seen: &mut HashMap<String, (u64, usize)>, call: &ToolCall, result: u64, is_error: bool) {
+    let key = call_key(call);
+    let args = tools::parse_args(&call.arguments).unwrap_or_default();
+    if !is_error && !tools::written_paths(&call.name, &args).is_empty() {
+        seen.retain(|k, _| *k == key);
+    }
+    let last = seen.entry(key).or_insert((result, 0));
+    *last = if last.0 == result { (result, last.1 + 1) } else { (result, 1) };
+}
+
+/// Le texte et les images d'un résultat : deux captures de la même page donnent le même texte sous des
+/// noms d'image différents.
+fn result_hash(ctx: &Ctx, text: &str, images: &[String]) -> u64 {
+    let pictures = images.iter().filter_map(|n| crate::images::read(&ctx.state.data_dir, &ctx.session_id, n).ok());
+    pictures.fold(hash_of(text), |h, bytes| h.rotate_left(7) ^ hash_of(&bytes))
 }
 
 /// Fin d'une boucle d'agent : la dernière réponse du modèle, et le plan qu'il vient de confier
@@ -119,13 +148,18 @@ pub(crate) async fn agent_loop(
     max_steps: usize,
     policy: PlanPolicy,
 ) -> Result<LoopEnd> {
+    // Un fournisseur refuse toute la requête si elle donne des outils à un modèle qui n'en veut pas.
+    let specs = if ep.chat_only { &[] } else { specs };
     let mut names: Vec<String> =
         specs.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
     // Avec tool_search, les outils MCP ne sont pas dans la liste mais restent appelables.
-    names.extend(mcp_tools(ctx).into_iter().map(|t| t.full_name));
+    if !ep.chat_only {
+        names.extend(mcp_tools(&ctx.state, &ctx.session_id).into_iter().map(|t| t.full_name));
+    }
     let system = system_prompt(ctx, parent.is_some());
     let mut last_text = String::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    // Par appel : son dernier résultat, et combien de fois de suite il l'a donné.
+    let mut seen: HashMap<String, (u64, usize)> = HashMap::new();
     let (pinned, free_slots, parallel) = sub_slots(ctx);
     let mut blocked = 0;
     // Étapes d'affilée dont les résultats n'apportent rien de neuf, et lectures par fichier.
@@ -190,6 +224,7 @@ pub(crate) async fn agent_loop(
             }
         };
 
+        ctx.spend(ep, &completion.stats);
         let mut content = completion.content;
         let mut calls = if final_round { Vec::new() } else { completion.tool_calls };
         let looped = completion.looped;
@@ -284,30 +319,25 @@ pub(crate) async fn agent_loop(
             }
             let counts: Vec<usize> = group
                 .iter()
-                .map(|call| {
-                    let c = seen.entry(call_key(call)).or_insert(0);
-                    *c += 1;
-                    *c
-                })
+                .map(|call| seen.get(&call_key(call)).map_or(0, |(_, times)| *times))
                 .collect();
-            blocked += counts.iter().filter(|n| **n > 2).count();
-            let results = futures_util::future::join_all(group.iter().zip(counts).enumerate().map(|(k, (call, n))| {
+            blocked += counts.iter().filter(|n| **n >= 2).count();
+            let results = futures_util::future::join_all(group.iter().zip(counts.iter().copied()).enumerate().map(|(k, (call, n))| {
                 // Un slot par sous-agent, en évitant le slot 0 s'il est réservé.
                 let sub_slot = pinned.then(|| 1 + (k as u32) % free_slots);
                 async move {
-                    if n > 2 {
+                    if n >= 2 {
                         // Les petits modèles tournent parfois en rond : on les arrête.
                         return Err(anyhow!(
-                            "tu as déjà fait exactement cet appel {} fois avec le même résultat. \
-                             Change d'approche (autre outil, autres arguments) ou donne ta réponse avec ce que tu sais.",
-                            n - 1
+                            "tu as déjà fait exactement cet appel {n} fois avec le même résultat. \
+                             Change d'approche (autre outil, autres arguments) ou donne ta réponse avec ce que tu sais."
                         ));
                     }
                     run_tool(ctx, parent, call, sub_slot, policy).await
                 }
             }))
             .await;
-            for (call, result) in group.iter().zip(results) {
+            for ((call, result), n) in group.iter().zip(results).zip(counts) {
                 let (out, images, is_error) = match result {
                     Ok(o) => {
                         handoff = o.handoff.or(handoff);
@@ -317,6 +347,9 @@ pub(crate) async fn agent_loop(
                     Err(e) => (format!("Erreur : {e:#}"), vec![], true),
                 };
                 let mut out = tools::clip(&out, budget.tool_cap(&call.name));
+                if n < 2 {
+                    note_result(&mut seen, call, result_hash(ctx, &out, &images), is_error);
+                }
                 // Deux captures rendent le même texte (« [image image/png] ») : une image compte comme du neuf.
                 anything_new |= outputs_seen.insert(hash_of(&out)) || !images.is_empty();
                 if call.name == "read_file" && !is_error {

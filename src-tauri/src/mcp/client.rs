@@ -75,8 +75,7 @@ pub(super) fn launcher(command: &str) -> Command {
     {
         // Une app lancée depuis le Finder n'a pas le PATH du terminal : on passe par le shell
         // de connexion pour trouver npx, uvx, docker…
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let mut c = Command::new(shell);
+        let mut c = Command::new(crate::terminal::user_shell());
         c.arg("-lc").arg(r#"exec "$0" "$@""#).arg(command);
         c
     }

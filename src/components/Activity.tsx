@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
+import { formatTokens } from "../appHelpers";
 import type { Activity } from "../blocks";
-import { TOOL_LABELS } from "./transcript/tools";
-
-const k = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k` : String(n);
+import { Dots } from "./Dots";
+import { toolLabel } from "./transcript/tools";
 
 function duration(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -42,44 +41,29 @@ export function ActivityLine({ activity }: { activity: Activity }) {
       label = "Rédaction";
       break;
     case "tool":
-      label = TOOL_LABELS[activity.tool ?? ""] ?? activity.tool ?? "Outil";
+      label = activity.tool ? toolLabel(activity.tool) : "Outil";
       break;
     case "compacting":
       label = "Résumé du contexte";
       break;
   }
 
+  // L'avancement ne s'affiche que s'il reste à lire ; les chiffres sont au survol.
+  const reading = activity.phase === "prompt" && p != null && p.total > 0;
+  const detail = [
+    reading && `${formatTokens(read)} / ${formatTokens(toRead)} tokens à lire`,
+    reading && p.cache > 0 && `${formatTokens(p.cache)} repris du cache`,
+    (activity.phase === "thinking" || activity.phase === "writing") && speed != null && `≈ ${speed} tokens par seconde, d'après le texte reçu`,
+  ].filter(Boolean);
+
   return (
-    <div className="mt-4 pl-8 flex items-center gap-3 h-6 text-xs text-muted" role="status" aria-live="polite">
-      <span className="flex gap-1 shrink-0">
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            className="mark bg-fg dot-pulse"
-            style={{ animationDelay: `${i * 0.18}s` }}
-          />
-        ))}
-      </span>
-      <span className="text-fg">
-        {activity.sub && <span className="text-faint">Sous-agent · </span>}
+    <div className="mt-4 pl-10 flex items-center gap-3 h-6 text-xs text-muted whitespace-nowrap" role="status" aria-live="polite" title={detail.join(" · ") || undefined}>
+      <Dots />
+      <span className="truncate">
+        {activity.sub && "Sous-agent · "}
         {label}
+        {reading && ratio < 1 && ` ${Math.round(ratio * 100)} %`}
       </span>
-      {activity.phase === "prompt" && p && p.total > 0 && (
-        <>
-          <span className="w-24 h-1 bg-hover overflow-hidden shrink-0">
-            <span className="block h-full bg-fg" style={{ width: `${Math.round(ratio * 100)}%` }} />
-          </span>
-          <span className="font-mono text-faint">
-            {Math.round(ratio * 100)} % · {k(read)} / {k(toRead)} tokens à lire
-            {p.cache > 0 && ` · ${k(p.cache)} repris du cache`}
-          </span>
-        </>
-      )}
-      {(activity.phase === "thinking" || activity.phase === "writing") && speed != null && (
-        <span className="font-mono text-faint" title="Estimation d'après le texte reçu">
-          ≈ {speed} tok/s
-        </span>
-      )}
       <span className="font-mono text-faint">{duration(elapsed)}</span>
     </div>
   );

@@ -1,8 +1,10 @@
-import { useRef, useState, type ComponentProps } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { useCitable } from "../../speaker";
 import { Check, Copy } from "../icons";
+import { citeBots } from "./citeBots";
 
 async function copyText(text: string) {
   try {
@@ -24,7 +26,7 @@ export function CopyButton({ get, className, label }: { get: () => string; class
     <button
       title="Copier"
       aria-label={label ? undefined : "Copier"}
-      className={`flex items-center gap-1 h-6 px-1 text-xs text-faint hover:text-fg hover:bg-hover ${className ?? ""}`}
+      className={`flex items-center gap-1 h-6 px-1 rounded-sm text-xs text-faint hover:text-fg hover:bg-hover ${className ?? ""}`}
       onClick={() => {
         copyText(get());
         setDone(true);
@@ -74,11 +76,22 @@ function Link({ href, children, node: _node, ...rest }: ComponentProps<"a"> & { 
   );
 }
 
-const MD_COMPONENTS = { pre: CodeBlock, a: Link };
+/** Tableau Markdown, dans un cadre qui défile quand il est trop large. */
+function Table({ children, node: _node, ...rest }: ComponentProps<"table"> & { node?: unknown }) {
+  return (
+    <div className="table-frame">
+      <table {...rest}>{children}</table>
+    </div>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock, a: Link, table: Table };
 
 export function Markdown({ text }: { text: string }) {
+  const bots = useCitable();
+  const plugins = useMemo(() => (bots.length ? [citeBots(bots)] : []), [bots]);
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={MD_COMPONENTS}>
       {text}
     </ReactMarkdown>
   );

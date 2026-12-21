@@ -212,7 +212,7 @@ cliquable, en clair, en sombre et sur petit écran. Ce qu'elle précise :
 
 - **`mobile/`** : l'app, en deux parties. `mobile/src-tauri` tient la liaison, la refait quand elle tombe
   et garde la clé ; `mobile/src` montre. La logique du fil, les types et les couleurs viennent de `src/`.
-- **Ajouté à la liaison** : `mac_status` (modèle, prêt ou non, mode des nouvelles sessions), `recent` (ce
+- **Ajouté à la liaison** : `mac_status` (modèle, prêt ou non, mode des nouvelles sessions, nom et visage des bots), `recent` (ce
   qui tourne, ce qui a fini et comment) et `stop_all`, qui arrête aussi les sessions des projets.
 - **Un message ne part qu'une fois.** Coupé avant d'avoir la réponse, le téléphone le renvoie ; le Mac
   reconnaît son identifiant. Refusé par le Mac, il revient dans la saisie.

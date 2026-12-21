@@ -1,7 +1,8 @@
 // Petites fonctions et constantes de l'écran principal.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { AgentInfo, AgentStatus, FileChange, Outcome, PermissionMode, Session } from "./api";
-import { authorOf, hasPendingPermission, type Block, type SessionView } from "./blocks";
+import { ASSISTANT_PROJECT, type AgentInfo, type AgentStatus, type Bot, type FileChange, type Outcome, type PermissionMode, type Session } from "./api";
+import { botOf, leadName } from "./bots";
+import { hasPendingPermission, STOPPED, STOPPED_LINE, type Block, type SessionView } from "./blocks";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manuel", hint: "Demande avant chaque modification et chaque commande" },
@@ -13,6 +14,12 @@ export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
     hint: "Autonome : ne pose aucune question, enchaîne plan, sous-agents et vérifications, puis fait un résumé",
   },
 ];
+
+/**
+ * Cette session attend-elle l'utilisateur ? Oui si un accord ou une réponse est demandé, ou si un agent
+ * s'est arrêté dans son terminal (dans le fil, un tour fini est seulement à lire).
+ */
+export const awaitsYou = (s: Session, waiting: Set<string>, unread: Set<string>) => waiting.has(s.id) || (unread.has(s.id) && !!s.agent);
 
 export function hostOf(url: string) {
   try {
@@ -42,7 +49,7 @@ export function turnEnded(who: string, outcome: Outcome) {
 export function turnSummary(blocks: Block[]) {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i];
-    if (b.kind === "error") return `Erreur : ${b.message}`;
+    if (b.kind === "error") return b.message === STOPPED ? STOPPED_LINE : `Erreur : ${b.message}`;
     if (b.kind === "assistant" && b.text.trim()) {
       const line = b.text.trim().split("\n")[0].replace(/[#*`_>]/g, "").trim();
       return line.length > 140 ? line.slice(0, 140) + "…" : line;
@@ -52,8 +59,8 @@ export function turnSummary(blocks: Block[]) {
   return "Tour terminé.";
 }
 
-export function formatTokens(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+export function formatTokens(n: number, digits = n >= 10000 ? 0 : 1) {
+  return n >= 1000 ? `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: digits })}k` : String(n);
 }
 
 /** Estimation « ≈ 1.2k tokens » d'un texte de `chars` caractères, au ratio que Willy prend avant d'avoir mesuré. */
@@ -114,16 +121,46 @@ function findSession(sessions: Record<string, Session[]>, sessionId: string) {
     .find((s) => s.id === sessionId);
 }
 
+/** Les sessions où l'on travaille, par projet, et le salon de chacun, qui a sa place à lui dans la barre latérale. */
+export function splitRooms(sessions: Record<string, Session[]>) {
+  const work: Record<string, Session[]> = {};
+  const rooms: Record<string, Session> = {};
+  for (const [project, list] of Object.entries(sessions)) {
+    work[project] = list.filter((s) => !s.room);
+    const room = list.find((s) => s.room);
+    if (room) rooms[project] = room;
+  }
+  return { work, rooms };
+}
+
+/**
+ * Les `max` sessions les plus récentes, et toutes celles que `keep` retient (ouverte, au travail…), la plus
+ * récente en tête. `hidden` : combien restent de côté.
+ */
+export function shortList(list: Session[], max: number, keep: (s: Session) => boolean) {
+  const sorted = [...list].sort((a, b) => b.updated_at - a.updated_at);
+  const shown = sorted.filter((s, i) => i < max || keep(s));
+  return { shown, hidden: sorted.length - shown.length };
+}
+
 /** Titre d'une session, pour les notifications. */
 export function sessionTitle(sessions: Record<string, Session[]>, sessionId: string) {
   return findSession(sessions, sessionId)?.title ?? "Willy";
 }
 
-/** Qui répond dans une session, pour les notifications : Willy, ou l'agent CLI qui la mène. */
-export function speakerName(sessions: Record<string, Session[]>, agents: AgentInfo[], sessionId: string) {
-  const agent = findSession(sessions, sessionId)?.agent;
-  return agent ? agentName(agents, agent) : "Willy";
+/**
+ * De qui vient une annonce, pour les notifications : ce bot, sinon qui mène la session (son bot, ou
+ * l'agent de son terminal). Dans l'Assistant, c'est Willy.
+ */
+export function speakerName(sessions: Record<string, Session[]>, bots: Bot[], agents: AgentInfo[], sessionId: string, bot?: string) {
+  const s = findSession(sessions, sessionId);
+  if (!s || s.project_id === ASSISTANT_PROJECT) return "Willy";
+  return bot ? botOf(bots, bot).name : leadName(s, bots, agents);
 }
+
+const LIST = new Intl.ListFormat("fr");
+/** « Léza, Pélikan et Zabrico ». */
+export const listOf = (names: string[]) => LIST.format(names);
 
 /** Projets dont la liste contient la session. */
 export function projectsOf(sessions: Record<string, Session[]>, sessionId: string): string[] {
@@ -178,41 +215,6 @@ export function batchOf(sessions: Record<string, Session[]>, session: Session): 
   return (sessions[session.project_id] ?? [])
     .filter((s) => s.batch === session.batch)
     .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
-}
-
-/** L'agent converse-t-il dans le fil de Willy (sinon : dans son terminal seulement) ? */
-export function agentChats(agents: AgentInfo[], id: string | null) {
-  return !!id && !!agents.find((a) => a.id === id)?.chat;
-}
-
-/**
- * Agents CLI qui peuvent prendre la conversation maintenant : tous tant qu'elle est vide ; ensuite
- * ceux qui conversent dans le fil (Willy leur raconte ce qu'ils ont manqué), et celui qui a donné
- * la dernière réponse (il n'a rien manqué).
- */
-export function takeOverAgents(blocks: Block[], installed: AgentInfo[]) {
-  if (blocks.length === 0) return installed;
-  const author = lastAuthor(blocks);
-  return installed.filter((a) => a.chat || a.id === author);
-}
-
-/**
- * Confier la conversation à cet agent CLI lui en envoie-t-il une partie qu'il n'a pas vue ? Oui dès
- * qu'elle a avancé sans lui : c'est ce qui sort de la machine, à confirmer avant.
- */
-export function sharesHistory(blocks: Block[], agent: string) {
-  return blocks.length > 0 && lastAuthor(blocks) !== agent;
-}
-
-/** Agent CLI qui a donné la dernière réponse du fil (null : le modèle local, ou personne encore). */
-export function lastAuthor(blocks: Block[]) {
-  const last = [...blocks].reverse().find((b) => b.kind !== "user" && b.kind !== "summary");
-  return last ? authorOf(last) : null;
-}
-
-/** Nom affiché d'un agent CLI (son id s'il a disparu des réglages). */
-export function agentName(agents: AgentInfo[], id: string) {
-  return agents.find((a) => a.id === id)?.name ?? id;
 }
 
 /** Badge du Dock : sessions qui attendent ton accord, plus celles qui ont fini sans être vues. */

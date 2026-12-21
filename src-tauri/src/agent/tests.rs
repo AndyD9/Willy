@@ -6,8 +6,7 @@ use std::sync::Mutex;
 #[tokio::test]
 #[ignore]
 async fn full_turn_reads_a_file() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("notes.txt"), "Le mot secret est : pamplemousse.\n").unwrap();
 
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -23,6 +22,8 @@ async fn full_turn_reads_a_file() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -59,6 +60,8 @@ async fn sub_agent_reports_back() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -75,8 +78,7 @@ async fn sub_agent_reports_back() {
 #[tokio::test]
 #[ignore]
 async fn compaction_keeps_full_log_but_shortens_model_history() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -98,6 +100,8 @@ async fn compaction_keeps_full_log_but_shortens_model_history() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings: test_settings(),
         cancel: CancellationToken::new(),
@@ -135,6 +139,8 @@ fn ctx_of(run: &Run) -> Ctx {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: run.state.clone(),
         session_id: run.session.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: run.dir.clone(),
         settings: run.state.store.settings().unwrap(),
         cancel: CancellationToken::new(),
@@ -143,8 +149,7 @@ fn ctx_of(run: &Run) -> Ctx {
 
 /// Une session dont le projet contient un gros fichier, et un tour exécuté contre `mock`.
 async fn run_against(mock: &MockLlm, window: u32, prompt: &str) -> Run {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     run_in(dir, mock, window, prompt).await
 }
 
@@ -155,12 +160,15 @@ async fn run_in(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str) -> Run 
 
 /// Comme `run_in`, avec des pièces jointes.
 async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attachments: Vec<String>) -> Run {
+    run_on(dir, Settings::single("openai", &mock.url, "mock", window), prompt, attachments).await
+}
+
+async fn run_on(dir: PathBuf, settings: Settings, prompt: &str, attachments: Vec<String>) -> Run {
     let big: String = (0..4000).map(|i| format!("ligne {i:05} : du contenu de remplissage pour le test\n")).collect();
     std::fs::write(dir.join("big.txt"), big).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
-    let settings = Settings::single("openai", &mock.url, "mock", window);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
     let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
@@ -169,12 +177,33 @@ async fn run_with(dir: PathBuf, mock: &MockLlm, window: u32, prompt: &str, attac
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
     };
     run_turn(ctx, prompt.into(), attachments).await;
     Run { state, session: session.id, events, dir }
+}
+
+/// Un modèle qui ne sait pas appeler d'outils n'en reçoit pas, et le sait ; ce qu'il consomme se compte.
+#[tokio::test]
+async fn a_model_without_tools_only_talks_and_its_tokens_are_counted() {
+    let mock = MockLlm::start(|_, _| Reply::text("{\"name\": \"read_file\", \"arguments\": {\"path\": \"big.txt\"}}")).await;
+    let dir = crate::testing::temp_dir();
+    let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
+    settings.roles.main.tools = Some(false);
+    let run = run_on(dir, settings, "Lis big.txt", vec![]).await;
+    let requests = mock.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1, "un appel écrit dans le texte n'est pas exécuté");
+    assert!(requests[0].get("tools").is_none() && requests[0].get("parallel_tool_calls").is_none());
+    assert!(requests[0]["messages"][0]["content"].as_str().unwrap().contains("cannot call tools"));
+    let spent = run.state.store.spent(&run.session).unwrap();
+    assert_eq!((spent.len(), spent[0].bot.as_str(), spent[0].server.as_str()), (1, crate::bots::ZABRICO, "main"));
+    assert!(spent[0].read > 0);
+    assert!(run.events.lock().unwrap().iter().any(|e| matches!(&e.event, AgentEvent::Spent { spent: s } if *s == spent)));
+    std::fs::remove_dir_all(&run.dir).ok();
 }
 
 /// Le modèle lit `big.txt` morceau par morceau pendant `steps` étapes, puis conclut.
@@ -346,6 +375,7 @@ async fn unparsable_model_output_is_retried_once() {
         assert!(evs.iter().any(|e| matches!(e.event, AgentEvent::ClearText)));
         assert!(!evs.iter().any(|e| matches!(e.event, AgentEvent::Error { .. })));
     }
+    std::fs::remove_dir_all(&run.dir).ok();
     // Une seconde erreur du même genre n'est pas retentée sans fin.
     let mock = MockLlm::start(move |_req, _| Reply::stream_error("", bad)).await;
     let run = run_against(&mock, 32768, "Bonjour").await;
@@ -373,8 +403,7 @@ async fn sloppy_edit_flow_still_lands() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("other.py"), "if True:\n        x = 1\n").unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -382,7 +411,7 @@ async fn sloppy_edit_flow_still_lands() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Modifie les fichiers.".into(), vec![]).await;
 
     let results: Vec<(bool, String)> = state.store.all_messages(&session.id).unwrap().into_iter()
@@ -412,8 +441,7 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -426,13 +454,13 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
     let state = Arc::new(AppState::new(store, dir.clone()));
     let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
     let sink = events.clone();
-    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Regarde big.txt".into(), vec![]).await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
     let by = |prefix: &str| reqs.iter().filter(|r| r["messages"][0]["content"].as_str().unwrap_or("").starts_with(prefix)).cloned().collect::<Vec<_>>();
-    let main = by("You are Willy");
+    let main = by("You are Zabrico");
     let sub = by("You are a sub-agent");
     let title = by("Write a short title");
     assert!(main.iter().all(|r| r["id_slot"] == 0), "agent principal hors du slot 0");
@@ -459,8 +487,7 @@ async fn a_model_that_reads_images_gets_the_picture_it_opens() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     use base64::Engine;
     std::fs::write(dir.join("shot.png"), base64::engine::general_purpose::STANDARD.decode(crate::images::PIXEL).unwrap()).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -470,7 +497,7 @@ async fn a_model_that_reads_images_gets_the_picture_it_opens() {
     settings.roles.main.images = "on".into();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Que montre shot.png ?".into(), vec!["shot.png".into()]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -517,8 +544,7 @@ fn the_budget_learns_what_pictures_really_cost() {
 #[tokio::test]
 #[ignore]
 async fn real_model_reads_a_screenshot() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/images/permission.png"), dir.join("shot.png")).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -526,7 +552,7 @@ async fn real_model_reads_a_screenshot() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     run_turn(ctx, "Open shot.png with read_file and look at it. Which two buttons does the dialog offer? Answer with their two labels only.".into(), vec![]).await;
 
@@ -547,8 +573,7 @@ async fn real_model_reads_a_screenshot() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_model_uses_the_browser() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let page = r#"<!doctype html><title>Compteur</title><body style="font:40px sans-serif;background:#143;color:#fff">
         <h1>Stock</h1><p id=n>Bananes : 3</p>
         <button onclick="document.getElementById('n').textContent='Bananes : 4'; document.body.style.background='#a22'">Ajouter une banane</button>"#;
@@ -559,7 +584,7 @@ async fn real_model_uses_the_browser() {
     let settings = crate::types::test_settings();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     let (ctx, _) = with_live_servers(ctx).await;
     let ask = "Open stock.html in the browser, click the button once, then tell me how many bananas the page shows and what colour its background is now.";
     run_turn(ctx, ask.into(), vec![]).await;
@@ -609,7 +634,7 @@ async fn a_research_sub_agent_gets_every_mcp_tool() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Quel outil donne la météo ?".into(), vec![]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -633,8 +658,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
     let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
     std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
@@ -644,7 +668,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
-    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), root: dir.clone(), settings, cancel: CancellationToken::new() };
+    let ctx = Ctx { emitter: Arc::new(|_| {}), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings, cancel: CancellationToken::new() };
     run_turn(ctx, "Répète salut".into(), vec![]).await;
 
     let reqs = mock.requests.lock().unwrap().clone();
@@ -666,8 +690,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_for_a_permission_does_not_count_as_work() {
     let mock = MockLlm::start(|_req, n| if n == 0 { Reply::call("bash", serde_json::json!({"command": "true"})) } else { Reply::text("Fait.") }).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -679,6 +702,8 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
         emitter: Arc::new(|_| {}),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -736,8 +761,7 @@ async fn the_model_sees_the_skills_and_loads_one_with_the_skill_tool() {
 
 #[tokio::test]
 async fn init_asks_for_the_instructions_file_without_showing_the_request() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("AGENTS.md"), "Déjà là.").unwrap();
     let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
     let run = run_in(dir, &mock, 32768, "/init surtout les tests").await;
@@ -783,8 +807,7 @@ async fn a_message_that_only_mentions_init_is_a_plain_message() {
 
 #[tokio::test]
 async fn continuing_a_session_opens_a_new_one_from_its_summary() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let mock = MockLlm::start(|req, _| {
         if is_summary_request(req) { Reply::text("Le résumé de la session.") } else { Reply::text("Fini.") }
     })
@@ -815,8 +838,7 @@ async fn continuing_a_session_opens_a_new_one_from_its_summary() {
 
 #[tokio::test]
 async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let mock = MockLlm::start(|_req, n| match n {
         0 => Reply::call("write_file", serde_json::json!({"path": "nouveau.txt", "content": "écrit par l'agent"})),
         _ => Reply::text("Fini."),
@@ -840,8 +862,7 @@ async fn files_written_in_a_turn_can_be_put_back_when_the_conversation_rewinds()
 
 #[tokio::test]
 async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("a.txt"), "avant\n").unwrap();
     // Ce dossier de test sert aussi de dossier de données à Willy : git ne doit pas les suivre.
     std::fs::write(dir.join(".gitignore"), "*\n!a.txt\n!b.txt\n!.gitignore\n").unwrap();
@@ -867,8 +888,7 @@ async fn what_a_command_changed_in_a_git_repo_can_be_put_back() {
 
 #[tokio::test]
 async fn files_sent_without_a_message_reach_the_model_with_a_note() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     std::fs::write(dir.join("note.md"), "Contenu de la note.").unwrap();
     let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
     let run = run_with(dir, &mock, 32768, "", vec!["note.md".into()]).await;
@@ -909,8 +929,7 @@ async fn an_assistant_conversation_gets_its_prompt_and_machine_tools() {
         if system.starts_with("Write a short title") { Reply::text("Courses") } else { Reply::text("Voilà une liste.") }
     })
     .await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.assistant_project(&dir.join("assistant")).unwrap();
     let session = store.create_session(&project.id).unwrap();
@@ -953,6 +972,8 @@ async fn real_model_uses_its_computer() {
         emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1017,6 +1038,8 @@ async fn real_model_asks_for_internet() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1154,6 +1177,8 @@ async fn real_model_asks_for_a_folder() {
         }),
         state: state.clone(),
         session_id: session.id.clone(),
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: data.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1205,6 +1230,8 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
         emitter: Arc::new(|_| {}),
         state,
         session_id: session.id,
+        bot: crate::bots::ZABRICO.into(),
+        writes: true,
         root: dir.clone(),
         settings,
         cancel: CancellationToken::new(),
@@ -1213,8 +1240,7 @@ fn tool_ctx(state: AppState, mode: &str) -> (Ctx, Arc<Mutex<Vec<String>>>, PathB
 }
 
 fn temp_state(headless: bool) -> AppState {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     if headless { AppState::headless(store, dir) } else { AppState::new(store, dir) }
 }
@@ -1443,6 +1469,177 @@ async fn a_waiting_message_that_cannot_leave_stays_in_the_thread_with_the_reason
     std::fs::remove_dir_all(&dir).ok();
 }
 
+// --- Plusieurs bots dans une session (voir `rounds.rs`) ---
+
+/// Une session menée par Zabrico où Deux, un autre bot à modèle, est invité.
+fn two_bots(mock: &MockLlm) -> (Arc<AppState>, String, PathBuf) {
+    two_bots_in(mock, "full")
+}
+
+fn two_bots_in(mock: &MockLlm, mode: &str) -> (Arc<AppState>, String, PathBuf) {
+    let (state, id, dir) = app_with(mock, mode);
+    let mut settings = state.store.settings().unwrap();
+    settings.bots.push(crate::bots::Bot { id: "deux".into(), name: "Deux".into(), ..crate::bots::presets().remove(0) });
+    state.store.save_settings(&settings).unwrap();
+    state.store.invite(&id, "deux").unwrap();
+    (state, id, dir)
+}
+
+/// Le bot à qui cette requête s'adresse, et les messages qu'elle porte.
+fn speaker(req: &Value) -> String {
+    let system = req["messages"][0]["content"].as_str().unwrap();
+    system.strip_prefix("You are ").and_then(|s| s.split(',').next()).unwrap_or_default().to_string()
+}
+
+fn last_heard(req: &Value) -> String {
+    req["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string()
+}
+
+/// Qui a dit quoi, d'après la base.
+fn said(state: &AppState, id: &str) -> Vec<String> {
+    let name = |m: &Message| m.bot.clone().unwrap_or_else(|| "user".into());
+    state.store.all_messages(id).unwrap().iter().filter(|m| m.message.role != "tool" && !m.message.content.is_empty()).map(|m| format!("{}: {}", name(&m.message), m.message.content)).collect()
+}
+
+/// Le bot cité répond, sans pouvoir écrire ; celui qu'il appelle dans sa réponse finale parle
+/// ensuite, sans nouveau message de l'utilisateur. Le fil dit qui a dit quoi.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cited_bot_answers_without_writing_and_calls_another() {
+    let mock = MockLlm::start(|req, _| match speaker(req).as_str() {
+        "Deux" if last_heard(req).contains("a le clavier") => Reply::text("Il faut écrire a.txt. @Zabrico, tu peux ?"),
+        "Deux" => Reply { content: "Je préviens @Zabrico.".into(), ..Reply::call("write_file", json!({"path": "a.txt", "content": "x"})) },
+        _ => Reply::text("C'est noté."),
+    })
+    .await;
+    let (state, id, dir) = two_bots(&mock);
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "@deux corrige".into()).unwrap();
+    let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
+    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+
+    assert!(!dir.join("a.txt").exists(), "un bot sans clavier a écrit");
+    assert_eq!(said(&state, &id), ["user: @deux corrige", "deux: Je préviens @Zabrico.", "deux: Il faut écrire a.txt. @Zabrico, tu peux ?", "zabrico: C'est noté."]);
+    let requests = mock.requests.lock().unwrap().clone();
+    let tools = |req: &Value| req["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for missing in ["write_file", "edit_file", "bash", "todo_write", "task"] {
+        assert!(!tools(&requests[0]).iter().any(|t| t == missing), "{missing}");
+        assert!(tools(requests.last().unwrap()).iter().any(|t| t == missing), "{missing}");
+    }
+    let told = |req: &Value| req["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(told(&requests[0]).contains("Zabrico holds the keyboard"));
+    assert!(told(requests.last().unwrap()).contains("You hold the keyboard"));
+    let heard = last_heard(requests.last().unwrap());
+    for expected in ["User: @deux corrige", "Deux: Il faut écrire a.txt.", "→ write_file a.txt (failed)", "Deux called you"] {
+        assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
+    }
+    let seen = seen.lock().unwrap();
+    let ended: Vec<bool> = seen.iter().filter_map(|e| if let AgentEvent::TurnEnd { next, .. } = e { Some(*next) } else { None }).collect();
+    assert_eq!(ended, [true, false]);
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Round { queue, used: 1, max: 6 } if queue.is_empty())), "{seen:#?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Ce qu'un bot a déjà lu ne change pas au tour suivant : le serveur retrouve son cache, outils et
+/// consignes compris, même quand un autre bot a parlé entre-temps.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_rereads_the_same_beginning_at_every_turn() {
+    let mock = MockLlm::start(|req, _| Reply::text(if speaker(req) == "Deux" { "Vu. @Zabrico ?" } else { "Bien." })).await;
+    let (state, id, dir) = two_bots(&mock);
+    for text in ["Bonjour", "@Deux relis", "@Zabrico et @Deux, encore", "Merci"] {
+        let before = state.store.all_messages(&id).unwrap().len();
+        crate::runner::send(&state, &id, text.into()).unwrap();
+        let idle = || !state.session(&id, |s| s.is_busy());
+        until(text, || idle() && state.store.all_messages(&id).unwrap().len() > before + 1).await;
+    }
+    let requests = mock.requests.lock().unwrap().clone();
+    let own: Vec<&Value> = requests.iter().filter(|r| speaker(r) == "Zabrico").collect();
+    assert!(own.len() >= 4, "{}", own.len());
+    for pair in own.windows(2) {
+        let [before, after] = [0, 1].map(|i| pair[i]["messages"].as_array().unwrap());
+        assert_eq!(before[..], after[..before.len()]);
+        assert_eq!(pair[0]["tools"], pair[1]["tools"]);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// L'utilisateur écrit à un bot juste entre deux tours, alors que c'était à lui de parler : il répond
+/// une fois, pas deux.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_between_two_turns_does_not_make_a_bot_speak_twice() {
+    let mock = MockLlm::start(|_, _| Reply::text("Bien.")).await;
+    let (state, id, dir) = two_bots(&mock);
+    let called = rounds::Call { bot: crate::bots::ZABRICO.into(), by: rounds::By::Bot("deux".into()) };
+    state.session(&id, |s| s.round.queue.push_back(called.clone()));
+    crate::runner::send(&state, &id, "@Zabrico alors ?".into()).unwrap();
+    crate::runner::next_bot(&state, &id, Some(called.clone()));
+    until("le tour", || !state.is_running(&id)).await;
+    // Même si la file n'est reprise qu'une fois ce tour terminé.
+    crate::runner::next_bot(&state, &id, Some(called));
+    assert!(!state.is_running(&id));
+    assert_eq!(said(&state, &id), ["user: @Zabrico alors ?", "zabrico: Bien."]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Deux bots qui se renvoient la balle s'arrêtent au plafond, et le fil le dit.
+#[tokio::test(flavor = "multi_thread")]
+async fn bots_calling_each_other_stop_at_the_cap() {
+    let mock = MockLlm::start(|req, _| Reply::text(if speaker(req) == "Deux" { "À toi @Zabrico" } else { "À toi @Deux" })).await;
+    let (state, id, dir) = two_bots(&mock);
+    let mut settings = state.store.settings().unwrap();
+    settings.bot_replies = 3;
+    state.store.save_settings(&settings).unwrap();
+    let (_link, seen) = watch(&state);
+    let capped = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::Notice { message } if message.contains("déjà répondu 3 fois"))).count();
+    crate::runner::send(&state, &id, "@tous".into()).unwrap();
+    until("plafond", || capped() == 1 && !state.is_running(&id)).await;
+    // Zabrico répond, puis Deux (cité, et qui attendait déjà), puis trois appels de plus.
+    assert_eq!(said(&state, &id).len(), 1 + 5);
+    // Un message de l'utilisateur relance le compte.
+    crate::runner::send(&state, &id, "Encore".into()).unwrap();
+    until("plafond, encore", || capped() == 2 && !state.is_running(&id)).await;
+    assert_eq!(said(&state, &id).len(), 6 + 1 + 4);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Arrêter le tour coupe toute la file ; un bot cité qui n'est pas là est signalé.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_turn_silences_the_waiting_bots() {
+    let mock = MockLlm::start(|_, n| if n == 0 { Reply::call("bash", json!({"command": "sleep 30"})) } else { Reply::text("Fait.") }).await;
+    let (state, id, dir) = two_bots(&mock);
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "@Zabrico @Deux et @Léza".into()).unwrap();
+    until("la file", || seen.lock().unwrap().iter().any(|e| matches!(e, AgentEvent::Round { queue, used: 0, .. } if queue == &["deux"]))).await;
+    until("la commande", || seen.lock().unwrap().iter().any(|e| matches!(e, AgentEvent::ToolCall { .. }))).await;
+    crate::runner::cancel(&state, &id);
+    until("l'arrêt", || !state.is_running(&id)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!state.is_running(&id));
+    let seen = seen.lock().unwrap();
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnEnd { outcome: Outcome::Stopped, next: false })), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Notice { message } if message.starts_with("Léza n'est pas là"))), "{seen:#?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Relancer les mêmes tests après une correction n'est pas tourner en rond ; refaire le même appel pour le même
+/// résultat, si.
+#[test]
+fn a_repeated_call_only_counts_when_nothing_has_changed() {
+    use step_loop::{call_key, note_result};
+    let call = |name: &str, args: Value| ToolCall { id: "c".into(), name: name.into(), arguments: args.to_string() };
+    let (tests, edit) = (call("bash", json!({ "command": "cargo test" })), call("edit_file", json!({ "path": "a.rs" })));
+    let times = |seen: &HashMap<String, (u64, usize)>, c: &ToolCall| seen.get(&call_key(c)).map_or(0, |s| s.1);
+    let mut seen = HashMap::new();
+    note_result(&mut seen, &tests, 1, false);
+    note_result(&mut seen, &tests, 1, false);
+    assert_eq!(times(&seen, &tests), 2);
+    note_result(&mut seen, &tests, 2, false);
+    assert_eq!(times(&seen, &tests), 1, "un autre résultat");
+    note_result(&mut seen, &edit, 3, true);
+    assert_eq!(times(&seen, &tests), 1, "une écriture ratée ne change rien");
+    note_result(&mut seen, &edit, 4, false);
+    assert_eq!((times(&seen, &tests), times(&seen, &edit)), (0, 1));
+}
+
 /// Une correction lue pendant le tour compte dans la demande que le plan et la vérification suivent ;
 /// les messages des tours d'avant, non.
 #[test]
@@ -1454,4 +1651,31 @@ fn the_request_of_a_turn_includes_what_was_added_on_the_way() {
         Message::user(format!("Seulement le dossier api.{SENT_DURING_TURN}")),
     ];
     assert_eq!(request_of_turn("Lance tous les tests.", &history), "Lance tous les tests.\n\nSeulement le dossier api.");
+}
+
+/// Un message écrit pendant le tour de Zabrico qui cite Deux ne lui est pas lu en route : il attend la
+/// fin du tour, puis Deux le reçoit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_another_bot_is_not_read_by_the_one_working() {
+    let mock = MockLlm::start(|req, _| match speaker(req).as_str() {
+        "Deux" => Reply::text("Moi aussi."),
+        _ if req["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool") => Reply::text("Fait."),
+        _ => Reply::call("bash", json!({"command": "true"})),
+    })
+    .await;
+    let (state, id, dir) = two_bots_in(&mock, "manual");
+    let (_link, seen) = watch(&state);
+    crate::runner::send(&state, &id, "Lance true.".into()).unwrap();
+    until("demande d'accord", || !state.feed.asks(&id).is_empty()).await;
+    assert!(!crate::runner::send(&state, &id, "@deux et toi ?".into()).unwrap());
+    let request = state.feed.asks(&id).remove(0);
+    let _ = state.pending.lock().unwrap().remove(&request).unwrap().send(Decision::from_user(Verdict::Allow));
+    let ends = || seen.lock().unwrap().iter().filter(|e| matches!(e, AgentEvent::TurnEnd { .. })).count();
+    until("deux tours", || ends() == 2 && !state.is_running(&id)).await;
+
+    let requests = mock.requests.lock().unwrap().clone();
+    let heard = |who: &str| requests.iter().filter(|r| speaker(r) == who).any(|r| r.to_string().contains("et toi ?"));
+    assert!(!heard("Zabrico"), "Zabrico a lu un message pour Deux");
+    assert!(heard("Deux"));
+    std::fs::remove_dir_all(&dir).ok();
 }

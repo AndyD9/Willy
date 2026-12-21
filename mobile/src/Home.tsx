@@ -41,7 +41,7 @@ export function Home({ phone, go }: { phone: Phone; go: (to: Screen) => void }) 
       <main className="flex flex-1 flex-col gap-6 min-h-0 overflow-y-auto px-4 pt-4 pb-6">
         <h1 className="title px-2">{headline(waiting.length)}</h1>
         {gone && (
-          <p className="flex gap-3 rounded-2xl bg-bg frame frame-edge px-4 py-3 text-sm text-muted">
+          <p className="flex gap-3 rounded-xl bg-bg frame frame-edge px-4 py-3 text-sm text-muted">
             <Off className="size-5" />
             <span>
               {status.state === "refused"
@@ -82,7 +82,7 @@ export function Home({ phone, go }: { phone: Phone; go: (to: Screen) => void }) 
         </button>
       </main>
       <div className="px-4 pt-2 pb-safe rule-t">
-        <button className="flex items-center justify-between w-full rounded-xl bg-bg frame frame-line-strong p-1 pl-4 text-faint" onClick={() => go({ at: "new" })}>
+        <button className="flex items-center justify-between w-full rounded-group bg-bg frame frame-line-strong p-1 pl-4 text-faint" onClick={() => go({ at: "new" })}>
           <span className="truncate">Demande quelque chose à Willy</span>
           <span className="square bg-fg text-bg">
             <Plus className="size-5" />
@@ -158,7 +158,7 @@ function WaitingCard({ phone, waiting: { session, ask, question }, onOpen }: { p
 function RecentRow({ recent: r, gone, onOpen }: { recent: Recent; gone: boolean; onOpen: () => void }) {
   const tone: Tone = r.running ? (gone ? "quiet" : "live") : r.outcome === "failed" ? "bad" : r.outcome === "stopped" ? "quiet" : "ok";
   return (
-    <button className="flex items-start gap-3 w-full p-2 rounded-lg text-left" onClick={onOpen}>
+    <button className="flex items-start gap-3 w-full p-2 rounded-md text-left" onClick={onOpen}>
       <Dot tone={tone} className="mt-2" />
       <span className="flex-1 min-w-0">
         <span className="flex items-baseline gap-2">
@@ -186,7 +186,7 @@ function MacSheet({ phone, onClose }: { phone: Phone; onClose: () => void }) {
   return (
     <Sheet label={phone.macName} onClose={onClose}>
       <h2 className="px-2 pt-3 pb-1 text-lg font-semibold">{phone.macName}</h2>
-      <dl className="rounded-lg bg-bg frame frame-edge px-4 rules">
+      <dl className="rounded-md bg-bg frame frame-edge px-4 rules">
         {rows.map(([name, value]) => (
           <div key={name} className="flex justify-between gap-4 py-3">
             <dt className="text-muted">{name}</dt>

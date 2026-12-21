@@ -1,8 +1,9 @@
 //! Fichiers indexables, extraction du texte (texte brut, PDF, DOCX) et découpage en extraits.
 
 use super::*;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 const MAX_TEXT_BYTES: u64 = 2_000_000;
 const MAX_DOC_BYTES: u64 = 60_000_000;
@@ -53,13 +54,78 @@ fn docx_text(path: &Path) -> Result<String> {
         .replace("&amp;", "&"))
 }
 
+/// Sous-commande cachée de Willy qui lit un PDF (voir `pdf_text`).
+pub const PDF_COMMAND: &str = "pdf-text";
+/// Sépare le texte de ce que la bibliothèque écrit elle-même sur la sortie.
+const PDF_MARK: &str = "\u{1}willy-pdf\u{1}";
+/// Temps laissé à un PDF : certains, mal formés, n'en finissent pas.
+const PDF_WAIT: Duration = Duration::from_secs(120);
+
+/// `willy pdf-text <fichier>` : écrit le texte du PDF. Renvoie le code de sortie.
+pub fn print_pdf(path: &Path) -> i32 {
+    match pdf_extract::extract_text(path) {
+        Ok(text) => {
+            let _ = std::io::stdout().write_all(format!("{PDF_MARK}{text}").as_bytes());
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// pdf-extract panique sur certains PDF, et une panique ferme l'app (`panic = "abort"`) : il travaille
+/// dans un processus à part, qui peut tomber ou traîner sans elle.
 fn pdf_text(path: &Path) -> Result<String> {
-    let path = path.to_path_buf();
-    // pdf-extract peut paniquer sur des PDF exotiques : on isole.
-    match std::panic::catch_unwind(move || pdf_extract::extract_text(&path)) {
-        Ok(Ok(t)) => Ok(t),
-        Ok(Err(e)) => Err(anyhow!("PDF illisible : {e}")),
-        Err(_) => Err(anyhow!("PDF illisible (format non pris en charge)")),
+    // Les tests ne sont pas dans le programme de Willy.
+    if cfg!(test) {
+        return pdf_extract::extract_text(path).map_err(|e| anyhow!("PDF illisible : {e}"));
+    }
+    let mut reader = std::process::Command::new(std::env::current_exe()?);
+    reader.arg(PDF_COMMAND).arg(path);
+    run_reader(reader, PDF_WAIT)
+}
+
+fn run_reader(mut reader: std::process::Command, wait: Duration) -> Result<String> {
+    use std::process::Stdio;
+    let mut child = reader.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie indisponible"))?;
+    let said = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let deadline = Instant::now() + wait;
+    while child.try_wait()?.is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("PDF illisible : trop long à lire");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = said.join().map_err(|_| anyhow!("lecture interrompue"))??;
+    let said = String::from_utf8_lossy(&said);
+    let (_, text) = said.split_once(PDF_MARK).ok_or_else(|| anyhow!("PDF illisible (format non pris en charge)"))?;
+    Ok(text.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn a_pdf_that_kills_or_stalls_its_reader_is_only_unreadable() {
+        let wait = Duration::from_secs(10);
+        assert_eq!(run_reader(sh(&format!("echo bruit; printf '{PDF_MARK}Le texte'")), wait).unwrap(), "Le texte");
+        assert!(run_reader(sh("echo bruit; kill -ABRT $$"), wait).unwrap_err().to_string().contains("non pris en charge"));
+        assert!(run_reader(sh("exec sleep 30"), Duration::from_millis(100)).unwrap_err().to_string().contains("trop long"));
     }
 }
 

@@ -24,7 +24,7 @@ export function Conversations({ phone, onBack, onOpen }: { phone: Phone; onBack:
             {lists.get(p.id)?.map((s) => {
               const state = when(s.id, s.updated_at);
               return (
-                <button key={s.id} className="flex items-center gap-3 w-full min-h-11 px-2 rounded-lg text-left" onClick={() => onOpen(s.id)}>
+                <button key={s.id} className="flex items-center gap-3 w-full min-h-11 px-2 rounded-md text-left" onClick={() => onOpen(s.id)}>
                   <span className="flex-1 min-w-0 font-medium truncate">{s.title}</span>
                   <span className={`text-xs whitespace-nowrap ${/^t'|^en cours/.test(state) ? "text-fg" : "text-faint"}`}>{state}</span>
                 </button>

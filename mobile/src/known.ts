@@ -1,5 +1,5 @@
 // Ce que l'app sait du Mac, et ce qu'on lui demande : la forme des données de state.ts.
-import type { Project } from "../../src/api";
+import type { Bot, Project } from "../../src/api";
 import type { MachineStatus } from "../../src/components/machine/machineApi";
 import type { Objective } from "../../src/components/objectives/objectivesApi";
 import { visible } from "../../src/visible";
@@ -18,6 +18,8 @@ interface MacStatus {
   model: string;
   ready: boolean;
   permission_mode: string;
+  /** Absents de ce qu'une version d'avant a gardé. */
+  bots?: Pick<Bot, "id" | "name" | "color" | "icon">[];
 }
 
 /** Ce qui reste lisible sans le Mac. */

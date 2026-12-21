@@ -5,6 +5,8 @@
 //! lignes du flux. Garde-fous de boucle, coupe et assemblage de la réponse sont communs
 //! (`stream`).
 
+mod catalog;
+mod extras;
 mod inline;
 mod ollama;
 mod openai;
@@ -14,9 +16,11 @@ mod stream;
 pub use inline::extract_inline_tool_calls;
 pub use server::{list_models, server_info, sync_servers, ServerInfo};
 
-use crate::types::{Endpoint, Message, Stats, ToolCall};
-use anyhow::{bail, Result};
-use serde_json::Value;
+use crate::tools;
+use crate::types::{Endpoint, Message, Server, Stats, ToolCall};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub enum Delta {
@@ -58,10 +62,18 @@ pub async fn complete(
     if ep.model.trim().is_empty() {
         bail!("aucun modèle choisi : ouvre les réglages");
     }
-    if ep.provider == "ollama" {
-        ollama::complete(http, ep, messages, tools, cancel, on_delta).await
-    } else {
-        openai::complete(http, ep, messages, tools, cancel, on_delta).await
+    let answer = async {
+        if ep.provider == "ollama" {
+            ollama::complete(http, ep, messages, tools, on_delta).await
+        } else {
+            openai::complete(http, ep, messages, tools, on_delta).await
+        }
+    };
+    // Un arrêt ferme la connexion où qu'on en soit, même si le serveur n'a encore rien répondu.
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => bail!("interrompu"),
+        done = answer => done,
     }
 }
 
@@ -116,7 +128,7 @@ fn base(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
-fn with_auth(req: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
+pub(crate) fn with_auth(req: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
     if key.trim().is_empty() {
         req
     } else {
@@ -124,16 +136,97 @@ fn with_auth(req: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder
     }
 }
 
-async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response> {
+/// Le serveur a refusé la requête.
+#[derive(Debug)]
+struct Refused {
+    status: u16,
+    /// Sa réponse, telle quelle.
+    body: String,
+    /// Attente qu'il demande avant de réessayer.
+    retry_after: Option<Duration>,
+}
+
+impl std::error::Error for Refused {}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let told = serde_json::from_str::<Value>(&self.body).map_or_else(|_| self.body.clone(), |v| error_text(v.get("error").unwrap_or(&v)));
+        let told = tools::clip(told.trim(), 600);
+        let status = self.status;
+        match status {
+            401 => write!(f, "clé d'API refusée ou manquante (401) : renseigne-la dans Réglages → Modèles"),
+            402 => write!(f, "crédit épuisé ou clé d'API manquante (402) : recharge ton compte chez le fournisseur, ou renseigne la clé dans Réglages → Modèles. {told}"),
+            403 => write!(f, "accès refusé à ce compte ou à cette clé (403). {told}"),
+            429 => write!(f, "trop de demandes pour l'instant (429) : réessaie dans un moment. {told}"),
+            _ => write!(f, "le serveur du modèle a répondu {status} : {told}"),
+        }
+    }
+}
+
+/// Ce que dit une erreur au format d'OpenAI (`message`), ou dans celui du serveur.
+fn error_text(error: &Value) -> String {
+    let said = error.as_str().or_else(|| error["message"].as_str());
+    said.map_or_else(|| error.to_string(), String::from)
+}
+
+/// La réponse d'un serveur de modèles ; un serveur éteint ou un refus se dit en clair.
+pub(crate) async fn fetch(req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    let resp = req.send().await.map_err(|e| if e.is_connect() { anyhow!("aucun serveur ne répond à cette adresse") } else { e.into() })?;
     if resp.status().is_success() {
         return Ok(resp);
     }
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        bail!("clé d'API refusée ou manquante (401) : renseigne-la dans les réglages");
+    let status = resp.status().as_u16();
+    let asked = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    let retry_after = asked.map(Duration::from_secs);
+    Err(Refused { status, body: resp.text().await.unwrap_or_default(), retry_after }.into())
+}
+
+/// Nouveaux essais quand un serveur occupé demande d'attendre, et attente la plus longue.
+const RETRIES: usize = 2;
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// Envoie une requête. Un fournisseur en ligne occupé (429, 503) dit combien attendre : on attend et on
+/// réessaie, sauf si c'est trop long.
+async fn send(request: impl Fn() -> reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    let mut left = RETRIES;
+    loop {
+        let refused = match fetch(request()).await {
+            Ok(resp) => return Ok(resp),
+            Err(e) => e,
+        };
+        let busy = refused.downcast_ref::<Refused>().filter(|r| matches!(r.status, 429 | 503)).and_then(|r| r.retry_after);
+        let Some(wait) = busy.filter(|w| left > 0 && *w <= LONGEST_WAIT) else { return Err(refused) };
+        left -= 1;
+        tokio::time::sleep(wait).await;
     }
-    let body = resp.text().await.unwrap_or_default();
-    bail!("le serveur du modèle a répondu {status} : {}", body.chars().take(600).collect::<String>())
+}
+
+/// Ce modèle sait-il appeler un outil ? Une vraie question, courte, pour un serveur qui ne le dit pas.
+pub async fn try_tools(http: &reqwest::Client, server: &Server, model: &str) -> Result<bool> {
+    let ep = Endpoint {
+        provider: server.provider.clone(),
+        base_url: server.base_url.clone(),
+        api_key: server.api_key.clone(),
+        model: model.into(),
+        context_window: server.context_window,
+        // De quoi laisser un modèle réfléchir avant d'appeler.
+        max_tokens: Some(2048),
+        ..Default::default()
+    };
+    let tool = json!({ "type": "function", "function": {
+        "name": "read_file",
+        "description": "Read a text file of the project.",
+        "parameters": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
+    } });
+    let ask = [Message::user("Read the file notes.txt with the read_file tool.".into())];
+    match complete(http, &ep, &ask, &[tool], &CancellationToken::new(), |_| {}).await {
+        Ok(c) => Ok(!c.tool_calls.is_empty() || !extract_inline_tool_calls(&c.content, &["read_file".into()]).is_empty()),
+        // Un serveur qui n'en veut pas pour ce modèle refuse la requête en le disant.
+        Err(e) => match e.downcast_ref::<Refused>() {
+            Some(r) if matches!(r.status, 400 | 404 | 422) && ["tool", "function"].iter().any(|w| r.body.to_lowercase().contains(w)) => Ok(false),
+            _ => Err(e),
+        },
+    }
 }
 
 #[cfg(test)]

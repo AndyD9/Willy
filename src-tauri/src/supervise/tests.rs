@@ -1,6 +1,5 @@
 //! Bout en bout : un client HTTP pilote une session contre le faux serveur de modèles.
 
-use super::server;
 use crate::mock_llm::{MockLlm, Reply};
 use crate::state::AppState;
 use crate::store::Store;
@@ -22,8 +21,7 @@ struct Harness {
 
 impl Harness {
     async fn start(mock: &MockLlm) -> Harness {
-        let dir = std::env::temp_dir().join(format!("willy-sup-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         store.add_project(dir.to_str().unwrap()).unwrap();
         store.save_settings(&Settings::single("openai", &mock.url, "mock", 32768)).unwrap();
@@ -31,7 +29,7 @@ impl Harness {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let stop = CancellationToken::new();
-        tokio::spawn(server::serve(listener, state.clone(), stop.clone()));
+        tokio::spawn(super::serve(listener, state.clone(), stop.clone()));
         let token = super::token(&state).unwrap();
         Harness { state, url, token, http: reqwest::Client::new(), mcp_session: None, dir, stop }
     }
@@ -132,7 +130,7 @@ async fn a_cli_agent_starts_watches_steers_and_refuses() {
     let seen = h.wait_for(&session, &mut since, "turn ended").await;
     assert!(seen.contains("permission") && seen.contains("denied"), "{seen}");
     assert!(seen.contains("supervisor (test-cli): Ne supprime rien"), "{seen}");
-    assert!(seen.contains("model: Fini."), "{seen}");
+    assert!(seen.contains("model (Zabrico): Fini."), "{seen}");
 
     // Le modèle a reçu la raison du refus, puis le recadrage, avant sa deuxième réponse.
     let second = mock.requests.lock().unwrap()[1].clone();

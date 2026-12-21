@@ -1,33 +1,6 @@
 use super::*;
 
-fn kind(event: &AgentEvent) -> String {
-    match event {
-        AgentEvent::TextDelta { text } => format!("text {text}"),
-        AgentEvent::ReasoningDelta { text } => format!("reasoning {text}"),
-        AgentEvent::AssistantEnd => "end".into(),
-        AgentEvent::ToolCall { name, arguments, .. } => format!("call {name} {arguments}"),
-        AgentEvent::ToolResult { content, is_error, .. } => format!("result {is_error} {content}"),
-        AgentEvent::Notice { message } => format!("notice {message}"),
-        AgentEvent::Error { message } => format!("Error {message}"),
-        AgentEvent::UserMessage { text, .. } => format!("user {text}"),
-        other => format!("{other:?}"),
-    }
-}
-
-fn shown(steps: &[Step]) -> Vec<String> {
-    steps
-        .iter()
-        .flat_map(|s| match s {
-            Step::Keep(pictures) => vec![format!("keep {}", pictures.len())],
-            Step::Emit(event) => vec![kind(event)],
-            Step::Store(m, event) => {
-                let calls: String = m.tool_calls.iter().map(|c| format!("[{}]", c.name)).collect();
-                vec![format!("store {} {}{calls}", m.role, m.content), kind(event)]
-            }
-            Step::Plan(items) => vec![format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(","))],
-        })
-        .collect()
-}
+use crate::agents::shown::shown;
 
 /// La réponse arrive par morceaux ; elle est enregistrée entière quand un outil ou la fin du
 /// tour la ferme.
@@ -124,9 +97,9 @@ fn the_plan_and_the_permission_options() {
 #[cfg(unix)]
 mod process {
     use super::*;
-    use crate::state::{AppState, Verdict};
-    use crate::store::Store;
-    use tokio_util::sync::CancellationToken;
+    use crate::agents::fake::Fixture;
+    use crate::state::Verdict;
+    use std::time::Duration;
 
     /// Un faux agent ACP en shell. Il note ce qu'il reçoit (`heard.log`) et chaque lancement
     /// (`starts.log`), se souvient des conversations ouvertes (`known`), et joue à chaque demande
@@ -188,126 +161,20 @@ hear
 say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
 "#;
 
-    struct Fixture {
-        dir: PathBuf,
-        state: Arc<AppState>,
-        agent: ExternalAgent,
-        session: String,
-        events: Arc<Mutex<Vec<EventEnvelope>>>,
+    fn fixture(prompt: &str) -> Fixture {
+        Fixture::new(AGENT, ACP, &["--acp"], prompt)
     }
 
-    impl Fixture {
-        fn new(prompt: &str) -> Self {
-            use std::os::unix::fs::PermissionsExt;
-            let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-            let tools = dir.join("outils");
-            std::fs::create_dir_all(&tools).unwrap();
-            let cli = tools.join("faux-acp");
-            std::fs::write(&cli, AGENT).unwrap();
-            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let agent = ExternalAgent {
-                id: "faux".into(),
-                name: "Faux ACP".into(),
-                command: cli.to_string_lossy().into(),
-                chat: ACP.into(),
-                chat_args: vec!["--acp".into()],
-                ..Default::default()
-            };
-            let store = Store::open(&dir.join("t.db")).unwrap();
-            let mut settings = test_settings();
-            settings.agents.push(agent.clone());
-            settings.permission_mode = "manual".into();
-            store.save_settings(&settings).unwrap();
-            let project = store.add_project(dir.to_str().unwrap()).unwrap();
-            let session = store.create_session(&project.id).unwrap();
-            store.set_agent(&session.id, Some("faux"), None).unwrap();
-            let f = Fixture { dir, state: Arc::new(AppState::new(store, std::env::temp_dir())), agent, session: session.id, events: Arc::default() };
-            f.plays(prompt);
-            f
-        }
-
-        /// Le scénario joué à la prochaine demande.
-        fn plays(&self, prompt: &str) {
-            std::fs::write(self.dir.join("outils/prompt.sh"), prompt).unwrap();
-        }
-
-        fn ctx(&self) -> Ctx {
-            let sink = self.events.clone();
-            Ctx {
-                emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
-                state: self.state.clone(),
-                session_id: self.session.clone(),
-                root: self.dir.clone(),
-                settings: self.state.store.settings().unwrap(),
-                cancel: CancellationToken::new(),
-            }
-        }
-
-        async fn turn(&self, text: &str) {
-            run_turn(self.ctx(), self.agent.clone(), text.into()).await
-        }
-
-        fn seen(&self) -> Vec<String> {
-            self.events.lock().unwrap().iter().map(|e| kind(&e.event)).collect()
-        }
-
-        fn log(&self, name: &str) -> String {
-            std::fs::read_to_string(self.dir.join("outils").join(name)).unwrap_or_default()
-        }
-
-        /// Les demandes reçues par l'agent, dans l'ordre : leur méthode.
-        fn methods(&self) -> Vec<String> {
-            self.log("heard.log")
-                .lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .filter_map(|m| m["method"].as_str().map(String::from))
-                .collect()
-        }
-
-        /// Le texte de la dernière demande reçue.
-        fn last_prompt(&self) -> String {
-            let heard = self.log("heard.log");
-            let prompts: Vec<Value> =
-                heard.lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|m: &Value| m["method"] == "session/prompt").collect();
-            prompts.last().unwrap()["params"]["prompt"][0]["text"].as_str().unwrap().to_string()
-        }
-
-        fn stored(&self) -> Vec<String> {
-            let all = self.state.store.all_messages(&self.session).unwrap();
-            assert!(all.iter().all(|m| m.message.agent.as_deref() == Some("faux")), "chaque message porte son auteur");
-            all.iter()
-                .map(|m| format!("{} {}{}", m.message.role, m.message.content, m.message.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))))
-                .collect()
-        }
-
-        /// Répond à la prochaine demande d'autorisation, comme le ferait l'utilisateur.
-        fn answer(&self, verdict: Verdict) -> tokio::task::JoinHandle<()> {
-            let state = self.state.clone();
-            tokio::spawn(async move {
-                loop {
-                    let asked = state.pending.lock().unwrap().drain().next();
-                    if let Some((_, tx)) = asked {
-                        let _ = tx.send(crate::state::Decision::from_user(verdict));
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            })
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            self.state.acp.close(&self.session);
-            std::fs::remove_dir_all(&self.dir).ok();
-        }
+    /// Le texte de la dernière demande reçue.
+    fn last_prompt(f: &Fixture) -> String {
+        f.heard("session/prompt").last().unwrap()["params"]["prompt"][0]["text"].as_str().unwrap().to_string()
     }
 
     /// Un tour : la réflexion, le texte, l'outil et son résultat, le plan, dans le fil et dans
     /// la base ; l'agent reste ouvert pour le tour suivant.
     #[tokio::test]
     async fn a_turn_shows_the_agent_answer_and_keeps_it_open() {
-        let f = Fixture::new(READS);
+        let f = fixture(READS);
         f.turn("Quel est le mot ?").await;
         let seen = f.seen();
         let expected = [
@@ -329,12 +196,15 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         );
         assert_eq!(f.state.store.plan(&f.session).unwrap()[0].content, "Lire");
         assert_eq!(f.methods(), ["initialize", "session/new", "session/prompt"]);
-        assert_eq!(f.last_prompt(), "Quel est le mot ?");
+        // Le protocole n'a pas de place pour des consignes : elles ouvrent la conversation, une fois.
+        let heard = last_prompt(&f);
+        assert!(heard.starts_with("[Willy] In this conversation you are Faux CLI") && heard.ends_with("\n\nQuel est le mot ?"), "{heard}");
 
         // Tour suivant : le même processus, la même conversation.
         f.turn("Encore.").await;
         assert_eq!(f.log("starts.log").lines().count(), 1);
         assert_eq!(f.methods()[3..], ["session/prompt"]);
+        assert_eq!(last_prompt(&f), "Encore.");
     }
 
     /// Après un redémarrage de Willy, l'agent recharge sa conversation : pas de compte rendu, et
@@ -342,24 +212,46 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     /// nouvelle et reçoit le compte rendu de toute la conversation.
     #[tokio::test]
     async fn the_agent_reloads_its_conversation_or_is_told_everything() {
-        let f = Fixture::new(READS);
+        let f = fixture(READS);
         f.turn("Quel est le mot ?").await;
-        f.state.acp.close(&f.session);
+        f.state.connections.close(&f.session, None);
         f.events.lock().unwrap().clear();
         f.turn("Encore.").await;
         assert_eq!(f.methods()[3..], ["initialize", "session/load", "session/prompt"]);
-        assert_eq!(f.last_prompt(), "Encore.");
+        assert_eq!(last_prompt(&f), "Encore.");
         assert!(!f.seen().iter().any(|e| e.contains("rejouée") || e.starts_with("notice")), "{:?}", f.seen());
 
         // L'agent a oublié la conversation.
-        f.state.acp.close(&f.session);
+        f.state.connections.close(&f.session, None);
         std::fs::remove_file(f.dir.join("outils/known")).unwrap();
         f.turn("Et maintenant ?").await;
         assert_eq!(f.methods()[6..], ["initialize", "session/load", "session/new", "session/prompt"]);
-        let heard = f.last_prompt();
-        assert!(heard.starts_with("[Willy] You are taking over a conversation"), "{heard}");
+        let heard = last_prompt(&f);
+        assert!(heard.contains("[Willy] You are joining a conversation"), "{heard}");
         assert!(heard.contains("User: Quel est le mot ?") && heard.contains("→ read_file notes.txt"), "{heard}");
         assert!(heard.ends_with("The user's message:\n\nEt maintenant ?"), "{heard}");
+    }
+
+    /// Sans clavier, l'agent reste dans un mode où il demande, et chaque demande est refusée sans
+    /// déranger l'utilisateur. Un agent qui n'a pas ce mode ne répond pas.
+    #[tokio::test]
+    async fn without_the_keyboard_the_agent_writes_nothing() {
+        let f = fixture(WRITES);
+        f.state.store.set_session_mode(&f.session, "full").unwrap();
+        run_turn(Ctx { writes: false, ..f.ctx() }, f.agent.clone(), "Écris neuf.txt".into()).await;
+        let seen = f.seen();
+        assert!(!seen.iter().any(|e| e.contains("PermissionRequest")), "{seen:#?}");
+        assert!(seen.iter().any(|e| e == "result true échec"), "{seen:#?}");
+        assert!(!f.dir.join("neuf.txt").exists());
+        assert!(!f.log("heard.log").contains("yolo"), "{}", f.log("heard.log"));
+
+        let cli = f.dir.join("outils/faux-cli");
+        let blind = std::fs::read_to_string(&cli).unwrap().replace(r#""id":"default""#, r#""id":"libre""#);
+        std::fs::write(&cli, blind).unwrap();
+        f.state.connections.close(&f.session, None);
+        std::fs::remove_file(f.dir.join("outils/known")).unwrap();
+        run_turn(Ctx { writes: false, ..f.ctx() }, f.agent.clone(), "Encore".into()).await;
+        assert!(f.seen().iter().any(|e| e.contains("donne-lui le clavier")), "{:#?}", f.seen());
     }
 
     /// L'agent demande s'il peut écrire : la question est posée dans le fil, la réponse lui est
@@ -367,7 +259,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     /// laisser attendre. Le mode de la session lui est donné.
     #[tokio::test]
     async fn the_user_answers_the_agent_permission_requests() {
-        let f = Fixture::new(WRITES);
+        let f = fixture(WRITES);
         f.state.store.set_session_mode(&f.session, "auto").unwrap();
         let answered = f.answer(Verdict::Allow);
         f.turn("Écris neuf.txt").await;
@@ -397,7 +289,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     /// ouvert pour la suite.
     #[tokio::test]
     async fn stopping_the_turn_tells_the_agent() {
-        let f = Fixture::new(WAITS);
+        let f = fixture(WAITS);
         let ctx = f.ctx();
         let cancel = ctx.cancel.clone();
         let turn = tokio::spawn(run_turn(ctx, f.agent.clone(), "Attends".into()));
@@ -407,7 +299,7 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         let begun = std::time::Instant::now();
         cancel.cancel();
         turn.await.unwrap();
-        assert!(begun.elapsed() < STOP_GRACE, "l'agent a conclu de lui-même");
+        assert!(begun.elapsed() < rpc::STOP_GRACE, "l'agent a conclu de lui-même");
         assert_eq!(f.methods().last().map(String::as_str), Some("session/cancel"));
         assert!(f.seen().iter().any(|e| e == "result true interrompu"), "{:?}", f.seen());
         assert_eq!(f.stored(), ["user Attends", "assistant [bash]", "tool interrompu"]);
@@ -422,9 +314,9 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     #[tokio::test]
     #[ignore]
     async fn real_gemini_answers_in_the_thread() {
-        let mut f = Fixture::new("");
-        f.agent = crate::agents::presets().into_iter().find(|a| a.id == "gemini").unwrap();
-        f.agent.chat_args.extend(["-m".to_string(), "gemini-2.5-flash".to_string()]);
+        let mut f = fixture("");
+        f.agent.command = "gemini".into();
+        f.agent.chat_args = ["--acp", "-m", "gemini-2.5-flash"].map(String::from).to_vec();
         std::fs::write(f.dir.join("mot.txt"), "pamplemousse\n").unwrap();
         f.turn("Lis le fichier mot.txt et réponds seulement par le mot qu'il contient.").await;
         let seen = f.seen();
@@ -438,10 +330,10 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
     /// Un agent qui meurt en plein tour : le fil dit ce qu'il a écrit, et le suivant le relance.
     #[tokio::test]
     async fn an_agent_that_dies_is_reported_and_restarted() {
-        let f = Fixture::new("echo 'plus de quota' >&2\nexit 3\n");
+        let f = fixture("echo 'plus de quota' >&2\nexit 3\n");
         f.turn("Bonjour").await;
         let seen = f.seen();
-        assert!(seen.iter().any(|e| e.starts_with("Error Faux ACP s'est arrêté.") && e.contains("plus de quota")), "{seen:#?}");
+        assert!(seen.iter().any(|e| e.starts_with("Error Faux CLI s'est arrêté.") && e.contains("plus de quota")), "{seen:#?}");
         f.plays(READS);
         f.turn("Encore").await;
         assert_eq!(f.log("starts.log").lines().count(), 2);

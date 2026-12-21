@@ -1,6 +1,7 @@
 //! La boucle d'agent : appel au modèle, exécution des outils, sous-agents, permissions.
 
 use crate::orchestrator::PlanPolicy;
+use crate::rounds::{self, Cue};
 use crate::state::{AppState, Decision, Verdict};
 use crate::tools::{self, Access};
 use crate::types::*;
@@ -29,7 +30,7 @@ pub use context::run_continue;
 pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
 pub(crate) use step_loop::agent_loop;
 use context::*;
-pub(crate) use dispatch::{ask_permission_for, permission_mode};
+pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
 use dispatch::*;
 use prompt::*;
 
@@ -42,20 +43,48 @@ pub struct Ctx {
     pub emitter: Arc<dyn Fn(EventEnvelope) + Send + Sync>,
     pub state: Arc<AppState>,
     pub session_id: String,
+    /// Le bot dont c'est le tour.
+    pub bot: String,
+    /// Il a le clavier : lui seul modifie les fichiers et lance des commandes. Les autres lisent.
+    pub writes: bool,
     pub root: PathBuf,
+    /// Réglages du tour : le rôle principal y est le modèle du bot (voir `Settings::for_bot`).
     pub settings: Settings,
     pub cancel: CancellationToken,
 }
 
 impl Ctx {
     pub(crate) fn emit(&self, parent: Option<&str>, event: AgentEvent) {
-        (self.emitter)(EventEnvelope { session_id: self.session_id.clone(), parent: parent.map(String::from), event });
+        (self.emitter)(EventEnvelope {
+            session_id: self.session_id.clone(),
+            parent: parent.map(String::from),
+            bot: Some(self.bot.clone()),
+            event,
+        });
     }
 
-    /// Enregistre un message et l'annonce (voir `AppState::recorded`). Renvoie son id.
+    /// Le tour a lieu dans le salon du projet (voir `room.rs`).
+    pub(crate) fn in_room(&self) -> bool {
+        self.state.store.session(&self.session_id).is_ok_and(|s| s.room)
+    }
+
+    /// Compte les tokens d'un appel au modèle, et annonce le total de la session.
+    pub(crate) fn spend(&self, ep: &Endpoint, stats: &Stats) {
+        let store = &self.state.store;
+        if let Ok(true) = store.spend(&self.session_id, &self.bot, ep, stats)
+            && let Ok(spent) = store.spent(&self.session_id)
+        {
+            self.emit(None, AgentEvent::Spent { spent });
+        }
+    }
+
+    /// Enregistre un message, signé du bot s'il ne vient pas de l'utilisateur, et l'annonce (voir
+    /// `AppState::recorded`). Renvoie son id.
     pub(crate) fn record(&self, parent: Option<&str>, message: &Message, event: AgentEvent) -> Result<i64> {
+        let bot = (message.role != "user").then(|| self.bot.clone());
+        let message = Message { bot, ..message.clone() };
         self.state.recorded(|| {
-            let id = self.state.store.add_message(&self.session_id, parent, message)?;
+            let id = self.state.store.add_message(&self.session_id, parent, &message)?;
             self.emit(parent, event);
             Ok(id)
         })
@@ -80,19 +109,44 @@ pub(crate) async fn in_turn(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
         }
     };
     // Libéré en même temps que les files sont relevées : un message arrivé après lance un tour.
-    let (queued, leftover, waited) = ctx.state.session(&ctx.session_id, |s| {
+    let (queued, leftover, waited, call) = ctx.state.session(&ctx.session_id, |s| {
         s.running = None;
-        (s.queued.take(), std::mem::take(&mut s.steer), std::mem::take(&mut s.waited_ms))
+        // Un tour arrêté ou échoué coupe la parole aux bots qui attendaient.
+        if outcome != Outcome::Done {
+            s.round.queue.clear();
+        }
+        let (queued, leftover) = (s.queued.take(), std::mem::take(&mut s.steer));
+        // Un message passe devant eux : ils parleront à la fin de son tour. Le suivant reste dans la file
+        // jusqu'à ce que son tour commence (`runner::begin`) : un message arrivé d'ici là le voit encore.
+        let call = if queued.is_none() && leftover.is_empty() { s.round.queue.front().cloned() } else { None };
+        (queued, leftover, std::mem::take(&mut s.waited_ms), call)
     });
     // Enregistré avant la fin du tour : l'interface relit les sessions à ce moment-là.
     let worked = (started.elapsed().as_millis() as u64).saturating_sub(waited) as i64;
     if let Err(e) = ctx.state.store.add_work(&ctx.session_id, worked) {
         ctx.emit(None, AgentEvent::Notice { message: format!("Temps de travail non enregistré : {e:#}") });
     }
-    ctx.emit(None, AgentEvent::TurnEnd { outcome, next: queued.is_some() || !leftover.is_empty() });
+    let next = queued.is_some() || !leftover.is_empty() || call.is_some();
+    ctx.emit(None, AgentEvent::TurnEnd { outcome, next });
+    if !next {
+        crate::room::settled(&ctx.state, &ctx.session_id, outcome);
+    }
     // Le message de l'utilisateur d'abord : ceux du superviseur se glissent dans son tour.
     crate::runner::send_queued(&ctx.state, &ctx.session_id, queued);
     crate::runner::follow_up(&ctx.state, &ctx.session_id, leftover);
+    crate::runner::next_bot(&ctx.state, &ctx.session_id, call);
+}
+
+/// Un tour où un bot répond : les clients savent qui parlera ensuite, et sa réponse peut en citer
+/// d'autres (voir `rounds.rs`).
+pub(crate) async fn in_reply(ctx: &Ctx, work: impl Future<Output = Result<()>>) {
+    in_turn(ctx, async {
+        rounds::show(ctx);
+        work.await?;
+        rounds::pass_on(ctx);
+        Ok(())
+    })
+    .await
 }
 
 /// Avant un tour : reprend le contexte et les slots que les serveurs annoncent, et les
@@ -104,7 +158,7 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
     if changed {
         // Les réglages ont pu être modifiés depuis le début du tour : on n'y reporte que ce qui a été lu.
         let saved = ctx.state.store.settings().and_then(|mut s| {
-            s.take_detected(&ctx.settings);
+            s.take_detected(&ctx.settings, &ctx.bot);
             ctx.state.store.save_settings(&s)
         });
         if let Err(e) = saved {
@@ -116,12 +170,12 @@ pub async fn with_live_servers(mut ctx: Ctx) -> (Ctx, bool) {
 
 #[cfg(test)]
 pub async fn run_turn(ctx: Ctx, text: String, attachments: Vec<String>) {
-    run_turn_as(ctx, Draft { text, attachments, sent_id: None }, None).await
+    run_turn_as(ctx, Draft { text, attachments, sent_id: None }.into()).await
 }
 
-/// Un tour lancé par l'utilisateur (`origin` vide) ou par le superviseur (son nom).
-pub async fn run_turn_as(ctx: Ctx, message: Draft, origin: Option<String>) {
-    in_turn(&ctx, turn(&ctx, message, origin)).await
+/// Un tour d'un bot à modèle, ouvert par un message ou parce que c'est à lui de parler.
+pub async fn run_turn_as(ctx: Ctx, cue: Cue) {
+    in_reply(&ctx, turn(&ctx, cue)).await
 }
 
 /// Enregistre le message qui ouvre un tour (ou le recadre), puis l'annonce à tous les clients.
@@ -188,20 +242,27 @@ fn attach_images(ctx: &Ctx, user: &mut Message) {
     }
 }
 
-async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
-    let Draft { text, attachments, sent_id } = message;
+async fn turn(ctx: &Ctx, cue: Cue) -> Result<()> {
+    let (Draft { text, attachments, sent_id }, origin) = match cue {
+        Cue::Message { draft, origin } => (draft, origin),
+        Cue::Turn { by } => {
+            let mut history = own_history(ctx)?;
+            // D'ordinaire, ce que les autres viennent de dire se termine déjà par ces mots (`relay::view`).
+            match history.last_mut().filter(|m| m.role == "user") {
+                None => history.push(Message::user(rounds::opens(ctx, &by))),
+                Some(last) if by == rounds::By::News => last.content.push_str(&format!("\n\n{}", rounds::opens(ctx, &by))),
+                Some(_) => {}
+            }
+            return answer(ctx, &mut history, "").await;
+        }
+    };
     let user = user_message(ctx, text.clone(), attachments, origin).await?;
     say(ctx, &user, sent_id)?;
-    title_session(ctx, &user)?;
-    let mut history = ctx.state.store.history(&ctx.session_id)?;
-    let handoff = handoff_note(&ctx.settings, &history);
-    if let Some(last) = history.last_mut() {
-        if permission_mode(ctx) == "yolo" && !ctx.state.store.is_assistant(&ctx.session_id) {
-            last.content.push_str(AUTONOMOUS_NOTE);
-        }
-        last.content.push_str(&handoff.unwrap_or_default());
+    if user.origin.is_none() {
+        rounds::tell_absent(ctx, &text);
     }
-    main_turn(ctx, &mut history, &text).await
+    title_session(ctx, &user)?;
+    answer(ctx, &mut own_history(ctx)?, &text).await
 }
 
 /// Le message de l'utilisateur tel que le modèle le reçoit : ses pièces jointes, les skills et
@@ -220,7 +281,7 @@ pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<Strin
     // restent. /init aussi, en tête ; un skill du projet nommé « init » passe avant la commande de Willy.
     let mut loaded = Vec::new();
     if origin.is_none() && !assistant {
-        let root = project_root(ctx);
+        let root = own_project_root(ctx);
         let skills = if text.contains('/') { crate::skills::list(&root) } else { Vec::new() };
         let invoked = crate::skills::invoked(&skills, &text);
         if is_init(&text) && !invoked.iter().any(|s| s.name == "init") {
@@ -246,17 +307,18 @@ pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<Strin
     Ok(user)
 }
 
-/// Consigne ajoutée (sans être enregistrée) au premier message que le modèle local reçoit après
-/// un agent CLI : la conversation qui précède n'est pas la sienne, ni ses outils.
-pub(crate) fn handoff_note(settings: &Settings, history: &[Message]) -> Option<String> {
-    // Le dernier message est celui qui vient d'arriver ; celui d'avant dit qui menait jusque-là.
-    let before = history.iter().rev().nth(1)?.agent.as_deref()?;
-    let name = settings.agent(before).map_or(before, |a| a.name.as_str());
-    Some(format!(
-        "\n\n[Willy] Until now this conversation was handled by another agent ({name}), with its own tools. You take \
-         over from here. Use only the tools you have been given, even if earlier messages call others, and read a \
-         file before you edit it."
-    ))
+/// Répond au dernier message de `history`, auquel Willy joint ce que le bot doit savoir de ce tour
+/// (ni enregistré ni affiché). `goal` : la demande de l'utilisateur, pour un plan éventuel.
+async fn answer(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<()> {
+    if let Some(last) = history.last_mut() {
+        if permission_mode(ctx) == "yolo" && ctx.writes && !ctx.state.store.is_assistant(&ctx.session_id) {
+            last.content.push_str(AUTONOMOUS_NOTE);
+        }
+        if let Some(note) = rounds::exhausted(ctx) {
+            last.content.push_str(&format!("\n\n{note}"));
+        }
+    }
+    main_turn(ctx, history, goal).await
 }
 
 /// Le tour de l'agent principal, puis le plan qu'il a éventuellement confié à l'orchestrateur.
@@ -268,6 +330,11 @@ async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<
         return Ok(());
     }
     load_extensions(ctx).await;
+    // Sans clavier : de quoi lire et conseiller, pas de plan à exécuter.
+    if !ctx.writes {
+        agent_loop(ctx, None, history, &reader_specs(ctx), &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Keep).await?;
+        return Ok(());
+    }
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
     let goal = step_loop::request_of_turn(goal, history);
@@ -306,22 +373,26 @@ pub fn files_changed(ctx: &Ctx) -> Vec<String> {
 
 /// Dossier du projet de la session (les serveurs MCP y tournent et ses skills y sont lus, même
 /// pour un worktree).
-fn project_root(ctx: &Ctx) -> PathBuf {
-    ctx.state
-        .store
-        .session(&ctx.session_id)
-        .and_then(|s| ctx.state.store.project(&s.project_id))
-        .map(|p| PathBuf::from(p.path))
-        .unwrap_or_else(|_| ctx.root.clone())
+fn project_root(state: &AppState, session_id: &str) -> Option<PathBuf> {
+    let session = state.store.session(session_id).ok()?;
+    state.store.project(&session.project_id).ok().map(|p| PathBuf::from(p.path))
+}
+
+fn own_project_root(ctx: &Ctx) -> PathBuf {
+    project_root(&ctx.state, &ctx.session_id).unwrap_or_else(|| ctx.root.clone())
 }
 
 /// Au début d'un tour : lance les serveurs MCP du projet et lit ses skills, et retient les deux
 /// pour la session. La boucle d'agent et les sous-agents s'en servent sans relire le disque.
 async fn load_extensions(ctx: &Ctx) {
-    let root = project_root(ctx);
+    let root = own_project_root(ctx);
     let skills = crate::skills::list(&root);
     ctx.state.session(&ctx.session_id, |s| s.skills = skills);
-    let (tools, errors) = ctx.state.mcp.tools_for(&root).await;
+    let (tools, errors) = tokio::select! {
+        started = ctx.state.mcp.tools_for(&root) => started,
+        // Le tour s'arrête à l'appel suivant au modèle.
+        _ = ctx.cancel.cancelled() => return,
+    };
     for e in errors {
         if ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(e.to_string())) {
             ctx.emit(None, AgentEvent::Notice { message: format!("Serveur MCP indisponible : {e}") });
@@ -334,16 +405,25 @@ fn skills(ctx: &Ctx) -> Vec<crate::skills::Skill> {
     ctx.state.session(&ctx.session_id, |s| s.skills.clone())
 }
 
-fn mcp_tools(ctx: &Ctx) -> Vec<crate::mcp::McpTool> {
-    ctx.state.session(&ctx.session_id, |s| s.mcp_tools.clone())
+fn mcp_tools(state: &AppState, session_id: &str) -> Vec<crate::mcp::McpTool> {
+    state.session(session_id, |s| s.mcp_tools.clone())
 }
 
 /// Ajoute ce qui dépend du poste et du projet : les serveurs, le canevas de design, le navigateur intégré s'il y a un
 /// navigateur à piloter, l'outil `skill` s'il y a des skills, et les outils MCP (ou `tool_search`
-/// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur. Les outils MCP sont
-/// les mêmes partout : peu de serveurs les marquent « lecture seule », et ne garder que ceux-là privait
-/// un sous-agent de recherche de presque tous. Ceux qui ne le sont pas demandent l'autorisation comme ailleurs.
-pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+/// s'ils sont nombreux) ; en lecture seule, ni serveurs, ni canevas, ni navigateur, et seulement les outils MCP
+/// sans effet.
+pub(crate) fn with_extensions(ctx: &Ctx, specs: Vec<Value>, read_only: bool) -> Vec<Value> {
+    extended(specs, &skills(ctx), harmless(mcp_tools(&ctx.state, &ctx.session_id), read_only), read_only)
+}
+
+/// Outils MCP de qui ne doit rien changer (un bot sans clavier, `/plan`) : ceux qui se disent sans
+/// effet. Les autres les ont tous.
+fn harmless(tools: Vec<crate::mcp::McpTool>, read_only: bool) -> Vec<crate::mcp::McpTool> {
+    tools.into_iter().filter(|t| !read_only || t.read_only).collect()
+}
+
+fn extended(mut specs: Vec<Value>, skills: &[crate::skills::Skill], mcp: Vec<crate::mcp::McpTool>, read_only: bool) -> Vec<Value> {
     if !read_only {
         specs.extend(crate::servers::specs());
         specs.extend(crate::canvas::specs(crate::browser::available()));
@@ -351,14 +431,24 @@ pub(crate) fn with_extensions(ctx: &Ctx, mut specs: Vec<Value>, read_only: bool)
     if !read_only && crate::browser::available() {
         specs.extend(crate::browser::specs());
     }
-    specs.extend(crate::skills::spec(&skills(ctx)));
-    specs.extend(crate::mcp::specs_for(&mcp_tools(ctx)));
+    specs.extend(crate::skills::spec(skills));
+    specs.extend(crate::mcp::specs_for(&mcp));
+    specs
+}
+
+/// Les outils d'un bot sans clavier : ceux qui ne font que lire, et dans un salon de quoi proposer ou
+/// suivre des sessions.
+fn reader_specs(ctx: &Ctx) -> Vec<Value> {
+    let mut specs = with_extensions(ctx, tools::read_only_specs(), true);
+    if let Some(room) = ctx.state.store.session(&ctx.session_id).ok().filter(|s| s.room) {
+        specs.extend(crate::room::specs(&room, &ctx.bot));
+    }
     specs
 }
 
 /// `/plan` : le modèle explore, écrit un plan, puis l'orchestrateur l'exécute.
 pub async fn run_plan(ctx: Ctx, message: Draft) {
-    in_turn(&ctx, plan(&ctx, message)).await
+    in_reply(&ctx, plan(&ctx, message)).await
 }
 
 async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
@@ -366,10 +456,13 @@ async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
     if ctx.state.store.is_assistant(&ctx.session_id) {
         bail!("/plan sert aux sessions de code, pas à l'Assistant");
     }
+    if main_endpoint(ctx).chat_only {
+        bail!("ce modèle ne sait pas appeler d'outils : il ne peut ni écrire de plan, ni lire les fichiers");
+    }
     let user = Message::user(text.clone());
     say(ctx, &user, message.sent_id)?;
     title_session(ctx, &user)?;
-    let mut history = ctx.state.store.history(&ctx.session_id)?;
+    let mut history = own_history(ctx)?;
     // La consigne de planification n'est pas enregistrée : seul le message de l'utilisateur l'est.
     if let Some(last) = history.last_mut() {
         last.content.push_str(
@@ -420,6 +513,7 @@ async fn name_session(ctx: Ctx, first_message: String) {
         Message::user(tools::clip(&first_message, 2000)),
     ];
     let Ok(c) = llm::complete(&ctx.state.http, &ep, &request, &[], &ctx.cancel, |_| {}).await else { return };
+    ctx.spend(&ep, &c.stats);
     let title: String = c
         .content
         .lines()

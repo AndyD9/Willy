@@ -11,7 +11,7 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
     let all: usize = parts.iter().sum::<usize>().max(1);
     let (total, estimated) = match total {
         Some(t) => (t, false),
-        None => ((all as f64 / 3.5) as u64, true),
+        None => ((all as f64 / compact::CHARS_PER_TOKEN) as u64, true),
     };
     let share = |c: usize| (total as f64 * c as f64 / all as f64).round() as u64;
     ContextUsage {
@@ -28,17 +28,50 @@ pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], 
 
 /// Estimation de l'occupation du contexte d'une session, avant tout appel au modèle.
 pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path, settings: &Settings) -> Result<ContextUsage> {
-    let history = state.store.history(session_id)?;
+    // Celui qui répond par défaut : c'est son modèle que la jauge mesure.
+    let session = state.store.session(session_id)?;
+    let lead = session.lead.clone().unwrap_or_else(|| settings.default_bot().id.clone());
+    let settings = &settings.clone().for_bot(&lead);
+    let history = crate::agents::relay::view(settings, &lead, state.store.history(session_id)?);
     let ep = settings.endpoint(RoleName::Main);
     if state.store.is_assistant(session_id) {
         let (prompt, specs) = (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
         return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
     }
-    let skills = crate::skills::list(root);
-    let mut specs = tools::specs(true);
-    specs.extend(crate::skills::spec(&skills));
-    Ok(context_usage(&system_text(root, &skills, settings, false), &specs, &history, None, ep.budget_window))
+    // Les mêmes outils et skills que le tour (voir `with_extensions`) ; les outils des serveurs MCP
+    // s'ajoutent une fois ces serveurs lancés.
+    let skills = crate::skills::list(&project_root(state, session_id).unwrap_or_else(|| root.to_path_buf()));
+    let specs = match (ep.chat_only, session.room) {
+        (true, _) => vec![],
+        (_, true) => extended(tools::read_only_specs(), &skills, harmless(mcp_tools(state, session_id), true), true)
+            .into_iter()
+            .chain(crate::room::specs(&session, &lead))
+            .collect(),
+        _ => extended(tools::specs(true), &skills, mcp_tools(state, session_id), false),
+    };
+    let mut system = system_text(root, &skills, settings, Who::Bot { id: &lead, writes: !session.room });
+    system.push_str(&super::prompt::others_section(settings, &session, &lead, !session.room));
+    Ok(context_usage(&system, &specs, &history, None, ep.budget_window))
 }
+
+/// La session telle que la lit le bot du tour (voir `relay::view`).
+pub(super) fn own_history(ctx: &Ctx) -> Result<Vec<Message>> {
+    let mut history = crate::agents::relay::view(&ctx.settings, &ctx.bot, ctx.state.store.history(&ctx.session_id)?);
+    // Le superviseur d'un salon parle parfois deux fois de suite, rappelé par ses sessions. Certains modèles
+    // refusent deux réponses sans un message entre elles.
+    if ctx.in_room() {
+        let closed = |m: &Message| m.role == "assistant" && m.tool_calls.is_empty();
+        for i in (1..history.len()).rev() {
+            if closed(&history[i - 1]) && history[i].role == "assistant" {
+                history.insert(i, Message::user(CALLED_BACK.into()));
+            }
+        }
+    }
+    Ok(history)
+}
+
+/// Tient lieu du message qui avait rappelé le superviseur à ce moment-là.
+const CALLED_BACK: &str = "[Willy] You were called back here.";
 
 /// Prépare l'historique pour le modèle et complète les appels d'outils restés sans réponse.
 pub(super) fn prepare_history(history: &[Message]) -> Vec<Message> {
@@ -76,7 +109,7 @@ impl Budget {
         let fixed_chars = system.len() + specs.iter().map(|s| s.to_string().len()).sum::<usize>();
         Budget {
             window: window as f64,
-            ratio: 3.5,
+            ratio: compact::CHARS_PER_TOKEN,
             image_factor: 1.0,
             fixed_chars,
             summaries: 0,
@@ -246,21 +279,16 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
         .collect();
     for m in &messages {
         for t in &m.message.tool_calls {
-            let Ok(args) = serde_json::from_str::<Value>(&t.arguments) else { continue };
-            match t.name.as_str() {
-                "write_file" | "edit_file" => {
-                    if let Some(p) = args["path"].as_str()
-                        && !failed.contains(t.id.as_str())
-                        && !files.iter().any(|f| f == p) {
-                            files.push(p.to_string());
-                        }
-                }
-                "bash" => {
-                    if let Some(c) = args["command"].as_str() {
-                        commands.push(tools::clip(c, 200));
+            let Ok(args) = tools::parse_args(&t.arguments) else { continue };
+            if !failed.contains(t.id.as_str()) {
+                for path in tools::written_paths(&t.name, &args) {
+                    if !files.contains(&path) {
+                        files.push(path);
                     }
                 }
-                _ => {}
+            }
+            if let ("bash", Some(c)) = (t.name.as_str(), args["command"].as_str()) {
+                commands.push(tools::clip(c, 200));
             }
         }
     }
@@ -282,7 +310,8 @@ pub(super) async fn summarize_into(
     ctx.emit(parent, AgentEvent::Compacting);
     let mut ep = ctx.settings.endpoint(RoleName::Summary);
     ep.slot = slot;
-    let summary = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
+    let (summary, stats) = compact::summarize(&ctx.state.http, &ep, &history[..cut], &ctx.cancel).await?;
+    ctx.spend(&ep, &stats);
     let facts = if parent.is_none() { compact::facts_text(&tracked_facts(ctx)) } else { String::new() };
     let until = if parent.is_none() { history[..cut].iter().rev().find_map(|m| m.db_id) } else { None };
     let mut msg = compact::summary_message(&summary, &facts, cut, until);
@@ -295,7 +324,7 @@ pub(super) async fn summarize_into(
 /// `/compact` : résumé demandé par l'utilisateur.
 pub async fn run_compact(ctx: Ctx) {
     let work = async {
-        let mut history = ctx.state.store.history(&ctx.session_id)?;
+        let mut history = own_history(&ctx)?;
         let Some(cut) = compact::cut_point(&history, 2) else { bail!("pas encore assez de messages à résumer") };
         summarize_into(&ctx, None, &mut history, main_endpoint(&ctx).slot, cut).await
     };
@@ -321,19 +350,21 @@ async fn continue_in_new_session(ctx: &Ctx) -> Result<Session> {
     if old.worktree.is_some() {
         bail!("Une session isolée garde sa branche : elle ne se continue pas ailleurs. Résume-la avec /compact.");
     }
-    let history = store.history(&ctx.session_id)?;
+    let history = own_history(ctx)?;
     if history.iter().all(|m| m.is_summary == Some(true)) {
         bail!("rien à reprendre : cette session n'a pas encore de messages");
     }
     ctx.emit(None, AgentEvent::Compacting);
     let mut ep = ctx.settings.endpoint(RoleName::Summary);
     ep.slot = main_endpoint(ctx).slot;
-    let summary = compact::summarize(&ctx.state.http, &ep, &history, &ctx.cancel).await?;
+    let (summary, stats) = compact::summarize(&ctx.state.http, &ep, &history, &ctx.cancel).await?;
+    ctx.spend(&ep, &stats);
     let facts = tracked_facts(ctx);
 
     let next = store.create_session(&old.project_id)?;
     let seed = || -> Result<()> {
         store.add_message(&next.id, None, &compact::handoff_message(&summary, &compact::facts_text(&facts), history.len()))?;
+        store.copy_bots(&old.id, &next.id)?;
         store.set_plan(&next.id, &facts.plan)?;
         store.set_pins(&next.id, &facts.pins)?;
         store.set_carried_files(&next.id, &facts.files_changed)?;

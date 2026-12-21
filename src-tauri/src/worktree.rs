@@ -3,6 +3,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -172,26 +173,38 @@ pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0);
-    let mut files: Vec<FileChange> = Vec::new();
-    for line in git(dir, &["diff", "--name-status", "-M", base])?.lines() {
-        let mut parts = line.split('\t');
-        let st = parts.next().unwrap_or("");
-        let path = parts.next_back().unwrap_or("").to_string();
-        if !path.is_empty() {
-            files.push(FileChange { path, status: st.chars().next().unwrap_or('M').to_string(), added: 0, removed: 0 });
-        }
-    }
-    for line in git(dir, &["diff", "--numstat", "-M", base])?.lines() {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() >= 3 {
-            let path = parts[parts.len() - 1];
-            if let Some(f) = files.iter_mut().find(|f| f.path == path || path.ends_with(&f.path)) {
-                f.added = parts[0].parse().unwrap_or(0);
-                f.removed = parts[1].parse().unwrap_or(0);
+    // `-z` : les noms tels quels, accents et tabulations compris. `--relative` : depuis ce dossier, même
+    // s'il n'est qu'une partie du dépôt, comme le fait `ls-files`.
+    let mut counts = HashMap::new();
+    let numstat = git(dir, &["diff", "--relative", "--numstat", "-M", "-z", base])?;
+    let mut parts = numstat.split('\0');
+    while let Some(line) = parts.next().filter(|l| !l.is_empty()) {
+        let mut fields = line.splitn(3, '\t');
+        let mut count = || fields.next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+        let (added, removed) = (count(), count());
+        // Un fichier renommé : pas de nom sur cette ligne, l'ancien et le nouveau suivent.
+        let path = match fields.next().filter(|p| !p.is_empty()) {
+            Some(path) => path,
+            None => {
+                parts.next();
+                parts.next().unwrap_or_default()
             }
-        }
+        };
+        counts.insert(path, (added, removed));
     }
-    for path in git(dir, &["ls-files", "--others", "--exclude-standard"])?.lines() {
+    let mut files: Vec<FileChange> = Vec::new();
+    let names = git(dir, &["diff", "--relative", "--name-status", "-M", "-z", base])?;
+    let mut parts = names.split('\0');
+    while let Some(status) = parts.next().and_then(|s| s.chars().next()) {
+        // Renommé ou copié : l'ancien nom d'abord.
+        if matches!(status, 'R' | 'C') {
+            parts.next();
+        }
+        let path = parts.next().unwrap_or_default();
+        let (added, removed) = counts.get(path).copied().unwrap_or_default();
+        files.push(FileChange { path: path.to_string(), status: status.to_string(), added, removed });
+    }
+    for path in untracked(dir)?.split_terminator('\0') {
         let lines = std::fs::read_to_string(dir.join(path)).map(|t| t.lines().count() as i64).unwrap_or(0);
         files.push(FileChange { path: path.to_string(), status: "?".into(), added: lines, removed: 0 });
     }
@@ -199,12 +212,19 @@ pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
     Ok(Changes { branch, base: base.chars().take(8).collect(), commits, files })
 }
 
+/// Les fichiers que git ne suit pas encore, séparés par des zéros.
+fn untracked(dir: &Path) -> Result<String> {
+    git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])
+}
+
 /// Diff unifié par rapport à `base`, fichiers non suivis compris.
 pub fn diff(dir: &Path, base: &str) -> Result<String> {
-    let mut out = git(dir, &["diff", "-M", base])?;
-    for path in git(dir, &["ls-files", "--others", "--exclude-standard"])?.lines() {
+    // Les noms des en-têtes sont lus par l'interface : écrits tels quels, pas en codes.
+    const PLAIN: [&str; 2] = ["-c", "core.quotepath=false"];
+    let mut out = git(dir, &[&PLAIN[..], &["diff", "--no-ext-diff", "--relative", "-M", base]].concat())?;
+    for path in untracked(dir)?.split_terminator('\0') {
         // `git diff --no-index` sort avec le code 1 quand il y a des différences : c'est normal.
-        let o = run_git(dir, &["diff", "--no-index", "--", "/dev/null", path])?;
+        let o = run_git(dir, &[&PLAIN[..], &["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", path]].concat())?;
         out.push_str(&String::from_utf8_lossy(&o.stdout));
     }
     Ok(out)
@@ -213,6 +233,38 @@ pub fn diff(dir: &Path, base: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_name_files_as_they_are_from_the_folder_of_the_session() {
+        let repo = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let dir = repo.join("partie");
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        let run = |args: &[&str]| git(&repo, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        let ten = "ligne\n".repeat(10);
+        for (path, text) in [("a.txt", "un\n"), ("sous/a.txt", "un\n"), ("été.txt", "un\n"), ("vieux.txt", ten.as_str())] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        std::fs::write(repo.join("ailleurs.txt"), "un\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "init"]);
+        std::fs::write(dir.join("sous/a.txt"), "un\ndeux\ntrois\n").unwrap();
+        std::fs::write(dir.join("été.txt"), "un\ndeux\n").unwrap();
+        std::fs::write(dir.join("clé neuve.txt"), "neuf\n").unwrap();
+        std::fs::write(repo.join("ailleurs.txt"), "deux\n").unwrap();
+        run(&["mv", "partie/vieux.txt", "partie/neuf.txt"]);
+        std::fs::write(dir.join("neuf.txt"), format!("{ten}de plus\n")).unwrap();
+
+        let files = changes(&dir, "HEAD").unwrap().files;
+        let seen: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.added, f.removed)).collect();
+        assert_eq!(seen, [("clé neuve.txt", "?", 1, 0), ("neuf.txt", "R", 1, 0), ("sous/a.txt", "M", 2, 0), ("été.txt", "M", 1, 0)]);
+        let text = diff(&dir, "HEAD").unwrap();
+        assert!(text.contains("+++ b/été.txt") && text.contains("+++ b/clé neuve.txt") && text.contains("+neuf"), "{text}");
+        assert!(!text.contains("ailleurs") && !text.contains("partie/"), "{text}");
+        std::fs::remove_dir_all(&repo).ok();
+    }
 
     #[test]
     fn worktree_lifecycle_and_changes() {

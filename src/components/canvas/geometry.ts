@@ -20,7 +20,7 @@ export const MAX_ZOOM = 4;
 /** Marge laissée autour des cadres quand on ajuste la vue. */
 const FIT_MARGIN = 48;
 
-export const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
 /** Change le zoom en gardant immobile le point de l'écran (`px`, `py`) : celui sous le curseur. */
 export function zoomAt(view: View, zoom: number, px: number, py: number): View {

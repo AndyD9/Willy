@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Draft } from "../api";
 import type { UserBlock } from "../blocks";
 
@@ -18,7 +18,14 @@ export function useComposer() {
   /** Met ce message dans la zone de saisie, à la place de ce qui s'y trouve. */
   const fill = (text: string, attachments: string[] = []) => setDraft({ text, attachments, nonce: Date.now() });
 
+  const edited = useRef<UserBlock | null>(null);
+  edited.current = editing;
+
+  /** Les fichiers à remettre en état pour ce message, si c'est encore lui qu'on modifie quand la réponse arrive. */
+  const offerRestore = (block: UserBlock, files: string[]) => edited.current === block && setRestorable(files);
+
   function startEditing(block: UserBlock) {
+    edited.current = block;
     fill(block.text, block.attachments);
     setEditing(block);
     setRestore(false);
@@ -41,7 +48,7 @@ export function useComposer() {
     startEditing,
     stopEditing,
     restorable,
-    setRestorable,
+    offerRestore,
     restore,
     setRestore,
   };

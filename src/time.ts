@@ -9,17 +9,6 @@ export function ago(ms: number) {
   return `${Math.floor(s / 86400)} j`;
 }
 
-/** Groupe de la liste des sessions selon le jour de la dernière activité, par rapport à `now`. */
-export function dayGroup(ms: number, now = Date.now()) {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const day = 86400000;
-  if (ms >= start.getTime()) return "Aujourd'hui";
-  if (ms >= start.getTime() - day) return "Hier";
-  if (ms >= start.getTime() - 6 * day) return "Cette semaine";
-  return "Plus ancien";
-}
-
 /** Heure d'une activité du jour (« 14:05 »), sinon son âge (« 3 j »). */
 export function clockOrAgo(ms: number, now = Date.now()) {
   const d = new Date(ms);

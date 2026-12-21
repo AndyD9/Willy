@@ -5,9 +5,11 @@ import type { Compare } from "../hooks/useCompare";
 import type { ComposerState } from "../hooks/useComposer";
 import type { Files } from "../hooks/useFiles";
 import type { Panels } from "../hooks/usePanels";
+import type { Room } from "../hooks/useRoom";
 import type { ReplayState } from "../hooks/useReplay";
 import { lazyNamed } from "../lazy";
-import { chatAgents, type OpenSession } from "../openSession";
+import { aiOf, onlyTalks, readyBots, whereOf } from "../bots";
+import type { OpenSession } from "../openSession";
 import type { Speakers } from "../speaker";
 
 // Chargés à la première utilisation : ils ne pèsent pas sur le démarrage.
@@ -19,13 +21,15 @@ const SummaryDialog = lazyNamed(() => import("./SummaryDialog").then((m) => m.Su
 const DocsDialog = lazyNamed(() => import("./DocsDialog").then((m) => m.DocsDialog));
 const ChangelogDialog = lazyNamed(() => import("./ChangelogDialog").then((m) => m.ChangelogDialog));
 const CompareDialog = lazyNamed(() => import("./CompareDialog").then((m) => m.CompareDialog));
-const EnginesDialog = lazyNamed(() => import("./EnginesDialog").then((m) => m.EnginesDialog));
+const BotsDialog = lazyNamed(() => import("./BotsDialog").then((m) => m.BotsDialog));
+const ProposalDialog = lazyNamed(() => import("./room/ProposalDialog").then((m) => m.ProposalDialog));
 const NewObjective = lazyNamed(() => import("./objectives/NewObjective").then((m) => m.NewObjective));
 
 interface Props {
   open: OpenSession | null;
   settings: Settings | null;
   panels: Panels;
+  room: Room;
   agents: Agents;
   speakers: Speakers;
   compare: Compare;
@@ -35,14 +39,14 @@ interface Props {
   running: Set<string>;
   waiting: Set<string>;
   version: string;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   refreshSessions: (projectId: string) => Promise<void>;
   refreshChanges: (sessionId: string) => void;
 }
 
 /** Les fenêtres posées par-dessus l'app : modifications, éditeur, comparaison, nouvel objectif… */
 export function AppDialogs(p: Props) {
-  const { open, settings, panels, compare, composer, replay, files, selectSession, refreshChanges } = p;
+  const { open, settings, panels, room, compare, composer, replay, files, selectSession, refreshChanges } = p;
   const { dialog, closeDialog } = panels;
   return (
     <>
@@ -88,16 +92,28 @@ export function AppDialogs(p: Props) {
           {dialog === "docs" && settings && <DocsDialog project={open.project} settings={settings} onClose={closeDialog} />}
         </>
       )}
-      {dialog === "engines" && settings && (
-        <EnginesDialog
-          localModel={settings.roles.main.model}
-          agents={chatAgents(p.agents.agents)}
-          chosen={compare.engines}
-          onChoose={(engines) => {
-            compare.setEngines(engines);
+      {dialog === "bots" && settings && (
+        <BotsDialog
+          bots={readyBots(settings, p.agents.agents)}
+          aiOf={(bot) => aiOf(bot, settings, p.agents.agents)}
+          whereOf={(bot) => whereOf(bot, settings)}
+          chosen={compare.bots}
+          onChoose={(bots) => {
+            compare.setBots(bots);
             closeDialog();
           }}
           onClose={closeDialog}
+        />
+      )}
+      {room.edited && (
+        <ProposalDialog
+          key={room.edited.id}
+          proposal={room.edited}
+          bots={readyBots(settings, p.agents.agents)}
+          canWrite={(bot) => !onlyTalks(bot, settings)}
+          launching={room.launching !== null}
+          onLaunch={(plan) => room.edited && room.launch(room.edited, plan)}
+          onClose={() => room.edit(null)}
         />
       )}
       {dialog === "compare" && open && open.batch.length > 1 && (
@@ -106,7 +122,7 @@ export function AppDialogs(p: Props) {
           activeId={open.session.id}
           running={p.running}
           waiting={p.waiting}
-          speakerOf={p.speakers.of}
+          speakerOf={(s) => p.speakers.of(s.lead)}
           onOpen={(s) => {
             closeDialog();
             selectSession(s);

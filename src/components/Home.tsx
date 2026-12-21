@@ -4,8 +4,8 @@ import { formatTokens } from "../appHelpers";
 import { formatWork, since } from "../time";
 import type { ServerStatus } from "../hooks/useServer";
 import { ModeSelect } from "./ModeSelect";
-import { Kbd, MOD } from "./Kbd";
-import { FOLDER_TILES } from "./SessionsColumn";
+import { isMac, Kbd, MOD } from "./Kbd";
+import { FOLDER_TILES } from "./SessionList";
 import { SelectBox } from "./SelectBox";
 import { ArrowRight, Check, Folder, Plus, Refresh, Spinner } from "./icons";
 
@@ -22,8 +22,22 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /** Lance une session dans ce dossier, avec ce mode d'autorisation, et y envoie la demande. */
 type Launch = (projectId: string, text: string, mode: PermissionMode) => Promise<void>;
 
+/** Le bot par défaut, qui mènera la session : son nom, son IA et par où elle passe. */
+export interface Who {
+  name: string;
+  ai: string;
+  where: string;
+}
+
 /** Lancer une session : la demande, le dossier, le mode, et c'est parti. */
-function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { projects: Project[]; initial: string | null; defaultMode: PermissionMode; onLaunch: Launch; onAddProject: () => void }) {
+function Launcher({ projects, initial, defaultMode, who, onLaunch, onAddProject }: {
+  projects: Project[];
+  initial: string | null;
+  defaultMode: PermissionMode;
+  who: Who;
+  onLaunch: Launch;
+  onAddProject: () => void;
+}) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState(defaultMode);
   const [pid, setPid] = useState(initial ?? projects[0]?.id ?? "");
@@ -52,9 +66,9 @@ function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { 
     <section className="card overflow-hidden">
       <div className="p-6 pb-4">
         <h2 className="text-xl font-semibold tracking-tight">Sur quoi on travaille ?</h2>
-        <p className="mt-1 text-sm text-muted">Choisis un dossier, décris la tâche. Willy travaille sur ta machine, avec ton modèle local.</p>
+        <p className="mt-1 text-sm text-muted">Choisis un dossier, décris la tâche. {who.name} s'en charge{who.ai && `, avec ${who.ai} (${who.where})`}.</p>
       </div>
-      {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (arrondi 8 dans 16). */}
+      {/* Bas de la carte, d'un bord à l'autre : les contrôles des coins sont à 8 px (`md` dans `xl`). */}
       <div className="rule-t bg-panel">
         <textarea
           rows={3}
@@ -63,7 +77,7 @@ function Launcher({ projects, initial, defaultMode, onLaunch, onAddProject }: { 
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           aria-label="Demande pour la nouvelle session"
-          placeholder={project ? "Demande quelque chose à Willy…" : "Ajoute d'abord un dossier de travail."}
+          placeholder={project ? `Demande quelque chose à ${who.name}…` : "Ajoute d'abord un dossier de travail."}
           className="block w-full resize-none bg-transparent outline-none focus-visible:outline-none focus-visible:shadow-none px-4 py-3 text-sm placeholder:text-faint"
         />
         <div className="flex items-center gap-2 px-2 pb-2">
@@ -111,6 +125,7 @@ export function Home(p: {
   server: ServerStatus | null;
   /** Mode d'autorisation des nouvelles sessions (celui des réglages). */
   defaultMode: PermissionMode;
+  who: Who;
   onLaunch: Launch;
   onAddProject: () => void;
   onOpenFolder: (projectId: string) => void;
@@ -130,7 +145,7 @@ export function Home(p: {
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="flex flex-wrap items-start gap-6 p-6">
         <div className="flex-[999_1_32rem] min-w-0 flex flex-col gap-6">
-          <Launcher projects={p.projects} initial={p.folder} defaultMode={p.defaultMode} onLaunch={p.onLaunch} onAddProject={p.onAddProject} />
+          <Launcher projects={p.projects} initial={p.folder} defaultMode={p.defaultMode} who={p.who} onLaunch={p.onLaunch} onAddProject={p.onAddProject} />
 
           <section className="flex flex-col gap-3">
             <div className="flex items-center justify-between">
@@ -153,7 +168,7 @@ export function Home(p: {
                       key={proj.id}
                       onClick={() => p.onOpenFolder(proj.id)}
                       title={proj.path}
-                      className="flex flex-col gap-3 p-3 rounded-xl frame bg-panel text-left hover:frame-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
+                      className="flex flex-col gap-3 p-3 rounded-lg frame bg-panel text-left hover:frame-accent-edge hover:shadow-[0_0_0_4px_var(--color-accent-soft)]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className={`tile rounded-sm ${FOLDER_TILES[i % FOLDER_TILES.length]}`}>
@@ -235,7 +250,7 @@ export function Home(p: {
                 <span className="text-sm font-medium">Contexte</span>
                 <span className="text-xl font-semibold tracking-tight">{formatTokens(server.contextWindow)}</span>
               </div>
-              {/* À 8 px des bords : arrondi 8 dans la carte à 16. */}
+              {/* À 8 px des bords : `md` dans la carte `xl`. */}
               <div className="-mx-2 -mb-2 mt-2 flex flex-col gap-2">
                 <button className="btn btn-primary" disabled={server.checking} onClick={p.onTestServer}>
                   {server.checking ? <Spinner /> : server.ok ? <Check /> : <Refresh />}
@@ -247,7 +262,7 @@ export function Home(p: {
               </div>
             </section>
           )}
-          {/* Touches à 12 px du bord droit : arrondi 4 dans la carte à 16. */}
+          {/* Touches à 12 px du bord droit : `sm` dans la carte `xl`. */}
           <section className="card pt-4 pl-4 pr-3 pb-3 flex flex-col gap-2">
             <h2 className="text-base font-semibold mb-1">Raccourcis</h2>
             {[
@@ -256,6 +271,8 @@ export function Home(p: {
               ["Réglages", `${MOD},`],
               ["Modifier le dernier message", "↑"],
               ["Afficher le terminal", "Ctrl+`"],
+              // MOD vaut « Ctrl+ » hors Mac : « Ctrl++ » se lirait mal.
+              ["Agrandir ou réduire", isMac ? "⌘+ ⌘−" : "Ctrl + / −"],
             ].map(([label, key]) => (
               <div key={label} className="flex items-center justify-between h-8 text-sm">
                 <span>{label}</span>

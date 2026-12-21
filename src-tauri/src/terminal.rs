@@ -5,12 +5,14 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 pub struct Terminal {
     /// Relâché sous Windows quand le programme se termine (voir `start`).
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
-    writer: Box<dyn Write + Send>,
+    /// La frappe, écrite par un fil à part : un programme qui ne lit plus son entrée bloquerait sinon
+    /// celui de la fenêtre (gros collage), et avec lui tous les terminaux.
+    input: mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -52,10 +54,20 @@ fn launch_script(unset: &[String], fish: bool) -> String {
     format!("unset {}; exec \"$@\"", unset.join(" "))
 }
 
-/// Le shell de l'utilisateur.
+/// Le shell de l'utilisateur. Sans `SHELL` (certains lanceurs de bureau Linux ne la posent pas),
+/// celui que le système a sûrement : zsh sur macOS, sh ailleurs, où zsh manque souvent.
 #[cfg(not(windows))]
 pub fn user_shell() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+    shell_from(std::env::var_os("SHELL"))
+}
+
+#[cfg(not(windows))]
+fn shell_from(var: Option<std::ffi::OsString>) -> String {
+    match var.map(|v| v.to_string_lossy().into_owned()) {
+        Some(shell) if !shell.is_empty() => shell,
+        _ if cfg!(target_os = "macos") => "/bin/zsh".into(),
+        _ => "/bin/sh".into(),
+    }
 }
 
 /// Options qui font exécuter un script au shell comme le ferait le terminal de l'utilisateur :
@@ -151,7 +163,7 @@ impl Terminals {
         let mut child = pty.slave.spawn_command(cmd)?;
         drop(pty.slave);
         let mut reader = pty.master.try_clone_reader()?;
-        let writer = pty.master.take_writer()?;
+        let mut writer = pty.master.take_writer()?;
         let killer = child.clone_killer();
         let master = Arc::new(Mutex::new(Some(pty.master)));
         // Attend la fin du programme. Sous Windows, la sortie d'un ConPTY ne se ferme qu'avec lui :
@@ -174,16 +186,23 @@ impl Terminals {
             }
             on_exit();
         });
-        self.map.lock().unwrap().insert(id.to_string(), Terminal { master, writer, killer });
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        // S'arrête quand le terminal est fermé, ou quand le programme ne peut plus rien recevoir.
+        std::thread::spawn(move || {
+            for data in typed {
+                if writer.write_all(&data).and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        self.map.lock().unwrap().insert(id.to_string(), Terminal { master, input, killer });
         Ok(())
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<()> {
-        let mut map = self.map.lock().unwrap();
-        let t = map.get_mut(id).ok_or_else(|| anyhow!("terminal fermé"))?;
-        t.writer.write_all(data)?;
-        t.writer.flush()?;
-        Ok(())
+        let map = self.map.lock().unwrap();
+        let t = map.get(id).ok_or_else(|| anyhow!("terminal fermé"))?;
+        t.input.send(data.to_vec()).map_err(|_| anyhow!("terminal fermé"))
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
@@ -209,13 +228,20 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{mpsc, Arc};
     use std::time::Duration;
 
     fn temp_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-term-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::testing::temp_dir()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn without_shell_a_shell_the_system_has() {
+        assert_eq!(shell_from(Some("/usr/bin/fish".into())), "/usr/bin/fish");
+        let default = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
+        assert_eq!(shell_from(None), default);
+        assert_eq!(shell_from(Some("".into())), default);
+        assert!(std::path::Path::new(default).exists());
     }
 
     /// Attend la fin du terminal et renvoie tout ce qu'il a écrit.
@@ -283,6 +309,22 @@ mod tests {
         assert!(text.contains("marqueur.txt"), "sortie : {text}");
         assert!(text.contains("cle=absente gardee=oui arg=deux mots"), "sortie : {text}");
         terms.close(&id);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Un programme qui ne lit pas son entrée ne bloque ni celui qui colle, ni la fermeture.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_large_paste_never_blocks() {
+        let dir = temp_dir();
+        let program = Program { program: "sleep".into(), args: vec!["30".into()], unset: vec![] };
+        let terms = Terminals::default();
+        let id = new_id();
+        terms.open(&id, Spawn { cwd: &dir, cols: 80, rows: 24, program: Some(&program) }, |_| {}, || {}).unwrap();
+        let started = std::time::Instant::now();
+        terms.write(&id, &vec![b'x'; 4 << 20]).unwrap();
+        terms.close(&id);
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         std::fs::remove_dir_all(&dir).ok();
     }
 

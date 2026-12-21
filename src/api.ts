@@ -8,7 +8,10 @@ export interface Server {
   name: string;
   provider: Provider;
   base_url: string;
-  api_key: string;
+  /** Saisie ici, jamais relue : Willy la range dans le trousseau et n'en rend que la référence (`key`). */
+  api_key?: string;
+  /** Où sa clé est rangée ; "" : il n'en a pas. */
+  key: string;
   context_window: number;
   slots: number;
 }
@@ -25,6 +28,10 @@ export interface Role {
   images: "" | "on" | "off";
   /** Le serveur annonce que ce modèle lit les images : lu par Willy, pas un réglage. */
   vision?: boolean | null;
+  /** Ce modèle sait appeler des outils : le serveur le dit, sinon l'essai des réglages (`tryTools`). */
+  tools?: boolean | null;
+  /** Tokens que ce modèle peut écrire dans une réponse : lu par Willy, pas un réglage. */
+  max_output?: number | null;
 }
 
 export type RoleName = "main" | "subagent" | "summary" | "title" | "embed";
@@ -48,11 +55,36 @@ export interface Settings {
   supervise_port: number;
   /** Empêcher le Mac de s'endormir tant que Willy est ouvert. */
   keep_awake: boolean;
-  /** Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main. */
+  /** Agents CLI : les préréglages, puis ceux ajoutés à la main. Un bot peut parler par l'un d'eux. */
   agents: ExternalAgent[];
+  bots: Bot[];
+  /** Réponses que les bots peuvent se demander entre eux après un message. */
+  bot_replies: number;
+  /** Superviseur d'un salon : sessions au travail en même temps, et lancements ou relances après un message. */
+  overseer_sessions: number;
+  overseer_launches: number;
+  /** Le bot qui mène les nouvelles sessions (voir `defaultBot`, bots.ts). */
+  default_bot: string;
 }
 
-/** Un agent en ligne de commande qui peut mener une session dans un terminal, à la place du modèle local. */
+/** Une voix nommée, reliée à une IA (voir src-tauri/src/bots.rs). */
+export interface Bot {
+  id: string;
+  name: string;
+  /** Couleur (`data-tint`, index.css) et pictogramme (speaker.tsx), par leur nom. */
+  color: string;
+  icon: string;
+  /** Ce qu'il sait faire et comment il travaille, écrit pour lui. */
+  card: string;
+  engine: BotEngine;
+  /** Retiré : il ne répond plus, mais ses réponses passées gardent son nom et son visage. */
+  retired: boolean;
+}
+
+/** Un modèle (vide : celui de l'agent principal), par la boucle de Willy, ou un agent CLI des réglages. */
+export type BotEngine = ({ kind: "model" } & Role) | { kind: "cli"; agent: string; model: string };
+
+/** Un agent en ligne de commande : un bot parle par lui, ou il mène une session dans son terminal. */
 export interface ExternalAgent {
   id: string;
   name: string;
@@ -64,7 +96,7 @@ export interface ExternalAgent {
   resume_args: string[];
   /** Laisser au CLI les clés d'API de l'environnement (sinon Willy les retire : abonnement, pas API). */
   keep_api_keys: boolean;
-  /** Protocole de conversation dans le fil ("claude", "acp"), fixé par Willy ; vide = terminal seulement. */
+  /** Protocole de conversation dans le fil ("claude", "codex", "acp"), fixé par Willy ; vide = terminal seulement. */
   chat: string;
   /** Arguments qui lancent le CLI dans ce protocole, fixés par Willy. */
   chat_args: string[];
@@ -165,6 +197,23 @@ export interface ServerInfo {
   max_context: number | null;
   slots: number | null;
   kind: string | null;
+  /** Ce modèle lit les images, et sait appeler des outils ; null : le serveur n'en dit rien. */
+  vision: boolean | null;
+  tools: boolean | null;
+  /** Tokens qu'il peut écrire dans une réponse, au plus. */
+  max_output: number | null;
+  /** Dollars par million de tokens, si le serveur annonce ses prix. */
+  price: { input: number; output: number } | null;
+}
+
+/** Ce qu'un bot a consommé d'un modèle dans une session, en tokens (`cached` : la part de `read` déjà en cache). */
+export interface Spent {
+  bot: string;
+  server: string;
+  model: string;
+  read: number;
+  cached: number;
+  written: number;
 }
 
 /** Id du projet caché qui porte les conversations de l'Assistant. */
@@ -192,24 +241,61 @@ export interface Session {
   base: string | null;
   /** Mode d'autorisation propre à la session (sinon celui des réglages). */
   permission_mode: PermissionMode | null;
-  /** Agent CLI qui a piloté la session. */
+  /** Qui a piloté la session : un agent CLI, ou le superviseur du salon. */
   supervisor: string | null;
   /** L'utilisateur a repris la main sur la session. */
   supervision_off: boolean;
   /** Temps de travail de l'agent (durée des tours, sans l'attente des autorisations), en ms. */
   work_ms: number;
-  /** Agent CLI qui mène la session dans un terminal ; null = le modèle local. */
+  /** Bot qui répond quand personne n'est cité ; null : un agent CLI mène la session dans son terminal. */
+  lead: string | null;
+  /** Les bots présents, celui qui la mène compris, dans l'ordre de leur arrivée. */
+  bots: string[];
+  /** Agent CLI sans chat qui mène la session dans son terminal, à la place des bots. */
   agent: string | null;
-  /** Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation. */
+  /** Cet agent a déjà été lancé dans la session : le relancer reprend sa conversation. */
   agent_started: boolean;
   /** Lot de la session : les sessions lancées ensemble sur la même demande portent le même. */
   batch: string | null;
   /** Session dont celle-ci est la suite. */
   continued_from: string | null;
+  /** C'est le salon du projet : on y discute avec ses bots, personne n'y modifie de fichier. */
+  room: boolean;
+  /** Dans un salon, le bot qui y lance des sessions sans t'attendre. */
+  overseer: Overseer | null;
+  /** Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé. */
+  asked_in: string | null;
 }
 
-/** Moteur d'une conversation : l'id d'un agent CLI, ou null pour le modèle local. */
-export type Engine = string | null;
+/** Le superviseur d'un salon. */
+export interface Overseer {
+  bot: string;
+  /** Il répond aux demandes d'accord de ses sessions à la place de l'utilisateur. */
+  answers: boolean;
+}
+
+/** Une session à lancer : ce qu'il faut faire, le bot qui écrit, ceux qui relisent ensuite. */
+export interface SessionPlan {
+  title: string;
+  task: string;
+  lead: string;
+  reviewers: string[];
+}
+
+/** Une session qu'un bot propose dans le salon. */
+export interface Proposal extends SessionPlan {
+  id: string;
+  room: string;
+  /** Le bot qui la propose. */
+  bot: string;
+  state: "open" | "launched" | "ignored";
+  /** La session lancée ; null avant, et une fois supprimée. */
+  session: string | null;
+  /** Comment elle a fini la dernière fois ; null tant qu'elle n'a pas fini. */
+  outcome: Outcome | null;
+  /** Fichiers modifiés à ce moment-là, si le projet est sous git. */
+  files: number | null;
+}
 
 /** Fichier ouvert dans l'éditeur. */
 export interface OpenedFile {
@@ -250,8 +336,10 @@ export interface Message {
   is_summary?: boolean;
   /** Message du superviseur (nom de l'agent CLI). */
   origin?: string;
-  /** Agent CLI qui menait la session à ce moment-là ; absent pour le modèle local. */
-  agent?: string;
+  /** Bot qui l'a écrit ; absent pour l'utilisateur. */
+  bot?: string;
+  /** Dans le salon, des nouvelles de la session lancée depuis cette proposition (voir `Block`, « report »). */
+  report?: string;
 }
 
 export interface StoredMessage {
@@ -339,11 +427,15 @@ export interface SessionData {
   /** Fichiers modifiés dans la session dont celle-ci est la suite. */
   carried_files: string[];
   running: boolean;
+  /** Le bot dont c'est le tour. */
+  bot: string | null;
   instructions: Instructions;
   usage: ContextUsage | null;
+  /** Tokens consommés, bot par bot. */
+  spent: Spent[];
   supervision: Supervision | null;
-  /** Moteur actuel de la session : un agent CLI, ou le modèle local (null). */
-  agent: string | null;
+  /** Les sessions proposées, dans le salon. */
+  proposals: Proposal[];
 }
 
 /** Agent CLI qui pilote une session ; `active` = false quand l'utilisateur a repris la main. */
@@ -377,6 +469,8 @@ export interface ContextUsage {
 
 export type AgentEvent =
   | { type: "turn_start" }
+  /** Les bots qui répondront après celui-ci, et combien de réponses ils se sont demandées (au plus `max`). */
+  | { type: "round"; queue: string[]; used: number; max: number }
   | { type: "text_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
   | { type: "clear_text" }
@@ -393,9 +487,14 @@ export type AgentEvent =
   | { type: "user_message"; text: string; attachments?: string[]; images?: string[]; origin?: string; sent_id?: string }
   | { type: "queued"; message: Draft | null }
   | { type: "supervision"; by: string; active: boolean }
+  /** Une session proposée dans le salon est nouvelle, ou a changé. */
+  | { type: "proposal"; proposal: Proposal }
+  /** Des nouvelles de la session lancée depuis cette proposition. */
+  | { type: "report"; proposal: string; text: string }
   | { type: "plan"; items: TodoItem[] }
   | { type: "usage"; usage: ContextUsage }
   | { type: "stats"; stats: Stats }
+  | { type: "spent"; spent: Spent[] }
   | { type: "prompt_progress"; processed: number; total: number; cache: number }
   | { type: "title"; title: string }
   | { type: "compacting" }
@@ -411,6 +510,8 @@ export type Outcome = "done" | "failed" | "stopped";
 export interface AgentEnvelope {
   session_id: string;
   parent: string | null;
+  /** Bot dont c'est le tour ; absent hors d'un tour. */
+  bot?: string;
   event: AgentEvent;
 }
 
@@ -483,7 +584,8 @@ export interface CanvasFrame {
 export interface CanvasOverview {
   /** Les cadres de la session sont servis à `<base_url>/<canevas>/<cadre>.html`. */
   base_url: string;
-  canvases: { name: string; frames: CanvasFrame[] }[];
+  /** `error` : sa description ne se lit pas, ses cadres manquent. */
+  canvases: { name: string; frames: CanvasFrame[]; error: string | null }[];
 }
 
 export const api = {
@@ -492,27 +594,41 @@ export const api = {
   listModels: (server: Server) => call<string[]>("list_models", { server }),
   /** `model` : le modèle dont on veut le contexte (LM Studio, Ollama) ; sans lui, le modèle chargé. */
   serverInfo: (server: Server, model?: string) => call<ServerInfo>("server_info", { server, model }),
+  /** Pose une vraie question à ce modèle, pour savoir s'il appelle des outils. */
+  tryTools: (server: Server, model: string) => call<boolean>("try_tools", { server, model }),
   listProjects: () => call<Project[]>("list_projects"),
   /** Projet caché des conversations de l'Assistant, créé au premier appel. */
   assistantProject: () => call<Project>("assistant_project"),
   addProject: (path: string) => call<Project>("add_project", { path }),
   removeProject: (id: string) => call<void>("remove_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
-  /** `agent` : la session est menée par cet agent CLI au lieu du modèle local. */
-  createSession: (projectId: string, isolated: boolean, agent: string | null = null) =>
-    call<Session>("create_session", { projectId, isolated, agent }),
+  /** `bot` : la session est menée par ce bot au lieu du bot par défaut. */
+  createSession: (projectId: string, isolated: boolean, bot: string | null = null) =>
+    call<Session>("create_session", { projectId, isolated, bot }),
+  /** Le salon du projet, créé à sa première ouverture avec tous les bots prêts à répondre. */
+  openRoom: (projectId: string) => call<Session>("open_room", { projectId }),
+  /** Lance la session proposée ; `plan` : telle qu'on l'a retouchée. */
+  launchProposal: (id: string, plan: SessionPlan | null) => call<Session>("launch_proposal", { id, plan }),
+  ignoreProposal: (id: string) => call<Proposal>("ignore_proposal", { id }),
+  /** Nomme le superviseur du salon ; null : plus aucun. Ses sessions en cours ne sont plus pilotées. */
+  setOverseer: (roomId: string, overseer: Overseer | null) => call<Session>("set_overseer", { roomId, overseer }),
   listAgents: () => call<AgentInfo[]>("list_agents"),
-  /**
-   * Change le moteur d'une session : un agent CLI (conversation vide, ou dont il a échangé le
-   * dernier message), ou le modèle local (null), qui reprend la conversation où elle en est.
-   */
-  setSessionAgent: (id: string, agent: string | null) => call<Session>("set_session_agent", { id, agent }),
+  /** Ce bot mène désormais la session, entre deux tours ; il y entre s'il n'y était pas. */
+  setSessionLead: (id: string, bot: string) => call<Session>("set_session_lead", { id, bot }),
+  /** Ce bot entre dans la session (même pendant un tour) ; il la quitte, entre deux tours. */
+  inviteBot: (id: string, bot: string) => call<Session>("invite_bot", { id, bot }),
+  dismissBot: (id: string, bot: string) => call<Session>("dismiss_bot", { id, bot }),
+  /** Confie une session encore vide à un agent CLI qui n'a que son terminal. */
+  setSessionAgent: (id: string, agent: string) => call<Session>("set_session_agent", { id, agent }),
   /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */
   agentAttach: (sessionId: string) =>
     call<{ id: string; replay: string; status: AgentStatus } | null>("agent_attach", { sessionId }),
-  /** Lance le CLI de la session (`resume` : reprendre sa conversation) et renvoie l'id de son terminal. */
-  agentOpen: (sessionId: string, cols: number, rows: number, resume: boolean) =>
-    call<string>("agent_open", { sessionId, cols, rows, resume }),
+  /**
+   * Lance le CLI de ce bot (ou l'agent en terminal de la session : null) et renvoie l'id de son
+   * terminal. `resume` : reprendre sa conversation.
+   */
+  agentOpen: (sessionId: string, bot: string | null, cols: number, rows: number, resume: boolean) =>
+    call<string>("agent_open", { sessionId, bot, cols, rows, resume }),
   /** Arrête le CLI qui tourne dans le terminal de la session. */
   agentClose: (sessionId: string) => call<void>("agent_close", { sessionId }),
   compactSession: (sessionId: string) => call<void>("compact_session", { sessionId }),
@@ -543,9 +659,9 @@ export const api = {
     call<string>("skill_import", { projectId, global, path }),
   skillRemove: (projectId: string | null, dir: string) => call<void>("skill_remove", { projectId, dir }),
   sessionChanges: (id: string) => call<Changes | null>("session_changes", { id }),
-  /** Lance la même demande sur plusieurs moteurs, une session isolée par moteur. */
-  launchBatch: (projectId: string, engines: Engine[], message: Draft) =>
-    call<Session[]>("launch_batch", { projectId, engines, message }),
+  /** Lance la même demande chez plusieurs bots, une session isolée par bot. */
+  launchBatch: (projectId: string, bots: string[], message: Draft) =>
+    call<Session[]>("launch_batch", { projectId, bots, message }),
   /** Fusionne la branche d'une session isolée dans la branche courante du projet. */
   keepSession: (id: string) => call<Kept>("keep_session", { id }),
   sessionDiff: (id: string) => call<string>("session_diff", { id }),

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { ASSISTANT_PROJECT, type Project, type Session, type Space } from "../api";
-import type { SessionFilter } from "../components/SessionsColumn";
 import type { SettingsTab } from "../components/SettingsPage";
 
 /** Clé du stockage local qui garde la partie affichée. */
@@ -13,8 +12,9 @@ interface Options {
   sessions: Record<string, Session[]>;
   active: Session | null;
   setActive: (s: Session | null) => void;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<boolean>;
   newSession: (projectId: string) => Promise<Session | undefined>;
+  roomOf: (projectId: string) => Promise<Session | undefined>;
   addProject: () => Promise<void>;
   /** La machine de l'Assistant peut tourner ici ; inconnu tant que le cœur n'a pas répondu. */
   assistantSupported: boolean | undefined;
@@ -23,15 +23,16 @@ interface Options {
 export type Navigation = ReturnType<typeof useNavigation>;
 
 /** Où l'on est : accueil, sessions ou réglages, dans la partie Code ou Assistant, sur quel dossier. */
-export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, addProject, assistantSupported }: Options) {
+export function useNavigation({ projects, sessions, active, setActive, selectSession, newSession, roomOf, addProject, assistantSupported }: Options) {
   /** La page des réglages est affichée à la place de la session. */
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
   /** L'accueil est affiché par-dessus la page Sessions (qui reste montée dessous). */
   const [home, setHome] = useState(true);
-  /** Dossier du filtre « Ce dossier » de la liste des sessions. */
-  const [folder, setFolder] = useState<string | null>(null);
-  const [filter, setFilter] = useState<SessionFilter>("all");
+  /** Dossier des prochaines sessions : celui de la dernière ouverte. */
+  const [lastFolder, setFolder] = useState<string | null>(null);
+  // Un dossier retiré de Willy n'en reçoit plus.
+  const folder = projects.some((p) => p.id === lastFolder) ? lastFolder : null;
   /** Partie affichée (Assistant ou Code), gardée d'un lancement à l'autre. */
   // Code par défaut : c'est la partie que connaissent ceux qui avaient Willy avant l'Assistant.
   const [space, setSpaceState] = useState<Space>(() => (localStorage.getItem(SPACE_KEY) === "assistant" ? "assistant" : "code"));
@@ -58,8 +59,12 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
     newSession(ASSISTANT_PROJECT);
   }
 
+  /** Dans l'Assistant, on commence une conversation ; partout ailleurs, accueil compris, une session. */
+  const chatting = space === "assistant" && !home && !showSettings;
+
   function openNewSession() {
-    if (space === "assistant") return newChat();
+    setShowSettings(false);
+    if (chatting) return newChat();
     const open = active?.project_id === ASSISTANT_PROJECT ? null : active?.project_id;
     const pid = folder ?? open ?? projects[0]?.id;
     if (pid) newSession(pid);
@@ -69,8 +74,12 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
   /** Ouvre une session depuis une liste, en quittant l'accueil (même si c'est déjà la session ouverte). */
   async function openSession(s: Session) {
     setShowSettings(false);
-    await selectSession(s);
-    setHome(false);
+    if (await selectSession(s)) setHome(false);
+  }
+
+  async function openRoom(projectId: string) {
+    const room = await roomOf(projectId);
+    if (room) await openSession(room);
   }
 
   /** Ouvre la conversation d'un objectif de l'Assistant. */
@@ -79,14 +88,21 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
     if (s) selectSession(s);
   }
 
-  /** Page Sessions, dans la partie donnée, filtrée sur un dossier ou non. */
-  function showSessions(next: Space, onFolder: string | null = null) {
+  /** L'Assistant, sur la dernière conversation qu'on y avait ouverte. */
+  function openAssistant() {
     setShowSettings(false);
-    if (next !== space) switchSpace(next);
-    if (next === "code") {
-      if (onFolder) setFolder(onFolder);
-      setFilter(onFolder ? "folder" : "all");
-    }
+    switchSpace("assistant");
+    setHome(false);
+  }
+
+  /** Un dossier, sur sa session la plus récente ; sans session, sur de quoi en commencer une. */
+  function openFolder(projectId: string) {
+    const [last] = (sessions[projectId] ?? []).filter((s) => !s.room).sort((a, b) => b.updated_at - a.updated_at);
+    if (last) return openSession(last);
+    setShowSettings(false);
+    setSpace("code");
+    setFolder(projectId);
+    setActive(null);
     setHome(false);
   }
 
@@ -126,13 +142,15 @@ export function useNavigation({ projects, sessions, active, setActive, selectSes
       setHome(true);
     },
     space,
+    chatting,
     folder,
-    filter,
     folderName: projects.find((p) => p.id === folder)?.name,
-    showSessions,
+    openAssistant,
+    openFolder,
     newChat,
     openNewSession,
     openSession,
+    openRoom,
     openObjective,
   };
 }

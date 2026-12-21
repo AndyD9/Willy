@@ -18,9 +18,6 @@ export function useAgents({ activeRef, setUnread }: Options) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [status, setStatus] = useState<Record<string, AgentStatus>>({});
   const statusRef = useRef(status);
-  /** Pour les écouteurs d'événements, qui ne sont pas réinstallés à chaque rendu. */
-  const agentsRef = useRef(agents);
-  agentsRef.current = agents;
 
   const loadAgents = useCallback(async () => {
     setAgents(await api.listAgents().catch(() => []));
@@ -36,5 +33,5 @@ export function useAgents({ activeRef, setUnread }: Options) {
     });
   }, [activeRef, setUnread]);
 
-  return { agents, agentsRef, installed: agents.filter((a) => a.found), status, loadAgents };
+  return { agents, status, loadAgents };
 }

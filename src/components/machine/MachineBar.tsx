@@ -102,7 +102,15 @@ export function MachineBar({ status: s, stats, onOpenSettings }: { status: Machi
  *  main ». Fermer la fenêtre de l'écran rend aussi la main, sans message. */
 export function HandBack() {
   const [note, setNote] = useState("");
-  const give = () => machineApi.giveBack(note).then(() => setNote(""));
+  const [failed, setFailed] = useState<string | null>(null);
+  const give = () =>
+    machineApi.giveBack(note).then(
+      () => {
+        setNote("");
+        setFailed(null);
+      },
+      (e) => setFailed(String(e)),
+    );
   return (
     <form
       className="shrink-0 flex items-center gap-3 px-4 py-2 rule-b bg-accent/10"
@@ -119,6 +127,7 @@ export function HandBack() {
         placeholder="Ce que tu as fait, pour Willy (facultatif)"
         aria-label="Ce que tu as fait, pour Willy"
       />
+      {failed && <span className="text-xs text-bad">{failed}</span>}
       <button type="submit" className="btn btn-sm btn-primary shrink-0">
         Rendre la main
       </button>

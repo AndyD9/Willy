@@ -25,11 +25,12 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   const [hits, setHits] = useState<DocHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const refresh = () => api.indexStatus(project.id).then(setStatus);
+  const fail = (e: unknown) => setError(String(e));
+  const refresh = () => api.indexStatus(project.id).then(setStatus, fail);
 
   useEffect(() => {
     refresh();
-    api.indexRunning(project.id).then(setRunning);
+    api.indexRunning(project.id).then(setRunning, fail);
     const stop = follow<IndexProgress>("index", (payload) => {
       if (payload.project_id !== project.id) return;
       if (payload.phase === "done") {
@@ -64,16 +65,20 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
   async function addSource(directory: boolean) {
     const picked = await open({ directory, multiple: false });
     if (!picked || Array.isArray(picked)) return;
-    await api.addDocSource(project.id, picked);
+    await changeSources(api.addDocSource(project.id, picked));
+  }
+
+  async function changeSources(change: Promise<void>) {
+    try {
+      await change;
+    } catch (e) {
+      return fail(e);
+    }
     await refresh();
     reindex();
   }
 
-  async function removeSource(path: string) {
-    await api.removeDocSource(project.id, path);
-    await refresh();
-    reindex();
-  }
+  const removeSource = (path: string) => changeSources(api.removeDocSource(project.id, path));
 
   async function search() {
     if (!query.trim()) return;
@@ -91,7 +96,7 @@ export function DocsDialog({ project, settings, onClose }: { project: Project; s
 
   return (
     <Dialog title={`Documents de ${project.name}`} icon={<Book />} onClose={onClose}>
-        {/* Marge de 8 : les contrôles et blocs arrondis à 8 tiennent dans le dialogue à 16 ; le texte a 8 de plus. */}
+        {/* Marge de 8 : les contrôles et blocs arrondis `md` tiennent dans le dialogue `xl` ; le texte a 8 de plus. */}
         <div className="p-2 space-y-6 overflow-y-auto">
           <p className="px-2 pt-2 text-xs text-muted leading-5">
             Willy indexe les fichiers texte, PDF et DOCX de ce dossier et des sources ajoutées. L'agent y cherche avec

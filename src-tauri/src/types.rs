@@ -9,7 +9,11 @@ pub struct Server {
     /// "ollama" (API native, permet de fixer num_ctx) ou "openai" (llama.cpp, LM Studio, vLLM…)
     pub provider: String,
     pub base_url: String,
+    /// Sa clé, remplie en lisant les réglages (voir `store/keys.rs`) : ni enregistrée avec eux, ni montrée.
+    #[serde(skip_serializing)]
     pub api_key: String,
+    /// Où sa clé est rangée (`secrets.rs`) ; vide = il n'en a pas.
+    pub key: String,
     /// Contexte disponible par requête (llama.cpp : par slot).
     pub context_window: u32,
     /// Requêtes traitées en parallèle (llama.cpp : --parallel).
@@ -24,6 +28,7 @@ impl Default for Server {
             provider: "ollama".into(),
             base_url: "http://localhost:11434".into(),
             api_key: String::new(),
+            key: String::new(),
             context_window: 16384,
             slots: 1,
         }
@@ -31,7 +36,7 @@ impl Default for Server {
 }
 
 /// Le modèle et les options d'un rôle (agent principal, sous-agent, résumé…).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Role {
     /// Identifiant du serveur ; vide = celui de l'agent principal.
@@ -51,6 +56,13 @@ pub struct Role {
     /// Le serveur annonce que ce modèle lit les images. Lu avant chaque tour, pas un réglage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Ce modèle sait-il appeler des outils ? Lu avant chaque tour ; si le serveur n'en dit rien, la
+    /// réponse de l'essai des réglages (`llm::try_tools`). Non : le bot discute, sans lire les fichiers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    /// Tokens que ce modèle peut écrire dans une réponse. Lu avant chaque tour, pas un réglage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -63,7 +75,7 @@ pub struct Roles {
     pub embed: Role,
 }
 
-/// Un agent en ligne de commande (Claude Code, Codex, Gemini CLI…) qui peut mener une session à
+/// Un agent en ligne de commande (Claude Code, Codex…) qui peut mener une session à
 /// la place de la boucle de Willy, dans un terminal. Voir `agents.rs`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,11 +93,11 @@ pub struct ExternalAgent {
     /// pour que le CLI passe par l'abonnement de l'utilisateur et pas par l'API.
     pub keep_api_keys: bool,
     /// Protocole par lequel Willy converse avec le CLI sans terminal, dans le fil de la session :
-    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`) ou "acp" (Agent Client
-    /// Protocol, voir `agents/acp.rs`). Vide = terminal seulement.
+    /// "claude" (sortie JSON de Claude Code, voir `agents/chat.rs`), "codex" (voir `agents/codex.rs`) ou
+    /// "acp" (Agent Client Protocol, voir `agents/acp.rs`). Vide = terminal seulement.
     pub chat: String,
     /// Arguments qui lancent le CLI dans ce protocole, quand ce ne sont pas ceux du terminal
-    /// (`--acp` pour Gemini CLI).
+    /// (`app-server` pour Codex).
     pub chat_args: Vec<String>,
 }
 
@@ -116,8 +128,18 @@ pub struct Settings {
     /// Serveur MCP local qui laisse un agent CLI piloter Willy (voir `supervise/`).
     pub supervise_enabled: bool,
     pub supervise_port: u16,
-    /// Agents CLI proposés comme moteur d'une session : les préréglages, puis ceux ajoutés à la main.
+    /// Agents CLI : les préréglages, puis ceux ajoutés à la main.
     pub agents: Vec<ExternalAgent>,
+    /// Les bots : les préréglages, puis ceux de l'utilisateur (voir `bots.rs`).
+    pub bots: Vec<crate::bots::Bot>,
+    /// Celui qui mène les nouvelles sessions (voir `Settings::default_bot`).
+    pub default_bot: String,
+    /// Réponses que les bots peuvent se demander entre eux après un message (voir `rounds.rs`).
+    pub bot_replies: u32,
+    /// Sessions que le superviseur d'un salon fait travailler en même temps, et celles qu'il lance ou
+    /// relance après un message de l'utilisateur (voir `room/overseer.rs`).
+    pub overseer_sessions: u32,
+    pub overseer_launches: u32,
     /// Empêcher le Mac de s'endormir tant que Willy est ouvert (voir `awake.rs`).
     pub keep_awake: bool,
 }
@@ -137,6 +159,11 @@ impl Default for Settings {
             supervise_enabled: false,
             supervise_port: crate::app_id::DEFAULT_SUPERVISE_PORT,
             agents: crate::agents::presets(),
+            bots: crate::bots::presets(),
+            default_bot: crate::bots::ZABRICO.into(),
+            bot_replies: crate::rounds::DEFAULT_REPLIES,
+            overseer_sessions: crate::room::overseer::DEFAULT_SESSIONS,
+            overseer_launches: crate::room::overseer::DEFAULT_LAUNCHES,
             keep_awake: false,
         }
     }
@@ -166,6 +193,8 @@ pub const AGENT_MAX_TOKENS: u32 = 32768;
 /// Tout ce qu'il faut pour appeler un modèle dans un rôle donné.
 #[derive(Clone, Debug, Default)]
 pub struct Endpoint {
+    /// Id du serveur dans les réglages : c'est à lui que les tokens sont comptés.
+    pub server: String,
     pub provider: String,
     pub base_url: String,
     pub api_key: String,
@@ -183,13 +212,39 @@ pub struct Endpoint {
     pub slot: Option<u32>,
     /// Le modèle reçoit les images des outils (réglage du rôle, sinon ce que le serveur annonce).
     pub vision: bool,
+    /// Le modèle ne sait pas appeler d'outils : il ne reçoit pas leurs définitions.
+    pub chat_only: bool,
 }
 
 impl Settings {
+    /// Ce qui se lit encore de réglages refusés en bloc : un bot ou un serveur abîmé, ou écrit par une
+    /// version plus récente, n'emporte pas les autres avec lui.
+    fn salvage(v: serde_json::Value) -> Settings {
+        let reads = |key: &str, value: &serde_json::Value| serde_json::from_value::<Settings>(serde_json::json!({ key: value })).is_ok();
+        let mut kept = serde_json::Map::new();
+        for (key, mut value) in v.as_object().cloned().into_iter().flatten() {
+            if let Some(list) = value.as_array_mut() {
+                list.retain(|one| reads(&key, &serde_json::json!([one])));
+                if list.is_empty() {
+                    continue;
+                }
+            }
+            if reads(&key, &value) {
+                kept.insert(key, value);
+            }
+        }
+        serde_json::from_value(kept.into()).unwrap_or_default()
+    }
+
+    /// Les réglages enregistrés se lisent-ils en entier ? Sinon `from_json` en perd une partie.
+    pub fn reads_whole(v: &serde_json::Value) -> bool {
+        v.get("servers").is_none() || serde_json::from_value::<Settings>(v.clone()).is_ok()
+    }
+
     /// Lit les réglages enregistrés, y compris l'ancien format à un seul serveur.
     pub fn from_json(v: serde_json::Value) -> Settings {
         if v.get("servers").is_some() {
-            let mut s: Settings = serde_json::from_value(v).unwrap_or_default();
+            let mut s: Settings = serde_json::from_value(v.clone()).unwrap_or_else(|_| Settings::salvage(v));
             // Un préréglage apparu dans une version plus récente rejoint la liste enregistrée.
             for preset in crate::agents::presets() {
                 match s.agents.iter_mut().find(|a| a.id == preset.id) {
@@ -201,6 +256,7 @@ impl Settings {
                     None => s.agents.push(preset),
                 }
             }
+            crate::bots::complete(&mut s.bots);
             return s;
         }
         let str_of = |k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -293,16 +349,23 @@ impl Settings {
     }
 
     /// Reprend de `live` ce qui a été lu sur les serveurs (contexte, slots, contexte par rôle),
-    /// sans toucher aux autres réglages.
-    pub fn take_detected(&mut self, live: &Settings) {
+    /// sans toucher aux autres réglages. `bot` : celui du tour, dont le modèle tenait le rôle
+    /// principal (voir `for_bot`).
+    pub fn take_detected(&mut self, live: &Settings, bot: &str) {
         for from in &live.servers {
             if let Some(to) = self.servers.iter_mut().find(|x| x.id == from.id) {
                 (to.context_window, to.slots) = (from.context_window, from.slots);
             }
         }
         for role in RoleName::AGENTS {
-            self.role_mut(role).context_window = live.role(role).context_window;
-            self.role_mut(role).vision = live.role(role).vision;
+            let read = live.role(role).clone();
+            let own = role == RoleName::Main && self.bot_role_mut(bot).is_some();
+            let to = if own { self.bot_role_mut(bot) } else { Some(self.role_mut(role)) };
+            if let Some(to) = to {
+                (to.context_window, to.vision, to.max_output) = (read.context_window, read.vision, read.max_output);
+                // Un autre modèle a pu être choisi pendant le tour : la réponse n'est pas pour lui.
+                to.tools = if to.model == read.model { read.tools } else { to.tools };
+            }
         }
     }
 
@@ -320,13 +383,18 @@ impl Settings {
     /// Le modèle d'un rôle reçoit les images. Un rôle sans modèle suit l'agent principal, dont
     /// il prend le modèle.
     pub fn sees_images(&self, role: RoleName) -> bool {
-        let own = self.role(role);
-        let r = if own.model.trim().is_empty() { &self.roles.main } else { own };
+        let r = self.model_role(role);
         match r.images.as_str() {
             "on" => true,
             "off" => false,
             _ => r.vision.unwrap_or(false),
         }
+    }
+
+    /// Le rôle qui dit tout du modèle de celui-ci : l'agent principal s'il n'a pas le sien.
+    fn model_role(&self, role: RoleName) -> &Role {
+        let own = self.role(role);
+        if own.model.trim().is_empty() { &self.roles.main } else { own }
     }
 
     /// Le serveur, le modèle et les options d'un rôle. Un rôle sans modèle reprend l'agent
@@ -343,7 +411,16 @@ impl Settings {
             _ if utility => Some(false),
             _ => None,
         };
+        let told = self.model_role(role);
+        let max_tokens = r.max_tokens.or(match role {
+            RoleName::Summary => Some(2000),
+            RoleName::Title => Some(40),
+            RoleName::Embed => None,
+            // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
+            RoleName::Main | RoleName::Subagent => Some(AGENT_MAX_TOKENS),
+        });
         Endpoint {
+            server: server.id,
             provider: server.provider,
             base_url: server.base_url,
             api_key: server.api_key,
@@ -352,16 +429,12 @@ impl Settings {
             budget_window: self.budget_window(window),
             slots: server.slots.max(1),
             temperature: r.temperature.or(if utility { Some(0.2) } else { None }),
-            max_tokens: r.max_tokens.or(match role {
-                RoleName::Summary => Some(2000),
-                RoleName::Title => Some(40),
-                RoleName::Embed => None,
-                // Agents : filet de sécurité si le modèle part en boucle sans que Willy le voie.
-                RoleName::Main | RoleName::Subagent => Some(AGENT_MAX_TOKENS),
-            }),
+            // Un fournisseur en ligne refuse une réponse plus longue que ce que le modèle sait écrire.
+            max_tokens: max_tokens.map(|asked| told.max_output.map_or(asked, |most| asked.min(most))),
             thinking,
             slot: None,
             vision: self.sees_images(role),
+            chat_only: told.tools == Some(false),
         }
     }
 }
@@ -414,14 +487,16 @@ pub struct Message {
     /// Id du dernier message couvert par le résumé (agent principal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_until: Option<i64>,
-    /// Message écrit par le superviseur (nom de l'agent CLI qui pilote la session), pas par
-    /// l'utilisateur.
+    /// Message écrit par le superviseur de ce nom (voir `Session::supervisor`), pas par l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    /// Agent CLI qui menait la session quand ce message a été échangé (son id) ; absent pour le
-    /// modèle local. Sert à dire qui a répondu, et à savoir où le moteur a changé.
+    /// Le bot qui a écrit cette réponse (ou lancé cet outil). Absent des messages de l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    pub bot: Option<String>,
+    /// Dans un salon, ce message donne des nouvelles de la session lancée par cette proposition (voir
+    /// `room.rs`) : Willy l'a écrit, pas l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
     /// Id de la ligne en base (non enregistré dans le JSON).
     #[serde(skip)]
     pub db_id: Option<i64>,
@@ -448,9 +523,14 @@ impl Message {
     pub fn supervisor(content: String, origin: &str) -> Self {
         Self { role: "user".into(), content, origin: Some(origin.into()), ..Default::default() }
     }
+    /// Écrit par l'utilisateur, ou par un superviseur à sa place.
+    pub fn is_from_user(&self) -> bool {
+        self.role == "user" && self.is_summary != Some(true) && self.report.is_none()
+    }
     /// Texte réellement envoyé au modèle.
     pub fn wire_content(&self) -> String {
         let content = match &self.origin {
+            _ if self.report.is_some() => format!("{REPORT_TAG}\n{}", self.content),
             Some(_) => format!("{SUPERVISOR_TAG} {}", self.content),
             None => self.content.clone(),
         };
@@ -460,6 +540,9 @@ impl Message {
         }
     }
 }
+
+/// En tête des nouvelles d'une session, dans le salon qui l'a lancée.
+pub const REPORT_TAG: &str = "[Willy] News of a session started from this room:";
 
 /// Marque des messages du superviseur dans ce que lit le modèle local.
 pub const SUPERVISOR_TAG: &str = "[Supervisor]";
@@ -489,7 +572,8 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub created_at: i64,
-    /// Le dossier est un dépôt git (sessions isolées possibles).
+    /// Le dossier est la racine d'un dépôt git (sessions isolées possibles). Pas un de ses sous-dossiers : la
+    /// copie d'une session est celle du dépôt entier, elle n'y travaillerait pas au bon endroit.
     pub is_git: bool,
 }
 
@@ -507,22 +591,42 @@ pub struct Session {
     pub base: Option<String>,
     /// Mode d'autorisation propre à la session (sinon celui des réglages).
     pub permission_mode: Option<String>,
-    /// Agent CLI qui a piloté la session (voir `supervise/`).
+    /// Qui a piloté la session : un agent CLI (voir `supervise/`), ou le superviseur du salon.
     pub supervisor: Option<String>,
     /// L'utilisateur a repris la main : le superviseur ne peut plus agir sur la session.
     pub supervision_off: bool,
     /// Temps de travail de l'agent dans la session (durée des tours, sans l'attente des
     /// autorisations), en millisecondes.
     pub work_ms: i64,
-    /// Agent CLI qui mène la session dans un terminal ; None = la boucle de Willy et le modèle local.
+    /// Le bot principal : il répond quand personne n'est cité. None quand la session appartient à
+    /// un agent en terminal (`agent`).
+    pub lead: Option<String>,
+    /// Les bots présents, dans l'ordre de leur arrivée.
+    pub bots: Vec<String>,
+    /// Agent CLI sans chat qui mène la session dans son terminal, à la place des bots.
     pub agent: Option<String>,
-    /// Le CLI a déjà été lancé dans cette session : la relancer reprend sa conversation.
+    /// Cet agent a déjà été lancé dans la session : le relancer reprend sa conversation.
     pub agent_started: bool,
-    /// Lot de la session : les sessions lancées ensemble sur la même demande, une par moteur,
+    /// Lot de la session : les sessions lancées ensemble sur la même demande, une par bot,
     /// portent le même (voir `batch.rs`).
     pub batch: Option<String>,
     /// Session dont celle-ci est la suite (« Continuer dans une nouvelle session »).
     pub continued_from: Option<String>,
+    /// Le salon du projet : on y discute, personne n'y modifie de fichier (voir `room.rs`).
+    pub room: bool,
+    /// Dans un salon, le bot qui y lance des sessions sans attendre l'utilisateur.
+    pub overseer: Option<Overseer>,
+    /// Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé.
+    pub asked_in: Option<String>,
+}
+
+/// Le superviseur d'un salon (voir `room/overseer.rs`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Overseer {
+    pub bot: String,
+    /// Il répond aux demandes d'accord de ses sessions à la place de l'utilisateur.
+    #[serde(default)]
+    pub answers: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -563,7 +667,7 @@ impl<T: Into<String>> From<T> for Draft {
 }
 
 /// Comment un tour s'est terminé. À chaque client de choisir comment le dire.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Done,
@@ -625,6 +729,8 @@ pub enum AgentEvent {
     Plan { items: Vec<TodoItem> },
     Usage { usage: ContextUsage },
     Stats { stats: Stats },
+    /// Ce que la session a consommé jusqu'ici, bot par bot.
+    Spent { spent: Vec<crate::store::Spent> },
     /// llama.cpp : lecture du prompt en cours (tokens lus sur le total, dont repris du cache).
     PromptProgress { processed: u64, total: u64, cache: u64 },
     /// Titre de session proposé par le modèle des titres.
@@ -634,7 +740,14 @@ pub enum AgentEvent {
     Error { message: String },
     /// Information non bloquante (gestion du contexte, etc.).
     Notice { message: String },
-    /// `next` : un autre tour suit aussitôt (message en attente).
+    /// Une session proposée dans ce salon, nouvelle ou qui a changé.
+    Proposal { proposal: Box<crate::store::Proposal> },
+    /// Des nouvelles, enregistrées dans le salon, de la session lancée par cette proposition.
+    Report { proposal: String, text: String },
+    /// Plusieurs bots répondent : ceux qui parleront après celui-ci, et les réponses qu'ils se sont
+    /// demandées entre eux (`used`) sur ce qui leur est permis (`max`).
+    Round { queue: Vec<String>, used: u32, max: u32 },
+    /// `next` : un autre tour suit aussitôt (message en attente, bot suivant).
     TurnEnd { outcome: Outcome, next: bool },
 }
 
@@ -668,6 +781,9 @@ pub struct Stats {
 pub struct EventEnvelope {
     pub session_id: String,
     pub parent: Option<String>,
+    /// Le bot dont c'est le tour ; aucun pour ce qui se passe hors d'un tour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     pub event: AgentEvent,
 }
 
@@ -707,10 +823,12 @@ mod settings_tests {
         });
         let s = Settings::from_json(mine);
         let ids: Vec<&str> = s.agents.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "custom-aider", "codex", "gemini", "opencode"]);
+        assert_eq!(ids, ["claude", "custom-aider", "codex", "opencode"]);
         assert!(s.agent("claude").unwrap().keep_api_keys, "le réglage de l'utilisateur est gardé");
         // Enregistré avant que Willy sache converser avec lui dans le fil : il le sait maintenant.
         assert_eq!(s.agent("claude").unwrap().chat, crate::agents::chat::CLAUDE);
+        let codex = s.agent("codex").unwrap();
+        assert_eq!((codex.chat.as_str(), codex.chat_args.as_slice()), (crate::agents::codex::CODEX, &["app-server".to_string()][..]));
         assert_eq!(s.agent("custom-aider").unwrap().chat, "");
         assert!(s.agent("inconnu").is_none());
     }

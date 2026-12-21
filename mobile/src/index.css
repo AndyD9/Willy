@@ -2,6 +2,7 @@
    un texte courant à 16px, et des zones à toucher d'au moins 44px (h-11, h-12 et h-14). */
 @import "../../src/index.css";
 @source "../../src/components/transcript/Markdown.tsx";
+@source "../../src/speaker.tsx";
 
 @theme static {
   /* Feuille qui monte du bas : en sombre, elle doit se détacher du fond assombri. */
@@ -38,7 +39,7 @@ button {
 
 @layer components {
   .tap {
-    @apply flex items-center justify-center gap-2 h-12 px-4 rounded-lg frame frame-line-strong bg-bg font-semibold
+    @apply flex items-center justify-center gap-2 h-12 px-4 rounded-md frame frame-line-strong bg-bg font-semibold
       whitespace-nowrap disabled:opacity-50;
   }
   .tap-ink {
@@ -48,20 +49,20 @@ button {
     @apply h-11 text-sm;
   }
   .square {
-    @apply flex items-center justify-center size-11 shrink-0 rounded-lg disabled:opacity-50;
+    @apply flex items-center justify-center size-11 shrink-0 rounded-md disabled:opacity-50;
   }
-  /* Carte : 20px dehors, 8px de marge, 12px dedans. */
+  /* Carte : arrondi `xl` dehors, 8px de marge, `md` dedans. */
   .box {
-    @apply rounded-2xl p-2 frame frame-edge bg-bg;
+    @apply rounded-xl p-2 frame frame-edge bg-bg;
   }
   .ask {
-    @apply rounded-2xl p-2 frame frame-accent-line bg-accent-soft;
+    @apply rounded-xl p-2 frame frame-accent-line bg-accent-soft;
   }
   .title {
     @apply text-xl font-semibold tracking-tight;
   }
   .command {
-    @apply p-3 rounded-lg frame bg-bg font-mono text-sm whitespace-pre-wrap wrap-anywhere;
+    @apply p-3 rounded-md frame bg-bg font-mono text-sm whitespace-pre-wrap wrap-anywhere;
   }
 }
 
@@ -76,16 +77,12 @@ button {
   font-size: 1rem;
   line-height: 1.5rem;
 }
-.md table {
-  display: block;
-  overflow-x: auto;
-}
 /* Copier un bloc de code : sans survol, le bouton reste visible, et se touche. */
 .md pre + button {
   height: 2.75rem;
   min-width: 2.75rem;
   justify-content: center;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   top: 0;
   right: 0;
   opacity: 1;
@@ -100,7 +97,7 @@ button {
 }
 [data-camera] main > :first-child {
   background: var(--color-canvas);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   padding: 1rem;
   margin-top: 1rem;
 }

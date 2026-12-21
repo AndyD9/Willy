@@ -151,7 +151,7 @@ export function Inspector(p: Props) {
               {p.layers.map((n) => (
                 <li key={n.path}>
                   <button
-                    className={`w-full flex items-center gap-1 h-6 px-1 text-left truncate hover:bg-hover ${picked?.path === n.path ? "bg-hover text-fg" : "text-muted"}`}
+                    className={`w-full flex items-center gap-1 h-6 px-1 rounded-sm text-left truncate hover:bg-hover ${picked?.path === n.path ? "bg-hover text-fg" : "text-muted"}`}
                     style={{ paddingLeft: `${0.25 + n.depth * 0.75}rem` }}
                     onClick={() => p.onPick(n.path)}
                   >

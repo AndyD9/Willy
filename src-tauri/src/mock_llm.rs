@@ -17,6 +17,9 @@ pub struct Reply {
     pub calls: Vec<(String, String)>,
     /// Code HTTP d'erreur à renvoyer à la place d'une réponse.
     pub status: Option<u16>,
+    /// Ce que dit ce refus, et l'attente qu'il demande (`Retry-After`, en secondes).
+    pub refusal: String,
+    pub retry_after: Option<u64>,
     /// Erreur envoyée dans le flux SSE après le texte, comme llama.cpp quand il ne sait pas
     /// lire la sortie du modèle.
     pub stream_error: Option<String>,
@@ -32,7 +35,10 @@ impl Reply {
         Reply { calls: vec![(name.into(), args.to_string())], ..Default::default() }
     }
     pub fn fail(status: u16) -> Self {
-        Reply { status: Some(status), ..Default::default() }
+        Reply { status: Some(status), refusal: "panne simulée".into(), ..Default::default() }
+    }
+    pub fn refuse(status: u16, why: &str) -> Self {
+        Reply { refusal: why.into(), ..Self::fail(status) }
     }
     pub fn stream_error(partial: &str, message: &str) -> Self {
         Reply { content: partial.into(), stream_error: Some(message.into()), ..Default::default() }
@@ -127,9 +133,10 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<(String, Vec<u
 
 fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
     if let Some(status) = reply.status {
-        let msg = r#"{"error":{"message":"panne simulée"}}"#;
+        let msg = json!({ "error": { "message": reply.refusal } }).to_string();
+        let wait = reply.retry_after.map_or(String::new(), |s| format!("Retry-After: {s}\r\n"));
         return format!(
-            "HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+            "HTTP/1.1 {status} Error\r\n{wait}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
             msg.len()
         );
     }

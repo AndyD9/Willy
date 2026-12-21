@@ -53,7 +53,7 @@ describe("demande d'accord", () => {
   it("dit ce qui est demandé, avec les mots du Mac", () => {
     expect(askWords(ask()).short).toBe("Veut lancer une commande");
     expect(askWords(ask({ tool: "edit_file", title: "Modifier src/a.ts" }))).toEqual({ short: "Veut modifier src/a.ts", full: "Modifier src/a.ts ?" });
-    expect(askWords(ask({ tool: "mcp__mail__send", title: "mcp__mail__send" })).short).toContain("mail send");
+    expect(askWords(ask({ tool: "mcp__mail__send", title: "mcp__mail__send" })).short).toContain("mail · send");
   });
 
   it("vérifie qui tient le téléphone, sauf pour un fichier du projet", () => {

@@ -17,7 +17,8 @@ lancement) : les essais ne touchent pas aux vraies sessions.
 Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
-retouche comme le ferait Willy). La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+retouche comme le ferait Willy). Une commande de plus dans l'interface s'ajoute aussi à ce backend :
+`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
 Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
 exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
@@ -42,14 +43,25 @@ PowerShell. Un programme installé pendant que Willy tourne (Claude Code, Codex,
 trouvé sans relancer Willy : il relit le PATH du système avant chaque lancement. L'app installée ne
 tourne qu'en un exemplaire : la relancer réaffiche sa fenêtre.
 
+Sous Linux (x86_64) : `Willy_*_amd64.deb` pour Debian et Ubuntu, ou `Willy_*_amd64.AppImage` pour les
+autres distributions. L'AppImage demande FUSE 2 (`sudo apt install libfuse2t64` sur Ubuntu 24.04,
+`libfuse2` avant). Les paquets sont construits sur Ubuntu 22.04 et s'installent sur les distributions
+plus récentes. Les secrets vont dans le trousseau du bureau (GNOME Keyring ou KWallet, par Secret
+Service) ; sans trousseau, dans `secrets.json`, lisible par toi seul. L'Assistant et « Garder éveillé »
+n'existent que sur Mac. Pour construire Willy soi-même, il faut d'abord les bibliothèques de Tauri :
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+```
+
 ### Mises à jour
 
 Willy vérifie au démarrage, puis toutes les 6 heures, s'il existe une release plus récente. Si oui, une
 carte en bas de la barre latérale propose **Installer et redémarrer** (sous Windows, l'installateur
-tourne sans questions). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
+tourne sans questions ; sous Linux, le `.deb` demande ton mot de passe, l'AppImage se remplace seule). Vérification à la main : ⌘K → « Rechercher des mises à jour ».
 
-Publier une version (Windows et macOS sont construits sur GitHub, en brouillon jusqu'à ce que les deux
-soient prêts) :
+Publier une version (Windows, macOS et Linux sont construits sur GitHub, en brouillon jusqu'à ce que
+les trois soient prêts) :
 
 ```bash
 npm version patch
@@ -68,7 +80,8 @@ Une fois pour toutes, la clé privée doit être dans les secrets du dépôt :
 `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/willy.key`. Garde une copie de cette clé : sans
 elle, les Willy installés ne pourront plus accepter de mise à jour.
 
-Il faut un serveur de modèles, à régler dans **Réglages** : llama.cpp, Ollama, LM Studio ou vLLM.
+Il faut un serveur de modèles, à régler dans **Réglages** → **Modèles** : llama.cpp, Ollama, LM Studio ou
+vLLM chez toi, ou un fournisseur en ligne avec ta clé (voir plus bas).
 
 Avec llama.cpp, lance `llama-server` avec `--jinja` (indispensable pour les appels d'outils). Dans les
 réglages, choisis « llama.cpp », mets l'URL (`http://localhost:8080/v1`) et la clé si tu utilises
@@ -78,9 +91,30 @@ qui fixe combien de sous-agents tournent en même temps.
 Ces valeurs sont relues avant chaque tour, pas seulement dans les réglages : si tu relances le serveur
 avec un autre contexte ou un autre `--parallel`, Willy suit. Il fait de même avec le contexte du modèle
 chargé dans LM Studio (`/api/v0/models`), la limite annoncée par vLLM (`max_model_len`) et, pour Ollama,
-le contexte maximal du modèle (`/api/show`), qui plafonne celui que Willy demande. Un serveur qui
+le contexte maximal de chaque modèle (`/api/show`), qui plafonne celui que Willy demande pour lui, sans
+toucher au réglage du serveur. Un serveur qui
 n'annonce rien garde les valeurs des réglages. Si deux rôles utilisent deux modèles sur le même serveur, chacun
 travaille avec le contexte de son modèle.
+
+### Un fournisseur en ligne, avec ta clé
+
+Réglages → **Modèles** → « Ajouter un serveur » propose **Venice**, **OpenRouter** et **Refuseless** ; « Autre »
+convient à toute API au format OpenAI. Tu crées le compte et la clé chez le fournisseur, qui te facture à
+l'usage : ces conversations sortent de chez toi.
+
+- **La clé** va dans le trousseau du système (sans trousseau : `~/.willy/secrets.json`), jamais dans les réglages ni
+  dans l'interface une fois enregistrée. Elle ne part qu'à l'adresse pour laquelle tu l'as saisie : changer
+  l'adresse du serveur la fait oublier. Les clés des versions précédentes, écrites en clair dans la base, y sont
+  déplacées au premier lancement.
+- **La vérification** : chez ces trois fournisseurs, « Tester et enregistrer » dit tout de suite si la clé est
+  refusée, sans rien dépenser.
+- **Le modèle** : sur la fiche d'un bot, Willy montre le contexte et le prix que le fournisseur annonce, et si le modèle
+  sait se servir d'outils. Quand le fournisseur ne le dit pas, « Vérifier » lui pose une courte question. Un modèle qui
+  ne sait pas discute seulement : il ne lit ni ne modifie aucun fichier, et Willy le dit là où on choisit le bot.
+- **Les tokens** : ce que chaque bot a lu et écrit dans la session chez un fournisseur en ligne est sous le contexte, en bas
+  de la barre latérale, et en détail dans le panneau de la session. Les vecteurs de la recherche par le sens n'y
+  sont pas : l'index sert à tout le projet.
+- **Serveur occupé** : s'il demande d'attendre 30 s au plus, Willy attend et réessaie, deux fois.
 
 ## Lancer Willy depuis un script
 
@@ -180,7 +214,7 @@ cd src-tauri && cargo run -p willy-remote --example phone -- /tmp/faux-telephone
 
 ## L'Assistant
 
-**Assistant**, dans la barre latérale, ouvre l'Assistant ; **Sessions** ou un dossier ouvrent Code. La partie
+**Assistant**, dans la barre latérale, ouvre l'Assistant ; une session d'un dossier ouvre Code. La partie
 choisie et la dernière conversation ouverte de chacune sont gardées. Les conversations de l'Assistant
 sont des sessions d'un projet caché (`assistant`, dans les données de l'app) : même boucle d'agent,
 mêmes modèles locaux, même historique et mêmes résumés que Code, mais un prompt d'assistant du
@@ -274,57 +308,161 @@ commande et affiche sa sortie, pour examiner la machine) :
 cd src-tauri && cargo test --lib machine::tests::real_machine -- --ignored --nocapture
 ```
 
-## Choisir qui travaille : le modèle local ou un agent CLI
+## Choisir qui répond : les bots
 
-Chaque session a un moteur. Par défaut, c'est le modèle local et la boucle de Willy. Le menu sous
-la zone de saisie propose aussi les agents CLI installés (Claude Code, Codex, Gemini CLI,
-OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Claude Code », etc., sur une copie isolée
-quand le projet est un dépôt git. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui l'embarque,
-quand il n'est pas dans le PATH ou que son installation npm est incomplète.
+Un **bot** est une voix avec un nom, une couleur, un pictogramme et un rôle, reliée à l'IA que tu lui
+choisis. Aucun nom n'est lié à une IA, et plusieurs bots peuvent partager la même :
 
-L'agent passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
+| IA du bot | Passe par | Ce qu'il lit |
+|---|---|---|
+| un modèle d'un serveur chez toi (llama.cpp, Ollama…) | la boucle de Willy | reste chez toi |
+| un modèle d'un serveur en ligne au format OpenAI (Venice, OpenRouter…), avec ta clé | la boucle de Willy | part chez ce fournisseur |
+| un agent CLI : Claude Code ou Codex (ChatGPT) | ton abonnement | part chez son fournisseur |
+
+Willy en fournit quatre pour commencer, chacun avec son rôle : **Zabrico** (tâches courantes) et
+**Zandoli** (avis franc, idées) sur le modèle de l'agent principal, **Léza** (écrit le code) sur Claude
+Code, **Pélikan** (relit) sur Codex, donc sur ton compte ChatGPT. Réglages → **Bots** change leur IA, en
+ajoute, en retire et choisit le **bot par défaut**.
+Pour un fournisseur en ligne, ajoute d'abord son serveur dans Réglages → **Modèles** (voir « Un fournisseur en ligne, avec ta clé »). « Chez toi » se
+lit dans l'adresse du serveur : ta machine, ton réseau local ou un réseau privé (Tailscale).
+
+Une nouvelle session est menée par le bot par défaut. La barre sous la zone de saisie montre les bots de la
+conversation ; un clic ouvre leur menu : inviter (ceux dont l'IA est là), retirer, donner
+le clavier, choisir le modèle de l'agent principal, et, tant que la session est vide, la confier à un agent CLI qui
+n'a que son terminal (OpenCode) ; le **+** d'un projet et ⌘K proposent « Avec Léza », etc., sur
+une copie isolée quand le projet est un dépôt git. Chaque réponse garde le nom de son bot. Dans
+l'Assistant, c'est toujours Willy qui répond, avec le modèle de l'agent principal, quelle que soit l'IA
+des bots. Sur Mac, Codex est aussi pris dans l'app ChatGPT, qui
+l'embarque, quand il n'est pas dans le PATH ou que son installation npm est incomplète.
+
+Un agent CLI passe par le compte auquel tu t'es connecté dans son CLI (abonnement), jamais par l'API :
 Willy ne demande aucune clé, et retire de son environnement `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`… (réglable par agent dans Réglages → **Agents CLI**, où l'on peut aussi en ajouter
-un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login`).
+un à la main). Il faut donc s'être connecté une fois dans le CLI lui-même (`claude`, puis `/login` ;
+`codex login`).
 
-Willy ne confine pas l'agent : il lit, écrit et lance ses commandes lui-même, avec tes droits,
+Willy ne confine pas Claude Code : il lit, écrit et lance ses commandes lui-même, avec tes droits,
 comme dans ton terminal. Willy répond à ses demandes d'accord selon le mode de la session, mais ne
 le borne pas au dossier de la session.
 
-**Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
+**Un bot sur Claude Code répond dans le fil de Willy** : même zone de saisie, mêmes cartes d'outils et de diff,
 mêmes demandes d'autorisation, et le mode d'autorisation de la session s'applique. En dessous, c'est
 toujours ton CLI qui travaille, lancé sans fenêtre. Le bouton **Terminal** sous la zone de saisie
 continue la même conversation dans le terminal de Claude Code ; **Revenir au chat** la reprend dans
 le fil (ce qui s'est dit dans le terminal n'y apparaît pas, mais Claude Code s'en souvient). Pas de
-`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant que Claude Code mène.
+`/compact`, de `/plan`, de `/init`, d'épingles ni de modification d'un message tant qu'il mène.
 
-**Changer de moteur en cours de conversation** : entre deux tours, choisis un modèle local dans le
-même menu et il reprend la conversation où Claude Code l'a laissée, avec tout ce qui a été lu et
-fait. Chaque réponse garde le nom et la pastille de celui qui l'a écrite.
+**Un bot sur Codex répond aussi dans le fil**, par `codex app-server`, avec le même bouton **Terminal**.
+- **Modèle** : celui réglé dans Codex si ton compte le propose, sinon celui que ton compte recommande (Willy
+  le dit au début de la conversation). Les abonnements ChatGPT n'ont pas tous les mêmes ; Réglages →
+  **Bots** en impose un autre.
+- **Accords** : en Manuel, il demande avant chaque modification et chaque commande ; en Auto, il modifie seul
+  les fichiers ordinaires du projet, mais demande pour une commande, une suppression ou un fichier
+  sensible. Ses commandes tournent dans son bac à sable, limité au dossier de la session et sans
+  réseau : en sortir se demande à part. En Complet et en Yolo, il n'a plus de bac à sable et ne demande rien.
+- **Sans le clavier** : bac à sable en lecture seule, sans ses connecteurs ni ses extensions. Quand tu lui donnes
+  le clavier, sa conversation est rouverte avec.
+- La commande est marquée expérimentale par OpenAI. Essayée pour de vrai avec la version 0.177.
 
-Dans l'autre sens, Claude Code peut prendre une conversation commencée ou continuée par le modèle
-local. Il garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message,
-Willy lui envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils
-appelés, les fichiers modifiés). Comme cela sort de ta machine, Willy te demande de confirmer avant.
+**Plusieurs bots dans une session** : cite-les avec `@` (`@Léza corrige ce bug, @Zabrico relis`,
+`@tous`). Ils répondent l'un après l'autre, dans l'ordre où tu les cites, et chacun lit ce que les
+autres ont dit. Sans `@`, c'est le bot qui a le clavier qui répond. Choisir dans le menu `@` un bot
+absent l'invite.
 
-**Comparer plusieurs moteurs** : dans une session encore vide d'un projet git, « Comparer » (sous la
-zone de saisie) envoie ta prochaine demande en même temps aux moteurs que tu choisis (le modèle
-local, Claude Code, Gemini CLI), chacun dans sa session isolée, sur sa propre branche. « Comparer N moteurs », en haut de la session, montre
-ensuite ce que chacun a modifié et en combien de temps. « Garder » commite le travail de la session
-choisie, fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change)
-et propose de supprimer les autres.
+- **Le clavier** : un seul bot modifie les fichiers à la fois. Les autres lisent et conseillent ;
+  l'écriture et les commandes leur sont retirées, pas seulement déconseillées.
+- **Un bot peut en appeler un autre**, présent dans la session, en le citant dans sa réponse. Au plus
+  6 réponses entre bots après chacun de tes messages (Réglages → **Bots**, 0 pour l'interdire).
+  Un message envoyé pendant ce temps passe devant les bots qui attendent ; arrêter coupe toute la file.
+- **Réglages → Bots** : le nom, le visage, l'IA, le modèle et le rôle de chacun. Le rôle est ajouté
+  à ses consignes. Un bot qui change d'agent CLI repart avec une conversation neuve. Un bot retiré ne
+  répond plus ; ses réponses passées gardent son nom.
+- Un message ne se modifie ni ne se relance si un bot en CLI présent a répondu depuis : il garde sa
+  propre conversation, que Willy ne peut pas raccourcir.
 
-**Gemini CLI** répond lui aussi dans le fil, par l'Agent Client Protocol (`gemini --acp`) : mêmes
-cartes, mêmes demandes d'autorisation, mêmes bascules et comparaisons que Claude Code. Son premier
-message met une dizaine de secondes à partir, le temps que le CLI démarre ; Willy le garde ensuite
-ouvert pour la session. **Pas encore essayé avec un vrai compte Gemini** : vérifié avec un faux
-agent et le démarrage du vrai CLI seulement.
+**Changer le clavier de main** : entre deux tours, donne-le à un bot à modèle et il reprend la
+conversation où l'autre l'a laissée, avec tout ce qui a été lu et fait.
 
-Changer de moteur, comparer et garder n'ont été vérifiés que par les tests et en ligne de commande,
-pas encore dans la fenêtre de Willy.
+Dans l'autre sens, un bot sur un agent CLI peut rejoindre une conversation commencée ou continuée sans
+lui. L'agent garde sa propre conversation et ne voit pas celle de Willy : avec ton prochain message, Willy lui
+envoie donc un compte rendu de ce qu'il a manqué (tes demandes, les réponses, les outils appelés, les
+fichiers modifiés), et de même à chaque fois que d'autres ont parlé entre-temps.
 
-**Codex, OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
-place du fil. La liste des sessions montre s'ils travaillent ou s'ils attendent ta réponse ; après un
+Inviter un bot en ligne, par un agent CLI ou par un serveur, dans une conversation déjà commencée
+l'envoie hors de chez toi : Willy te demande de confirmer avant.
+
+**Le salon d'un projet** : la ligne « Salon » sous son dossier, dans la barre latérale (ou le menu « ⋯ »
+du dossier, ou ⌘K). Tu y discutes du projet avec tes bots : ils lisent le code, et personne ne modifie
+de fichier ni ne lance de commande.
+
+- **Une session proposée** : quand il y a un travail à faire, un bot le propose sur une carte, avec la
+  demande, qui écrit et qui relit. Rien ne part sans toi : **Lancer**, **Modifier** ou **Ignorer**. La
+  session lancée est une session ordinaire, sur sa propre branche si le projet est sous git. Ses bots
+  n'ont pas lu le salon : ils n'ont que la demande.
+- **Une seule relecture** : dans une session lancée du salon, chaque relecteur relit une fois, en ne
+  signalant que ce qui bloque. Celui qui écrit corrige, puis la session s'arrête : il ne peut pas le
+  rappeler pour faire approuver sa correction. Pour une autre relecture, écris-la dans la session, ou
+  laisse le superviseur la demander.
+- **Des nouvelles** arrivent dans le salon quand elle a fini : comment, combien de fichiers modifiés, et
+  un clic pour l'ouvrir. Les bots du salon reçoivent aussi ce que chacun y a répondu.
+- **Y revenir** : les sessions lancées du salon se rangent sous lui dans la barre latérale, et leur
+  en-tête porte un bouton **← Salon**.
+- Au plus 5 propositions sans réponse à la fois. « Repartir de zéro », dans le menu « ⋯ » du salon,
+  efface la conversation et les propositions ; les sessions lancées restent.
+- Les bots à modèle ont l'outil directement. Claude Code et Codex le reçoivent par un serveur MCP que
+  Willy ouvre sur ta machine, avec un jeton par bot et par salon, passé par leur environnement.
+- Sur le téléphone, le salon se lit et tu peux y écrire ; une session proposée se lance depuis le Mac.
+- Essayé de bout en bout avec Qwen4 sur llama.cpp, puis avec les vrais Claude Code et Codex : chacun
+  propose une session, l'un corrige, l'autre relit, et le salon en connaît le résultat.
+
+**Le superviseur d'un salon** : un bot que tu nommes dans la liste des bots du salon, sous la zone de
+saisie. Tout bot prêt peut l'être, même absent du salon : il y est invité en même temps. Seul un bot
+dont le modèle ne sait pas appeler d'outils ne peut pas, il reste grisé dans la liste. Au lieu de proposer des sessions, il les lance, vérifie ce qu'elles ont donné, les renvoie au
+travail si quelque chose manque, et te fait le bilan. Son nom porte une étoile.
+
+- **Il demande quand c'est flou** : pour chaque session qu'il veut lancer, il doit dire ce que tu n'as pas
+  décidé et que tu remarquerais dans le résultat. S'il reste une question, rien ne part avant ta réponse ;
+  si ta demande est précise, ou si tu lui dis de choisir, il lance aussitôt.
+- **Ses limites** : 2 sessions à la fois, et 5 lancements ou relances après chacun de tes messages
+  (Réglages → Bots). Au-delà, il propose la session et t'attend. Ses sessions travaillent toujours sur
+  leur propre branche, jamais en mode Complet ni Yolo, et il ne fusionne rien.
+  Sans git, ou dans un sous-dossier d'un dépôt, il ne peut que proposer, et la carte dit pourquoi elle
+  t'attend.
+- **Les demandes d'accord** de ses sessions t'attendent. Une case lui permet d'y répondre pour les
+  commandes ; une commande `git` qui fusionne ou publie une branche, `gh`, une commande qui nomme le vrai
+  dossier du projet (la session a sa copie), un fichier hors du projet, une
+  page du web ou un connecteur restent à toi. Willy reconnaît ces commandes à leur texte : un script qui
+  publierait de lui-même passerait, donc ne coche la case que si tu fais confiance au bot.
+- **Ce qu'il voit** : le salon, et les sessions lancées depuis ce salon. Pas tes autres sessions.
+- **L'arrêter** : « Reprendre la main » dans une session le coupe de celle-ci ; choisir « Personne »
+  dans le salon le coupe de toutes. Il ne relance pas une session que tu viens d'arrêter.
+- Essayé de bout en bout avec Qwen4 : lancement, deux accords donnés, diff relu, bilan. Pas encore avec
+  Claude Code ni Codex dans ce rôle.
+
+**Qui partage quoi** :
+
+| | Ce que chacun en connaît |
+|---|---|
+| Bots d'une même session ou d'un même salon | Tes messages, les réponses de tous, une ligne par outil et les fichiers modifiés. Pas les réflexions ni la sortie complète des outils |
+| Bot sur Claude Code ou Codex | En plus, sa propre mémoire de cette conversation, qu'il garde chez lui |
+| Deux sessions différentes | Rien, même avec le même bot, sauf les fichiers du projet et la fiche du bot |
+| Session lancée du salon | Seulement la demande. Le salon reçoit en retour le résultat et la dernière réponse de chacun |
+
+**Comparer plusieurs bots** : dans une session encore vide d'un projet git, « Comparer » (sous la
+zone de saisie) envoie ta prochaine demande en même temps aux bots que tu choisis, chacun dans sa
+session isolée, sur sa propre branche. « Comparer N bots », en haut de la session, montre ensuite ce
+que chacun a modifié et en combien de temps. « Garder » commite le travail de la session choisie,
+fusionne sa branche dans la branche courante du projet (en cas de conflit, rien ne change) et propose
+de supprimer les autres.
+
+**Gemini CLI** n'est plus proposé : Google en a coupé l'accès aux abonnements personnels, et
+l'interdit par une app tierce. Une conversation qu'il a déjà menée garde son bot.
+
+Plusieurs bots dans une session ont été essayés avec le vrai Claude Code et Qwen4 sur llama.cpp, sans
+la fenêtre de Willy. Changer de bot, comparer et garder n'ont été vérifiés que par les tests.
+
+**OpenCode** et les agents ajoutés à la main tournent dans leur terminal, à la
+place du fil. La barre latérale montre s'ils travaillent ou s'ils attendent ta réponse ; après un
 redémarrage, **Relancer** reprend leur conversation. Ils ne prennent qu'une conversation vide, ou
 une conversation qu'ils menaient déjà, et ne font pas partie d'une comparaison.
 
@@ -342,30 +480,33 @@ src/                     Interface React + Tailwind
   backend.ts             Le seul lien avec le cœur : appeler une commande, suivre ses événements
   sessionViews.ts        Fils affichés par session : lecture auprès du cœur, puis événements, sans trou ni doublon
   appHelpers.ts          Modes d'autorisation, notifications, moteurs et lots, petits formats
-  visible.ts             Montre les caractères invisibles d'une demande d'accord
+  visible.ts             Montre les caractères invisibles d'une demande d'accord ou d'un diff
+  patch.ts               Changement d'un réglage, calculé d'après les réglages du moment
   time.ts, diff.ts       Dates et durées en clair ; lecture d'un diff (repris par l'app du téléphone)
   appId.ts               Identité de l'app côté interface (nom, ~/.willy, port et nom MCP), copie d'app_id.rs
   changelog.ts           Nouveautés par version (clic sur la version, barre latérale)
   blocks.ts              Messages et événements → blocs affichables, regroupés par auteur
-  speaker.tsx            Nom, icône et pastille de celui qui répond (Willy ou un agent CLI)
+  bots.ts, mentions.ts   Les bots vus de l'interface ; les @ d'un texte et les choix du menu @
+  speaker.tsx            Nom, icône et pastille de celui qui répond (un bot ou un agent CLI)
   theme.ts               Thème clair, sombre ou celui du système (choix gardé, appliqué avant le rendu)
   lazy.tsx               Composants chargés à la première utilisation (terminaux, réglages, canevas, dialogues)
   hooks/                 useNavigation (accueil, sessions, réglages, parties), usePanels (panneaux, fenêtres),
-                         useComposer et useSending (saisie, envoi, modification), useEngine (moteur, mode),
+                         useComposer et useSending (saisie, envoi, modification), useEngine (bots, modèle, mode), useDismiss et useMenuKeys (fermer un menu, le parcourir au clavier),
                          useFiles, useSessionContext (épingles, instructions, suite), useSkills, useUpdates,
-                         useSessions, useSessionViews, useAgentEvents, useAgents, useCompare (lots),
-                         useChanges, useServer, useShortcuts, useDevServers (serveurs lancés), useCanvas,
+                         useSessions, useRoom (sessions proposées), useSessionViews, useAgentEvents, useAgents, useCompare (lots),
+                         useChanges, useServer, useShortcuts, useZoom, useDevServers (serveurs lancés), useCanvas,
                          usePref (liste et panneau affichés, selon la largeur par défaut)
+  components/room/       Le salon : RoomHeader, Proposals (carte, nouvelles), ProposalDialog (retoucher avant de lancer)
   components/session/    Écran de la session ouverte : SessionPane (en-tête, terminal de l'agent), Thread (fil),
                          SessionInput (bandeaux, saisie) ; props.ts en donne les entrées
   components/machine/    Réglages → Machine et Réseau (MachineSection, NetworkSection), barre de la machine
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
-  components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
-                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@fichier, @connecteur, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
-                         ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
-                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
-                         CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages : sections à gauche,
+  components/            Sidebar (Accueil, Assistant, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
+                         Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@bot, @connecteur, @fichier, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
+                         CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
                          ChangelogDialog, ServersBar (serveurs lancés, au-dessus de la saisie),
                          AppDialogs (toutes les fenêtres), NoSession (aucune session ouverte)
@@ -391,10 +532,20 @@ src-tauri/src/           Cœur en Rust
                          le terminal : statut (travaille, attend), sortie rejouée
   agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
                          événements de Willy, ses demandes d'autorisation
-  agents/acp.rs          Gemini CLI dans le fil : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
-                         la sortie du CLI), un processus gardé ouvert par session
-  agents/relay.rs        Compte rendu de ce qu'un agent CLI a manqué quand il reprend une conversation
-  batch.rs               Une demande sur plusieurs moteurs : une session isolée par moteur, puis « Garder »
+  bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
+                         que chacun en sait de son côté : store/members.rs
+  rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
+  room.rs                Le salon d'un projet : `propose_session`, lancer la session, en donner des nouvelles ;
+                         room/overseer.rs (le superviseur), room/desk.rs (les outils pour les bots en CLI), store/proposals.rs (ce qui est gardé)
+  mcp_http.rs            Serveur MCP en HTTP, partagé par room/desk.rs et supervise/
+  agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
+                         la sortie du CLI), un processus gardé ouvert par bot et par session
+  agents/codex.rs        Codex dans le fil : `codex app-server`, ses éléments et ses demandes d'accord, le modèle que le
+                         compte accepte
+  agents/rpc.rs          Processus gardé ouvert et JSON-RPC, partagés par acp.rs et codex.rs ; agents/reply.rs : leur
+                         réponse dans le fil
+  agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
+  batch.rs               Une demande chez plusieurs bots : une session isolée par bot, puis « Garder »
                          (commit du travail en cours, fusion de la branche dans le projet)
   runner.rs              Lancer un tour ou créer une session, d'où que vienne la demande ; message en attente
                          pendant un tour
@@ -405,7 +556,7 @@ src-tauri/src/           Cœur en Rust
   remote/                Liaison avec un téléphone, côté Mac : mod.rs (téléphones connus, ajout, allumage)
                          · link.rs (une liaison) · commands.rs (commandes permises) · watch.rs (ce qu'il
                          voit passer) · recent.rs (son accueil). Les messages et le côté téléphone sont dans remote/, à la racine
-  supervise/             Serveur MCP pour une app superviseure : server.rs (HTTP, jeton) · bridge.rs
+  supervise/             Serveur MCP pour une app superviseure : server.rs (jeton, appels) · bridge.rs
                          (`willy mcp`, passerelle stdio) · tools.rs (outils willy_*) · journal.rs
                          (événements condensés de chaque session)
   mcp/                   Client MCP : config.rs (lecture et écriture de la configuration), client.rs (stdio
@@ -414,7 +565,9 @@ src-tauri/src/           Cœur en Rust
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
   mentions.rs            « /skill » et « @connecteur » cités n'importe où dans un message
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
-                         · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
+                         · server.rs (ce que le serveur dit de lui et de ses modèles) · catalog.rs (les listes des
+                         fournisseurs en ligne, chacune dans son format) · extras.rs (options propres à chaque
+                         serveur, et celles qu'il refuse) · stream.rs · inline.rs
   tools/                 mod.rs (définitions, exécution) · guard.rs (fichiers à ne pas écrire sans demander) · fs.rs (read_file, list_dir, find_files, grep,
                          write_file, edit_file) · shell.rs (bash) · loose.rs (remplacement tolérant) · args.rs
   compact.rs             Résumé automatique du contexte (à 75 % du contexte utile) et /compact
@@ -423,6 +576,7 @@ src-tauri/src/           Cœur en Rust
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
   store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
+                         store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
@@ -445,6 +599,8 @@ src-tauri/src/           Cœur en Rust
   commands/              Commandes Tauri par domaine : settings, projects, sessions, turns, agents, supervise,
                          mcp, skills, index, terminal, servers, canvas, machine, objectives, system
   clock.rs               Horodatages (millisecondes UTC) et date du jour du prompt
+  json_file.rs           Petits fichiers JSON de Willy : écrits d'un coup ; illisible, une copie est gardée (`.illisible`)
+  testing.rs             Ce que les tests partagent
   lib.rs                 Lancement de l'app, liste des commandes enregistrées
   mock_llm.rs            Faux serveur OpenAI pour tester la boucle d'agent sans modèle
 ```
@@ -474,7 +630,7 @@ Points propres aux modèles locaux :
 - L'historique envoyé reste identique d'un appel à l'autre tant que le contexte n'est pas presque plein,
   pour que llama.cpp réutilise son cache au lieu de tout recalculer.
 - `parallel_tool_calls` est activé : le modèle peut lancer plusieurs sous-agents d'un coup.
-- Un appel d'outil répété à l'identique est bloqué ; après trois blocages, les outils sont retirés et
+- Un appel d'outil répété à l'identique est bloqué quand il a rendu deux fois de suite le même résultat ; après trois blocages, les outils sont retirés et
   le modèle doit conclure.
 - `grep` ignore la casse quand le motif est tout en minuscules.
 - Les sous-agents tournent en parallèle dans la limite des slots du serveur, et peuvent utiliser un modèle plus petit.
@@ -525,7 +681,8 @@ ignore les marges d'un `<select>` nu.
 - **Modifications** : le bouton en haut à droite montre les fichiers changés et le diff, par rapport au
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
-  interrogé par l'agent avec `search_docs`. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
+  interrogé par l'agent avec `search_docs`. Un PDF est lu par un autre processus (`willy pdf-text`), deux
+  minutes au plus : un fichier abîmé ne ferme pas l'app. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
@@ -539,8 +696,13 @@ ignore les marges d'un `<select>` nu.
 - **Fichiers qui lancent des commandes** : même en mode Auto, ou après « Toujours », Willy demande avant
   d'écrire dans `.git`, `.mcp.json`, `.claude`, `.willy`, `.husky`, ou hors du projet en suivant un lien.
 - **Autorisations au clavier** : depuis la zone de saisie vide, Entrée autorise, ⌘Entrée autorise pour
-  toute la session, Échap refuse. La demande est rappelée au-dessus de la zone de saisie.
-- **Pendant un tour** : Entrée met le message en attente. Willy le lit avant son étape suivante et en tient compte dans le tour en cours (s'il est en train de conclure, le message ouvre le tour suivant) ; un agent CLI le reçoit à la fin de son tour. Échap interrompt.
+  toute la session, Échap refuse. La première demi-seconde ne compte pas : une touche destinée à autre
+  chose n'accorde rien. La demande est rappelée au-dessus de la zone de saisie.
+- **Brouillons** : ce que tu écris dans une session t'y attend si tu passes à une autre, jusqu'à la
+  fermeture de Willy.
+- **Pendant un tour** : Entrée met le message en attente. Un bot qui passe par la boucle de Willy le lit avant son
+  étape suivante et en tient compte dans le tour en cours. Il part à la fin du tour s'il cite un autre bot, dans un
+  salon, si le bot est en train de conclure, ou si le bot passe par un agent CLI. Échap interrompt.
 - **Rejouer, modifier, réessayer, copier** : sous chacun de tes messages, quatre icônes : « Rejouer »,
   « Modifier », « Citer » et « Copier » (leur nom est dans l'infobulle). « Rejouer » reprend la
   conversation à ce message et le renvoie tel quel, avec ses pièces jointes, sans passer par la zone
@@ -564,21 +726,23 @@ ignore les marges d'un `<select>` nu.
   bouton « Dans une nouvelle session », et le message y part aussitôt.
 - **Raccourcis** : ⌘K cherche une session par son titre ou par le texte de ses messages (dès trois
   lettres, sans casse ni accents), un fichier à modifier ou une action, ⌘N ouvre une session, ⌘, les réglages.
+  ⌘+ et ⌘− grossissent ou réduisent toute l'interface (80 à 150 %), ⌘0 revient à la taille normale ; le choix est gardé.
 - **Serveur** : s'il ne répond plus, Willy réessaie toutes les 15 s (bouton « Réessayer » pour forcer).
-- **Fil lisible** : les lectures et recherches qui s'enchaînent tiennent sur une ligne « Exploration »
-  dépliable. Une fois le tour fini, ses étapes (réflexions, phrases intermédiaires, outils) se replient
-  sous la réponse en une ligne, « 10 étapes · 2 fichiers lus, 3 commandes… » ; pendant le tour, tout
-  reste visible. La réflexion du modèle n'a pas de ligne à elle : un petit bouton sur la réponse ou
-  l'outil qui la suit l'ouvre. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
+- **Fil lisible** : le texte au premier plan. Tout ce que l'agent fait entre deux phrases tient sur une
+  ligne grise, « 2 fichiers lus, 3 commandes », qui se déplie : chaque action, puis son détail. Un
+  sous-agent a sa ligne, repliée ; au clic, sa consigne, ses actions et son rapport. Une fois le tour
+  fini, ses étapes se replient toutes en une ligne au-dessus de la réponse. La réflexion du modèle se lit
+  dans ce détail, ou par une icône au survol d'une réponse. Seule une demande d'autorisation se détache
+  en carte ; elle est rappelée au-dessus de la saisie quand on ne la voit plus. Un clic sur un chemin ouvre son diff s'il a changé, sinon l'ouvre dans l'éditeur, ou l'affiche dans le Finder si ce n'est pas un fichier texte du projet (de même
   pour les fichiers de « Résultats »). « Revenir en bas » apparaît quand on remonte le fil. Sous les
   étapes repliées, une réponse longue s'ouvre sur « En bref : » et sa conclusion, marquée en tête
   avec un bouton pour la copier ; sous la réponse, les fichiers modifiés pendant le tour (lignes
-  ajoutées et retirées, un clic ouvre le diff), puis les fichiers lus, avec les lignes lues.
+  ajoutées et retirées, un clic ouvre le diff).
 - **Temps de travail** : au survol d'une session de la liste, sur l'Accueil et dans le panneau de la
   session (Environnement ; menu « ⋯ » de l'en-tête),
   le temps passé par l'agent à travailler : durée des tours, sans l'attente des autorisations, ajoutée
   à la fin de chaque tour.
-- **Sessions** : groupées par jour (aujourd'hui, hier, cette semaine, plus ancien) ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
+- **Sessions** : dépliées sous leur dossier, les plus récentes d'abord ; double-clic (ou ⌘K, « Renommer ») pour renommer. Le menu « ⋯ »
   d'un dossier l'affiche dans le Finder ou le retire de Willy, après confirmation.
 - **Mode d'autorisation par session** : le sélecteur sous la zone de saisie ne change que la session
   ouverte, et devient le mode des prochaines sessions.
@@ -587,7 +751,8 @@ ignore les marges d'un `<select>` nu.
   l'agent principal peut garder le sien pour que son cache ne soit pas écrasé par les sous-agents.
 - **Plan** : `/plan <tâche>` fait écrire un plan au modèle (outils en lecture seule), puis Willy exécute
   chaque étape avec un sous-agent au contexte neuf, en parallèle pour les étapes indépendantes. Une
-  étape qui échoue est retentée une fois, puis Willy s'arrête et demande. Les plans de 4 étapes ou plus
+  étape qui échoue est retentée une fois, puis Willy s'arrête, dit pourquoi en une phrase et demande
+  quoi faire ; le rapport complet reste dans le sous-agent. Les plans de 4 étapes ou plus
   sont pris en charge de la même façon (réglage « Découper les grosses tâches »).
   À la fin, le résultat est **vérifié sur preuves** : avant le plan, le modèle liste les exigences de
   la demande ; une fois le travail conclu, un examinateur au contexte neuf et sans outils dit pour
@@ -677,12 +842,13 @@ ignore les marges d'un `<select>` nu.
 ```bash
 cd src-tauri
 cargo test --workspace                    # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
-cargo test -- --ignored --nocapture --skip real_claude --skip real_gemini   # Ollama + llama3.2 par défaut
+cargo test -- --ignored --nocapture --skip real_claude --skip real_bots --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \
-  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_gemini   # contre un llama-server
+  cargo test -- --ignored --nocapture --test-threads 1 --skip real_claude --skip real_bots --skip real_gemini   # contre un llama-server
 ```
 
-`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_model_reads_a_screenshot`
+`WILLY_TEST_API_KEY` donne la clé d'un serveur qui en demande une. `real_catalogs_…` lit sur internet les listes
+publiques de Venice et d'OpenRouter, sans clé ni dépense. `real_model_reads_a_screenshot`
 demande un modèle qui lit les images (llama-server lancé avec `--mmproj`) ; `real_browser_…` et
 `real_model_uses_the_browser` demandent Chrome, Edge, Brave ou Chromium sur le poste.
 Sur un Mac Apple Silicon, ils lancent aussi ceux de la machine (`machine::tests::real_machine`,
@@ -692,5 +858,8 @@ téléchargés) ; `--skip real_machine --skip real_model_uses_its --skip real_mo
 --skip real_model_pursues` les écarte.
 
 Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_claude_code_…`,
-`real_gemini_…`) : chacun envoie un message court sur ton abonnement. Pour en lancer un exprès :
-`cargo test real_claude_code_answers -- --ignored --nocapture`.
+`real_gemini_…`, `real_bots_…`) : ils envoient quelques messages courts sur ton abonnement. Pour en
+lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
+travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
+salon de bout en bout avec ce seul modèle, sans abonnement ; `real_overseer` en fait son superviseur, et `real_overseer_asks` lui
+soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ).

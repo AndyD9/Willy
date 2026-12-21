@@ -57,7 +57,7 @@ function Notice({ text, onClose }: { text: string; onClose: () => void }) {
   }, [text]);
   return (
     <div className="absolute inset-x-2 top-0 z-20 pt-safe pointer-events-none">
-      <div role="alert" className="flex items-center gap-2 rounded-2xl bg-fg p-2 pl-4 text-sm text-bg shadow-xl pointer-events-auto">
+      <div role="alert" className="flex items-center gap-2 rounded-xl bg-fg p-2 pl-4 text-sm text-bg shadow-xl pointer-events-auto">
         <span className="flex-1 wrap-anywhere">{text}</span>
         <button className="square" aria-label="Fermer" onClick={onClose}>
           <Cross className="size-5" />

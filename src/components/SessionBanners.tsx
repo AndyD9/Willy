@@ -6,11 +6,11 @@ import { Gear, ListCheck, Refresh } from "./icons";
 import { Kbd } from "./Kbd";
 import { RestoreChoice } from "./RestoreChoice";
 import { PermissionButtons } from "./transcript/Permission";
-import { LEVELS } from "./transcript/levels";
 import { useSpeaker, whenQueuedLeaves } from "../speaker";
+import { useOnScreen } from "../hooks/useOnScreen";
 
 /**
- * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI,
+ * Bandeaux au-dessus de la zone de saisie : serveur injoignable, session pilotée par un agent CLI ou par le superviseur du salon,
  * accord attendu, message en file, modification.
  */
 export function SessionBanners(p: {
@@ -37,6 +37,9 @@ export function SessionBanners(p: {
 }) {
   const perm = p.pending;
   const speaker = useSpeaker();
+  const request = perm?.permission?.requestId;
+  // La carte du fil suffit tant qu'on voit ses boutons : ce rappel sert quand on a remonté le fil.
+  const answerable = useOnScreen(request, () => document.getElementById(`perm-${request}`)?.lastElementChild);
   return (
     <>
       {p.serverDown && (
@@ -57,8 +60,8 @@ export function SessionBanners(p: {
           <span className="flex-1 min-w-0 text-muted">
             {p.supervision.active ? (
               <>
-                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il voit ce que fait le
-                modèle, peut le recadrer et répondre aux demandes d'autorisation. Tu peux écrire aussi.
+                <span className="text-fg">Session pilotée par {p.supervision.by}.</span> Il suit ce qui s'y passe, peut y écrire
+                et, si tu l'as permis, répondre aux demandes d'accord. Tu peux écrire aussi.
               </>
             ) : (
               <>
@@ -72,7 +75,7 @@ export function SessionBanners(p: {
           </button>
         </Banner>
       )}
-      {perm?.permission && (
+      {perm?.permission && !answerable && (
         <Banner tone="ask">
           <span className="flex-1 min-w-0 truncate">
             {speaker.name} attend ton accord : <span className="font-mono">{perm.permission.title}</span>
@@ -88,7 +91,7 @@ export function SessionBanners(p: {
             Voir le détail
           </button>
           <div className="w-full">
-            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} level={LEVELS[0]} />
+            <PermissionButtons requestId={perm.permission.requestId} toolName={perm.name} rounded="rounded-sm" />
           </div>
         </Banner>
       )}

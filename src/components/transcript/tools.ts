@@ -1,5 +1,4 @@
-// Ce qu'on sait de chaque outil : libellé, icône, résumé d'une ligne de ses arguments.
-import { Book, Bot, Eye, FileIcon, Folder, Globe, ListCheck, Pencil, Search, Terminal } from "../icons";
+// Ce qu'on sait de chaque outil : libellé, résumé d'une ligne de ses arguments.
 
 export function parseArgs(raw: string): Record<string, unknown> {
   try {
@@ -12,7 +11,7 @@ export function parseArgs(raw: string): Record<string, unknown> {
 
 export const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
-export const TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<string, string> = {
   read_file: "Lecture",
   search_docs: "Documents",
   list_dir: "Dossier",
@@ -44,48 +43,26 @@ export const TOOL_LABELS: Record<string, string> = {
   objective_done: "Fin de l'objectif",
   schedule_wake: "Réveil programmé",
   tool_search: "Recherche d'outils",
+  propose_session: "Session proposée",
+  start_session: "Lancement d'une session",
+  list_sessions: "Sessions du salon",
+  read_session: "Lecture d'une session",
+  session_changes: "Modifications d'une session",
+  message_session: "Message à une session",
+  stop_session: "Arrêt d'une session",
+  answer_permission: "Réponse à une demande d'accord",
   web_search: "Recherche sur le web",
   web_fetch: "Page web",
 };
 
-export function toolIcon(name: string) {
-  switch (name) {
-    case "read_file":
-      return <FileIcon />;
-    case "list_dir":
-      return <Folder />;
-    case "find_files":
-    case "grep":
-    case "search_docs":
-      return <Search />;
-    case "write_file":
-    case "edit_file":
-      return <Pencil />;
-    case "bash":
-      return <Terminal />;
-    case "todo_write":
-      return <ListCheck />;
-    case "task":
-      return <Bot />;
-    case "skill":
-      return <Book />;
-    case "browser_open":
-    case "browser_click":
-    case "browser_type":
-    case "browser_look":
-    case "computer_look":
-    case "canvas_look":
-      return <Eye />;
-    case "server_start":
-    case "server_stop":
-    case "server_logs":
-    case "web_search":
-    case "web_fetch":
-      return <Globe />;
-    default:
-      return <Terminal />;
-  }
-}
+/** Nom d'un outil dans le fil ; celui d'un connecteur se lit « connecteur · outil ». */
+export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name.replace(/^mcp__/, "").replace("__", " · ");
+
+/** « cd … && » en tête d'une commande : dit seulement où elle tourne. */
+const CD = /^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*/;
+
+/** Un bot désigne une session par son id ou par son titre : seul le titre se lit. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 
 export function toolSummary(name: string, a: Record<string, unknown>): string {
   switch (name) {
@@ -116,11 +93,22 @@ export function toolSummary(name: string, a: Record<string, unknown>): string {
     case "grep":
       return `${str(a.pattern)}${a.path ? `  dans ${str(a.path)}` : ""}`;
     case "bash":
-      return str(a.command).split("\n")[0];
+      return str(a.command).replace(CD, "").split("\n")[0];
     case "task":
       return str(a.description);
     case "skill":
       return str(a.name);
+    case "propose_session":
+    case "start_session":
+      return str(a.title);
+    case "read_session":
+    case "session_changes":
+    case "stop_session":
+      return UUID.test(str(a.session)) ? "" : str(a.session);
+    case "message_session":
+      return str(a.message);
+    case "answer_permission":
+      return [a.decision === "allow" ? "autorisé" : "refusé", str(a.reason)].filter(Boolean).join(" : ");
     case "todo_write":
       return Array.isArray(a.todos) ? `${a.todos.length} tâches` : "";
     case "browser_open":
@@ -150,6 +138,3 @@ export function editDiff(a: Record<string, unknown>) {
 
 /** Outils dont l'argument `path` désigne un fichier ou un dossier qu'on peut ouvrir. */
 export const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "list_dir"]);
-
-/** Outils de lecture : quand ils s'enchaînent, une seule ligne les résume. */
-export const READ_TOOLS = new Set(["read_file", "list_dir", "find_files", "grep", "search_docs"]);

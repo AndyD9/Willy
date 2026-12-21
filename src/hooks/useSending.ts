@@ -14,7 +14,7 @@ interface Options {
   sendTo: (sessionId: string, text: string, attachments: string[]) => Promise<void>;
   rewindAndSend: (sessionId: string, replacement: Draft, from: { block: UserBlock; back: number; restore: boolean }) => Promise<void>;
   refreshSessions: (projectId: string) => Promise<void>;
-  selectSession: (s: Session) => Promise<void>;
+  selectSession: (s: Session) => Promise<unknown>;
   ask: (o: ConfirmOptions) => Promise<boolean>;
   showError: (title: string, e: unknown) => Promise<void>;
 }
@@ -22,7 +22,7 @@ interface Options {
 export type Sending = ReturnType<typeof useSending>;
 
 /**
- * L'envoi depuis la zone de saisie : message ordinaire, demande à plusieurs moteurs, ou nouvelle
+ * L'envoi depuis la zone de saisie : message ordinaire, demande à plusieurs bots, ou nouvelle
  * version d'un message déjà envoyé (la conversation reprend de là, ici ou dans une session neuve).
  */
 export function useSending({ active, views, composer, compare, sendTo, rewindAndSend, refreshSessions, selectSession, ask, showError }: Options) {
@@ -30,7 +30,7 @@ export function useSending({ active, views, composer, compare, sendTo, rewindAnd
 
   async function send(text: string, attachments: string[]) {
     if (!active) return;
-    if (compare.engines) {
+    if (compare.bots) {
       // Rien n'est parti : la demande revient dans la zone de saisie.
       if (!(await compare.launch(text, attachments))) fill(text, attachments);
       return;
@@ -76,7 +76,7 @@ export function useSending({ active, views, composer, compare, sendTo, rewindAnd
     if (back === null) return;
     composer.startEditing(block);
     // Sans réponse, la case « remettre les fichiers » ne s'affiche pas : on modifie comme avant.
-    api.restorableFiles(active.id, block.text, back).then(composer.setRestorable, () => {});
+    api.restorableFiles(active.id, block.text, back).then((files) => composer.offerRestore(block, files), () => {});
   }
 
   function editLast() {

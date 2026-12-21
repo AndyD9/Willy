@@ -51,7 +51,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   return (
     <div className="absolute inset-0 z-10 flex flex-col justify-end">
       <button className="absolute inset-0 bg-black/45" aria-label="Fermer" onClick={onClose} />
-      <section ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className="relative flex flex-col gap-2 rounded-t-2xl bg-sheet px-2 pt-2 pb-safe focus-visible:outline-none focus-visible:shadow-none">
+      <section ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className="relative flex flex-col gap-2 rounded-t-xl bg-sheet px-2 pt-2 pb-safe focus-visible:outline-none focus-visible:shadow-none">
         {children}
       </section>
     </div>
@@ -60,7 +60,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
 
 export function Switch({ on, onChange, label, hint }: { on: boolean; onChange: (on: boolean) => void; label: string; hint: string }) {
   return (
-    <button role="switch" aria-checked={on} className="flex items-center gap-4 w-full p-2 rounded-lg text-left" onClick={() => onChange(!on)}>
+    <button role="switch" aria-checked={on} className="flex items-center gap-4 w-full p-2 rounded-md text-left" onClick={() => onChange(!on)}>
       <span className="flex-1">
         <span className="block font-medium">{label}</span>
         <span className="block text-sm text-muted">{hint}</span>

@@ -2,11 +2,12 @@
 // du modèle local, dans un terminal, avec l'abonnement de l'utilisateur.
 import { useEffect, useState } from "react";
 import { api, type AgentInfo, type ExternalAgent, type Settings } from "../../api";
+import type { Patch } from "../../patch";
 import { useConfirm } from "../Confirm";
 import { Buttons, CommitInput, Expand, Group, Input, Row, Toggle, Value } from "./fields";
 import { commandLine, customAgent, isCustomAgent, parseCommandLine } from "./logic";
 
-export function AgentsSection({ settings: s, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => Promise<void> }) {
+export function AgentsSection({ settings: s, onChange }: { settings: Settings; onChange: (patch: Patch<Settings>) => Promise<void> }) {
   /** Agents enregistrés, et s'ils sont installés sur cette machine. */
   const [found, setFound] = useState<AgentInfo[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -16,8 +17,8 @@ export function AgentsSection({ settings: s, onChange }: { settings: Settings; o
   const look = () => api.listAgents().then(setFound, () => setFound(null));
   useEffect(() => void look(), []);
 
-  const save = (agents: ExternalAgent[]) => onChange({ agents }).then(look);
-  const set = (id: string, patch: Partial<ExternalAgent>) => save(s.agents.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  const save = (change: (agents: ExternalAgent[]) => ExternalAgent[]) => onChange((now) => ({ agents: change(now.agents) })).then(look);
+  const set = (id: string, patch: Partial<ExternalAgent>) => save((agents) => agents.map((a) => (a.id === id ? { ...a, ...patch } : a)));
 
   async function remove(a: ExternalAgent) {
     const ok = await confirm({
@@ -26,7 +27,7 @@ export function AgentsSection({ settings: s, onChange }: { settings: Settings; o
       confirmLabel: "Retirer",
       danger: true,
     });
-    if (ok) save(s.agents.filter((x) => x.id !== a.id));
+    if (ok) save((agents) => agents.filter((x) => x.id !== a.id));
   }
 
   return (
@@ -86,7 +87,7 @@ export function AgentsSection({ settings: s, onChange }: { settings: Settings; o
           <NewAgent
             taken={s.agents.map((a) => a.id)}
             onAdd={(a) => {
-              save([...s.agents, a]);
+              save((agents) => [...agents, a]);
               setAdding(false);
             }}
             onCancel={() => setAdding(false)}

@@ -6,7 +6,7 @@ Tu lui donnes un dossier et une tâche, il s'y met : il lit tes fichiers, cherch
 commandes, et te montre ce qu'il a fait. Le modèle d'IA tourne sur ta machine : tes fichiers ne
 partent nulle part.
 
-![Une session de Willy : la liste des sessions, puis le fil de l'agent avec ses étapes, les fichiers modifiés et son plan](docs/images/session.png)
+![Une session de Willy : les dossiers et leurs sessions, puis le fil de l'agent avec ses étapes, les fichiers modifiés et son plan](docs/images/session.png)
 
 ## Ce que Willy sait faire
 
@@ -21,9 +21,11 @@ partent nulle part.
 - **Naviguer et dessiner.** Il ouvre des pages web, teste ton site, et dessine des maquettes que tu
   retouches à la souris.
 - **Se brancher sur tes outils.** Figma, Notion, Linear et d'autres s'ajoutent en un clic.
-- **Passer la main.** Une session peut être confiée à Claude Code, Gemini CLI ou Codex, sur ton
-  abonnement, puis revenir au modèle local. Tu peux aussi donner la même tâche à plusieurs et
-  garder le meilleur travail.
+- **Réunir plusieurs IA.** Tes bots, chacun avec l'IA que tu lui choisis (modèle local, serveur en
+  ligne, Claude ou ChatGPT sur ton abonnement), parlent dans la même session : tu les cites avec `@`,
+  ils se relisent, et un seul modifie les fichiers à la fois. Dans le salon d'un projet, ils en
+  discutent avec toi et te proposent le travail à lancer, ou l'un d'eux s'en charge et te fait le
+  bilan. Tu peux aussi donner la même tâche à plusieurs et garder le meilleur travail.
 
 ### L'Assistant (Mac Apple Silicon, macOS 14 et plus)
 
@@ -50,10 +52,13 @@ mémoire et peut mener seul des objectifs sur plusieurs jours.
 ## Installer
 
 1. Télécharge la [dernière version](https://github.com/AndyD9/Willy/releases/latest) :
-   `Willy_…_aarch64.dmg` pour Mac (Apple Silicon), `Willy_…_x64-setup.exe` pour Windows.
+   `Willy_…_aarch64.dmg` pour Mac (Apple Silicon), `Willy_…_x64-setup.exe` pour Windows,
+   `Willy_…_amd64.deb` (Debian, Ubuntu) ou `Willy_…_amd64.AppImage` pour Linux.
 2. Au premier lancement, ton système te prévient (l'app n'est pas signée) :
    - **Mac** : clic droit sur Willy → **Ouvrir**.
    - **Windows** : « Informations complémentaires » → **Exécuter quand même**.
+   - **Linux** : rien à faire pour le `.deb` ; l'AppImage se rend d'abord exécutable
+     (`chmod +x Willy_*.AppImage`).
 3. Il te faut un logiciel qui fait tourner le modèle : [Ollama](https://ollama.com) ou
    [LM Studio](https://lmstudio.ai) sont les plus simples (llama.cpp et vLLM marchent aussi).
    Ouvre ensuite Willy, **Réglages → Modèles**, et choisis-le.
@@ -64,7 +69,7 @@ Willy se met à jour tout seul : quand une nouvelle version sort, il te propose 
 
 - Le modèle tourne sur ta machine : tes fichiers et tes conversations ne sortent pas.
 - Tu choisis ce que Willy peut faire seul : tout te demander, ou le laisser modifier tes fichiers.
-- Les agents en ligne (Claude Code, Gemini CLI…) ne travaillent que si tu les choisis. Quand l'un
+- Les agents en ligne (Claude Code, Codex…) ne travaillent que si tu les choisis. Quand l'un
   reprend une conversation du modèle local, Willy te demande avant de la lui envoyer.
 
 ## Pour aller plus loin

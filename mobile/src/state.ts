@@ -1,7 +1,7 @@
 // Ce que l'app sait du Mac, et ce qu'elle lui demande. Une seule instance, modifiée sur place ;
 // l'écran se redessine par `follow`. Hors liaison, la dernière version connue reste là.
 import type { Changes, Session, SessionData } from "../../src/api";
-import { applyEvent, fromStored, type SessionView } from "../../src/blocks";
+import { applyEvent, emptyView, fromStored, type SessionView } from "../../src/blocks";
 import { asAsk, nothing, type Known, type Launch, type Unsent } from "./known";
 import { isLost, messageOf, type Backend, type Refusal, type Status, type Told, type Update } from "./phone";
 import { faceReason, refusalText, type Ask, type Recent } from "./words";
@@ -331,7 +331,8 @@ export class Phone {
     // Le Mac a pu répondre entre-temps : sa version est la bonne.
     if (!kept || this.views.has(id)) return;
     try {
-      this.views.set(id, JSON.parse(kept));
+      // Une autre version de l'app a pu le garder avec des champs de moins.
+      this.views.set(id, { ...emptyView(), ...JSON.parse(kept) });
       this.stale.add(id);
       this.changed();
     } catch {

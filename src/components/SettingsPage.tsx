@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Role, type RoleName, type Server, type Settings } from "../api";
+import { patched, type Patch } from "../patch";
 import { themeChoice, setThemeChoice, type ThemeChoice } from "../theme";
 import { useConfirm } from "./Confirm";
 import { Check, Cross } from "./icons";
@@ -8,6 +9,7 @@ import { MachineSection } from "./machine/MachineSection";
 import { NetworkSection } from "./machine/NetworkSection";
 import { AgentSections } from "./settings/AgentSections";
 import { AgentsSection } from "./settings/AgentsSection";
+import { BotsSection } from "./settings/BotsSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { Choice, Group, Row, Select } from "./settings/fields";
 import { PhoneSection } from "./settings/PhoneSection";
@@ -29,18 +31,21 @@ interface Props {
   /** Applique et enregistre les réglages ; échoue si l'écriture échoue. */
   onSave: (s: Settings) => Promise<void>;
   onClose: () => void;
+  /** Essayer un bot dans une session neuve (absent sans projet). */
+  onTry?: (bot: string) => void;
   /** Section affichée : choisie ici, ou depuis la barre latérale (Outils). */
   tab: SettingsTab;
   onTab: (tab: SettingsTab) => void;
 }
 
-export type SettingsTab = "models" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system" | "phone";
+export type SettingsTab = "models" | "bots" | "agent" | "skills" | "mcp" | "cli" | "supervise" | "machine" | "network" | "look" | "system" | "phone";
 
 const SECTIONS: { label: string; assistant?: boolean; items: { id: SettingsTab; label: string }[] }[] = [
   {
     label: "Général",
     items: [
       { id: "models", label: "Modèles" },
+      { id: "bots", label: "Bots" },
       { id: "agent", label: "Agent" },
       { id: "look", label: "Apparence" },
       { id: "system", label: "Système" },
@@ -80,7 +85,7 @@ const SAVED_MS = 2000;
  * liste des sessions, et une colonne de lignes au centre. Chaque changement s'applique tout de suite ;
  * seul un serveur se teste avant d'être enregistré.
  */
-export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant, onSave, onClose, tab, onTab }: Props) {
+export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant, onSave, onClose, onTry, tab, onTab }: Props) {
   const [probes, setProbes] = useState<Record<string, Probe>>({});
   const [saved, setSaved] = useState<"ok" | { error: string } | null>(null);
   const [confirm, confirmNode] = useConfirm();
@@ -103,7 +108,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     return () => clearTimeout(timer);
   }, [saved]);
 
-  const patch = (p: Partial<Settings>) => change((cur) => ({ ...cur, ...p }));
+  const patch = (p: Patch<Settings>) => change((cur) => patched(cur, p));
   const setRole = (name: RoleName, p: Partial<Role>) =>
     change((cur) => ({ ...cur, roles: { ...cur.roles, [name]: { ...cur.roles[name], ...p } } }));
 
@@ -176,7 +181,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     name: `Serveur ${s.servers.length + 1}`,
     provider: "openai",
     base_url: "http://localhost:8080/v1",
-    api_key: "",
+    key: "",
     context_window: 8192,
     slots: 1,
   });
@@ -199,15 +204,26 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
   const [phone, setPhone] = useState(false);
   useEffect(() => void api.phonesInfo().then((i) => setPhone(i.available), () => {}), []);
 
+  /** Venu de la fiche d'un bot pour lui ajouter un fournisseur en ligne. */
+  const [addOnline, setAddOnline] = useState(false);
+  useEffect(() => {
+    if (tab !== "models") setAddOnline(false);
+  }, [tab]);
+
   const groups = SECTIONS.filter((g) => assistant || !g.assistant).map((g) => ({ ...g, items: g.items.filter((t) => phone || t.id !== "phone") }));
   const current = groups.flatMap((g) => g.items).find((t) => t.id === tab) ?? SECTIONS[0].items[0];
+  const addProvider = () => {
+    setAddOnline(true);
+    onTab("models");
+  };
   const sections: Record<SettingsTab, () => ReactNode> = {
     models: () => (
       <>
-        <ServersSection servers={s.servers} probes={probes} onTest={test} onSave={saveServer} onRemove={removeServer} onNew={newServer} />
+        <ServersSection servers={s.servers} probes={probes} onTest={test} onSave={saveServer} onRemove={removeServer} onNew={newServer} online={addOnline} />
         <RolesSection settings={s} probes={probes} onChange={setRole} />
       </>
     ),
+    bots: () => <BotsSection settings={s} probes={probes} onChange={patch} onTry={onTry} onAddOnline={addProvider} ask={confirm} />,
     agent: () => <AgentSections settings={s} onChange={patch} />,
     look: () => <LookSection />,
     system: () => <SystemSection settings={s} onChange={patch} />,
@@ -231,7 +247,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
               <button key={t.id} className="nav" aria-current={t.id === current.id ? "page" : undefined} onClick={() => onTab(t.id)}>
                 <span className="flex-1">{t.label}</span>
                 {t.id === "mcp" && toConnect && (
-                  <span className="inline-flex items-center h-6 px-2 rounded-full bg-accent-soft text-accent-ink text-xs font-medium">À connecter</span>
+                  <span className="inline-flex items-center h-6 px-2 rounded-sm bg-accent-soft text-accent-ink text-xs font-medium">À connecter</span>
                 )}
               </button>
             ))}

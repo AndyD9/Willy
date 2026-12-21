@@ -8,6 +8,7 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("run") => std::process::exit(willy_lib::run_cli(&args[2..])),
         Some("mcp") => std::process::exit(willy_lib::run_mcp()),
+        Some(willy_lib::PDF_COMMAND) => std::process::exit(willy_lib::run_pdf(args.get(2).map_or("", String::as_str))),
         _ => {}
     }
     willy_lib::run()

@@ -1,5 +1,7 @@
 // Logique pure des réglages : rôles, serveur de chaque rôle, alertes, retrait d'un serveur.
-import type { ExternalAgent, Provider, Role, RoleName, Server, ServerInfo, Settings } from "../../api";
+import type { Bot, BotEngine, ExternalAgent, Provider, Role, RoleName, Server, ServerInfo, Settings } from "../../api";
+import { activeBots, isHome } from "../../bots";
+import { fold } from "../../mentions";
 
 export const ROLES: { name: RoleName; label: string; hint: string; empty: string | null }[] = [
   { name: "main", label: "Agent principal", hint: "Te répond et pilote le travail.", empty: null },
@@ -43,31 +45,94 @@ export function modelOn(s: Settings, serverId: string): string | undefined {
   return undefined;
 }
 
-/** Contexte à retenir d'après ce que le serveur annonce ; `current` s'il n'annonce rien. */
-export function detectedContext(info: ServerInfo, current: number): number {
-  const window = info.context_window || current;
-  return info.max_context ? Math.min(window, info.max_context) : window;
+/**
+ * Contexte à retenir d'après ce que le serveur annonce ; `current` s'il n'annonce rien. La limite d'un modèle
+ * n'y entre pas : elle vaut pour ceux qui l'emploient, et le cœur s'en charge (llm/server.rs, `sync_servers`).
+ */
+export const detectedContext = (info: ServerInfo, current: number) => info.context_window || current;
+
+/** D'où vient un serveur : un logiciel chez soi, ou un fournisseur en ligne. */
+export interface Software {
+  label: string;
+  provider: Provider;
+  /** Son adresse par défaut ; "" garde celle qui est saisie. */
+  url: string;
+  /** Fournisseur en ligne : la page où créer sa clé. */
+  keys?: string;
 }
 
-/** Logiciels proposés pour un serveur, avec leur adresse par défaut ; « Autre » garde l'adresse saisie. */
-export const SOFTWARE: { label: string; provider: Provider; url: string }[] = [
+const OTHER = "Autre";
+
+export const SOFTWARE: Software[] = [
   { label: "Ollama", provider: "ollama", url: "http://localhost:11434" },
   { label: "LM Studio", provider: "openai", url: "http://localhost:1234/v1" },
   { label: "llama.cpp", provider: "openai", url: "http://localhost:8080/v1" },
   { label: "vLLM", provider: "openai", url: "http://localhost:8000/v1" },
-  { label: "Autre", provider: "openai", url: "" },
+  { label: "Venice", provider: "openai", url: "https://api.venice.ai/api/v1", keys: "https://venice.ai/settings/api" },
+  { label: "OpenRouter", provider: "openai", url: "https://openrouter.ai/api/v1", keys: "https://openrouter.ai/settings/keys" },
+  { label: "Refuseless", provider: "openai", url: "https://api.refuseless.com/v1", keys: "https://refuseless.com" },
+  { label: OTHER, provider: "openai", url: "" },
 ];
+
+/** Requêtes qu'on s'autorise en même temps chez un fournisseur en ligne : il n'en annonce pas le nombre. */
+const ONLINE_SLOTS = 4;
+
+function originOf(url: string) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Les deux adresses mènent-elles à la même machine ? Une clé enregistrée ne sert que là (voir store/keys.rs). */
+export function sameOrigin(a: string, b: string) {
+  return originOf(a) !== null && originOf(a) === originOf(b);
+}
 
 /** Port d'une adresse ("" si elle n'en a pas, ou n'est pas encore une adresse). */
 function portOf(url: string) {
   return /^https?:\/\/[^/]*:(\d+)/.exec(url)?.[1] ?? "";
 }
 
-/** Logiciel deviné d'après le protocole et le port : rien d'autre ne le dit dans les réglages. */
+/** Le fournisseur en ligne à cette adresse, s'il est de ceux que Willy connaît. */
+export function onlineOf(server: Pick<Server, "base_url">): Software | undefined {
+  return SOFTWARE.find((x) => x.keys && sameOrigin(x.url, server.base_url));
+}
+
+/** Logiciel deviné d'après l'adresse et le protocole : rien d'autre ne le dit dans les réglages. */
 export function softwareOf(server: Pick<Server, "provider" | "base_url">): string {
   if (server.provider === "ollama") return "Ollama";
   const port = portOf(server.base_url);
-  return SOFTWARE.find((x) => x.provider === "openai" && port && portOf(x.url) === port)?.label ?? "Autre";
+  return onlineOf(server)?.label ?? SOFTWARE.find((x) => x.provider === "openai" && port && portOf(x.url) === port)?.label ?? OTHER;
+}
+
+/** Ce que ce choix change dans un serveur ; son nom aussi, si ce n'est pas l'utilisateur qui l'a donné. */
+export function withSoftware(server: Server, label: string): Server {
+  const picked = SOFTWARE.find((x) => x.label === label)!;
+  const named = server.name.trim() !== "" && !/^Serveur \d+$/.test(server.name) && !SOFTWARE.some((x) => x.label === server.name);
+  return {
+    ...server,
+    name: named || label === OTHER ? server.name : label,
+    provider: picked.provider,
+    base_url: picked.url || server.base_url,
+    slots: picked.keys ? ONLINE_SLOTS : server.slots,
+  };
+}
+
+/** Ce qui manque à ce serveur pour répondre, ou ce qu'il risque ; null si tout va bien. `hasKey` : saisie ou enregistrée. */
+export function keyWarning(server: Pick<Server, "base_url">, hasKey: boolean): string | null {
+  const online = onlineOf(server);
+  if (online && !hasKey) return `${online.label} montre ses modèles à tout le monde, mais ne répond qu'avec une clé.`;
+  if (hasKey && /^http:/.test(server.base_url) && !isHome(server)) return "Cette adresse n'est pas chiffrée (http) : ta clé et tes conversations y passeraient en clair.";
+  return null;
+}
+
+/** « 1,75 $ lus, 5,50 $ écrits par million de tokens » ; un modèle gratuit se dit aussi. */
+export function priceText({ input, output }: NonNullable<ServerInfo["price"]>): string {
+  if (!input && !output) return "gratuit";
+  const dollars = (n: number) => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: n < 0.1 ? 3 : 2 })} $`;
+  return `${dollars(input)} lus, ${dollars(output)} écrits par million de tokens`;
 }
 
 /** Le serveur et le modèle d'un rôle, en une seule valeur de menu ("" = pas de modèle à lui). */
@@ -75,32 +140,61 @@ export function roleChoice(s: Settings, r: RoleName): string {
   return s.roles[r].model && choiceValue(roleServer(s, r).id, s.roles[r].model);
 }
 
+/** Le modèle propre à un bot, de même ("" = celui de l'agent principal). */
+export function botChoice(s: Settings, engine: Extract<BotEngine, { kind: "model" }>): string {
+  return engine.model && choiceValue(engine.server || (mainServerId(s) ?? ""), engine.model);
+}
+
+/** Un bot par un modèle, celui de l'agent principal tant qu'on ne lui en choisit pas un. */
+export const modelEngine = (): BotEngine => ({ kind: "model", server: "", model: "", thinking: "", temperature: null, max_tokens: null, images: "" });
+
+/** Les couleurs de bot, par leur nom dans index.css (`data-tint`). */
+export const COLORS = [
+  { value: "yellow", label: "Jaune" },
+  { value: "coral", label: "Corail" },
+  { value: "blue", label: "Bleu" },
+  { value: "green", label: "Vert" },
+  { value: "gray", label: "Gris" },
+];
+
+/** Un bot à remplir : un nom encore libre, une couleur que personne n'a, le modèle de l'agent principal. */
+export function newBot(bots: Bot[], id: string): Bot {
+  const taken = new Set(bots.filter((b) => !b.retired).map((b) => fold(b.name)));
+  let name = "Nouveau bot";
+  for (let n = 2; taken.has(fold(name)); n++) name = `Nouveau bot ${n}`;
+  const color = COLORS.find((c) => !bots.some((b) => !b.retired && b.color === c.value))?.value ?? "gray";
+  return { id, name, color, icon: "bot", card: "", engine: modelEngine(), retired: false };
+}
+
 export function choiceValue(serverId: string, model: string) {
   return JSON.stringify([serverId, model]);
 }
 
 /** L'inverse : ce que le menu change dans le rôle. Sans modèle, le rôle suit l'agent principal. */
-export function fromChoice(value: string): Pick<Role, "server" | "model"> {
-  if (!value) return { server: "", model: "" };
-  const [server, model] = JSON.parse(value) as [string, string];
-  return { server, model };
+export function fromChoice(value: string): Partial<Role> & Pick<Role, "server" | "model"> {
+  const [server, model] = value ? (JSON.parse(value) as [string, string]) : ["", ""];
+  // Ce que Willy savait de l'ancien modèle ne dit rien du nouveau.
+  return { server, model, context_window: null, vision: null, tools: null, max_output: null };
 }
 
 /** Deux modèles différents sur le même serveur : llama.cpp n'en charge qu'un, Ollama recharge. */
 export function modelWarnings(s: Settings, probes: Record<string, Probe>): string[] {
   const warnings: string[] = [];
   for (const server of s.servers) {
-    const used = new Set(
-      ROLES.filter((r) => r.name !== "embed" && roleServer(s, r.name).id === server.id)
-        .map((r) => s.roles[r.name].model || (r.name === "title" ? "" : s.roles.main.model))
-        .filter(Boolean),
+    const roles = ROLES.filter((r) => r.name !== "embed" && roleServer(s, r.name).id === server.id).map(
+      (r) => s.roles[r.name].model || (r.name === "title" ? "" : s.roles.main.model),
     );
+    // Un bot sans modèle à lui prend celui de l'agent principal, déjà compté.
+    const bots = activeBots(s).map(({ engine }) =>
+      engine.kind === "model" && (engine.server || roleServer(s, "main").id) === server.id ? engine.model : "",
+    );
+    const used = new Set([...roles, ...bots].filter(Boolean));
     if (used.size < 2) continue;
     const kind = probes[server.id]?.info?.kind;
     if (kind === "llama.cpp" && (probes[server.id]?.models.length ?? 0) < 2)
-      warnings.push(`${server.name} (llama.cpp) ne sert qu'un modèle : les rôles qui en demandent un autre recevront quand même celui-là.`);
+      warnings.push(`${server.name} (llama.cpp) ne sert qu'un modèle : les rôles et les bots qui en demandent un autre recevront quand même celui-là.`);
     else if (server.provider === "ollama")
-      warnings.push(`${server.name} (Ollama) devra garder ${used.size} modèles en mémoire, ou les recharger à chaque changement de rôle.`);
+      warnings.push(`${server.name} (Ollama) devra garder ${used.size} modèles en mémoire, ou les recharger à chaque changement de rôle ou de bot.`);
   }
   return warnings;
 }
@@ -112,7 +206,9 @@ export function withoutServer(cur: Settings, id: string): Settings {
   for (const r of Object.keys(roles) as RoleName[]) {
     if (roles[r].server === id) roles[r] = { ...roles[r], server: r === "main" ? servers[0].id : "" };
   }
-  return { ...cur, servers, roles };
+  // Un bot garde son modèle, demandé au serveur principal.
+  const bots = cur.bots.map((b) => (b.engine.kind === "model" && b.engine.server === id ? { ...b, engine: { ...b.engine, server: "" } } : b));
+  return { ...cur, servers, roles, bots };
 }
 
 /** Préfixe de l'id d'un agent CLI ajouté à la main (les préréglages ont l'id de leur programme). */

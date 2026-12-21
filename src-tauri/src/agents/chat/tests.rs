@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::shown::kind;
 
 // ---------- traduction ----------
 
@@ -25,20 +26,6 @@ fn events(steps: &[Step]) -> Vec<String> {
 /// L'événement, précédé du fil du sous-agent s'il y est.
 fn placed(parent: &Option<String>, e: &AgentEvent) -> String {
     format!("{}{}", parent.as_deref().map(|p| format!("[{p}] ")).unwrap_or_default(), kind(e))
-}
-
-fn kind(e: &AgentEvent) -> String {
-    match e {
-        AgentEvent::TextDelta { text } => format!("text {text}"),
-        AgentEvent::ReasoningDelta { text } => format!("reasoning {text}"),
-        AgentEvent::AssistantEnd => "end".into(),
-        AgentEvent::ToolCall { name, arguments, .. } => format!("call {name} {arguments}"),
-        AgentEvent::ToolResult { content, is_error, .. } => format!("result {content} {is_error}"),
-        AgentEvent::Notice { message } => format!("notice {message}"),
-        AgentEvent::UserMessage { text, .. } => format!("user {text}"),
-        AgentEvent::TurnEnd { outcome, next } => format!("TurnEnd {outcome:?} {next}"),
-        other => format!("{other:?}"),
-    }
 }
 
 /// Sans connexion au compte, Claude Code répond « Not logged in » dans un faux message du modèle
@@ -107,7 +94,7 @@ fn claude_code_tools_use_willys_vocabulary() {
     // Le résultat porte le nom de l'outil de Willy.
     let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"ok"}],"is_error":false}]},"parent_tool_use_id":null});
     let steps = t.read(&result);
-    assert_eq!(events(&steps), ["store tool", "result ok false"]);
+    assert_eq!(events(&steps), ["store tool", "result false ok"]);
     match &steps[0] {
         Step::Store(None, m, _) => assert_eq!((m.name.as_deref(), m.tool_call_id.as_deref()), (Some("bash"), Some("t2"))),
         other => panic!("{other:?}"),
@@ -207,11 +194,12 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
             let store = Store::open(&dir.join("t.db")).unwrap();
             let mut settings = test_settings();
             settings.agents.push(agent.clone());
+            settings.bots.push(crate::bots::Bot::for_agent(&agent));
             settings.permission_mode = "manual".into();
             store.save_settings(&settings).unwrap();
             let project = store.add_project(dir.to_str().unwrap()).unwrap();
             let session = store.create_session(&project.id).unwrap();
-            store.set_agent(&session.id, Some("faux"), None).unwrap();
+            store.choose_only(&session.id, "faux").unwrap();
             let state = Arc::new(AppState::new(store, dir.clone()));
             Fixture { dir, state, agent, session: session.id, events: Arc::default() }
         }
@@ -243,6 +231,8 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
                 emitter: Arc::new(move |e| sink.lock().unwrap().push(e)),
                 state: self.state.clone(),
                 session_id: self.session.clone(),
+                bot: self.state.store.session(&self.session).unwrap().lead.unwrap(),
+                writes: true,
                 root: self.dir.clone(),
                 settings: self.state.store.settings().unwrap(),
                 cancel: CancellationToken::new(),
@@ -309,7 +299,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
                 "end",
                 "end",
                 r#"call read_file {"path":"notes.txt"}"#,
-                "result 1: pamplemousse false",
+                "result false 1: pamplemousse",
                 "text Le mot est pamplemousse.",
                 "end",
                 "TurnEnd Done false",
@@ -320,7 +310,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         assert_eq!(roles, ["user", "assistant", "assistant", "tool", "assistant"]);
         assert_eq!(stored[2].message.tool_calls[0].name, "read_file");
         let session = f.state.store.session(&f.session).unwrap();
-        assert!(session.agent_started);
+        let conversation = f.state.store.memory(&f.session, "faux").unwrap().conversation.unwrap();
         assert_eq!(session.title, "Quel est le mot ?");
         assert!(!f.state.is_running(&f.session));
         assert!(f.log("input.log").contains(r#""content":"Quel est le mot ?""#), "{}", f.log("input.log"));
@@ -328,11 +318,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.turn("Encore").await;
         let args = f.log("args.log");
         let (first, second) = args.trim().split_once('\n').unwrap();
-        assert!(first.starts_with("-p --input-format stream-json") && first.ends_with(&format!("--session-id {}", f.session)), "{first}");
+        assert!(first.starts_with("-p --input-format stream-json") && first.ends_with(&format!("--session-id {conversation}")), "{first}");
         assert!(first.contains("--permission-prompt-tool stdio --permission-mode default"), "{first}");
         // Ni questions à choix, ni outils de l'app elle-même.
         assert!(first.contains(&format!("--disallowedTools AskUserQuestion,mcp__{} ", app_id::MCP_NAME)), "{first}");
-        assert!(second.ends_with(&format!("--resume {}", f.session)), "{second}");
+        assert!(second.ends_with(&format!("--resume {conversation}")), "{second}");
         assert_eq!(f.seen().iter().filter(|e| e.starts_with("Error")).count(), 0, "{:?}", f.seen());
     }
 
@@ -357,7 +347,7 @@ echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est pamplemousse."}'
 "#;
 
-    /// Changer de moteur en cours de conversation : le modèle local reprend ce que l'agent CLI a
+    /// Changer de bot en cours de conversation : le modèle local reprend ce que l'agent CLI a
     /// fait, sous la forme que son serveur attend, prévenu que ce n'était pas lui.
     #[tokio::test]
     async fn the_local_model_takes_over_the_conversation() {
@@ -365,15 +355,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let f = Fixture::new(READS_TWICE);
         f.turn("Quel est le mot ?").await;
         let stored = f.state.store.all_messages(&f.session).unwrap();
-        assert!(stored.iter().all(|m| m.message.agent.as_deref() == Some("faux")), "chaque message porte son auteur");
-        assert_eq!(f.state.store.last_message_agent(&f.session).unwrap().as_deref(), Some("faux"));
+        let signed = |m: &StoredMessage| m.message.bot.as_deref() == (m.message.role != "user").then_some("faux");
+        assert!(stored.iter().all(signed), "chaque réponse porte son auteur");
 
         // L'utilisateur passe au modèle local.
         let mock = MockLlm::start(|_: &Value, _| Reply::text("Je continue.")).await;
         let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
-        settings.agents.push(f.agent.clone());
+        settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_agent(&f.session, None, None).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         crate::agent::run_turn(f.ctx(), "Continue sans lui.".into(), vec![]).await;
 
         let last_request = || mock.requests.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().clone();
@@ -382,22 +372,22 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
             .iter()
             .map(|m| format!("{}{}", m["role"].as_str().unwrap(), m["tool_calls"].as_array().map_or(String::new(), |c| format!("+{}", c.len()))))
             .collect();
-        // Le texte et les deux appels du CLI, enregistrés un par un, forment une seule réponse.
-        assert_eq!(shape, ["system", "user", "assistant+2", "tool", "tool", "assistant", "user"], "{sent:#?}");
-        assert_eq!(sent[2]["content"], "Je regarde.");
-        assert_eq!(sent[2]["tool_calls"][0]["function"]["name"], "read_file");
-        assert_eq!(sent[3]["tool_call_id"], "t1");
-        let last = sent[6]["content"].as_str().unwrap();
-        assert!(last.starts_with("Continue sans lui.") && last.contains("another agent (Faux CLI)"), "{last}");
+        // Ce que le CLI a dit et fait lui arrive signé, pas comme ses propres réponses.
+        assert_eq!(shape, ["system", "user"], "{sent:#?}");
+        let told = sent[1]["content"].as_str().unwrap().to_string();
+        for expected in ["User: Quel est le mot ?\nFaux CLI: Je regarde.\n  → read_file notes.txt", "User: Continue sans lui."] {
+            assert!(told.contains(expected), "il manque « {expected} » dans :\n{told}");
+        }
 
-        // La consigne n'est ni enregistrée ni répétée au tour suivant, et le modèle local signe ses messages.
+        // Au tour suivant, ce début ne change pas, et le
+        // modèle local relit sa réponse comme la sienne.
         crate::agent::run_turn(f.ctx(), "Encore.".into(), vec![]).await;
         let sent = last_request();
-        assert!(sent.iter().filter(|m| m["role"] == "user").all(|m| !m["content"].as_str().unwrap().contains("another agent")), "{sent:#?}");
+        assert!(told.starts_with(sent[1]["content"].as_str().unwrap()), "{sent:#?}");
+        assert_eq!((&sent[2]["role"], &sent[2]["content"]), (&json!("assistant"), &json!("Je continue.")));
         let stored = f.state.store.all_messages(&f.session).unwrap();
-        assert_eq!(stored.last().unwrap().message.agent, None);
+        assert_eq!(stored.last().unwrap().message.bot.as_deref(), Some(crate::bots::ZABRICO));
         assert_eq!(stored.last().unwrap().message.content, "Je continue.");
-        assert_eq!(f.state.store.last_message_agent(&f.session).unwrap(), None);
     }
 
     /// L'autre sens : l'agent CLI prend une conversation que le modèle local a menée. Son message
@@ -407,28 +397,79 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let f = Fixture::new(READS_A_FILE);
         let store = &f.state.store;
         // La session a commencé avec le modèle local, puis l'utilisateur la confie au CLI.
-        store.set_agent(&f.session, None, None).unwrap();
+        store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         f.local_turn("Écris le lexer", "Voilà le lexer.", "lexer.rs", "x");
-        store.set_agent(&f.session, Some("faux"), None).unwrap();
+        store.set_lead(&f.session, "faux").unwrap();
         f.turn("Relis ce qu'il a fait.").await;
 
         let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
         let heard = heard["message"]["content"].as_str().unwrap();
-        assert!(heard.starts_with("[Willy] You are taking over a conversation"), "{heard}");
-        for expected in ["User: Écris le lexer", "Assistant: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
+        assert!(heard.starts_with("[Willy] You are joining a conversation"), "{heard}");
+        for expected in ["User: Écris le lexer", "Zabrico: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
             assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
         }
         assert!(heard.ends_with("The user's message:\n\nRelis ce qu'il a fait."), "{heard}");
         // Le fil le dit, et le message enregistré reste celui de l'utilisateur.
-        assert!(f.seen().iter().any(|e| e.contains("notice Faux CLI reçoit avec ton message un compte rendu") && e.contains("(3 messages)")), "{:?}", f.seen());
+        assert!(f.seen().iter().any(|e| e.contains("notice Faux CLI arrive dans la conversation") && e.contains("(3 messages)")), "{:?}", f.seen());
         let stored = store.all_messages(&f.session).unwrap();
         assert_eq!(stored[3].message.content, "Relis ce qu'il a fait.");
 
-        // Au tour suivant il sait tout : plus de compte rendu.
+        // Au tour suivant il sait tout : plus de compte rendu, seulement qui est là.
         f.turn("Encore.").await;
         let input = f.log("input.log");
         let again: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
-        assert_eq!(again["message"]["content"], "Encore.");
+        let again = again["message"]["content"].as_str().unwrap();
+        assert!(again.starts_with("[Willy] You are Faux CLI. Also in this conversation, besides the user: Zabrico."), "{again}");
+        assert!(again.ends_with("The user's message:\n\nEncore."), "{again}");
+    }
+
+    /// Sans clavier, le CLI n'a que des outils de lecture, quel que soit le mode de la session ; ce
+    /// qu'il demanderait d'autre est refusé sans déranger l'utilisateur. Cité par un autre bot, il
+    /// répond sans qu'un message de l'utilisateur s'ajoute au fil.
+    #[tokio::test]
+    async fn without_the_keyboard_the_cli_can_only_read() {
+        let f = Fixture::new(WRITES_A_FILE);
+        let store = &f.state.store;
+        store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
+        f.local_turn("Écris le lexer", "Voilà. @Faux CLI relis.", "lexer.rs", "x");
+        store.set_session_mode(&f.session, "full").unwrap();
+        let reader = || Ctx { bot: "faux".into(), writes: false, ..f.ctx() };
+        run_turn(reader(), f.agent.clone(), Cue::Turn { by: crate::rounds::By::Bot(crate::bots::ZABRICO.into()) }).await;
+
+        let args = f.log("args.log");
+        assert!(args.contains("--tools Read,Grep,Glob,WebFetch,WebSearch --strict-mcp-config"), "{args}");
+        assert!(args.contains("--permission-mode default") && !args.contains("bypassPermissions"), "{args}");
+        let seen = f.seen();
+        assert!(!seen.iter().any(|e| e.contains("PermissionRequest")), "{seen:?}");
+        assert!(seen.contains(&"result true refusé".to_string()), "{seen:?}");
+        let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
+        let heard = heard["message"]["content"].as_str().unwrap();
+        assert!(heard.contains("User: Écris le lexer") && heard.contains("Zabrico holds the keyboard"), "{heard}");
+        assert!(heard.ends_with("It is your turn: Zabrico called you in its last answer. Reply to it."), "{heard}");
+        assert_eq!(store.all_messages(&f.session).unwrap().iter().filter(|m| m.message.role == "user").count(), 1);
+
+        // Avec le clavier, il retrouve tous ses outils et le mode de la session.
+        std::fs::remove_file(f.dir.join("outils/args.log")).unwrap();
+        let answered = f.answer(Verdict::Allow);
+        run_turn(Ctx { bot: "faux".into(), ..f.ctx() }, f.agent.clone(), "Écris".into()).await;
+        answered.await.unwrap();
+        let args = f.log("args.log");
+        assert!(!args.contains("--tools") && args.contains("bypassPermissions"), "{args}");
+    }
+
+    /// La fiche et le modèle du bot partent avec sa commande.
+    #[tokio::test]
+    async fn the_cli_gets_the_card_and_the_model_of_its_bot() {
+        let f = Fixture::new(READS_A_FILE);
+        let mut settings = f.state.store.settings().unwrap();
+        let bot = settings.bots.iter_mut().find(|b| b.id == "faux").unwrap();
+        bot.card = "Tu relis le code.".into();
+        bot.engine = crate::bots::Engine::Cli { agent: "faux".into(), model: "petit".into() };
+        f.state.store.save_settings(&settings).unwrap();
+        f.turn("Quel est le mot ?").await;
+        let args = f.log("args.log");
+        assert!(args.contains("--append-system-prompt In this conversation you are Faux CLI"), "{args}");
+        assert!(args.contains("as the user wrote it: Tu relis le code.") && args.contains("--model petit"), "{args}");
     }
 
     /// La même bascule avec un vrai modèle local (Ollama par défaut, voir `test_settings`) : il
@@ -441,9 +482,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         std::fs::write(f.dir.join("notes.txt"), "pamplemousse\n").unwrap();
         f.turn("Quel est le mot ?").await;
         let mut settings = test_settings();
-        settings.agents.push(f.agent.clone());
+        settings.bots.push(crate::bots::Bot::for_agent(&f.agent));
         f.state.store.save_settings(&settings).unwrap();
-        f.state.store.set_agent(&f.session, None, None).unwrap();
+        f.state.store.set_lead(&f.session, crate::bots::ZABRICO).unwrap();
         crate::agent::run_turn(f.ctx(), "Quel mot l'autre agent a-t-il trouvé ? Réponds par ce seul mot.".into(), vec![]).await;
         let seen = f.seen();
         assert_eq!(seen.iter().filter(|e| e.starts_with("Error")).count(), 0, "{seen:#?}");
@@ -451,9 +492,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let answer = &stored.last().unwrap().message;
         for m in &stored {
             let calls: Vec<&str> = m.message.tool_calls.iter().map(|t| t.name.as_str()).collect();
-            println!("{:?} {} {calls:?} {}", m.message.agent, m.message.role, m.message.content.chars().take(100).collect::<String>());
+            println!("{:?} {} {calls:?} {}", m.message.bot, m.message.role, m.message.content.chars().take(100).collect::<String>());
         }
-        assert_eq!((answer.role.as_str(), answer.agent.as_deref()), ("assistant", None));
+        assert_eq!((answer.role.as_str(), answer.bot.as_deref()), ("assistant", Some(crate::bots::ZABRICO)));
         assert!(answer.content.to_lowercase().contains("pamplemousse"), "{}", answer.content);
     }
 
@@ -468,7 +509,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let seen = f.seen();
         assert!(seen.iter().any(|e| e.contains("Écrire note.txt\"") && e.contains("ordinary: true")), "{seen:?}");
         assert!(seen.iter().any(|e| e.contains("PermissionResolved") && e.contains("allowed: true")), "{seen:?}");
-        assert!(seen.contains(&"result écrit false".to_string()), "{seen:?}");
+        assert!(seen.contains(&"result false écrit".to_string()), "{seen:?}");
         let reply = f.log("input.log").lines().last().unwrap().to_string();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["type"], "control_response");
@@ -480,7 +521,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let answered = f.answer(Verdict::Deny);
         f.turn("Écris la note").await;
         answered.await.unwrap();
-        assert!(f.seen().contains(&"result refusé true".to_string()), "{:?}", f.seen());
+        assert!(f.seen().contains(&"result true refusé".to_string()), "{:?}", f.seen());
         let reply: Value = serde_json::from_str(f.log("input.log").lines().last().unwrap()).unwrap();
         assert_eq!(reply["response"]["response"]["behavior"], "deny");
         assert!(reply["response"]["response"]["message"].as_str().unwrap().contains("refusé"), "{reply}");
@@ -493,7 +534,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         f.turn("Encore").await;
         let asked = f.seen().iter().filter(|e| e.contains("PermissionRequest")).count();
         assert_eq!(asked, 1, "{:?}", f.seen());
-        assert_eq!(f.seen().iter().filter(|e| *e == "result écrit false").count(), 2);
+        assert_eq!(f.seen().iter().filter(|e| *e == "result false écrit").count(), 2);
 
         // Hors du projet, Claude Code écrirait sans que Willy l'en empêche : la question le dit, et
         // « toujours » n'y suffit pas.
@@ -556,7 +597,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let logged_out = seen.iter().any(|e| e.contains("n'est pas connecté"));
         let answered = seen.iter().any(|e| e.starts_with("text ")) && !seen.iter().any(|e| e.starts_with("Error"));
         assert!(logged_out || answered, "{seen:?}");
-        assert!(f.state.store.session(&f.session).unwrap().agent_started);
+        assert!(f.state.store.memory(&f.session, "faux").unwrap().conversation.is_some());
     }
 
     /// Le vrai Claude Code prend une conversation menée par le modèle local : ce qu'il sait de la
@@ -618,7 +659,7 @@ fn a_picture_in_a_tool_result_is_kept_for_the_transcript() {
     let source = json!({"type": "base64", "media_type": "image/png", "data": crate::images::PIXEL});
     let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"vu"},{"type":"image","source":source}]}]},"parent_tool_use_id":null});
     let steps = t.read(&result);
-    assert_eq!(events(&steps), ["keep 1", "store tool", "result vu\n[image] false"]);
+    assert_eq!(events(&steps), ["keep 1", "store tool", "result false vu\n[image]"]);
     let Step::Keep(pictures) = &steps[0] else { panic!() };
     let Step::Store(_, stored, AgentEvent::ToolResult { images, .. }) = &steps[1] else { panic!() };
     assert_eq!(images, &[pictures[0].name.clone()]);

@@ -16,10 +16,17 @@ interface Options {
   openNewSession: () => void;
 }
 
+/** Ce qui arrive sous la touche ou sous le pointeur n'a pas été lu : répondre ne compte qu'après ce délai. */
+export const READ_MS = 500;
+
 /** Raccourcis clavier globaux (phase de capture, avant la zone de saisie). */
 export function useShortcuts(o: Options) {
   // Remplacé à chaque rendu : l'écouteur, posé une seule fois, voit toujours l'état courant.
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  const perm = o.view && pendingPermission(o.view.blocks);
+  const asked = useRef({ id: "", at: 0 });
+  const id = perm?.permission?.requestId ?? "";
+  if (asked.current.id !== id) asked.current = { id, at: performance.now() };
   onKey.current = (e: KeyboardEvent) => {
     const { active, view } = o;
     const mod = isMac ? e.metaKey : e.ctrlKey;
@@ -52,10 +59,12 @@ export function useShortcuts(o: Options) {
     const free =
       t === document.body || (t instanceof HTMLTextAreaElement && t.dataset.composer !== undefined && t.value === "");
     if (!free) return;
-    const perm = pendingPermission(view.blocks);
+    // Une touche restée enfoncée a déjà servi (envoyer le message, répondre à la demande d'avant).
+    if (e.repeat) return;
     if (perm?.permission && (e.key === "Enter" || e.key === "Escape") && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
+      if (performance.now() - asked.current.at < READ_MS) return;
       api.respondPermission(perm.permission.requestId, e.key === "Escape" ? "deny" : mod ? "always" : "allow");
       return;
     }

@@ -52,6 +52,11 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Un jeton neuf, impossible à deviner.
+pub fn token() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
 pub struct SecretStore {
     vault: Option<Box<dyn Vault>>,
     /// Fichier de repli.

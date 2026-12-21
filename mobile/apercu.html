@@ -19,7 +19,7 @@
       const MAC = { key: "aa", name: "Mac mini du bureau", willy: "0.6.3" };
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, agent: null, agent_started: false, batch: null, continued_from: null, room: false, overseer: null, asked_in: null, ...extra,
       });
       const projects = [
         { id: "meteo", name: "meteo-api", path: "/Users/demo/meteo-api", is_git: true, created_at: now },
@@ -34,6 +34,7 @@
         sess("export", "meteo", "Export CSV par semaine", 2 * HOUR),
         sess("arrondi", "meteo", "Arrondi des températures", 3 * HOUR),
         sess("synthese", "notes", "Synthèse des articles sur le RAG", 5 * HOUR),
+        sess("salon", "meteo", "Salon", 6 * HOUR, { room: true }),
         sess("lettre", "assistant", "Lettre au syndic", 2 * DAY),
       ];
       const byId = (id) => sessions.find((s) => s.id === id);
@@ -62,6 +63,7 @@
 
       const msg = (role, content, extra = {}) => ({ parent: null, message: { role, content, ...extra } });
       const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
+      const BOTS = [{ id: "zabrico", name: "Zabrico", color: "yellow", icon: "apricot" }, { id: "leza", name: "Léza", color: "coral", icon: "gecko" }];
       const threads = {
         cache: {
           messages: [
@@ -99,7 +101,24 @@
           ],
           running: false,
         },
-        arrondi: { messages: [msg("user", "Arrondis les températures au demi-degré.")], running: false },
+        // Deux bots répondent : chacun a son nom et son visage.
+        arrondi: {
+          messages: [
+            msg("user", "Arrondis les températures au demi-degré, puis @Zabrico relit."),
+            msg("assistant", "C'est fait dans `round.ts` : 12,3° s'affiche 12,5°.", { bot: "leza" }),
+            msg("assistant", "Bien vu. Il manque un test pour les températures négatives.", { bot: "zabrico" }),
+          ],
+          running: false,
+        },
+        salon: {
+          messages: [
+            msg("user", "Semaine ISO dans l'export\nTerminée par Léza, relue par Zabrico · 2 fichiers modifiés\n\nLéza : c'est fait.", { report: "p1" }),
+            msg("user", "@Léza l'export d'une année met le Mac à genoux. Une idée ?"),
+            msg("assistant", "Il suffit d'écrire au fur et à mesure. Je te propose une session.", { bot: "leza", tool_calls: [{ id: "o1", name: "propose_session", arguments: "{}" }] }),
+            msg("tool", "[proposal p2] ok", { tool_call_id: "o1" }),
+          ],
+          running: false,
+        },
         synthese: { messages: [msg("user", "Résume les articles du dossier rag.")], running: false },
       };
       let seq = 1;
@@ -108,7 +127,8 @@
         const live = [...(t.live ?? []), ...asks.filter((a) => a.session_id === id).map((a) => a.event)];
         return {
           messages: t.messages, live: live.map((event) => ({ session_id: id, parent: null, event })), seq, queued: t.queued ?? null, plan: [], pins: [], carried_files: [],
-          running: t.running, instructions: { files: [], rules: [], skills: [] }, usage: null, supervision: null, agent: null,
+          running: t.running, instructions: { files: [], rules: [], skills: [] }, usage: null, spent: [], supervision: null, bot: null,
+          proposals: id === "salon" ? [{ id: "p2", room: id, bot: "leza", title: "Export CSV par morceaux", task: "Dans export.ts, écris chaque relevé dès qu'il est lu.", lead: "leza", reviewers: [], state: "open", session: null, outcome: null, files: null }] : [],
         };
       };
       const DIFF = `diff --git a/src/forecast.ts b/src/forecast.ts
@@ -166,7 +186,7 @@ new file mode 100644
         assistant_project: () => assistant,
         objectives_list: () => objectives,
         machine_status: () => ({ state: "running" }),
-        mac_status: () => ({ model: "Qwen4-32B-Q5", ready: !calm, permission_mode: "auto" }),
+        mac_status: () => ({ model: "Qwen4-32B-Q5", ready: !calm, permission_mode: "auto", bots: BOTS }),
         recent: () => recents,
         list_sessions: ({ project_id }) => sessions.filter((s) => s.project_id === project_id),
         session_changes: ({ id }) => (id === "cache" || id === "export" ? changes : { files: [], branch: "willy/cache", base: "main", commits: 0 }),

@@ -38,12 +38,12 @@ export function New({ phone, onClose, onLaunched }: { phone: Phone; onClose: () 
     <>
       <Header title="Nouvelle demande" back="Fermer" onBack={onClose} icon={<Cross className="size-5" />} />
       <main className="flex flex-1 flex-col gap-6 min-h-0 overflow-y-auto px-4 pt-2 pb-6">
-        <div role="group" aria-label="À qui" className="grid grid-cols-2 p-1 rounded-xl bg-edge">
+        <div role="group" aria-label="À qui" className="grid grid-cols-2 p-1 rounded-group bg-edge">
           {[false, true].map((here) => (
             <button
               key={String(here)}
               aria-pressed={inProject === here}
-              className={`h-11 rounded-lg text-sm font-semibold ${inProject === here ? "bg-bg frame frame-line-strong" : "text-muted"}`}
+              className={`h-11 rounded-md text-sm font-semibold ${inProject === here ? "bg-bg frame frame-line-strong" : "text-muted"}`}
               onClick={() => setInProject(here)}
             >
               {here ? "Dans un projet" : "À l'Assistant"}
@@ -54,7 +54,7 @@ export function New({ phone, onClose, onLaunched }: { phone: Phone; onClose: () 
           <span className="px-2 font-semibold">{asGoal ? "Que doit-il suivre ?" : "Que doit-il faire ?"}</span>
           <textarea
             rows={5}
-            className="w-full p-3 rounded-lg bg-bg frame frame-line-strong resize-none"
+            className="w-full p-3 rounded-md bg-bg frame frame-line-strong resize-none"
             placeholder={inProject ? "Corrige le test qui échoue" : goal ? "Surveille les annonces de vélos cargo près de Lyon" : "Compare les trois devis reçus ce matin"}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -71,7 +71,7 @@ export function New({ phone, onClose, onLaunched }: { phone: Phone; onClose: () 
                     <button
                       key={b}
                       aria-pressed={budget === b}
-                      className={`h-11 rounded-lg text-sm font-medium ${budget === b ? "bg-fg text-bg" : "bg-bg frame frame-line-strong"}`}
+                      className={`h-11 rounded-md text-sm font-medium ${budget === b ? "bg-fg text-bg" : "bg-bg frame frame-line-strong"}`}
                       onClick={() => setBudget(b)}
                     >
                       {budgetLabel(b)}
@@ -89,7 +89,7 @@ export function New({ phone, onClose, onLaunched }: { phone: Phone; onClose: () 
             ) : (
               <Section title="Dossier">
                 {projects.map((p) => (
-                  <button key={p.id} aria-pressed={p === project} className="flex items-center gap-3 w-full min-h-12 px-2 rounded-lg text-left" onClick={() => setPicked(p.id)}>
+                  <button key={p.id} aria-pressed={p === project} className="flex items-center gap-3 w-full min-h-12 px-2 rounded-md text-left" onClick={() => setPicked(p.id)}>
                     <Folder className="size-5 text-muted" />
                     <span className="flex-1 min-w-0 font-medium truncate">{p.name}</span>
                     {p === project && <Check className="size-5" />}

@@ -13,7 +13,7 @@ use willy_remote::protocol::{Show, Update};
 use willy_remote::wire::{self, Limit};
 
 /// Temps laissé aux événements pour s'accumuler : dix envois par seconde au plus.
-const PACE: Duration = Duration::from_millis(100);
+pub(super) const PACE: Duration = Duration::from_millis(100);
 /// Événements passés sous silence avant de dire au téléphone où il en est : sans ça, une autre
 /// session qui écrit longtemps le ferait tout relire à sa prochaine liaison.
 const QUIET: u64 = 1000;
@@ -182,7 +182,7 @@ fn lighten(event: &mut Numbered, shown: Option<&str>) {
 /// Ajoute un morceau de texte au précédent du même fil, si rien d'autre n'est arrivé entre les deux
 /// dans ce fil. Plusieurs sous-agents écrivent en même temps : leurs morceaux se croisent.
 fn joined(out: &mut [Numbered], event: &Numbered) -> bool {
-    let Happening::Agent(EventEnvelope { session_id, parent, event }) = &event.what else { return false };
+    let Happening::Agent(EventEnvelope { session_id, parent, event, .. }) = &event.what else { return false };
     let before = out.iter_mut().rev().find_map(|e| match &mut e.what {
         Happening::Agent(env) if env.session_id == *session_id && env.parent == *parent => Some(&mut env.event),
         _ => None,
@@ -202,7 +202,7 @@ mod tests {
     use super::*;
 
     fn event(seq: u64, session: &str, parent: Option<&str>, event: AgentEvent) -> Numbered {
-        let env = EventEnvelope { session_id: session.into(), parent: parent.map(Into::into), event };
+        let env = EventEnvelope { session_id: session.into(), parent: parent.map(Into::into), bot: None, event };
         Numbered { seq, what: Happening::Agent(env) }
     }
 

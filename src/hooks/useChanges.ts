@@ -7,10 +7,9 @@ export function useChanges(activeId: string | undefined, activeRef: RefObject<Se
 
   const refreshChanges = useCallback(
     (sessionId: string) => {
-      api.sessionChanges(sessionId).then(
-        (c) => activeRef.current?.id === sessionId && setChanges(c),
-        () => setChanges(null),
-      );
+      // Seulement si c'est encore elle qui est ouverte.
+      const show = (c: Changes | null) => activeRef.current?.id === sessionId && setChanges(c);
+      api.sessionChanges(sessionId).then(show, () => show(null));
     },
     [activeRef],
   );

@@ -146,6 +146,15 @@ pub enum Answer {
     Error(String),
 }
 
+/// Un bot, tel que le téléphone le montre à côté de ses réponses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BotFace {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: String,
+}
+
 /// Réponse à `MacStatus`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MacStatus {
@@ -155,6 +164,8 @@ pub struct MacStatus {
     pub ready: bool,
     /// Mode d'autorisation d'une session neuve : `manual`, `auto` ou `full`.
     pub permission_mode: String,
+    /// Tous les bots, ceux mis de côté compris : leurs réponses gardent leur nom.
+    pub bots: Vec<BotFace>,
 }
 
 /// Une session, vue de l'accueil du téléphone.

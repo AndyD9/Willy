@@ -12,7 +12,7 @@ pub(crate) fn index_status(state: S, project_id: String) -> Result<index::Status
 
 #[tauri::command]
 pub(crate) fn index_running(state: S, project_id: String) -> bool {
-    state.indexing.lock().unwrap().contains(&project_id)
+    state.is_indexing(&project_id)
 }
 
 #[tauri::command]
@@ -29,9 +29,7 @@ pub(crate) fn remove_doc_source(state: S, project_id: String, path: String) -> R
 #[tauri::command]
 pub(crate) fn index_project(app: AppHandle, state: S, project_id: String) -> Result<(), String> {
     let project = state.store.project(&project_id).map_err(e)?;
-    if !state.indexing.lock().unwrap().insert(project_id.clone()) {
-        return Err("Indexation déjà en cours.".into());
-    }
+    let running = state.start_indexing(&project_id).ok_or("Indexation déjà en cours.")?;
     let st = state.inner().clone();
     tauri::async_runtime::spawn(async move {
         let settings = st.store.settings().unwrap_or_default();
@@ -40,7 +38,7 @@ pub(crate) fn index_project(app: AppHandle, state: S, project_id: String) -> Res
             let _ = a.emit("index", p);
         };
         let r = index::sync(&st.store, &st.http, &settings, &project_id, &PathBuf::from(&project.path), &progress).await;
-        st.indexing.lock().unwrap().remove(&project_id);
+        drop(running);
         if let Err(err) = r {
             let _ = app.emit(
                 "index",

@@ -13,7 +13,7 @@ du 8, ajustée là où ce choix la modifie.
 | # | Étape | État |
 |---|-------|------|
 | 1 | Le CLI dans un terminal, dans le dossier de la session | Fait |
-| 2 | L'agent dans le fil de Willy | Fait pour Claude Code (essayé pour de vrai) et pour Gemini CLI (faux agent seulement). Pas fait : Codex, OpenCode |
+| 2 | L'agent dans le fil de Willy | Fait pour Claude Code (essayé pour de vrai) et pour Gemini CLI (faux agent seulement). Codex : fait depuis, par `codex app-server` (voir `PLAN-bots.md`, étape 3). Pas fait : OpenCode |
 | 3 | Une demande, plusieurs moteurs, garder le meilleur | Fait pour les moteurs qui conversent dans le fil. Essayé par les tests seulement |
 | 4 | Pistes | « CLI sur le modèle local » écartée. « Étape de plan confiée à un agent externe » pas commencée |
 | 5 | Changer de moteur en cours de conversation | Fait dans les deux sens. Essayé avec le vrai Claude Code et un vrai modèle local |
@@ -447,7 +447,9 @@ Dans `agents/acp.rs`, sur la route ACP décrite plus haut, avec ces choix et ces
   déclaré chez lui comme serveur MCP, le terminal de Gemini qui partage la conversation du fil
   (non vérifié).
 
-#### Codex et OpenCode : pas faits
+#### Codex et OpenCode : pas faits à cette étape
+
+Codex l'a été ensuite, par `codex app-server` et non `codex exec` : voir `PLAN-bots.md`, étape 3.
 
 - Codex : par `codex exec --json`. Son installation est cassée sur la machine de développement
   (binaire manquant dans le paquet npm) : rien n'a pu être vérifié, à reprendre une fois réinstallé.

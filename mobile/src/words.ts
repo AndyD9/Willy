@@ -2,7 +2,7 @@
 import type { Session } from "../../src/api";
 import type { Objective } from "../../src/components/objectives/objectivesApi";
 import { splitBrief } from "../../src/components/transcript/steps";
-import { parseArgs, TOOL_LABELS, toolSummary } from "../../src/components/transcript/tools";
+import { parseArgs, toolLabel, toolSummary } from "../../src/components/transcript/tools";
 import type { Refusal, Status } from "./phone";
 
 /** Réponse à `recent` (remote/src/protocol.rs). */
@@ -46,8 +46,7 @@ function firstSentence(text: string) {
 /** Ce que fait un outil, en une ligne : « Commande : pnpm test ». */
 export function doingLine(tool: string, args: string) {
   const summary = toolSummary(tool, parseArgs(args));
-  const label = TOOL_LABELS[tool] ?? tool.replace(/^mcp__/, "").replace(/_+/g, " ");
-  return summary ? `${label} : ${summary}` : label;
+  return summary ? `${toolLabel(tool)} : ${summary}` : toolLabel(tool);
 }
 
 /** Ce que dit l'accueil d'une conversation : ce qu'elle fait, ou comment elle s'est finie. */

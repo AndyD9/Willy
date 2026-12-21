@@ -25,8 +25,7 @@ impl Drop for Mac {
 
 impl Mac {
     async fn new(mock: &MockLlm) -> Mac {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap().id;
         let session = store.create_session(&project).unwrap().id;
@@ -334,7 +333,7 @@ async fn a_phone_back_from_sleep_gets_only_what_it_missed() {
 
     let say = |text: &str| {
         let event = crate::types::AgentEvent::TextDelta { text: text.into() };
-        mac.state.feed.agent(&crate::types::EventEnvelope { session_id: mac.session.clone(), parent: None, event });
+        mac.state.feed.agent(&crate::types::EventEnvelope { session_id: mac.session.clone(), parent: None, bot: None, event });
     };
     say("pendant ");
     say("la veille");
@@ -366,7 +365,9 @@ async fn home_tells_what_runs_and_stops_it_all() {
     let mac = Mac::new(&mock).await;
     let phone = Phone::new().await;
     let call = mac.add(&phone).await;
-    let status = call.run(Command::MacStatus).await.unwrap();
+    let mut status = call.run(Command::MacStatus).await.unwrap();
+    let bots = status.as_object_mut().unwrap().remove("bots").unwrap();
+    assert_eq!(bots[0], json!({"id": "zabrico", "name": "Zabrico", "color": "yellow", "icon": "apricot"}));
     // Le faux serveur de modèles n'en annonce aucun.
     assert_eq!(status, json!({"model": "mock", "ready": false, "permission_mode": "manual"}));
     assert_eq!(call.run(Command::Recent { since: i64::MAX }).await.unwrap(), json!([]));
@@ -403,7 +404,8 @@ async fn home_tells_what_runs_and_stops_it_all() {
     assert_eq!((outcome(&cut), outcome(&empty)), (json!("stopped"), Value::Null));
 }
 
-/// Beaucoup de texte d'un coup : il arrive entier, en peu d'envois.
+/// Beaucoup de texte d'un coup : il arrive entier, en un envoi par `PACE` au plus. Pas un nombre fixe : sous
+/// Windows, une pause de 2 ms en dure 16.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_answer_takes_few_sends() {
     let mac = Mac::quiet().await;
@@ -413,18 +415,20 @@ async fn a_long_answer_takes_few_sends() {
     read_until(&mut watch, |u| matches!(u, Update::Session { .. })).await;
     let state = mac.state.clone();
     let session = mac.session.clone();
+    let started = std::time::Instant::now();
     tokio::spawn(async move {
         for n in 0..300 {
             let event = crate::types::AgentEvent::TextDelta { text: format!("{n} ") };
-            state.feed.agent(&crate::types::EventEnvelope { session_id: session.clone(), parent: None, event });
+            state.feed.agent(&crate::types::EventEnvelope { session_id: session.clone(), parent: None, bot: None, event });
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        state.feed.agent(&crate::types::EventEnvelope { session_id: session, parent: None, event: crate::types::AgentEvent::AssistantEnd });
+        state.feed.agent(&crate::types::EventEnvelope { session_id: session, parent: None, bot: None, event: crate::types::AgentEvent::AssistantEnd });
     });
     let sends = read_until(&mut watch, |u| has(u, "assistant_end")).await;
     let text: String = events(&sends).iter().filter_map(|e| e["event"]["text"].as_str().map(str::to_string)).collect();
     assert_eq!(text, (0..300).map(|n| format!("{n} ")).collect::<String>());
-    assert!(sends.len() <= 20, "{} envois", sends.len());
+    let most = started.elapsed().as_millis() / super::watch::PACE.as_millis() + 2;
+    assert!(sends.len() as u128 <= most, "{} envois, {most} au plus", sends.len());
 }
 
 #[test]

@@ -4,6 +4,7 @@ mod app_id;
 mod assess;
 mod awake;
 mod batch;
+mod bots;
 mod browser;
 mod canvas;
 mod checkpoint;
@@ -15,24 +16,31 @@ mod feed;
 mod headless;
 mod images;
 mod index;
+mod json_file;
 mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
 mod mentions;
+mod mcp_http;
 mod objectives;
 mod orchestrator;
 mod remote;
+mod room;
+mod rounds;
 mod runner;
 mod secrets;
 mod servers;
 mod skills;
 #[cfg(test)]
 mod mock_llm;
+#[cfg(test)]
+mod testing;
 mod state;
 mod store;
 mod supervise;
 mod terminal;
+mod text;
 mod tools;
 mod types;
 mod worktree;
@@ -82,6 +90,12 @@ fn show_main(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// `willy pdf-text <fichier>` : lit un PDF pour l'app qui l'a lancé (voir index/extract.rs).
+pub const PDF_COMMAND: &str = index::PDF_COMMAND;
+pub fn run_pdf(path: &str) -> i32 {
+    index::print_pdf(std::path::Path::new(path))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -148,6 +162,7 @@ pub fn run() {
             commands::settings::save_settings,
             commands::settings::list_models,
             commands::settings::server_info,
+            commands::settings::try_tools,
             commands::system::system_status,
             commands::system::set_open_at_login,
             commands::projects::list_projects,
@@ -215,6 +230,13 @@ pub fn run() {
             commands::agents::list_agents,
             commands::agents::agent_close,
             commands::agents::set_session_agent,
+            commands::bots::set_session_lead,
+            commands::bots::invite_bot,
+            commands::bots::dismiss_bot,
+            commands::room::open_room,
+            commands::room::launch_proposal,
+            commands::room::ignore_proposal,
+            commands::room::set_overseer,
             commands::agents::agent_attach,
             commands::agents::agent_open,
             commands::canvas::canvas_list,

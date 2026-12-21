@@ -4,20 +4,9 @@
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
 export const UPCOMING: string[] = [
-  "Un message envoyé pendant que Willy travaille est lu dès son étape suivante : il corrige ou complète la tâche en cours, sans attendre la fin du tour.",
-  "Zone de saisie : « / » pour un skill et « @ » pour un connecteur MCP marchent aussi au milieu d'une phrase, et s'insèrent là où est le curseur.",
-  "Un sous-agent de recherche voit tous les outils des serveurs MCP, plus seulement les rares marqués « lecture seule ».",
-  "Réglages refaits : les sections dans une colonne à gauche, une ligne par réglage, les explications derrière un ⓘ. Chaque changement s'applique tout de suite ; un serveur se teste avant d'être enregistré.",
-  "Espacements repris dans toute l'interface : mêmes écarts et mêmes hauteurs de boutons partout, et plus de vide sous les réponses.",
-  "Menus déroulants redessinés : sur l'accueil, l'icône du dossier ne passe plus sous son nom.",
-  "Réglages → Système : garder le Mac éveillé tant que Willy est ouvert, et ouvrir Willy à la connexion.",
-  "Fenêtre étroite ou canevas ouvert : plus rien ne sort de l'écran, le titre garde sa place et la zone de saisie se réorganise.",
-  "Le fil reste en bas quand une image finit de charger.",
-  "Une session qui travaille sans que tu l'aies ouverte se voit dans la liste, et te prévient quand elle attend ton accord. Les notifications disent si un tour est terminé, a échoué ou s'est arrêté.",
-  "Même en mode Auto, Willy demande avant de modifier un fichier qui peut lancer des commandes : réglages de git, serveurs MCP du projet, crochets.",
-  "Demandes d'autorisation : les caractères invisibles se voient, et une modification hors du projet est signalée.",
-  "Arrêt d'urgence : un message en attente ne relance plus un tour juste après.",
-  "Dans le fil, chaque outil a un nom lisible : écran de la machine, canevas, objectifs et réveils compris.",
+  "Un message envoyé pendant qu'un bot travaille est lu dès son étape suivante, sans attendre la fin de sa réponse.",
+  "« / » pour un skill et « @ » pour un connecteur marchent aussi au milieu d'une phrase, là où est le curseur.",
+  "Un sous-agent de recherche peut se servir de tous les connecteurs MCP.",
   "Un plan exécuté étape par étape se termine par une vérification : chaque point demandé doit être prouvé par ce que les outils ont montré, sinon Willy reprend le travail ou te dit ce qui manque.",
   "Windows : un CLI installé pendant que Willy tourne (Claude Code, Codex…) apparaît sans relancer Willy.",
   "Relancer Willy alors qu'il tourne déjà réaffiche sa fenêtre au lieu d'en ouvrir une deuxième.",
@@ -25,116 +14,138 @@ export const UPCOMING: string[] = [
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
- * Court et concret : 1 à 4 lignes par version.
+ * Pour l'utilisateur, pas pour l'équipe : 1 à 4 lignes par version, une phrase courte chacune,
+ * ce qu'il peut faire de nouveau, sans détail technique ni nom de fichier.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
   {
+    version: "0.7.2",
+    changes: [
+      "N'importe quel bot peut devenir superviseur du salon : s'il n'y est pas, il est invité.",
+    ],
+  },
+  {
+    version: "0.7.1",
+    changes: [
+      "Willy arrive sur Linux, avec les mises à jour automatiques.",
+      "Windows et Linux : le raccourci de zoom s'affiche correctement sur l'accueil.",
+    ],
+  },
+  {
+    version: "0.7.0",
+    changes: [
+      "Les bots : plusieurs IA dans une même conversation. Cite-les avec @, ils se relisent, et un seul modifie les fichiers.",
+      "Un salon par projet : tes bots y discutent avec toi et proposent du travail. Un superviseur peut le lancer et le vérifier seul.",
+      "Interface repensée : réglages plus clairs, fil plus calme, une seule barre latérale.",
+      "Plus sûr : Willy demande avant de toucher aux fichiers sensibles, et « Arrêter » agit tout de suite.",
+    ],
+  },
+  {
     version: "0.6.3",
     changes: [
-      "Interface plus calme : un panneau blanc sur un cadre gris, la barre latérale à plat avec la jauge de contexte, la liste des sessions groupées par jour, et la zone de saisie en carte.",
-      "Sous chaque réponse, les fichiers modifiés pendant le tour (lignes ajoutées et retirées) et les fichiers lus en cartes ; le « En bref » ouvre la réponse.",
-      "Le panneau de la session (environnement, plan, résultats) ne s'ouvre plus que sur demande, depuis le menu « ⋯ » de l'en-tête.",
+      "Interface plus calme, et sessions groupées par jour.",
+      "Sous chaque réponse, les fichiers modifiés et lus.",
+      "Le panneau de la session ne s'ouvre plus que sur demande.",
     ],
   },
   {
     version: "0.6.2",
     changes: [
-      "Nouveau design : un Accueil pour lancer une session, la liste des sessions à côté du fil, des réglages par onglets, et un thème clair, sombre ou celui du système (Réglages → Apparence).",
-      "Une réponse longue s'ouvre sur son « En bref », mis en avant avec un bouton Copier, et la liste des fichiers lus suit les étapes ; le lanceur de l'accueil choisit aussi le mode d'autorisation.",
-      "Démarrage plus léger : terminaux, réglages, canevas et dialogues se chargent à leur première ouverture.",
+      "Nouveau design, avec un accueil pour lancer une session et un thème clair ou sombre.",
+      "Une réponse longue commence par un résumé à copier.",
+      "Démarrage plus rapide.",
     ],
   },
   {
     version: "0.6.1",
     changes: [
-      "Pilotage depuis n'importe quelle app MCP (Claude Desktop, ChatGPT, Gemini CLI, VS Code…) : Réglages → Pilotage donne l'entrée de chacune, et « willy mcp » relaie sans jeton dans leur config.",
-      "Codex se lance aussi depuis l'app ChatGPT, et une installation npm incomplète est reconnue.",
+      "Pilote Willy depuis Claude Desktop, ChatGPT, VS Code et d'autres apps.",
+      "Codex se lance aussi depuis l'app ChatGPT.",
     ],
   },
   {
     version: "0.6.0",
     changes: [
-      "L'Assistant (Mac Apple Silicon, macOS 14 et plus) : une bascule en haut de la barre latérale ouvre un chat pour le quotidien, dont l'agent a son propre ordinateur, une machine Linux avec bureau et Chromium (Réglages → Machine). Il y installe, navigue et clique sans toucher à ton Mac ; tu regardes son écran et peux y prendre la main. Elle ne voit que ~/Willy/Échange et les dossiers que tu lui donnes à sa demande.",
-      "Objectifs : l'Assistant mène seul un travail sur la durée, avec ses réveils, un journal, un budget du jour et un arrêt d'urgence ; il garde une mémoire d'une conversation à l'autre.",
-      "Canevas de design (bouton Design) : l'agent dessine ses maquettes en HTML/CSS, que tu déplaces, cites ou retouches à la Figma (double-clic sur un cadre).",
-      "Serveurs de développement lancés par l'agent, ouverts ou arrêtés d'un clic au-dessus de la saisie ; « Rejouer » sous chacun de tes messages ; liens ouverts dans ton navigateur.",
+      "L'Assistant (Mac) : un chat pour le quotidien, avec son propre ordinateur pour naviguer et installer sans toucher au tien.",
+      "Objectifs : l'Assistant avance seul sur un travail de longue haleine, et se souvient de vos échanges.",
+      "Canevas de design : l'agent dessine des maquettes que tu retouches.",
+      "Les serveurs lancés par l'agent s'ouvrent ou s'arrêtent d'un clic.",
     ],
   },
   {
     version: "0.5.2",
     changes: [
-      "Navigateur intégré : l'agent ouvre une page, clique, remplit un formulaire et la regarde, en taille bureau ou téléphone, avec le Chrome, Edge ou Brave du poste. Rien à installer.",
-      "Un modèle qui lit les images voit les captures, les images jointes à un message, et celles qu'il ouvre avec read_file. Réglages → Agent → « Finesse des images » règle leur coût en tokens.",
-      "Un modèle qui ne les lit pas le sait, et ne va plus chercher une autre application sur le poste (Orca) pour y arriver.",
+      "Navigateur intégré : l'agent ouvre une page, clique et remplit un formulaire.",
+      "Les modèles qui le peuvent voient tes images et leurs captures.",
     ],
   },
   {
     version: "0.5.1",
     changes: [
-      "Éditeur de fichier : ⌘K, le nom du fichier, Entrée. Pour changer une valeur dans un .env ou une configuration sans ouvrir un autre éditeur ni passer par le modèle.",
-      "« Citer » sous chaque message le reprend en citation dans la zone de saisie ; sur un passage sélectionné, « Répondre » s'appelle aussi « Citer ».",
+      "⌘K ouvre un fichier pour le modifier vite, sans passer par le modèle.",
+      "« Citer » reprend un message dans ta réponse.",
     ],
   },
   {
     version: "0.5.0",
     changes: [
-      "Longs contextes : épingle un passage pour qu'il survive aux résumés, corrige un résumé, ou continue dans une session neuve qui part du résumé.",
-      "Modifier n'importe quel message : la conversation reprend de là, avec au choix les fichiers remis dans leur état d'avant, ou une variante dans une nouvelle session.",
-      "Instructions : WILLY.md par projet et pour tous tes projets, /init pour l'écrire, et envoi d'un fichier sans texte.",
-      "⌘K cherche aussi dans le texte des conversations ; « Répondre » cite un passage sélectionné.",
+      "Longues conversations : épingle ce qui compte, ou repars d'un résumé.",
+      "Modifie n'importe quel message : la conversation reprend de là.",
+      "Des instructions par projet ou pour tous, que /init écrit pour toi.",
+      "⌘K cherche aussi dans tes conversations.",
     ],
   },
   {
     version: "0.4.0",
     changes: [
-      "Skills : des instructions prêtes à l'emploi, que le modèle charge quand la tâche s'y prête ou que tu appelles avec /nom.",
-      "Connecteurs : Figma, Notion, Playwright ou tout serveur MCP, ajoutés depuis les réglages. Connexion OAuth, secrets dans le trousseau du système.",
-      "Les images renvoyées par les outils (captures d'écran, rendus) s'affichent dans le fil.",
-      "Fil allégé : les étapes d'un tour fini se replient en une ligne, et la réflexion n'a plus de ligne à elle.",
+      "Skills : des savoir-faire que l'agent utilise au besoin, ou que tu appelles avec /nom.",
+      "Connecteurs : Figma, Notion et d'autres, ajoutés depuis les réglages.",
+      "Les images des outils s'affichent dans le fil, et le fil est plus léger.",
     ],
   },
   {
     version: "0.3.0",
     changes: [
-      "Nouvelle interface : noire, à angles droits, le jaune réservé aux actions principales. Les réglages sont une page pleine.",
-      "Agents CLI : Claude Code et Gemini CLI dans le fil, avec changement de moteur en cours de conversation.",
-      "Une demande, plusieurs moteurs : lancer en parallèle, comparer, garder le meilleur.",
-      "Pilotage : un agent CLI peut piloter Willy par MCP. Temps de travail affiché par session.",
+      "Nouvelle interface, avec des réglages sur une page entière.",
+      "Claude Code répond dans le fil, et l'agent se change en cours de conversation.",
+      "Une demande, plusieurs agents en parallèle : garde le meilleur résultat.",
+      "Un agent externe peut piloter Willy.",
     ],
   },
   {
     version: "0.2.3",
     changes: [
-      "willy run : Willy sans fenêtre, lancé avec un fichier d'instructions, rend un résumé à la fin.",
-      "Mode Yolo : la session se gère seule, sans poser de question, et se termine par un résumé.",
-      "Windows : le terminal intégré se ferme après exit, chemins de fichiers corrigés.",
-      "Code réorganisé, vérifié sous macOS et Windows à chaque modification.",
+      "willy run : Willy sans fenêtre, à partir d'un fichier d'instructions.",
+      "Mode Yolo : la session avance seule, sans te poser de question.",
+      "Corrections pour Windows.",
     ],
   },
   {
     version: "0.2.2",
     changes: [
-      "Contexte utile (64k par défaut, réglable) : Willy résume plus tôt, les longues sessions ne partent plus en boucle.",
-      "Numéro de version et nouveautés dans la barre latérale.",
+      "Les longues sessions sont résumées plus tôt et ne tournent plus en boucle.",
+      "Les nouveautés s'affichent d'un clic sur le numéro de version.",
     ],
   },
   {
     version: "0.2.1",
-    changes: ["Détecteur de boucle : une réponse qui se répète est coupée, et le modèle reprend la suite."],
+    changes: [
+      "Une réponse qui se répète est coupée, et le modèle reprend.",
+    ],
   },
   {
     version: "0.2.0",
     changes: [
       "Mises à jour automatiques sur Windows et macOS.",
-      "Mode d'autorisation propre à chaque session.",
+      "Un mode d'autorisation pour chaque session.",
       "Fil plus lisible, sessions faciles à renommer et à supprimer.",
     ],
   },
   {
     version: "0.1.0",
     changes: [
-      "Première version : agent local avec outils de fichiers et shell, sous-agents, orchestrateur et serveurs MCP.",
-      "Suivi du modèle, notifications, file d'attente et raccourcis clavier.",
+      "Première version : un agent local qui lit, écrit et lance des commandes.",
+      "Notifications, file d'attente et raccourcis clavier.",
       "Installateurs Windows et macOS.",
     ],
   },

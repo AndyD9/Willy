@@ -1,9 +1,9 @@
 import type { McpServerStatus, Skill } from "./api";
 
 /**
- * Menus de la zone de saisie : « / » pour les commandes et les skills, « @ » pour les connecteurs MCP
- * et les fichiers du projet. Ils s'ouvrent n'importe où dans le texte (en début de ligne ou après un
- * blanc), et ce qu'on y choisit s'insère au curseur sans toucher au reste.
+ * Menus de la zone de saisie : « / » pour les commandes et les skills, « @ » pour les bots, les
+ * connecteurs MCP et les fichiers du projet (voir `MentionMenu`). Ils s'ouvrent n'importe où dans le texte
+ * (en début de ligne ou après un blanc), et ce qu'on y choisit s'insère au curseur sans toucher au reste.
  */
 
 export type Sigil = "/" | "@";
@@ -21,11 +21,11 @@ export interface Trigger {
 }
 
 export interface MenuItem {
-  kind: "command" | "skill" | "connector" | "file";
+  kind: "command" | "skill" | "connector";
   /** Ce que la ligne affiche, et sa clé. */
   label: string;
   hint?: string;
-  /** Texte mis à la place du mot tapé ; vide pour un fichier, qui part en pièce jointe. */
+  /** Texte mis à la place du mot tapé. */
   insert: string;
 }
 
@@ -113,10 +113,6 @@ export function connectorItems(query: string, servers: McpServerStatus[]): MenuI
   return matching(servers, (s) => s.name, query)
     .slice(0, MAX_ITEMS)
     .map((s) => ({ kind: "connector", label: `@${s.name}`, hint: connectorHint(s), insert: `@${s.name}` }));
-}
-
-export function fileItems(paths: string[]): MenuItem[] {
-  return paths.map((p) => ({ kind: "file", label: p, insert: "" }));
 }
 
 /** Entrée sur une commande sans suite déjà tapée en entier (« /compact ») : elle part telle quelle. */
