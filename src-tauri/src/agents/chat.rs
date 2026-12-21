@@ -29,6 +29,9 @@ use tokio::time::Instant;
 
 /// Valeur de `ExternalAgent::chat` pour le protocole de Claude Code.
 pub const CLAUDE: &str = "claude";
+/// Les modèles à proposer : Claude Code ne donne pas de liste, il comprend ces noms courts, qui
+/// suivent ses nouvelles versions.
+pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 
 /// Outils retirés au CLI dans ce mode :
 /// - `AskUserQuestion` : ses questions à choix n'ont pas d'écran ici, il les pose en texte ;

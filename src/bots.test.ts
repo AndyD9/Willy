@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type Server, type Session, type Settings } from "./api";
 import { speakerName } from "./appHelpers";
 import type { Block } from "./blocks";
-import { aiOf, botOf, defaultBot, goesOut, isHome, lastAuthor, leadChoices, leadName, onlyTalks, paidUse, readyBots, sharesHistory, whereOf, whyMissing } from "./bots";
+import { aiOf, botOf, defaultBot, goesOut, inSession, isHome, lastAuthor, leadChoices, leadName, onlyTalks, paidUse, readyBots, sharesHistory, whereOf, whyMissing } from "./bots";
 import { botList, leza, zabrico } from "./bots.test-data";
 
-const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true };
-const codex: AgentInfo = { id: "codex", name: "Codex", found: true, chat: true };
-const opencode: AgentInfo = { id: "opencode", name: "OpenCode", found: true, chat: false };
+const claude: AgentInfo = { id: "claude", name: "Claude Code", found: true, chat: true, models: true };
+const codex: AgentInfo = { id: "codex", name: "Codex", found: true, chat: true, models: true };
+const opencode: AgentInfo = { id: "opencode", name: "OpenCode", found: true, chat: false, models: false };
 const server = (id: string, name: string, base_url: string) => ({ id, name, base_url }) as Server;
 const servers = [server("a", "llama.cpp", "http://localhost:8080/v1"), server("v", "Venice", "https://api.venice.ai/api/v1")];
 const settings = (model: string, over: Partial<Settings> = {}) => ({ roles: { main: { model, server: "" } }, servers, bots: botList, default_bot: "zabrico", ...over }) as unknown as Settings;
@@ -40,6 +40,17 @@ describe("les bots", () => {
     expect(aiOf(zabrico, settings("qwen"), [])).toBe("qwen");
     expect(aiOf({ ...zabrico, engine: { ...zabrico.engine, model: "grand" } as typeof zabrico.engine }, settings("qwen"), [])).toBe("grand");
     expect(aiOf(leza, settings("qwen"), [claude])).toBe("Claude Code");
+  });
+
+  it("prennent dans une session le modèle qu'elle leur choisit, et y gardent leurs réglages", () => {
+    const s = settings("qwen");
+    const session = { models: { leza: { server: "", model: "opus" }, zabrico: { server: "v", model: "grand" } } } as unknown as Session;
+    expect(inSession(leza, session, s).engine).toEqual({ kind: "cli", agent: "claude", model: "opus" });
+    const seen = inSession({ ...zabrico, engine: { ...zabrico.engine, thinking: "on", tools: false } as Bot["engine"] }, session, s);
+    // Il suivait l'agent principal : il en reprend les réglages ; ce qui a été lu de l'ancien modèle ne vaut plus.
+    expect(seen.engine).toMatchObject({ kind: "model", server: "v", model: "grand", tools: null });
+    expect([goesOut(seen, s), aiOf(seen, s, [])]).toEqual([true, "grand"]);
+    expect(inSession(on("a"), session, s)).toEqual(on("a"));
   });
 
   it("passent par l'IA qu'on leur choisit, et on sait ce qui sort de chez soi", () => {

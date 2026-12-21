@@ -1,7 +1,7 @@
 //! Les bots d'une session : qui la mène, qui y est (voir `bots.rs`).
 
 use super::{e, S};
-use crate::types::Session;
+use crate::types::{Session, SessionModel};
 
 /// Rien ne tourne dans la session : ses bots peuvent changer.
 pub(super) fn at_rest(state: &S, id: &str) -> Result<(), String> {
@@ -57,4 +57,22 @@ pub(crate) fn dismiss_bot(state: S, id: String, bot: String) -> Result<Session, 
     // Son processus s'arrête : il rechargera sa conversation s'il revient.
     state.connections.close(&id, Some(&bot));
     renewed(&state, &id)
+}
+
+/// Le modèle de ce bot dans cette session seulement ; None : celui de ses réglages. Il vaut dès le
+/// prochain tour du bot.
+#[tauri::command]
+pub(crate) fn set_session_model(state: S, id: String, bot: String, model: Option<SessionModel>) -> Result<Session, String> {
+    if state.is_running(&id) {
+        return Err("Attends la fin du tour pour changer de modèle.".into());
+    }
+    state.store.set_session_model(&id, &bot, model.as_ref()).map_err(e)?;
+    renewed(&state, &id)
+}
+
+/// Les modèles qu'on peut demander à un agent CLI dans le fil ; vide s'il ne laisse pas choisir.
+#[tauri::command]
+pub(crate) async fn agent_models(state: S<'_>, agent: String) -> Result<Vec<String>, String> {
+    let agent = state.store.settings().map_err(e)?.agent(&agent).cloned().ok_or_else(|| format!("agent inconnu : {agent}"))?;
+    crate::agents::models(&agent).await.map_err(e)
 }

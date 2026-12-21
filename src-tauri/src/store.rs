@@ -121,6 +121,7 @@ impl Store {
         )?;
         conn.execute_batch(crate::index::SCHEMA)?;
         conn.execute_batch(members::SCHEMA)?;
+        members::migrate(&conn)?;
         conn.execute_batch(spent::SCHEMA)?;
         // Migrations : colonnes ajoutées après la première version.
         let cols: Vec<String> = conn
@@ -285,7 +286,7 @@ impl Store {
 
     /// Lit des sessions : `rest` est la suite de la requête, après `FROM sessions`.
     fn select_sessions(c: &Connection, rest: &str, args: impl rusqlite::Params) -> Result<Vec<Session>> {
-        let mut st = c.prepare(&format!("SELECT {}, {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT, proposals::ASKED_IN))?;
+        let mut st = c.prepare(&format!("SELECT {}, {}, {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT, proposals::ASKED_IN, members::CHOSEN))?;
         let rows = st.query_map(args, Self::row_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -309,6 +310,7 @@ impl Store {
             overseer: r.get::<_, Option<String>>(18)?.and_then(|o| serde_json::from_str(&o).ok()),
             bots: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
             asked_in: r.get(20)?,
+            models: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
             agent: r.get(12)?,
             agent_started: r.get::<_, Option<String>>(13)?.is_some(),
             batch: r.get(14)?,
@@ -357,6 +359,7 @@ impl Store {
             room,
             overseer: None,
             asked_in: None,
+            models: Default::default(),
         };
         self.conn.lock().unwrap().execute(
             "INSERT INTO sessions(id, project_id, title, created_at, updated_at, permission_mode, kind)

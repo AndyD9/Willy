@@ -6,10 +6,10 @@ import { describeSession } from "./openSession";
 import { paletteActions } from "./paletteActions";
 
 const project = { id: "p", name: "meteo", path: "/meteo", is_git: true } as Project;
-const session = (over: Partial<Session> = {}) => ({ id: "s", project_id: "p", title: "T", lead: "zabrico", bots: ["zabrico"], agent: null, batch: null, permission_mode: null, ...over }) as Session;
+const session = (over: Partial<Session> = {}) => ({ id: "s", project_id: "p", title: "T", lead: "zabrico", bots: ["zabrico"], agent: null, batch: null, permission_mode: null, models: {}, ...over }) as Session;
 const settings = { roles: { main: { model: "qwen" } }, permission_mode: "auto", bots: botList } as unknown as Settings;
-const claude = { id: "claude", name: "Claude Code", found: true, chat: true } as AgentInfo;
-const opencode = { id: "opencode", name: "OpenCode", found: true, chat: false } as AgentInfo;
+const claude = { id: "claude", name: "Claude Code", found: true, chat: true, models: true } as AgentInfo;
+const opencode = { id: "opencode", name: "OpenCode", found: true, chat: false, models: false } as AgentInfo;
 const around = { project, view: emptyView(), settings, agents: [claude, opencode], sessions: {}, inTerminal: new Set<string>() };
 
 describe("session ouverte", () => {

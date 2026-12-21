@@ -244,17 +244,20 @@ function Card({ bot, settings: s, probes, agents, onChange, onTry, onAddOnline, 
           />
         </ModelRows>
       ) : (
-        <Row label="Modèle" desc={engine.agent === "codex" ? `Vide : celui de ${ai}, ou à défaut celui que ton compte propose.` : `Vide : celui de ${ai}.`}>
-          <CommitInput
-            aria-label="Modèle du bot"
-            width="lg"
-            className="font-mono"
-            placeholder={engine.agent === "claude" ? "opus, sonnet…" : ""}
-            value={engine.model}
-            parse={(text) => text.trim()}
-            onCommit={(model) => onChange({ engine: { ...engine, model } })}
-          />
-        </Row>
+        // Un agent ACP garde son modèle : le champ n'aurait aucun effet.
+        agents.some((a) => a.id === engine.agent && a.models) && (
+          <Row label="Modèle" desc={engine.agent === "codex" ? `Vide : celui de ${ai}, ou à défaut celui que ton compte propose.` : `Vide : celui de ${ai}.`}>
+            <CommitInput
+              aria-label="Modèle du bot"
+              width="lg"
+              className="font-mono"
+              placeholder={engine.agent === "claude" ? "opus, sonnet…" : ""}
+              value={engine.model}
+              parse={(text) => text.trim()}
+              onCommit={(model) => onChange({ engine: { ...engine, model } })}
+            />
+          </Row>
+        )
       )}
       <Row
         label="Rôle"

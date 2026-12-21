@@ -19,7 +19,7 @@
       const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
       const sess = (id, project_id, title, ago, extra = {}) => ({
         id, project_id, title, created_at: now - ago, updated_at: now - ago, worktree: null, branch: null, base: null,
-        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, lead: "zabrico", bots: ["zabrico"], agent: null, agent_started: false, batch: null, continued_from: null, room: false, overseer: null, asked_in: null, ...extra,
+        permission_mode: null, supervisor: null, supervision_off: false, work_ms: 0, lead: "zabrico", bots: ["zabrico"], agent: null, agent_started: false, batch: null, continued_from: null, room: false, overseer: null, asked_in: null, models: {}, ...extra,
       });
       const sessions = {
         meteo: [
@@ -295,7 +295,7 @@
         list_projects: () => structuredClone(projects),
         list_sessions: (a) => sessions[a.projectId] ?? [],
         assistant_project: () => ({ id: "assistant", name: "Assistant", path: "/Users/demo/Library/Application Support/dev.willy.app/assistant", created_at: now, is_git: false }),
-        list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: true, chat: a.chat !== "" })),
+        list_agents: () => settings.agents.map((a) => ({ id: a.id, name: a.name, found: true, chat: a.chat !== "", models: ["claude", "codex"].includes(a.chat) })),
         // Les messages en base, ce qui ne l'est pas encore, et le dernier numéro d'événement : comme le cœur.
         get_session_data: (a) => {
           const t = turns[a.id];
@@ -344,6 +344,8 @@
         set_session_lead: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: a.bot, agent: null, bots: [...new Set([...x.bots, a.bot])] }); return structuredClone(x); },
         invite_bot: (a) => { const x = sessionOf(a.id); x.bots = [...new Set([...x.bots, a.bot])]; return structuredClone(x); },
         dismiss_bot: (a) => { const x = sessionOf(a.id); x.bots = x.bots.filter((b) => b !== a.bot); return structuredClone(x); },
+        set_session_model: (a) => { const x = sessionOf(a.id); x.models = { ...x.models }; if (a.model) x.models[a.bot] = a.model; else delete x.models[a.bot]; return structuredClone(x); },
+        agent_models: (a) => ({ claude: ["opus", "sonnet", "haiku"], codex: ["gpt-5.5-codex", "gpt-5.5-mini"] })[a.agent] ?? [],
         set_session_agent: (a) => { const x = sessionOf(a.id); Object.assign(x, { lead: null, agent: a.agent, bots: [], title: settings.agents.find((g) => g.id === a.agent).name }); return structuredClone(x); },
         set_session_mode: (a) => { for (const list of Object.values(sessions)) for (const x of list) if (x.id === a.id) x.permission_mode = a.mode; },
         // Un tour simulé (voir `runTurn`), ou la file d'attente pendant un tour.

@@ -308,6 +308,20 @@ pub fn chat_program(agent: &ExternalAgent) -> Result<Program> {
     launch(agent, agent.chat_args.clone())
 }
 
+/// Willy peut lui demander un modèle dans le fil (`Bot::cli_model`) ; les agents ACP gardent le leur.
+pub fn picks_model(agent: &ExternalAgent) -> bool {
+    [codex::CODEX, chat::CLAUDE].contains(&agent.chat.as_str())
+}
+
+/// Les modèles qu'on peut demander à cet agent dans le fil ; vide s'il ne laisse pas choisir.
+pub async fn models(agent: &ExternalAgent) -> Result<Vec<String>> {
+    match agent.chat.as_str() {
+        codex::CODEX => codex::models(agent).await,
+        chat::CLAUDE => Ok(chat::MODELS.map(String::from).to_vec()),
+        _ => Ok(vec![]),
+    }
+}
+
 /// Un tour dans le fil de la session, par le protocole de l'agent.
 pub async fn chat_turn(ctx: Ctx, agent: ExternalAgent, cue: Cue) {
     match agent.chat.as_str() {

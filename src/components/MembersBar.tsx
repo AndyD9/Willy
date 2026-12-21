@@ -1,8 +1,9 @@
 // La barre des bots, sous la zone de saisie : qui est dans la conversation, et qui a le clavier. Elle
 // ouvre le menu qui les invite, les retire et passe le clavier de l'un à l'autre.
-import { useRef, useState, type ReactNode } from "react";
-import type { AgentInfo, Bot, Overseer } from "../api";
-import type { Lead } from "../bots";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { AgentInfo, Bot, Overseer, SessionModel } from "../api";
+import { choiceKey, fromChoiceKey, type ModelGroup } from "../botModels";
+import { cliOf, type Lead } from "../bots";
 import { useDismiss } from "../hooks/useDismiss";
 import { BotTile } from "../speaker";
 import { Cross, Keyboard, Plus, Star, Terminal } from "./icons";
@@ -31,9 +32,13 @@ export interface Members {
   goesOut: (bot: Bot) => boolean;
   /** Son modèle ne sait pas appeler d'outils. */
   onlyTalks: (bot: Bot) => boolean;
-  /** Les modèles de l'agent principal, quand il se choisit ici : celui des bots qui n'ont pas le leur. */
-  models: string[];
-  onModel: (model: string) => void;
+  /** Le bot tel que ses réglages le décrivent, sans le modèle choisi dans cette session. */
+  usual: (bot: Bot) => Bot;
+  /** Le modèle choisi pour lui dans cette session ; null : celui de ses réglages. */
+  chosen: (bot: Bot) => SessionModel | null;
+  /** Les modèles qu'on peut lui choisir ici. */
+  modelGroups: (bot: Bot) => Promise<ModelGroup[]>;
+  onModel: (bot: string, model: SessionModel | null) => void;
   onInvite: (bot: string) => void;
   onDismiss: (bot: string) => void;
   /** Le superviseur du salon, ce qui le borne, et de quoi en changer. */
@@ -246,16 +251,54 @@ function MemberRow({ bot, note, off, children }: { bot: Bot; note: ReactNode; of
   );
 }
 
-/** L'IA d'un bot présent ; celui de l'agent principal se change ici quand il y en a plusieurs. */
+/** L'IA d'un bot présent, et son modèle pour cette session quand il y en a un à choisir. */
 function Ai({ bot, members: m, running }: { bot: Bot; members: Members; running: boolean }) {
+  const [groups, setGroups] = useState<ModelGroup[]>([]);
+  const source = cliOf(bot) ?? "";
+  useEffect(() => {
+    let current = true;
+    m.modelGroups(bot).then((g) => current && setGroups(g));
+    return () => {
+      current = false;
+    };
+    // Sa liste ne change qu'avec son agent : `m` est refait à chaque rendu.
+  }, [bot.id, source]);
+  const chosen = m.chosen(bot);
   const ai = m.aiOf(bot);
-  if (bot.engine.kind !== "model" || bot.engine.model || m.models.length < 2) return <span className="truncate min-w-0">{ai}</span>;
+  if (!groups.length && !chosen) return <span className="truncate min-w-0">{ai}</span>;
+  // Un agent CLI garde son nom devant le modèle : « opus » seul ne dit pas qui répond.
+  const named = (model: string) => (source ? `${ai} · ${model}` : model);
+  const usual = m.usual(bot);
+  const usualModel = usual.engine.kind === "cli" ? usual.engine.model : m.aiOf(usual);
+  const listed = groups.some((g) => g.choices.some((c) => chosen && choiceKey(c) === choiceKey(chosen)));
+  const options = (g: ModelGroup) =>
+    g.choices.map((c) => (
+      <option key={choiceKey(c)} value={choiceKey(c)}>
+        {named(c.model)}
+      </option>
+    ));
   return (
-    <SelectBox compact aria-label={`Modèle de ${bot.name}`} box="min-w-0 max-w-full" className="h-6 rounded-sm bg-raised text-xs font-mono hover:bg-hover" disabled={running} value={ai} onChange={(e) => m.onModel(e.target.value)}>
-      {!m.models.includes(ai) && <option value={ai}>{ai}</option>}
-      {m.models.map((model) => (
-        <option key={model}>{model}</option>
-      ))}
+    <SelectBox
+      compact
+      aria-label={`Modèle de ${bot.name} dans cette conversation`}
+      title={running ? "Attends la fin du tour" : `Le modèle de ${bot.name} ici seulement ; ses réglages gardent le leur`}
+      box="min-w-0 max-w-full"
+      className={`h-6 rounded-sm bg-raised text-xs hover:bg-hover ${source ? "" : "font-mono"}`}
+      disabled={running}
+      value={chosen ? choiceKey(chosen) : ""}
+      onChange={(e) => m.onModel(bot.id, e.target.value ? fromChoiceKey(e.target.value) : null)}
+    >
+      <option value="">{usualModel ? `${named(usualModel)}, par défaut` : `${ai}, par défaut`}</option>
+      {chosen && !listed && <option value={choiceKey(chosen)}>{named(chosen.model)}</option>}
+      {groups.map((g) =>
+        g.label ? (
+          <optgroup key={g.label} label={g.label}>
+            {options(g)}
+          </optgroup>
+        ) : (
+          options(g)
+        ),
+      )}
     </SelectBox>
   );
 }

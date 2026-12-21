@@ -232,6 +232,8 @@ pub fn run() {
             commands::agents::set_session_agent,
             commands::bots::set_session_lead,
             commands::bots::invite_bot,
+            commands::bots::set_session_model,
+            commands::bots::agent_models,
             commands::bots::dismiss_bot,
             commands::room::open_room,
             commands::room::launch_proposal,

@@ -377,6 +377,12 @@ absent l'invite.
 - **Réglages → Bots** : le nom, le visage, l'IA, le modèle et le rôle de chacun. Le rôle est ajouté
   à ses consignes. Un bot qui change d'agent CLI repart avec une conversation neuve. Un bot retiré ne
   répond plus ; ses réponses passées gardent son nom.
+- **Le modèle d'un bot dans une session** : dans le menu des bots, sous la zone de saisie, chaque bot
+  présent a un menu de modèles. Le choix vaut pour cette session seulement (et sa suite), dès le
+  prochain tour ; ses réglages gardent le leur. Claude Code propose opus, sonnet et haiku ; Codex, les
+  modèles de ton compte (Willy le lance pour les lui demander) ; un bot à modèle, ceux de tous tes
+  serveurs. Passer un bot d'un modèle chez toi à un modèle en ligne dans une conversation commencée
+  demande ton accord. Un bot qui change d'agent CLI dans les réglages perd le modèle choisi pour l'ancien.
 - Un message ne se modifie ni ne se relance si un bot en CLI présent a répondu depuis : il garde sa
   propre conversation, que Willy ne peut pas raccourcir.
 
@@ -862,4 +868,6 @@ Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_
 lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
 travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
 salon de bout en bout avec ce seul modèle, sans abonnement ; `real_overseer` en fait son superviseur, et `real_overseer_asks` lui
-soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ).
+soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ). `real_bots_take_the_model_of_their_session`
+change le modèle de Claude Code et de Codex dans une session, entre deux tours, et le vérifie dans leurs propres journaux (quatre
+messages très courts).

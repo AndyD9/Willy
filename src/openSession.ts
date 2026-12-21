@@ -2,7 +2,7 @@
 import { ASSISTANT_PROJECT, type AgentInfo, type Bot, type PermissionMode, type Project, type Session, type Settings } from "./api";
 import { batchOf } from "./appHelpers";
 import type { SessionView, UserBlock } from "./blocks";
-import { agentName, aiOf, botOf, canRewind, cliOf, readyBots } from "./bots";
+import { agentName, aiOf, botOf, canRewind, cliOf, inSession, readyBots } from "./bots";
 
 export interface OpenSession {
   session: Session;
@@ -53,7 +53,7 @@ interface Around {
 
 export function describeSession(session: Session | null, { project, view, settings, agents, sessions, inTerminal }: Around): OpenSession | null {
   if (!session || !project || !view) return null;
-  const bots = settings?.bots ?? [];
+  const bots = (settings?.bots ?? []).map((b) => inSession(b, session, settings));
   const lead = session.lead ? botOf(bots, session.lead) : null;
   const ai = lead ? aiOf(lead, settings, agents) : agentName(agents, session.agent ?? "");
   const agent = !lead ? { name: ai } : cliOf(lead) !== null ? { name: lead.name } : null;

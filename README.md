@@ -27,7 +27,8 @@ partent nulle part.
   ligne, Claude ou ChatGPT sur ton abonnement), parlent dans la même session : tu les cites avec `@`,
   ils se relisent, et un seul modifie les fichiers à la fois. Dans le salon d'un projet, ils en
   discutent avec toi et te proposent le travail à lancer, ou l'un d'eux s'en charge et te fait le
-  bilan. Tu peux aussi donner la même tâche à plusieurs et garder le meilleur travail.
+  bilan. Tu peux aussi donner la même tâche à plusieurs et garder le meilleur travail, ou changer
+  le modèle d'un bot le temps d'une conversation (Opus ou Sonnet pour Claude, par exemple).
 
 ### L'Assistant (Mac Apple Silicon, macOS 14 et plus)
 
@@ -72,7 +73,8 @@ Willy se met à jour tout seul : quand une nouvelle version sort, il te propose 
 - Le modèle tourne sur ta machine : tes fichiers et tes conversations ne sortent pas.
 - Tu choisis ce que Willy peut faire seul : tout te demander, ou le laisser modifier tes fichiers.
 - Les agents en ligne (Claude Code, Codex…) ne travaillent que si tu les choisis. Quand l'un
-  reprend une conversation du modèle local, Willy te demande avant de la lui envoyer.
+  reprend une conversation du modèle local, ou qu'un bot passe sur un modèle en ligne, Willy te
+  demande avant de la lui envoyer.
 
 ## Pour aller plus loin
 

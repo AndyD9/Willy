@@ -5,18 +5,35 @@ use super::*;
 use crate::bots;
 
 /// Un bot présent dans une session, ou qui l'a été (`position` NULL) : sa conversation reste connue
-/// s'il revient.
+/// s'il revient, et le modèle choisi pour lui ici (`model`, `server`) aussi.
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS session_bots(
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     bot TEXT NOT NULL,
     position INTEGER,
     conversation TEXT,
     seen INTEGER,
+    model TEXT,
+    server TEXT,
     PRIMARY KEY(session_id, bot));";
+
+/// Colonnes ajoutées à `session_bots` après sa première version.
+pub fn migrate(c: &Connection) -> Result<()> {
+    let cols: Vec<String> = c.prepare("PRAGMA table_info(session_bots)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+    for col in ["model", "server"] {
+        if !cols.iter().any(|c| c == col) {
+            c.execute(&format!("ALTER TABLE session_bots ADD COLUMN {col} TEXT"), [])?;
+        }
+    }
+    Ok(())
+}
 
 /// Les bots présents d'une session, en JSON (sous-requête de `SESSION_COLS`).
 pub const PRESENT: &str = "(SELECT json_group_array(bot) FROM (SELECT bot FROM session_bots \
     WHERE session_id=sessions.id AND position IS NOT NULL ORDER BY position))";
+
+/// Les modèles choisis dans la session, par bot, en JSON (sous-requête de `SESSION_COLS`).
+pub const CHOSEN: &str = "(SELECT json_group_object(bot, json_object('server', coalesce(server, ''), 'model', model)) \
+    FROM session_bots WHERE session_id=sessions.id AND model IS NOT NULL)";
 
 /// Ce qu'un bot garde de la session de son côté.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,6 +93,19 @@ impl Store {
         })
     }
 
+    /// Les réglages vus de cette session : ses bots y ont le modèle qu'elle leur a choisi.
+    pub fn session_settings(&self, id: &str) -> Result<Settings> {
+        Ok(self.settings()?.in_session(&self.session(id)?))
+    }
+
+    /// Le modèle de ce bot dans cette session seulement ; None : celui de ses réglages.
+    pub fn set_session_model(&self, id: &str, bot: &str, chosen: Option<&SessionModel>) -> Result<()> {
+        if choose(&self.conn.lock().unwrap(), id, bot, chosen)? == 0 {
+            bail!("{bot} n'est pas dans cette session.");
+        }
+        Ok(())
+    }
+
     pub fn memory(&self, id: &str, bot: &str) -> Result<Memory> {
         let c = self.conn.lock().unwrap();
         let found = c
@@ -96,10 +126,15 @@ impl Store {
     }
 
     /// Un bot qui passe par un autre agent repart sans conversation : la sienne est restée chez l'ancien.
+    /// Les modèles choisis pour lui dans les sessions ne valent que pour l'ancien : ils s'effacent aussi.
     pub(super) fn forget_former_agents(&self, before: &Settings, after: &Settings) -> Result<()> {
         let c = self.conn.lock().unwrap();
-        for bot in before.bots.iter().filter(|b| b.cli().is_some()) {
-            if after.bot(&bot.id).and_then(bots::Bot::cli) != bot.cli() {
+        for bot in &before.bots {
+            if after.bot(&bot.id).and_then(bots::Bot::cli) == bot.cli() {
+                continue;
+            }
+            c.execute("UPDATE session_bots SET model=NULL, server=NULL WHERE bot=?1", [&bot.id])?;
+            if bot.cli().is_some() {
                 c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE bot=?1", [&bot.id])?;
             }
         }
@@ -113,13 +148,14 @@ impl Store {
         Ok(())
     }
 
-    /// Donne à la session `to` les bots de `from`, sans leurs conversations.
+    /// Donne à la session `to` les bots de `from`, avec leurs modèles mais sans leurs conversations.
     pub fn copy_bots(&self, from: &str, to: &str) -> Result<()> {
         let source = self.session(from)?;
         self.together(|c| {
             c.execute("DELETE FROM session_bots WHERE session_id=?1", [to])?;
             for bot in &source.bots {
                 join(c, to, bot)?;
+                choose(c, to, bot, source.models.get(bot))?;
             }
             if let Some(bot) = &source.lead {
                 lead(c, to, bot)?;
@@ -212,6 +248,15 @@ impl Store {
     }
 }
 
+/// Écrit le modèle d'un bot dans une session ; un nom vide l'efface. Renvoie le nombre de lignes touchées.
+fn choose(c: &Connection, id: &str, bot: &str, chosen: Option<&SessionModel>) -> Result<usize> {
+    let (server, model) = chosen.map(|m| (m.server.as_str(), m.model.trim())).filter(|(_, m)| !m.is_empty()).unzip();
+    Ok(c.execute(
+        "UPDATE session_bots SET model=?3, server=?4 WHERE session_id=?1 AND bot=?2",
+        params![id, bot, model, server.filter(|s| !s.is_empty())],
+    )?)
+}
+
 fn lead(c: &Connection, id: &str, bot: &str) -> Result<()> {
     join(c, id, bot)?;
     c.execute("UPDATE sessions SET lead=?2, agent=NULL WHERE id=?1", params![id, bot])?;
@@ -268,6 +313,42 @@ mod tests {
         store.copy_bots(&id, &next).unwrap();
         assert_eq!(present(&store, &next), present(&store, &id));
         assert_eq!(store.memory(&next, "leza").unwrap(), Memory::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_session_chooses_the_model_of_its_bots_for_itself() {
+        let (store, project, dir) = store();
+        let id = store.create_session(&project).unwrap().id;
+        let other = store.create_session(&project).unwrap().id;
+        store.invite(&id, "leza").unwrap();
+        let opus = SessionModel { server: String::new(), model: "opus".into() };
+        let big = SessionModel { server: "venice".into(), model: "grand".into() };
+        store.set_session_model(&id, "leza", Some(&opus)).unwrap();
+        store.set_session_model(&id, "zabrico", Some(&big)).unwrap();
+        assert!(store.set_session_model(&id, "pelikan", Some(&opus)).is_err(), "absent de la session");
+        let session = store.session(&id).unwrap();
+        assert_eq!((session.models.get("leza"), session.models.get("zabrico")), (Some(&opus), Some(&big)));
+
+        // Ses tours le voient ; les réglages et les autres sessions n'en savent rien.
+        let seen = store.session_settings(&id).unwrap();
+        assert_eq!(seen.bot("leza").unwrap().cli_model(), Some("opus"));
+        assert_eq!(store.settings().unwrap().bot("leza").unwrap().cli_model(), None);
+        assert_eq!(store.session_settings(&other).unwrap().bot("leza").unwrap().cli_model(), None);
+
+        // La suite d'une session garde ses modèles ; un nom vide rend celui des réglages.
+        let next = store.create_session(&project).unwrap().id;
+        store.copy_bots(&id, &next).unwrap();
+        assert_eq!(store.session(&next).unwrap().models, session.models);
+        store.set_session_model(&id, "leza", Some(&SessionModel::default())).unwrap();
+        store.set_session_model(&id, "zabrico", None).unwrap();
+        assert!(store.session(&id).unwrap().models.is_empty());
+
+        // Un bot qui change d'agent perd le modèle choisi pour l'ancien.
+        let mut settings = store.settings().unwrap();
+        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine = bots::Engine::Cli { agent: "codex".into(), model: String::new() };
+        store.save_settings(&settings).unwrap();
+        assert_eq!(store.session(&next).unwrap().models.keys().collect::<Vec<_>>(), ["zabrico"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

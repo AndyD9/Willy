@@ -361,10 +361,10 @@ impl Settings {
             let read = live.role(role).clone();
             let own = role == RoleName::Main && self.bot_role_mut(bot).is_some();
             let to = if own { self.bot_role_mut(bot) } else { Some(self.role_mut(role)) };
-            if let Some(to) = to {
-                (to.context_window, to.vision, to.max_output) = (read.context_window, read.vision, read.max_output);
-                // Un autre modèle a pu être choisi pendant le tour : la réponse n'est pas pour lui.
-                to.tools = if to.model == read.model { read.tools } else { to.tools };
+            // Ce qui a été lu vaut pour le modèle du tour : un autre a pu être choisi entre-temps, ou
+            // la session en avoir pris un autre que celui des réglages (`in_session`).
+            if let Some(to) = to.filter(|to| to.model == read.model) {
+                (to.context_window, to.vision, to.max_output, to.tools) = (read.context_window, read.vision, read.max_output, read.tools);
             }
         }
     }
@@ -577,7 +577,7 @@ pub struct Project {
     pub is_git: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Session {
     pub id: String,
     pub project_id: String,
@@ -603,6 +603,8 @@ pub struct Session {
     pub lead: Option<String>,
     /// Les bots présents, dans l'ordre de leur arrivée.
     pub bots: Vec<String>,
+    /// Le modèle choisi pour un bot dans cette session seulement, à la place de celui de ses réglages.
+    pub models: std::collections::BTreeMap<String, SessionModel>,
     /// Agent CLI sans chat qui mène la session dans son terminal, à la place des bots.
     pub agent: Option<String>,
     /// Cet agent a déjà été lancé dans la session : le relancer reprend sa conversation.
@@ -618,6 +620,14 @@ pub struct Session {
     pub overseer: Option<Overseer>,
     /// Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé.
     pub asked_in: Option<String>,
+}
+
+/// Le modèle d'un bot dans une session (`Settings::in_session`). `server` : celui d'un bot à modèle ;
+/// vide pour un bot qui passe par un agent CLI.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionModel {
+    pub server: String,
+    pub model: String,
 }
 
 /// Le superviseur d'un salon (voir `room/overseer.rs`).

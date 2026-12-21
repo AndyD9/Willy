@@ -11,6 +11,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -115,10 +116,15 @@ impl Connection {
     /// Lance l'agent dans le dossier de la session. Sa conversation reste à ouvrir. `seat` : voir
     /// `room/desk.rs`.
     pub async fn start(ctx: &Ctx, agent: &ExternalAgent, seat: Option<&Seat>) -> Result<Connection> {
+        Self::launch(agent, &ctx.root, seat, ctx.settings.known_bot(&ctx.bot)?.introduction()).await
+    }
+
+    /// Lance l'agent dans `root`, hors de toute session : pour lui demander ce qu'il propose.
+    pub async fn launch(agent: &ExternalAgent, root: &Path, seat: Option<&Seat>, introduction: String) -> Result<Connection> {
         let found = agent.clone();
         // Trouver le programme peut interroger le shell de connexion : hors du fil asynchrone.
         let program = tokio::task::spawn_blocking(move || super::chat_program(&found)).await??;
-        let mut child = super::command(&program, &ctx.root, seat).spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
+        let mut child = super::command(&program, root, seat).spawn().map_err(|e| anyhow!("impossible de lancer {} : {e}", agent.name))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("entrée du CLI indisponible"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("sortie du CLI indisponible"))?;
         let (errors, _) = super::collect(child.stderr.take().ok_or_else(|| anyhow!("sortie d'erreur du CLI indisponible"))?);
@@ -136,7 +142,7 @@ impl Connection {
         });
         Ok(Connection {
             agent: agent.clone(),
-            introduction: ctx.settings.known_bot(&ctx.bot)?.introduction(),
+            introduction,
             used: Instant::now(),
             child,
             stdin,

@@ -211,6 +211,33 @@ impl Settings {
         })
     }
 
+    /// Les réglages tels qu'une session les voit : ses bots y ont le modèle qu'elle leur a choisi.
+    pub fn in_session(mut self, session: &crate::types::Session) -> Settings {
+        let main = self.roles.main.clone();
+        for (id, chosen) in &session.models {
+            let Some(bot) = self.bots.iter_mut().find(|b| &b.id == id) else { continue };
+            match &mut bot.engine {
+                Engine::Cli { model, .. } => *model = chosen.model.clone(),
+                Engine::Model(role) if (role.server.as_str(), role.model.as_str()) != (chosen.server.as_str(), chosen.model.as_str()) => {
+                    // Ses réglages de réflexion et de température restent, ceux de l'agent principal s'il le suivait.
+                    let base = if role.model.trim().is_empty() { main.clone() } else { role.clone() };
+                    // Ce que Willy savait de l'ancien modèle ne dit rien de celui-ci : il le relit au tour.
+                    *role = Role {
+                        server: chosen.server.clone(),
+                        model: chosen.model.clone(),
+                        context_window: None,
+                        vision: None,
+                        tools: None,
+                        max_output: None,
+                        ..base
+                    };
+                }
+                Engine::Model(_) => {}
+            }
+        }
+        self
+    }
+
     /// Les réglages d'un tour de ce bot : son modèle tient le rôle principal, et toute la boucle
     /// s'en sert sans savoir qu'il y a plusieurs bots. Les autres rôles ne changent pas de serveur.
     pub fn for_bot(mut self, id: &str) -> Settings {
@@ -255,6 +282,23 @@ mod tests {
     }
 
     /// Le modèle d'un bot prend le rôle principal pour son tour, sans déplacer les autres rôles.
+    #[test]
+    fn a_session_gives_its_bots_their_model() {
+        let mut s = Settings::default();
+        s.roles.main = Role { model: "local".into(), thinking: "on".into(), context_window: Some(8192), ..Role::default() };
+        let mut session = crate::types::Session::default();
+        let pick = |server: &str, model: &str| crate::types::SessionModel { server: server.into(), model: model.into() };
+        session.models.insert(LEZA.into(), pick("", "opus"));
+        session.models.insert(ZABRICO.into(), pick("venice", "grand"));
+        session.models.insert("parti".into(), pick("", "rien"));
+        let seen = s.clone().in_session(&session);
+        assert_eq!(seen.bot(LEZA).unwrap().cli_model(), Some("opus"));
+        // Zabrico suivait l'agent principal : il en garde la réflexion, pas ce qui a été lu de son modèle.
+        let Engine::Model(role) = &seen.bot(ZABRICO).unwrap().engine else { panic!() };
+        assert_eq!((role.server.as_str(), role.model.as_str(), role.thinking.as_str(), role.context_window), ("venice", "grand", "on", None));
+        assert_eq!(seen.roles.main, s.roles.main, "l'agent principal ne change pas");
+    }
+
     #[test]
     fn a_turn_runs_on_the_model_of_its_bot() {
         let mut s = Settings::single("openai", "http://localhost:1", "local", 32768);
@@ -323,6 +367,14 @@ mod tests {
         assert_eq!(s.bot_role_mut("z").unwrap().context_window, Some(131072));
         let mut live = s.clone().for_bot(ZABRICO);
         live.roles.main.context_window = Some(8192);
+        s.take_detected(&live, ZABRICO);
+        assert_eq!(s.roles.main.context_window, Some(8192));
+
+        // Ce qu'on lit du modèle qu'une session a choisi ne vaut pas pour celui des réglages.
+        let mut session = crate::types::Session::default();
+        session.models.insert(ZABRICO.into(), crate::types::SessionModel { server: String::new(), model: "autre".into() });
+        let mut live = s.clone().in_session(&session).for_bot(ZABRICO);
+        live.roles.main.context_window = Some(4096);
         s.take_detected(&live, ZABRICO);
         assert_eq!(s.roles.main.context_window, Some(8192));
     }

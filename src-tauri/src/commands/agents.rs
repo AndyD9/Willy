@@ -19,6 +19,8 @@ pub(crate) struct AgentInfo {
     found: bool,
     /// Willy sait converser avec lui dans le fil, sans terminal.
     chat: bool,
+    /// On peut lui choisir son modèle (`agents::picks_model`).
+    models: bool,
 }
 
 #[tauri::command]
@@ -28,7 +30,13 @@ pub(crate) async fn list_agents(state: S<'_>) -> Result<Vec<AgentInfo>, String> 
     tauri::async_runtime::spawn_blocking(move || {
         agents
             .into_iter()
-            .map(|a| AgentInfo { found: agents::find(&a.command).is_some(), chat: !a.chat.is_empty(), id: a.id, name: a.name })
+            .map(|a| AgentInfo {
+                found: agents::find(&a.command).is_some(),
+                chat: !a.chat.is_empty(),
+                models: agents::picks_model(&a),
+                id: a.id,
+                name: a.name,
+            })
             .collect()
     })
     .await
