@@ -24,6 +24,22 @@ export function botOf(bots: Bot[], id: string): Bot {
   return bots.find((b) => b.id === id) ?? (id === WILLY_BOT.id ? WILLY_BOT : unknown);
 }
 
+/**
+ * Le bot tel qu'une session le voit : avec le modèle qu'elle lui a choisi, à la place de celui de ses
+ * réglages (comme `Settings::in_session`, src-tauri/src/bots.rs).
+ */
+export function inSession(bot: Bot, session: Session, settings: Settings | null): Bot {
+  const chosen = session.models[bot.id];
+  const { engine } = bot;
+  if (!chosen) return bot;
+  if (engine.kind === "cli") return { ...bot, engine: { ...engine, model: chosen.model } };
+  if (engine.server === chosen.server && engine.model === chosen.model) return bot;
+  // Ses réglages de réflexion restent, ceux de l'agent principal s'il le suivait ; ce qui a été lu de l'ancien modèle, non.
+  const base = engine.model || !settings ? engine : { ...settings.roles.main, kind: "model" as const };
+  const fresh = { context_window: null, vision: null, tools: null, max_output: null };
+  return { ...bot, engine: { ...base, ...fresh, server: chosen.server, model: chosen.model } };
+}
+
 /** Les bots qu'on n'a pas retirés. */
 export const activeBots = (settings: Settings | null) => (settings?.bots ?? []).filter((b) => !b.retired);
 

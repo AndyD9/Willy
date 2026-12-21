@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Prépare un tour du bot principal par la boucle de Willy, et marque la session comme occupée.
 pub fn start(state: &Arc<AppState>, session_id: &str) -> Result<agent::Ctx> {
-    let settings = state.store.settings()?;
+    let settings = state.store.session_settings(session_id)?;
     let lead = model_lead(state, session_id, &settings)?;
     start_model(state, session_id, settings, &lead, Opening::Work)
 }
@@ -133,7 +133,7 @@ pub fn tell(state: &Arc<AppState>, session_id: &str, event: AgentEvent) {
 /// Lance le tour d'un message de l'utilisateur, ou d'`origin` : répondent les bots qu'il cite, l'un après
 /// l'autre, sinon le bot principal.
 fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft, origin: Option<String>) -> Result<()> {
-    let settings = state.store.settings()?;
+    let settings = state.store.session_settings(session_id)?;
     let lead = lead(state, session_id, &settings)?;
     let session = state.store.session(session_id)?;
     let mut called = rounds::cited(&message.text, &rounds::present(&settings, &session));
@@ -152,7 +152,7 @@ fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft, origin: Opt
 pub fn next_bot(state: &Arc<AppState>, session_id: &str, call: Option<Call>) {
     let Some(call) = call else { return };
     let cue = Cue::Turn { by: call.by.clone() };
-    let started = state.store.settings().and_then(|settings| launch(state, session_id, settings, &call.bot, cue, Opening::Called(call.clone())));
+    let started = state.store.session_settings(session_id).and_then(|settings| launch(state, session_id, settings, &call.bot, cue, Opening::Called(call.clone())));
     if let Err(e) = started {
         // Un message arrivé entre-temps a lancé un tour : le bot, toujours dans la file si ce message ne
         // s'adressait pas à lui, parlera à la fin de celui-là.

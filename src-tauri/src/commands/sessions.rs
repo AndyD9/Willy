@@ -188,7 +188,7 @@ pub(crate) async fn get_session_data(state: S<'_>, id: String) -> Result<Session
 /// Tout ce qu'il faut pour afficher une session, même en plein tour.
 pub(crate) fn session_data(state: &Arc<AppState>, id: &str) -> anyhow::Result<SessionData> {
     let root = state.store.session_root(id)?;
-    let settings = state.store.settings()?;
+    let settings = state.store.session_settings(id)?;
     let (now, messages, proposals) = state.recorded(|| (state.feed.snapshot(id), state.store.all_messages(id), state.store.proposals(id)));
     Ok(SessionData {
         messages: messages?,

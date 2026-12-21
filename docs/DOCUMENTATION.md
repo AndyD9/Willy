@@ -377,6 +377,12 @@ absent l'invite.
 - **Réglages → Bots** : le nom, le visage, l'IA, le modèle et le rôle de chacun. Le rôle est ajouté
   à ses consignes. Un bot qui change d'agent CLI repart avec une conversation neuve. Un bot retiré ne
   répond plus ; ses réponses passées gardent son nom.
+- **Le modèle d'un bot dans une session** : dans le menu des bots, sous la zone de saisie, chaque bot
+  présent a un menu de modèles. Le choix vaut pour cette session seulement (et sa suite), dès le
+  prochain tour ; ses réglages gardent le leur. Claude Code propose opus, sonnet et haiku ; Codex, les
+  modèles de ton compte (Willy le lance pour les lui demander) ; un bot à modèle, ceux de tous tes
+  serveurs. Passer un bot d'un modèle chez toi à un modèle en ligne dans une conversation commencée
+  demande ton accord. Un bot qui change d'agent CLI dans les réglages perd le modèle choisi pour l'ancien.
 - Un message ne se modifie ni ne se relance si un bot en CLI présent a répondu depuis : il garde sa
   propre conversation, que Willy ne peut pas raccourcir.
 

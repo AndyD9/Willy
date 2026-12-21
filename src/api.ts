@@ -109,6 +109,8 @@ export interface AgentInfo {
   found: boolean;
   /** Willy sait converser avec lui dans le fil ; sinon il n'a que son terminal. */
   chat: boolean;
+  /** On peut lui choisir son modèle ; sinon il garde le sien. */
+  models: boolean;
 }
 
 /** Ce que fait le CLI d'une session, deviné d'après sa sortie. */
@@ -265,6 +267,14 @@ export interface Session {
   overseer: Overseer | null;
   /** Le salon d'où elle a été lancée, tant qu'il n'a pas été vidé. */
   asked_in: string | null;
+  /** Le modèle choisi pour un bot dans cette session seulement, par id de bot. */
+  models: Record<string, SessionModel>;
+}
+
+/** Le modèle d'un bot dans une session : `server` vide pour un bot qui passe par un agent CLI. */
+export interface SessionModel {
+  server: string;
+  model: string;
 }
 
 /** Le superviseur d'un salon. */
@@ -618,6 +628,10 @@ export const api = {
   /** Ce bot entre dans la session (même pendant un tour) ; il la quitte, entre deux tours. */
   inviteBot: (id: string, bot: string) => call<Session>("invite_bot", { id, bot }),
   dismissBot: (id: string, bot: string) => call<Session>("dismiss_bot", { id, bot }),
+  /** Le modèle de ce bot dans cette session seulement ; null : celui de ses réglages. Entre deux tours. */
+  setSessionModel: (id: string, bot: string, model: SessionModel | null) => call<Session>("set_session_model", { id, bot, model }),
+  /** Les modèles qu'on peut demander à cet agent CLI ; vide s'il ne laisse pas choisir. */
+  agentModels: (agent: string) => call<string[]>("agent_models", { agent }),
   /** Confie une session encore vide à un agent CLI qui n'a que son terminal. */
   setSessionAgent: (id: string, agent: string) => call<Session>("set_session_agent", { id, agent }),
   /** Le CLI en route dans la session : son terminal et sa sortie récente (base64), ou null. */

@@ -141,6 +141,7 @@ const session = (id: string, project_id: string, title = id): Session => ({
   room: false,
   overseer: null,
   asked_in: null,
+  models: {},
 });
 
 describe("sessionTitle et projectsOf", () => {

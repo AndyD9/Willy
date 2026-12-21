@@ -346,6 +346,26 @@ fn model_for(set: &str, offered: &Value) -> String {
     offered.iter().find(|m| m["isDefault"] == true).and_then(|m| name(m)).unwrap_or_else(|| set.to_string())
 }
 
+/// Ce que Willy dit de lui en ouvrant la connexion.
+fn hello() -> Value {
+    json!({ "clientInfo": { "name": "willy", "title": "Willy", "version": env!("CARGO_PKG_VERSION") } })
+}
+
+/// Les modèles que le compte propose à l'utilisateur, d'après la réponse à `model/list`.
+fn shown(offered: &Value) -> Vec<String> {
+    offered["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect()
+}
+
+/// Les modèles que le compte propose, demandés à un Codex lancé pour l'occasion, hors de toute
+/// conversation : de quoi en choisir un avant le premier tour.
+pub async fn models(agent: &ExternalAgent) -> Result<Vec<String>> {
+    let home = crate::tools::home_dir().ok_or_else(|| anyhow!("dossier personnel introuvable"))?;
+    let mut conn = Connection::launch(agent, &home, None, String::new()).await?;
+    conn.ask("initialize", hello(), rpc::START).await?;
+    conn.notify("initialized", json!({})).await?;
+    Ok(shown(&conn.ask("model/list", json!({ "includeHidden": false }), rpc::OPEN).await?))
+}
+
 /// Lance Codex et ouvre sa conversation : celle qu'il tenait pour cette session, ou une neuve (dont il
 /// ne sait alors rien, voir `Store::set_conversation`).
 async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
@@ -354,8 +374,7 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
     let failed = |e: anyhow::Error| anyhow!("{name} n'a pas pu ouvrir la conversation : {e:#}");
     let seat = desk::seat(ctx).await?;
     let mut conn = Connection::start(ctx, agent, seat.as_ref()).await?;
-    let hello = json!({ "clientInfo": { "name": "willy", "title": "Willy", "version": env!("CARGO_PKG_VERSION") } });
-    conn.ask("initialize", hello, rpc::START)
+    conn.ask("initialize", hello(), rpc::START)
         .await
         .map_err(|e| anyhow!("{e:#}\nSa version ne convient peut-être pas à Willy : mets-le à jour avec `{} update`.", agent.command))?;
     conn.notify("initialized", json!({})).await?;
@@ -404,7 +423,7 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
         let message = format!("Ton compte ne propose pas {set}, le modèle réglé dans {name} : il répond avec {model}.");
         ctx.emit(None, AgentEvent::Notice { message });
     }
-    conn.models = offered["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect();
+    conn.models = shown(&offered);
     conn.model = Some(model).filter(|m| !m.is_empty());
     Ok(conn)
 }
