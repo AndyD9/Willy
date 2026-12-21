@@ -868,4 +868,6 @@ Sans les `--skip`, `--ignored` lance aussi les essais avec les vrais CLI (`real_
 lancer un exprès : `cargo test real_claude_code_answers -- --ignored --nocapture`. `real_bots` fait
 travailler deux bots ensemble, l'un sur Claude Code, l'autre sur le modèle de `WILLY_TEST_*`. `real_room` mène le
 salon de bout en bout avec ce seul modèle, sans abonnement ; `real_overseer` en fait son superviseur, et `real_overseer_asks` lui
-soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ).
+soumet une idée encore floue. `real_bots_use_the_room` mène le salon avec Claude Code et Codex (sept messages courts environ). `real_bots_take_the_model_of_their_session`
+change le modèle de Claude Code et de Codex dans une session, entre deux tours, et le vérifie dans leurs propres journaux (quatre
+messages très courts).

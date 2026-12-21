@@ -394,4 +394,97 @@ mod tests {
         assert!(!state.is_running(&cli.id));
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// Les modèles qu'un CLI a vraiment employés dans sa conversation, d'après son propre journal :
+    /// `~/.claude/projects/*/<id>.jsonl` pour Claude Code, `~/.codex/sessions/**/rollout-*-<id>.jsonl`
+    /// pour Codex.
+    fn models_in_log(conversation: &str) -> Vec<String> {
+        let home = crate::tools::home_dir().unwrap();
+        let mut found = vec![];
+        let mut dirs = vec![home.join(".claude/projects"), home.join(".codex/sessions")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&format!("{conversation}.jsonl"))) {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for part in text.split("\"model\":\"").skip(1) {
+                        let model = part.split('"').next().unwrap().to_string();
+                        if !found.contains(&model) {
+                            found.push(model);
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Le vrai Claude Code (Léza) et le vrai Codex (Pélikan) répondent avec le modèle que la session leur
+    /// choisit, entre deux tours, sans toucher à leurs réglages. Quatre messages très courts sur les
+    /// abonnements de l'utilisateur.
+    /// `cargo test real_bots_take_the_model_of_their_session -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "vrais Claude Code et Codex"]
+    async fn real_bots_take_the_model_of_their_session() {
+        use crate::bots::{Engine, LEZA};
+        const PELIKAN: &str = "pelikan";
+        let dir = crate::testing::temp_dir();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let mut settings = test_settings();
+        settings.bots.iter_mut().find(|b| b.id == LEZA).unwrap().engine = Engine::Cli { agent: "claude".into(), model: "haiku".into() };
+        store.save_settings(&settings).unwrap();
+        let project = store.add_project(dir.to_str().unwrap()).unwrap();
+        let session = store.create_session(&project.id).unwrap().id;
+        store.choose_only(&session, LEZA).unwrap();
+        store.invite(&session, PELIKAN).unwrap();
+        let state = Arc::new(AppState::new(store, dir.clone()));
+
+        // Codex dit quels modèles le compte propose, avant tout tour : on en prend un autre que le sien.
+        let codex = state.store.settings().unwrap().agent("codex").cloned().unwrap();
+        let offered = crate::agents::models(&codex).await.unwrap();
+        println!("Codex propose : {offered:?}");
+        assert!(offered.len() >= 2, "il faut deux modèles pour en changer : {offered:?}");
+
+        let ask = |text: &str| {
+            let (state, session, text) = (state.clone(), session.clone(), text.to_string());
+            async move {
+                send(&state, &session, text.as_str().into()).unwrap();
+                for _ in 0..600 {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    if !state.session(&session, |s| s.is_busy()) {
+                        let last = state.store.all_messages(&session).unwrap().pop().unwrap().message;
+                        println!("[{}] {}", last.bot.unwrap_or_default(), last.content);
+                        return;
+                    }
+                }
+                panic!("le tour ne finit pas");
+            }
+        };
+        let conversation = |bot: &str| state.store.memory(&session, bot).unwrap().conversation.expect("pas de conversation");
+
+        ask("Réponds seulement : ok").await;
+        ask("@Pélikan Réponds seulement : ok").await;
+        let claude_before = models_in_log(&conversation(LEZA));
+        let codex_before = models_in_log(&conversation(PELIKAN));
+        println!("avant : {claude_before:?} {codex_before:?}");
+        assert!(claude_before.iter().all(|m| m.contains("haiku")) && !claude_before.is_empty(), "{claude_before:?}");
+        let other = offered.iter().find(|m| !codex_before.contains(m)).unwrap().clone();
+
+        let pick = |model: &str| SessionModel { server: String::new(), model: model.into() };
+        state.store.set_session_model(&session, LEZA, Some(&pick("sonnet"))).unwrap();
+        state.store.set_session_model(&session, PELIKAN, Some(&pick(&other))).unwrap();
+        ask("Réponds seulement : ok").await;
+        ask("@Pélikan Réponds seulement : ok").await;
+        let claude_after = models_in_log(&conversation(LEZA));
+        let codex_after = models_in_log(&conversation(PELIKAN));
+        println!("après : {claude_after:?} {codex_after:?}");
+        assert!(claude_after.iter().any(|m| m.contains("sonnet")), "{claude_after:?}");
+        assert!(codex_after.contains(&other), "{codex_after:?}");
+        // La conversation continue chez chacun, et les réglages n'ont pas bougé.
+        assert_eq!(state.store.settings().unwrap().bot(LEZA).unwrap().cli_model(), Some("haiku"));
+        assert!(state.store.all_messages(&session).unwrap().iter().all(|m| !m.message.content.starts_with("Error")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
