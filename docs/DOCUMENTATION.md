@@ -362,7 +362,7 @@ src/                     Interface React + Tailwind
                          (MachineBar) et ses commandes (machineApi.ts)
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Sessions, Assistant, dossiers, outils, jauge de contexte : ContextCard),
-                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@, /compact, /init, /nom-du-skill), SessionHeader, SessionBanners,
+                         Home (accueil), SessionsColumn (liste groupée par jour), PageHeader (accueil, réglages), Transcript, Composer (@fichier, @connecteur, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
                          ComposerFooter (moteur, mode), ModeSelect, transcript/TurnSummary (« En bref », fichiers lus), transcript/levels.ts (arrondis des cartes selon leur profondeur), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), EnginesDialog et
                          CompareDialog (une demande sur plusieurs moteurs), SettingsPage (réglages : sections à gauche,
@@ -412,6 +412,7 @@ src-tauri/src/           Cœur en Rust
                          et HTTP), manager.rs (serveurs lancés), auth.rs (connexion OAuth des serveurs distants)
   secrets.rs             Secrets hors des fichiers : trousseau du système, sinon ~/.willy/secrets.json
   skills.rs              Skills : lecture des dossiers SKILL.md, liste du prompt, outil `skill`, création, import
+  mentions.rs            « /skill » et « @connecteur » cités n'importe où dans un message
   llm/                   Client en streaming : ollama.rs (API native) · openai.rs (API compatible OpenAI)
                          · server.rs (contexte et slots lus sur le serveur) · stream.rs · inline.rs
   tools/                 mod.rs (définitions, exécution) · guard.rs (fichiers à ne pas écrire sans demander) · fs.rs (read_file, list_dir, find_files, grep,
@@ -599,8 +600,8 @@ ignore les marges d'un `<select>` nu.
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
   note de version), au format des skills de Claude : un `SKILL.md` qui commence par `name` et
   `description`, et à côté les fichiers dont il parle. Le modèle ne reçoit que le nom et la description
-  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`
-  au début d'un message les lui donne d'office. Willy les lit dans `~/.willy/skills` (tous les projets),
+  de chacun, et charge les instructions avec l'outil `skill` quand la tâche s'y prête ; `/nom-du-skill`,
+  en tête d'un message ou au milieu d'une phrase, les lui donne d'office (`mentions.rs`). Willy les lit dans `~/.willy/skills` (tous les projets),
   et dans `.willy/skills` et `.claude/skills` du projet. Réglages → **Skills** pour en créer, en importer
   ou en supprimer.
 - **Navigateur intégré** : les outils `browser_open`, `browser_click`, `browser_type` et `browser_look`
@@ -666,7 +667,8 @@ ignore les marges d'un `<select>` nu.
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
   stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
-  `tool_search`. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
+  `tool_search`. `@nom-du-connecteur` dans un message, à n'importe quelle place, dit au modèle d'utiliser
+  ses outils pour cette partie de la demande. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
   Playwright, rendu Figma), ou par un agent CLI, s'affiche dans le fil sous l'outil.
   Réglages → **Agent** → « Afficher les images dans le fil » pour s'en passer.
 

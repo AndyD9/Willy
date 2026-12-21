@@ -197,20 +197,24 @@ async fn turn(ctx: &Ctx, message: Draft, origin: Option<String>) -> Result<()> {
     if text.trim().is_empty() && let Some(c) = &mut context {
         c.push_str(FILES_ONLY_NOTE);
     }
-    // « /nom-du-skill … » : les instructions du skill partent avec le message, et y restent.
-    let skills = if origin.is_none() && !assistant && text.trim_start().starts_with('/') {
-        crate::skills::list(&project_root(ctx))
-    } else {
-        Vec::new()
-    };
-    // Skill ou /init : leurs instructions partent avec le message. Un skill du projet nommé
-    // « init » passe avant la commande de Willy.
-    let loaded = match crate::skills::invoked(&skills, &text) {
-        Some(skill) => Some(crate::skills::invocation_context(skill)?),
-        None if origin.is_none() && !assistant && is_init(&text) => Some(init_context(&ctx.root)),
-        None => None,
-    };
-    if let Some(loaded) = loaded {
+    // Ce que l'utilisateur cite, en tête du message ou au milieu d'une phrase : les instructions des
+    // skills (« /nom ») et la consigne des connecteurs MCP (« @nom ») partent avec le message, et y
+    // restent. /init aussi, en tête ; un skill du projet nommé « init » passe avant la commande de Willy.
+    let mut loaded = Vec::new();
+    if origin.is_none() && !assistant {
+        let root = project_root(ctx);
+        let skills = if text.contains('/') { crate::skills::list(&root) } else { Vec::new() };
+        let invoked = crate::skills::invoked(&skills, &text);
+        if is_init(&text) && !invoked.iter().any(|s| s.name == "init") {
+            loaded.push(init_context(&ctx.root));
+        }
+        if !invoked.is_empty() {
+            loaded.push(crate::skills::invocation_context(&invoked)?);
+        }
+        loaded.extend(crate::mentions::mcp_context(&root, &text));
+    }
+    if !loaded.is_empty() {
+        let loaded = loaded.join("\n\n");
         context = Some(match context {
             Some(c) => format!("{c}\n\n{loaded}"),
             None => loaded,

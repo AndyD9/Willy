@@ -19,6 +19,7 @@ mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
+mod mentions;
 mod objectives;
 mod orchestrator;
 mod remote;

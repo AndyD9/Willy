@@ -1,14 +1,28 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Skill } from "../api";
+import { api, type McpServerStatus, type Skill } from "../api";
 import { appendQuote } from "../appHelpers";
+import {
+  atMessageStart,
+  connectorItems,
+  fileItems,
+  insertAt,
+  sendsAsTyped,
+  slashItems,
+  triggerAt,
+  type Command,
+  type MenuItem,
+  type Sigil,
+  type Trigger,
+} from "../composerMenu";
 import { ArrowUp, Cross, FileIcon, Folder, Paperclip, Stop } from "./icons";
 import { useSpeaker } from "../speaker";
 import { rem } from "../resize";
 
 interface Props {
   sessionId: string;
+  projectId: string;
   projectPath: string;
   running: boolean;
   disabled?: string | null;
@@ -17,11 +31,11 @@ interface Props {
   onCommand: (command: string) => void;
   /** Les commandes de Willy (/compact, /plan) n'existent qu'avec le modèle local. */
   localCommands?: boolean;
-  /** Skills du projet, proposés après « / » (modèle local). */
+  /** Skills du projet, proposés après « / » (modèle local), à n'importe quelle place du texte. */
   skills?: Skill[];
   /**
-   * Conversation de l'Assistant : pas de projet, donc ni « @ » pour joindre un fichier du projet,
-   * ni commandes, ni skills.
+   * Conversation de l'Assistant : pas de projet, donc ni « @ » pour joindre un fichier du projet ou
+   * citer un connecteur, ni commandes, ni skills.
    */
   chat?: boolean;
   /** ↑ dans le champ vide : reprendre le dernier message pour le modifier. */
@@ -36,13 +50,13 @@ interface Props {
   footer: ReactNode;
 }
 
-const COMMANDS = [
+const COMMANDS: Command[] = [
   { name: "/compact", hint: "Résumer le contexte maintenant pour libérer de la place", arg: false },
   { name: "/plan", hint: "Planifier la tâche, puis l'exécuter étape par étape avec des sous-agents", arg: true },
 ];
 
 /** Proposée avec les commandes, mais envoyée comme un message : c'est le modèle qui fait le travail. */
-const INIT = { name: "/init", hint: "Explorer le projet, puis écrire ou compléter son fichier d'instructions", arg: true };
+const INIT: Command = { name: "/init", hint: "Explorer le projet, puis écrire ou compléter son fichier d'instructions", arg: true };
 
 /** Chemin relatif au projet si possible. */
 function relative(projectPath: string, p: string) {
@@ -52,6 +66,7 @@ function relative(projectPath: string, p: string) {
 
 export function Composer({
   sessionId,
+  projectId,
   projectPath,
   running,
   disabled,
@@ -70,9 +85,21 @@ export function Composer({
 }: Props) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
-  const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
-  const [results, setResults] = useState<string[]>([]);
+  /** Le menu ouvert par « / » ou « @ » sous le curseur. */
+  const [menu, setMenu] = useState<Trigger | null>(null);
+  /** Fichiers du projet trouvés pour la saisie après « @ ». */
+  const [files, setFiles] = useState<string[]>([]);
+  /** Connecteurs MCP du projet, relus à chaque ouverture du menu « @ » : leur état change souvent. */
+  const [connectors, setConnectors] = useState<McpServerStatus[]>([]);
   const [selected, setSelected] = useState(0);
+  /**
+   * Curseur à placer dès que le texte imposé (choix dans le menu, brouillon) est écrit, avant toute
+   * nouvelle frappe : une image plus tard, une touche tapée vite partirait au bout du texte. Un objet neuf
+   * à chaque fois : le texte, lui, peut ne pas changer (« @figma » tapé en entier devant une espace).
+   */
+  const [caretAfter, setCaretAfter] = useState<{ at: number } | null>(null);
+  /** Dernier texte et curseur lus par `follow`. */
+  const followed = useRef({ value: "", caret: 0 });
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -81,12 +108,15 @@ export function Composer({
     if (!draft) return;
     setText(draft.text);
     setAttachments(draft.attachments);
-    const el = ref.current;
-    if (el) {
-      el.focus();
-      requestAnimationFrame(() => el.setSelectionRange(draft.text.length, draft.text.length));
-    }
+    setCaretAfter({ at: draft.text.length });
   }, [draft?.nonce]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!caretAfter || !el) return;
+    el.focus();
+    el.setSelectionRange(caretAfter.at, caretAfter.at);
+  }, [caretAfter]);
 
   // Citation demandée depuis le fil. Celle déjà là à l'ouverture de la session a été traitée ailleurs.
   const quoted = useRef(quote?.nonce);
@@ -123,23 +153,47 @@ export function Composer({
     return () => resized.disconnect();
   }, [text]);
 
-  // Autocomplétion @ : recherche dans les fichiers du projet.
+  const commands = localCommands && !chat ? COMMANDS : [];
+  /** « / » : commandes et skills, avec le modèle local ; « @ » : fichiers, et connecteurs avec le modèle local. */
+  const sigils: Sigil[] = chat ? [] : localCommands ? ["/", "@"] : ["@"];
+  const mentioning = menu?.sigil === "@";
+
+  // Après « @ » : les connecteurs, relus à l'ouverture du menu.
   useEffect(() => {
-    if (!mention) return;
+    if (!mentioning || !localCommands) return;
+    let cancelled = false;
+    api.mcpStatus(projectId, false).then(
+      (o) => !cancelled && setConnectors(o.servers),
+      () => !cancelled && setConnectors([]),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [mentioning, projectId, localCommands]);
+
+  // Après « @ » : recherche dans les fichiers du projet.
+  useEffect(() => {
+    if (!mentioning) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      api.searchFiles(sessionId, mention.query).then((r) => {
-        if (!cancelled) {
-          setResults(r);
-          setSelected(0);
-        }
+      api.searchFiles(sessionId, menu.query).then((r) => {
+        if (!cancelled) setFiles(r);
       });
     }, 90);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [mention?.query, sessionId]);
+  }, [mentioning, menu?.query, sessionId]);
+
+  // Après « / » : les commandes de Willy, en tête du message, puis les skills (le message part alors
+  // avec leurs instructions).
+  const items: MenuItem[] = !menu
+    ? []
+    : menu.sigil === "/"
+      ? slashItems(menu.query, atMessageStart(text, menu), [...commands, INIT], skills)
+      : [...connectorItems(menu.query, localCommands ? connectors : []), ...fileItems(files)];
+  const active = Math.min(selected, Math.max(items.length - 1, 0));
 
   // Glisser-déposer de fichiers depuis le Finder.
   useEffect(() => {
@@ -162,22 +216,35 @@ export function Composer({
     ref.current?.focus();
   }
 
+  /**
+   * Le curseur a bougé (frappe, flèches, clic) : le menu suit le mot qu'il touche. Sans mouvement (un
+   * `select` en retard, après Échap), rien ne change : le menu fermé le reste.
+   */
+  function follow(value: string, caret: number) {
+    if (followed.current.value === value && followed.current.caret === caret) return;
+    followed.current = { value, caret };
+    const t = triggerAt(value, caret, sigils);
+    if (t?.sigil !== menu?.sigil || t?.start !== menu?.start) setSelected(0);
+    if (t?.sigil !== "@") setFiles([]);
+    setMenu(t);
+  }
+
   function onChange(value: string, caret: number) {
     setText(value);
-    const m = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
-    if (m && !chat) setMention({ query: m[2], start: caret - m[2].length - 1 });
-    else setMention(null);
+    follow(value, caret);
   }
 
-  function pick(path: string) {
-    if (!mention) return;
-    const caret = ref.current?.selectionStart ?? text.length;
-    setText(text.slice(0, mention.start) + text.slice(caret));
-    setMention(null);
-    addAttachments([path]);
+  /** Met l'élément choisi à la place du mot tapé, curseur juste après ; un fichier part en pièce jointe. */
+  function pick(item: MenuItem) {
+    if (!menu) return;
+    const r = insertAt(text, menu, item.insert);
+    setText(r.text);
+    setMenu(null);
+    if (item.kind === "file") addAttachments([item.label]);
+    followed.current = { value: r.text, caret: r.caret };
+    setCaretAfter({ at: r.caret });
   }
 
-  const commands = localCommands && !chat ? COMMANDS : [];
   /** Un message part avec du texte, ou avec des pièces jointes seules. */
   const canSend = !disabled && (!!text.trim() || attachments.length > 0);
   const speaker = useSpeaker();
@@ -190,37 +257,36 @@ export function Composer({
       // Les commandes ne se mettent pas en file : elles attendent la fin du tour.
       if (running) return;
       onCommand(t);
-      setText("");
-      return;
+    } else {
+      onSend(t, attachments);
+      setAttachments([]);
     }
-    onSend(t, attachments);
     setText("");
-    setAttachments([]);
-    setMention(null);
+    setMenu(null);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (mention && results.length > 0) {
+    if (menu && items.length > 0 && !e.nativeEvent.isComposing) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelected((s) => (s + 1) % results.length);
+        setSelected((active + 1) % items.length);
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelected((s) => (s - 1 + results.length) % results.length);
+        setSelected((active - 1 + items.length) % items.length);
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      if ((e.key === "Enter" && !e.shiftKey && !sendsAsTyped(items[active], menu, commands)) || e.key === "Tab") {
         e.preventDefault();
-        pick(results[selected]);
+        pick(items[active]);
         return;
       }
-    }
-    if (e.key === "Escape" && mention) {
-      e.preventDefault();
-      setMention(null);
-      return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenu(null);
+        return;
+      }
     }
     if (e.key === "Escape" && editing) {
       e.preventDefault();
@@ -247,55 +313,42 @@ export function Composer({
     addAttachments(list.map((p) => relative(projectPath, p)));
   }
 
-  // Après « / » : les commandes de Willy, puis les skills (le message part alors avec leurs instructions).
-  const slash = localCommands && !chat
-    ? [...COMMANDS, INIT, ...skills.filter((s) => `/${s.name}` !== INIT.name).map((s) => ({ name: `/${s.name}`, hint: s.description, arg: true }))]
-    : [];
-  const commandHints = text.startsWith("/") && !text.includes(" ") ? slash.filter((c) => c.name.startsWith(text)).slice(0, 8) : [];
-
   // Une carte dans la colonne de lecture (pr-3 : la piste de défilement réservée du fil). Ses
   // contrôles, arrondis à 8, sont à 8 px de son bord : arrondi 16.
   return (
     <div className="pr-3">
     <div className="relative max-w-3xl mx-auto px-6 pb-6">
-      {commandHints.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-0 right-0 menu p-1 z-20">
-          {commandHints.map((c) => (
-            <button
-              key={c.name}
-              className="w-full flex items-center gap-3 px-3 h-8 rounded-sm text-left text-xs hover:bg-hover"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setText(c.arg ? c.name + " " : c.name);
-              }}
-            >
-              <span className="font-mono text-fg shrink-0">{c.name}</span>
-              <span className="text-muted truncate">{c.hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {mention && results.length > 0 && (
+      {menu && items.length > 0 && (
         <div
           role="listbox"
-          className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-auto menu p-1 z-20"
+          aria-label={menu.sigil === "/" ? "Commandes et skills" : "Connecteurs et fichiers"}
+          className="absolute bottom-full mb-2 left-6 right-6 max-h-72 overflow-auto menu p-1 z-20"
         >
-          {results.map((r, i) => (
+          {items.map((item, i) => (
             <button
-              key={r}
+              key={item.kind + item.label}
               role="option"
-              aria-selected={i === selected}
-              className={`w-full flex items-center gap-2 px-3 h-8 rounded-sm text-left text-xs font-mono ${
-                i === selected ? "bg-hover text-fg" : "text-muted"
+              aria-selected={i === active}
+              className={`w-full flex items-center gap-3 px-3 h-8 rounded-sm text-left text-xs ${
+                i === active ? "bg-hover text-fg" : "text-muted"
               }`}
               onMouseEnter={() => setSelected(i)}
               onMouseDown={(e) => {
                 e.preventDefault();
-                pick(r);
+                pick(item);
               }}
             >
-              {r.endsWith("/") ? <Folder /> : <FileIcon />}
-              <span className="truncate">{r}</span>
+              {item.kind === "file" ? (
+                <span className="flex items-center gap-2 min-w-0 font-mono">
+                  {item.label.endsWith("/") ? <Folder /> : <FileIcon />}
+                  <span className="truncate">{item.label}</span>
+                </span>
+              ) : (
+                <>
+                  <span className="font-mono text-fg shrink-0">{item.label}</span>
+                  <span className="text-muted truncate">{item.hint}</span>
+                </>
+              )}
             </button>
           ))}
         </div>
@@ -338,11 +391,15 @@ export function Composer({
               ? `${speaker.name} travaille… Entrée met ton message en file, il partira à la fin du tour`
               : chat
                 ? `Demande quelque chose à ${speaker.name}… (↑ pour modifier)`
-                : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ pour joindre, / pour les commandes et les skills, ↑ pour modifier" : "@ pour joindre"})`)
+                : `Demande quelque chose à ${speaker.name}… (${localCommands ? "@ fichiers et connecteurs, / commandes et skills, ↑ pour modifier" : "@ pour joindre"})`)
           }
           onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
+          onSelect={(e) => {
+            const el = e.currentTarget;
+            if (el.selectionStart === el.selectionEnd) follow(el.value, el.selectionStart);
+          }}
           onKeyDown={onKeyDown}
-          onBlur={() => setTimeout(() => setMention(null), 120)}
+          onBlur={() => setTimeout(() => setMenu(null), 120)}
           aria-label={`Message à ${speaker.name}`}
           className="block w-full min-h-14 resize-none bg-transparent outline-none px-2 py-2 text-sm placeholder:text-faint"
         />

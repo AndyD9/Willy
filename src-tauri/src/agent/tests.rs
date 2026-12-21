@@ -751,6 +751,27 @@ async fn init_asks_for_the_instructions_file_without_showing_the_request() {
     std::fs::remove_dir_all(&run.dir).ok();
 }
 
+/// La zone de saisie insère « /skill » et « @connecteur » au curseur : cités au milieu d'une phrase,
+/// ils partent avec leurs consignes, et le texte reste tel qu'il a été écrit.
+#[tokio::test]
+async fn a_skill_and_a_connector_cited_mid_sentence_reach_the_model() {
+    let dir = project_with_skill();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture]}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let ask = "Écris sur la pluie façon /haiku, puis range-le avec @fake.";
+    let run = run_in(dir, &mock, 32768, ask).await;
+
+    let reqs = mock.requests.lock().unwrap().clone();
+    let sent = last_user_text(&reqs[0]);
+    assert!(sent.contains("cites /haiku") && sent.contains("Trois vers : 5, 7 puis 5 syllabes."), "{sent}");
+    assert!(sent.contains("MCP server @fake (tools mcp__fake__…)") && sent.ends_with(ask), "{sent}");
+    let msgs = run.state.store.all_messages(&run.session).unwrap();
+    assert_eq!(msgs[0].message.content, ask);
+    std::fs::remove_dir_all(&run.dir).ok();
+}
+
 #[tokio::test]
 async fn a_message_that_only_mentions_init_is_a_plain_message() {
     let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;

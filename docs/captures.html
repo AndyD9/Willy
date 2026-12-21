@@ -7,7 +7,7 @@
       L'interface de Willy dans un navigateur, sans Tauri : le backend est simulé ci-dessous avec des
       données de démo. Sert à refaire les captures du README (scripts/captures.sh) et à regarder un
       changement d'interface sans lancer l'app. Avec `pnpm dev` : http://localhost:1420/docs/captures.html
-      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #assistant (rien : l'accueil de l'Assistant).
+      Le fragment d'URL choisit la scène : #session, #permission, #changes, #settings, #machine, #telephone, #telephone-demande, #saisie-skill, #saisie-connecteur, #assistant (rien : l'accueil de l'Assistant).
       ?sansmachine : un poste où la machine ne tourne pas (Windows, Mac Intel, avant macOS 14) : Willy n'a que Code.
     -->
     <script>
@@ -334,7 +334,8 @@
           g.fillStyle = "#4ade80"; g.fillRect(72, 68, 24, 24);
           return (await new Promise((done) => c.toBlob(done, "image/png"))).arrayBuffer();
         },
-        search_files: () => [],
+        // Le menu « @ » de la zone de saisie : les fichiers de la démo dont le chemin contient la saisie.
+        search_files: (a) => Object.keys(demoFiles).filter((f) => f.toLowerCase().includes(a.query.toLowerCase())).slice(0, 8),
         find_files: (a) => Object.keys(demoFiles).filter((f) => f.toLowerCase().includes(a.query.toLowerCase())),
         open_file: (a) => {
           const path = a.path.replace(/^\/demo\//, "");
@@ -508,6 +509,15 @@
         }
         throw new Error(`introuvable : ${text}`);
       }
+      /** Tape `text` dans la zone de saisie, curseur à `caret` (au bout par défaut), comme au clavier. */
+      async function typeInComposer(text, caret = text.length) {
+        const el = document.querySelector("[data-composer]");
+        el.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, text);
+        el.setSelectionRange(caret, caret);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        await wait(300);
+      }
       /** Fenêtre ouverte en plein tour : l'agent attendait déjà un accord, et un message attend la fin. */
       async function resumed() {
         data.export.running = false;
@@ -532,6 +542,9 @@
         // Le téléphone a lu le code : la question remplace le QR code.
         "telephone-demande": async () => { await scenes.telephone(); phonesChanged({ inviting: false, asking: { key: "k3", name: "iPhone de Léa", number: "482 913" } }); },
         servers: async () => { await click("Arrondi des températures"); },
+        // Menus de la zone de saisie ouverts au milieu d'une phrase : « / » (skills) et « @ » (connecteurs, fichiers).
+        "saisie-skill": async () => { await click("Cache des prévisions"); await typeInComposer("Relis le cache puis /no avant de livrer", 23); },
+        "saisie-connecteur": async () => { await click("Cache des prévisions"); await typeInComposer("Compare le rendu avec @ puis corrige l'écart", 23); },
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },
         permission: async () => {
           await click("Export CSV par semaine");

@@ -226,20 +226,23 @@ fn other_files(dir: &Path) -> Vec<String> {
     out
 }
 
-/// `/nom-du-skill suite` en début de message : le skill demandé par l'utilisateur.
-pub fn invoked<'a>(skills: &'a [Skill], text: &str) -> Option<&'a Skill> {
-    let word = text.trim_start().strip_prefix('/')?.split_whitespace().next()?;
-    skills.iter().find(|s| s.name == word)
+/// Les skills que l'utilisateur cite avec `/nom-du-skill`, en tête du message ou au milieu d'une phrase.
+pub fn invoked<'a>(skills: &'a [Skill], text: &str) -> Vec<&'a Skill> {
+    crate::mentions::cited(text, '/').into_iter().filter_map(|w| skills.iter().find(|s| s.name == w)).collect()
 }
 
-/// Contexte joint au message qui invoque un skill avec « / » (envoyé au modèle, pas affiché).
-pub fn invocation_context(skill: &Skill) -> Result<String> {
-    Ok(format!(
-        "[Willy] The user's message below starts with /{name}: they ask you to apply this skill. What follows \
-         /{name} in their message is the request. Follow these instructions.\n\n{}",
-        load(skill)?,
-        name = skill.name
-    ))
+/// Contexte joint au message qui cite des skills avec « / » (envoyé au modèle, pas affiché).
+pub fn invocation_context(skills: &[&Skill]) -> Result<String> {
+    let mut out = Vec::with_capacity(skills.len());
+    for skill in skills {
+        out.push(format!(
+            "[Willy] The user's message below cites /{name}: they ask you to apply this skill where they cite it. \
+             The rest of their message is the request. Follow these instructions.\n\n{}",
+            load(skill)?,
+            name = skill.name
+        ));
+    }
+    Ok(out.join("\n\n"))
 }
 
 /// Crée un skill vide à compléter, et renvoie le chemin de son `SKILL.md`.
