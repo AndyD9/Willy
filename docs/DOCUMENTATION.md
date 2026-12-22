@@ -685,7 +685,9 @@ ignore les marges d'un `<select>` nu.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
-  worktree mais garde la branche.
+  worktree mais garde la branche. Retirer le projet n'efface que les worktrees sans rien à perdre : tout
+  y est commité sur une branche, aucune opération git n'est en cours, et les seuls fichiers ignorés sont dans
+  `node_modules`, `target`, `dist`, `.venv` ou `__pycache__`. Willy garde les autres et dit où ils sont.
 - **Sessions sans dossier** : « Sans dossier », en tête de Dossiers dans la barre latérale (son « + »,
   ou un clic tant qu'elle est vide), « Sans dossier » dans le lanceur de l'accueil, ou ⌘K. Willy crée
   à la session son propre dossier, `~/Willy/Sessions/AAAA-MM-JJ 14h05` : les bots y écrivent, avec

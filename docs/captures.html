@@ -574,8 +574,11 @@
         },
         remove_project: (a) => {
           projects = projects.filter((p) => p.id !== a.id);
-          for (const s of sessions[a.id] ?? []) { delete data[s.id]; delete turns[s.id]; }
+          const gone = sessions[a.id] ?? [];
+          for (const s of gone) { delete data[s.id]; delete turns[s.id]; }
           delete sessions[a.id];
+          // Comme si chaque copie avait du travail non commité.
+          return gone.filter((s) => s.worktree).map((s) => ({ title: s.title, path: s.worktree }));
         },
         rename_session: (a) => { const x = sessionOf(a.id); x.title = a.title; signal("sessions", projectOf(a.id)); },
         // « Interrompu. » : ce que dit le cœur (src-tauri/src/agent/mod.rs), et que l'interface reconnaît.

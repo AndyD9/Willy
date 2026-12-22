@@ -238,6 +238,13 @@ export interface Project {
   loose: boolean;
 }
 
+/** La copie de travail d'une session isolée, restée sur le disque au retrait de son projet. */
+export interface KeptCopy {
+  /** Titre de la session. */
+  title: string;
+  path: string;
+}
+
 export interface Session {
   id: string;
   project_id: string;
@@ -616,7 +623,8 @@ export const api = {
   /** Projet caché des conversations de l'Assistant, créé au premier appel. */
   assistantProject: () => call<Project>("assistant_project"),
   addProject: (path: string) => call<Project>("add_project", { path }),
-  removeProject: (id: string) => call<void>("remove_project", { id }),
+  /** Renvoie les copies de sessions isolées restées sur le disque : elles ont encore du travail à elles. */
+  removeProject: (id: string) => call<KeptCopy[]>("remove_project", { id }),
   /** Range une session sans dossier dans Dossiers, sous son titre : son dossier ne bouge pas. */
   keepLooseProject: (id: string) => call<Project>("keep_loose_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
