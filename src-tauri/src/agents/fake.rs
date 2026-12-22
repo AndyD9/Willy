@@ -48,7 +48,13 @@ impl Fixture {
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let session = store.create_session(&project.id).unwrap();
         store.choose_only(&session.id, "faux").unwrap();
-        let f = Fixture { dir, state: Arc::new(AppState::new(store, std::env::temp_dir())), agent, session: session.id, events: Arc::default() };
+        let f = Fixture {
+            dir,
+            state: Arc::new(AppState::new(store, std::env::temp_dir())),
+            agent,
+            session: session.id,
+            events: Arc::default(),
+        };
         f.plays(prompt);
         f
     }
@@ -100,9 +106,19 @@ impl Fixture {
 
     pub fn stored(&self) -> Vec<String> {
         let all = self.state.store.all_messages(&self.session).unwrap();
-        assert!(all.iter().all(|m| m.message.bot.as_deref() == (m.message.role != "user").then_some("faux")), "chaque réponse porte son auteur");
+        assert!(
+            all.iter().all(|m| m.message.bot.as_deref() == (m.message.role != "user").then_some("faux")),
+            "chaque réponse porte son auteur"
+        );
         all.iter()
-            .map(|m| format!("{} {}{}", m.message.role, m.message.content, m.message.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))))
+            .map(|m| {
+                format!(
+                    "{} {}{}",
+                    m.message.role,
+                    m.message.content,
+                    m.message.tool_calls.first().map_or(String::new(), |c| format!("[{}]", c.name))
+                )
+            })
             .collect()
     }
 

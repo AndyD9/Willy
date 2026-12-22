@@ -9,12 +9,82 @@ const MAX_TEXT_BYTES: u64 = 2_000_000;
 const MAX_DOC_BYTES: u64 = 60_000_000;
 
 const TEXT_EXT: &[&str] = &[
-    "md", "markdown", "mdx", "txt", "text", "rst", "org", "adoc", "tex", "csv", "tsv", "json", "jsonl", "yaml",
-    "yml", "toml", "ini", "cfg", "conf", "xml", "html", "htm", "rs", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx",
-    "go", "java", "kt", "kts", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "sh", "bash", "zsh",
-    "fish", "sql", "css", "scss", "sass", "less", "vue", "svelte", "lua", "r", "dart", "scala", "ex", "exs",
-    "erl", "hs", "ml", "clj", "pl", "proto", "graphql", "gql", "tf", "nix", "dockerfile", "make", "cmake",
-    "gradle", "ipynb", "log",
+    "md",
+    "markdown",
+    "mdx",
+    "txt",
+    "text",
+    "rst",
+    "org",
+    "adoc",
+    "tex",
+    "csv",
+    "tsv",
+    "json",
+    "jsonl",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "cfg",
+    "conf",
+    "xml",
+    "html",
+    "htm",
+    "rs",
+    "py",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "go",
+    "java",
+    "kt",
+    "kts",
+    "swift",
+    "c",
+    "h",
+    "cc",
+    "cpp",
+    "hpp",
+    "cs",
+    "rb",
+    "php",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "sql",
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "vue",
+    "svelte",
+    "lua",
+    "r",
+    "dart",
+    "scala",
+    "ex",
+    "exs",
+    "erl",
+    "hs",
+    "ml",
+    "clj",
+    "pl",
+    "proto",
+    "graphql",
+    "gql",
+    "tf",
+    "nix",
+    "dockerfile",
+    "make",
+    "cmake",
+    "gradle",
+    "ipynb",
+    "log",
 ];
 
 fn ext(path: &Path) -> String {
@@ -40,18 +110,9 @@ fn docx_text(path: &Path) -> Result<String> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
     let mut xml = String::new();
     zip.by_name("word/document.xml")?.read_to_string(&mut xml)?;
-    let xml = xml
-        .replace("</w:p>", "\n")
-        .replace("<w:tab/>", "\t")
-        .replace("<w:br/>", "\n")
-        .replace("<w:cr/>", "\n");
+    let xml = xml.replace("</w:p>", "\n").replace("<w:tab/>", "\t").replace("<w:br/>", "\n").replace("<w:cr/>", "\n");
     let text = XML_TAG.replace_all(&xml, "");
-    Ok(text
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&"))
+    Ok(text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
 }
 
 /// Sous-commande cachée de Willy qui lit un PDF (voir `pdf_text`).

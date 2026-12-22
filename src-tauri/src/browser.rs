@@ -10,9 +10,9 @@
 //! les autres travaillent sur le texte.
 
 use crate::images::Picture;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,7 +25,7 @@ mod specs;
 #[cfg(test)]
 mod tests;
 
-use page::{describe, FOCUS_JS, LOCATE_JS, MAX_ELEMENTS, SNAPSHOT_JS};
+use page::{FOCUS_JS, LOCATE_JS, MAX_ELEMENTS, SNAPSHOT_JS, describe};
 pub use specs::{available, executable, is_local, is_tool, specs, target_url};
 
 /// Taille de la page par défaut, et bornes de ce que le modèle peut demander.
@@ -64,7 +64,8 @@ impl Cdp {
     async fn connect(url: &str) -> Result<Cdp> {
         // Une capture de page entière dépasse la taille de message par défaut.
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (ws, _) = tokio_tungstenite::connect_async_with_config(url, Some(config), false).await.context("connexion au navigateur impossible")?;
+        let (ws, _) =
+            tokio_tungstenite::connect_async_with_config(url, Some(config), false).await.context("connexion au navigateur impossible")?;
         Ok(Cdp { ws, next: 0, dead: false })
     }
 
@@ -315,9 +316,8 @@ impl Browsers {
 }
 
 fn size_arg(args: &Value, current: (u32, u32)) -> (u32, u32) {
-    let side = |key: &str, range: std::ops::RangeInclusive<u32>, current: u32| {
-        crate::tools::number_in(&args[key], &range).unwrap_or(current)
-    };
+    let side =
+        |key: &str, range: std::ops::RangeInclusive<u32>, current: u32| crate::tools::number_in(&args[key], &range).unwrap_or(current);
     (side("width", WIDTH, current.0), side("height", HEIGHT, current.1))
 }
 
@@ -386,7 +386,10 @@ impl Session {
     async fn resize(&mut self, size: (u32, u32)) -> Result<()> {
         let mobile = size.0 < MOBILE_BELOW;
         self.cdp
-            .call("Emulation.setDeviceMetricsOverride", json!({ "width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": mobile }))
+            .call(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": mobile }),
+            )
             .await?;
         self.cdp.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": mobile })).await?;
         self.size = size;
@@ -419,9 +422,7 @@ impl Session {
     async fn click(&mut self, x: f64, y: f64) -> Result<()> {
         self.cdp.call("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })).await?;
         for kind in ["mousePressed", "mouseReleased"] {
-            self.cdp
-                .call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }))
-                .await?;
+            self.cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 })).await?;
         }
         Ok(())
     }

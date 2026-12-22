@@ -1,10 +1,10 @@
 //! Les demandes d'accord de Codex : la question posée, et qui y répond.
 
-use super::translate::{unwrapped, Translator};
-use crate::agent::{acts_alone, always_allowed, ask_permission_for, permission_mode, Ctx};
+use super::translate::{Translator, unwrapped};
+use crate::agent::{Ctx, acts_alone, always_allowed, ask_permission_for, permission_mode};
 use crate::agents::DETAIL_CHARS;
 use crate::tools::{clip, describe, guarded};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Une question à poser avant de laisser Codex agir.
@@ -153,12 +153,19 @@ mod tests {
         t.read("item/started", &json!({ "threadId": "t1", "item": two }));
         let asked = change_question(&t, &json!({ "itemId": "f1" })).unwrap();
         assert_eq!(asked.title, "Modifier 2 fichiers");
-        assert!(asked.detail.contains("Écrire a.txt\nun") && asked.detail.contains("Déplacer b.txt vers /ailleurs/c.txt\n@@"), "{}", asked.detail);
+        assert!(
+            asked.detail.contains("Écrire a.txt\nun") && asked.detail.contains("Déplacer b.txt vers /ailleurs/c.txt\n@@"),
+            "{}",
+            asked.detail
+        );
         assert_eq!(asked.files, ["/projet/a.txt", "/projet/b.txt", "/ailleurs/c.txt"].map(PathBuf::from));
         assert!(change_question(&t, &json!({ "itemId": "inconnu" })).is_none());
 
         let params = json!({ "itemId": "c9", "command": "/bin/zsh -lc 'npm i'", "cwd": "/ailleurs", "reason": "réseau" });
         let asked = command_question(&t, &params);
-        assert_eq!((asked.tool.as_str(), asked.detail.as_str(), asked.call), ("bash", "npm i\n\nDossier : /ailleurs\n\nRaison donnée : réseau", None));
+        assert_eq!(
+            (asked.tool.as_str(), asked.detail.as_str(), asked.call),
+            ("bash", "npm i\n\nDossier : /ailleurs\n\nRaison donnée : réseau", None)
+        );
     }
 }

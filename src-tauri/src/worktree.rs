@@ -1,7 +1,7 @@
 //! Sessions isolées : un worktree git par session, sur sa propre branche, et la
 //! vue des modifications d'une session par rapport à son point de départ.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,10 +28,7 @@ fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> R
         Some((&"diff", rest)) => cmd.args(["diff", "--no-ext-diff"]).args(rest),
         _ => cmd.args(args),
     };
-    cmd
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .context("impossible de lancer git")
+    cmd.env("GIT_TERMINAL_PROMPT", "0").output().context("impossible de lancer git")
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -77,11 +74,7 @@ pub fn is_repo(dir: &Path) -> bool {
 }
 
 fn slug(s: &str) -> String {
-    let s: String = s
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
+    let s: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
 
@@ -160,10 +153,7 @@ fn is_spare(path: &Path) -> Result<bool> {
     if git(path, &["ls-files", "-v"])?.lines().any(|l| l.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase())) {
         return Ok(false);
     }
-    let status = git(
-        path,
-        &["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
-    )?;
+    let status = git(path, &["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"])?;
     Ok(status.split_terminator('\0').all(|entry| entry.strip_prefix("!! ").is_some_and(is_rebuilt)))
 }
 
@@ -222,10 +212,7 @@ pub struct Changes {
 /// Modifications du dossier par rapport à `base` (commits + travail non commité + fichiers nouveaux).
 pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
     let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
-    let commits = git(dir, &["rev-list", "--count", &format!("{base}..HEAD")])
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
+    let commits = git(dir, &["rev-list", "--count", &format!("{base}..HEAD")]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     // `-z` : les noms tels quels, accents et tabulations compris. `--relative` : depuis ce dossier, même
     // s'il n'est qu'une partie du dépôt, comme le fait `ls-files`.
     let mut counts = HashMap::new();

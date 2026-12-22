@@ -177,10 +177,9 @@ impl Journal {
                 }
                 AgentEvent::Plan { items } => log.push(parent, Item::Plan { items: items.clone() }),
                 AgentEvent::Notice { message } => log.push(parent, Item::Notice { message: message.clone() }),
-                AgentEvent::Compacted { covered, .. } => log.push(
-                    parent,
-                    Item::Notice { message: format!("Contexte résumé ({covered} messages remplacés par un résumé).") },
-                ),
+                AgentEvent::Compacted { covered, .. } => {
+                    log.push(parent, Item::Notice { message: format!("Contexte résumé ({covered} messages remplacés par un résumé).") })
+                }
                 AgentEvent::Error { message } => log.push(parent, Item::Error { message: message.clone() }),
                 AgentEvent::TurnEnd { .. } => log.push(parent, Item::TurnEnd),
                 AgentEvent::Usage { .. }
@@ -345,10 +344,7 @@ mod tests {
 
         let (entries, next) = j.since("s", 0);
         assert_eq!(entries.len(), 4, "{entries:?}");
-        assert!(
-            matches!(&entries[1].item, Item::Text { text, streaming: false } if text == "Je regarde le fichier."),
-            "{entries:?}"
-        );
+        assert!(matches!(&entries[1].item, Item::Text { text, streaming: false } if text == "Je regarde le fichier."), "{entries:?}");
         let text = render(&entries, false, |bot| bot.to_string());
         assert!(text.contains("tool edit_file a.rs\n    - un\n    + deux"), "{text}");
         assert!(text.contains("result edit_file (ok)"), "{text}");

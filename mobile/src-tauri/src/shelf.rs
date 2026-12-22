@@ -136,7 +136,8 @@ mod key {
 
     pub fn write(_: &Path, text: &str) -> Result<()> {
         let mut options = PasswordOptions::new_generic_password(SERVICE, ACCOUNT);
-        options.set_access_control(SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly), 0)?);
+        options
+            .set_access_control(SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly), 0)?);
         Ok(set_generic_password_options(text.as_bytes(), options)?)
     }
 

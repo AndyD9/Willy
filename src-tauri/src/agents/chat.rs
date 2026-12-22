@@ -10,13 +10,13 @@
 //! - `translate.rs` : un événement JSON du CLI → ce que Willy en fait ;
 //! - `converse` : le processus, l'arrêt, les demandes d'autorisation (`can_use_tool`).
 
-use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
+use crate::agent::{Ctx, always_allowed, ask_permission_for, in_reply};
 use crate::app_id;
 use crate::room::desk;
 use crate::rounds::Cue;
 use crate::types::*;
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -221,33 +221,35 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, talk: &Talk<'_>) -> Result<O
     let mut stop_by: Option<Instant> = None;
     // Ce qui n'est pas du JSON : un message du shell de connexion, ou une erreur du CLI.
     let mut noise = String::new();
-    let answered = async { loop {
-        let line = tokio::select! {
-            line = lines.next_line() => line?,
-            _ = ctx.cancel.cancelled(), if stop_by.is_none() => {
-                stop_by = Some(Instant::now() + STOP_GRACE);
-                let interrupt = json!({ "type": "control_request", "request_id": "willy-stop", "request": { "subtype": "interrupt" } });
-                send(&mut stdin, interrupt).await;
+    let answered = async {
+        loop {
+            let line = tokio::select! {
+                line = lines.next_line() => line?,
+                _ = ctx.cancel.cancelled(), if stop_by.is_none() => {
+                    stop_by = Some(Instant::now() + STOP_GRACE);
+                    let interrupt = json!({ "type": "control_request", "request_id": "willy-stop", "request": { "subtype": "interrupt" } });
+                    send(&mut stdin, interrupt).await;
+                    continue;
+                }
+                _ = tokio::time::sleep_until(stop_by.unwrap_or_else(Instant::now)), if stop_by.is_some() => return Ok(None),
+            };
+            let Some(line) = line else { return Ok(None) };
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                if noise.len() < super::KEPT_BYTES {
+                    noise.push_str(&line);
+                    noise.push('\n');
+                }
                 continue;
+            };
+            let mut finished = None;
+            for step in translator.read(&event) {
+                finished = apply(ctx, talk, &mut stdin, step).await?.or(finished);
             }
-            _ = tokio::time::sleep_until(stop_by.unwrap_or_else(Instant::now)), if stop_by.is_some() => return Ok(None),
-        };
-        let Some(line) = line else { return Ok(None) };
-        let Ok(event) = serde_json::from_str::<Value>(&line) else {
-            if noise.len() < super::KEPT_BYTES {
-                noise.push_str(&line);
-                noise.push('\n');
+            if finished.is_some() {
+                return Ok(finished);
             }
-            continue;
-        };
-        let mut finished = None;
-        for step in translator.read(&event) {
-            finished = apply(ctx, talk, &mut stdin, step).await?.or(finished);
         }
-        if finished.is_some() {
-            return Ok(finished);
-        }
-    } };
+    };
     let answered: Result<Option<Result<(), String>>> = answered.await;
     if !matches!(answered, Ok(Some(Ok(())))) {
         for step in translator.finish() {
@@ -297,7 +299,16 @@ async fn decide(ctx: &Ctx, ask: &Ask) -> Value {
     let verdict = if always_allowed(ctx, &ask.tool, written.as_deref()) {
         Ok(())
     } else {
-        ask_permission_for(ctx, ask.parent.as_deref(), ask.call.clone(), &ask.tool, ask.title.clone(), ask.detail.clone(), written.as_deref()).await
+        ask_permission_for(
+            ctx,
+            ask.parent.as_deref(),
+            ask.call.clone(),
+            &ask.tool,
+            ask.title.clone(),
+            ask.detail.clone(),
+            written.as_deref(),
+        )
+        .await
     };
     match verdict {
         Ok(()) => json!({ "behavior": "allow", "updatedInput": ask.input }),

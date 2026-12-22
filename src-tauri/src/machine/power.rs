@@ -2,8 +2,8 @@
 //! d'elle allumée. Ailleurs que sur macOS, des bouchons.
 
 use super::{
-    BOOT_SCRIPT, Config, Machine, Paths, SCREEN, STATE_BOOTED, STATE_INSTALLED, STATE_SEEN, TAG_EXCHANGE, TAG_MEMORY, TAG_SYSTEM, exchange_dir,
-    folder_shares, guest, network, seed, snapshots, tools,
+    BOOT_SCRIPT, Config, Machine, Paths, SCREEN, STATE_BOOTED, STATE_INSTALLED, STATE_SEEN, TAG_EXCHANGE, TAG_MEMORY, TAG_SYSTEM,
+    exchange_dir, folder_shares, guest, network, seed, snapshots, tools,
 };
 #[cfg(target_os = "macos")]
 use super::{screen, vz};
@@ -51,7 +51,11 @@ impl Machine {
             }
             "running" | "starting" => notice("Démarrage de la machine…"),
             _ => {
-                notice(if status.installed { "Démarrage de la machine…" } else { "Premier démarrage de la machine : installation du bureau, plusieurs minutes…" });
+                notice(if status.installed {
+                    "Démarrage de la machine…"
+                } else {
+                    "Premier démarrage de la machine : installation du bureau, plusieurs minutes…"
+                });
                 Self::start(state).await?;
             }
         }

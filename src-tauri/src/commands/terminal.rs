@@ -1,6 +1,6 @@
 //! Terminal intégré : un pseudo-terminal par onglet, ouvert dans le dossier de la session.
 
-use super::{e, S};
+use super::{S, e};
 use crate::terminal::{self, Spawn, Terminals};
 use base64::Engine;
 use serde::Serialize;

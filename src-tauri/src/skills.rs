@@ -9,9 +9,9 @@
 //! `/nom-du-skill` en début de message.
 
 use crate::tools::{clip, willy_dir};
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

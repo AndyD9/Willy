@@ -128,11 +128,18 @@ fn show(update: Update, screen: &Shared) {
     let mut s = screen.lock().unwrap();
     match update {
         Update::Here { at, continued, running, asks } => {
-            println!("({} ; au travail : {} ; attendent un accord : {})", if continued { "la suite" } else { "à relire" }, running.len(), asks.len());
+            println!(
+                "({} ; au travail : {} ; attendent un accord : {})",
+                if continued { "la suite" } else { "à relire" },
+                running.len(),
+                asks.len()
+            );
             s.at = Some(at);
             asks.iter().for_each(|a| event(a, &mut s));
         }
-        Update::Session { id, data } => println!("(session {id} : {} messages, {} octets)", data["messages"].as_array().map_or(0, Vec::len), data.to_string().len()),
+        Update::Session { id, data } => {
+            println!("(session {id} : {} messages, {} octets)", data["messages"].as_array().map_or(0, Vec::len), data.to_string().len())
+        }
         Update::Unreadable { id, message } => println!("(session {id} illisible : {message})"),
         Update::Events { seq, events } => {
             if let Some(at) = &mut s.at {

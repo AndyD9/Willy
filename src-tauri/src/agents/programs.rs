@@ -10,9 +10,7 @@ const EXTENSIONS: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat", ""] } e
 /// Cherche `command` dans les dossiers donnés, avec chacune des extensions. Un chemin (avec un
 /// séparateur) est pris tel quel.
 fn find_in(command: &str, dirs: impl Iterator<Item = PathBuf>, extensions: &[&str]) -> Option<PathBuf> {
-    let with_ext = |base: &Path| {
-        extensions.iter().map(|ext| PathBuf::from(format!("{}{ext}", base.display()))).find(|p| p.is_file())
-    };
+    let with_ext = |base: &Path| extensions.iter().map(|ext| PathBuf::from(format!("{}{ext}", base.display()))).find(|p| p.is_file());
     if command.contains(['/', '\\']) {
         return with_ext(Path::new(command));
     }
@@ -117,13 +115,11 @@ pub fn refresh_path() {
 fn registry_path() -> Option<String> {
     use winreg::{RegKey, enums::*};
     let read = |root, key: &str| RegKey::predef(root).open_subkey(key).and_then(|k| k.get_value::<String, _>("Path")).ok();
-    let parts: Vec<String> = [
-        read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-        read(HKEY_CURRENT_USER, "Environment"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let parts: Vec<String> =
+        [read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"), read(HKEY_CURRENT_USER, "Environment")]
+            .into_iter()
+            .flatten()
+            .collect();
     (!parts.is_empty()).then(|| expand_vars(&parts.join(";"), |name| std::env::var(name).ok()))
 }
 
@@ -221,10 +217,7 @@ mod tests {
     fn fresh_path_comes_first_and_keeps_what_willy_was_given() {
         let fresh = r"C:\Windows;C:\Users\andy\AppData\Roaming\npm;;C:\Users\andy\.local\bin";
         let current = r"C:\WINDOWS\;C:\Tools;C:\Users\andy\AppData\Roaming\npm";
-        assert_eq!(
-            merge_paths(fresh, current, ';'),
-            r"C:\Windows;C:\Users\andy\AppData\Roaming\npm;C:\Users\andy\.local\bin;C:\Tools"
-        );
+        assert_eq!(merge_paths(fresh, current, ';'), r"C:\Windows;C:\Users\andy\AppData\Roaming\npm;C:\Users\andy\.local\bin;C:\Tools");
         assert_eq!(merge_paths(current, current, ';'), current, "rien de nouveau : le PATH ne change pas");
     }
 

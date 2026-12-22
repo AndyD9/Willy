@@ -105,13 +105,8 @@ pub(super) async fn bash(args: &Value, root: &Path, cancel: &CancellationToken) 
     let secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
     let mut shell = shell_command(command);
     crate::servers::isolate(&mut shell);
-    let mut child = shell
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
+    let mut child =
+        shell.current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
     let mut running = Running(child.id());
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let all = async { tokio::join!(read_ends(stdout), read_ends(stderr), child.wait()) };

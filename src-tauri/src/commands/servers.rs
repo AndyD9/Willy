@@ -1,7 +1,7 @@
 //! Serveurs lancés par l'agent (`server_start`) : la barre au-dessus de la zone de saisie les
 //! liste, et l'utilisateur peut les arrêter.
 
-use super::{e, S};
+use super::{S, e};
 use crate::servers::ServerInfo;
 
 #[tauri::command]

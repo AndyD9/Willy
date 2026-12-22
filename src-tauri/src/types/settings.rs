@@ -303,12 +303,7 @@ impl Settings {
     #[cfg(test)]
     pub fn single(provider: &str, base_url: &str, model: &str, context_window: u32) -> Settings {
         let mut s = Settings::default();
-        s.servers[0] = Server {
-            provider: provider.into(),
-            base_url: base_url.into(),
-            context_window,
-            ..Server::default()
-        };
+        s.servers[0] = Server { provider: provider.into(), base_url: base_url.into(), context_window, ..Server::default() };
         s.roles.main.model = model.into();
         s.permission_mode = "full".into();
         s
@@ -379,7 +374,8 @@ impl Settings {
         if r.model.trim().is_empty() && !optional {
             return (self.main_server(), self.roles.main.model.clone());
         }
-        let server = if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
+        let server =
+            if r.server.is_empty() { self.main_server() } else { self.server(&r.server).cloned().unwrap_or_else(|| self.main_server()) };
         (server, r.model.clone())
     }
 
@@ -497,7 +493,10 @@ mod tests {
         });
         let s = Settings::from_json(old);
         let main = s.endpoint(RoleName::Main);
-        assert_eq!((main.provider.as_str(), main.base_url.as_str(), main.api_key.as_str(), main.model.as_str()), ("openai", "http://localhost:8080/v1", "k", "qwen"));
+        assert_eq!(
+            (main.provider.as_str(), main.base_url.as_str(), main.api_key.as_str(), main.model.as_str()),
+            ("openai", "http://localhost:8080/v1", "k", "qwen")
+        );
         assert_eq!((main.context_window, main.slots, s.parallel_agents), (344064, 2, 2));
         assert_eq!(s.permission_mode, "auto");
         assert_eq!(s.endpoint(RoleName::Subagent).model, "qwen");

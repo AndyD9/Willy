@@ -3,7 +3,6 @@ use super::*;
 // Les tests qui lancent un vrai serveur ne tournent que sous Unix : leurs aides aussi.
 #[cfg(unix)]
 fn data_dir() -> PathBuf {
-
     crate::testing::temp_dir()
 }
 
@@ -25,10 +24,7 @@ fn names_fit_in_a_file_name() {
 fn finds_the_local_address_in_common_outputs() {
     assert_eq!(find_url("  ➜  Local:   http://localhost:5173/").as_deref(), Some("http://localhost:5173/"));
     assert_eq!(find_url("- Local:        http://localhost:3000").as_deref(), Some("http://localhost:3000"));
-    assert_eq!(
-        find_url("Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...").as_deref(),
-        Some("http://localhost:8000/")
-    );
+    assert_eq!(find_url("Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...").as_deref(), Some("http://localhost:8000/"));
     assert_eq!(find_url("Serving HTTP on :: port 8000 (http://[::]:8000/) ...").as_deref(), Some("http://localhost:8000/"));
     assert_eq!(find_url("Listening on http://127.0.0.1:8080.").as_deref(), Some("http://127.0.0.1:8080"));
     assert_eq!(find_url("  ➜  Network: http://192.168.1.12:5173/"), None, "seulement ce poste");
@@ -70,10 +66,8 @@ async fn a_server_serves_its_address_then_stops_with_everything_it_launched() {
     }
     let (servers, data, root) = (Servers::default(), data_dir(), std::env::temp_dir());
     let command = "sleep 300 & echo \"child $!\"; exec python3 -u -m http.server 0 --bind 127.0.0.1";
-    let text = servers
-        .start(&data, &root, "s", &json!({ "command": command, "name": "web" }), &CancellationToken::new(), quiet())
-        .await
-        .unwrap();
+    let text =
+        servers.start(&data, &root, "s", &json!({ "command": command, "name": "web" }), &CancellationToken::new(), quiet()).await.unwrap();
     let info = servers.list("s").remove(0);
     let url = info.url.clone().expect("adresse trouvée");
     assert!(text.contains(&url) && url.starts_with("http://127.0.0.1:"), "{text}");

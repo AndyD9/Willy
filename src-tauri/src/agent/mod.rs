@@ -6,7 +6,7 @@ use crate::state::{AppState, Decision, Verdict};
 use crate::tools::{self, Access};
 use crate::types::*;
 use crate::{compact, llm};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -23,16 +23,16 @@ mod step_loop;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use context::run_compact;
 pub use context::estimate_usage;
-pub(crate) use dispatch::{run_tool, sub_slots};
+pub(crate) use context::run_compact;
 pub use context::run_continue;
-pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
-pub(crate) use step_loop::{agent_loop, request_of_turn, LoopEnd};
 use context::*;
-pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
 use dispatch::*;
+pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
+pub(crate) use dispatch::{run_tool, sub_slots};
 use prompt::*;
+pub use prompt::{Instructions, ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state};
+pub(crate) use step_loop::{LoopEnd, agent_loop, request_of_turn};
 
 pub(crate) const MAIN_MAX_STEPS: usize = 60;
 const SUB_MAX_STEPS: usize = 30;
@@ -273,7 +273,9 @@ pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<Strin
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
     // Des fichiers sans un mot : le modèle sait qu'il n'y a pas de demande à deviner.
-    if text.trim().is_empty() && let Some(c) = &mut context {
+    if text.trim().is_empty()
+        && let Some(c) = &mut context
+    {
         c.push_str(FILES_ONLY_NOTE);
     }
     // Ce que l'utilisateur cite, en tête du message ou au milieu d'une phrase : les instructions des
@@ -397,7 +399,8 @@ async fn load_extensions(ctx: &Ctx) {
     let waiting = home.unanswered();
     // Dite une fois par session : la question, elle, reste au-dessus de la zone de saisie.
     if !waiting.is_empty() && ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(waiting.join(", "))) {
-        let message = format!("Connecteurs du projet pas lancés, ils attendent ton accord (Réglages → Connecteurs) : {}", waiting.join(", "));
+        let message =
+            format!("Connecteurs du projet pas lancés, ils attendent ton accord (Réglages → Connecteurs) : {}", waiting.join(", "));
         ctx.emit(None, AgentEvent::Notice { message });
     }
     let (tools, errors) = tokio::select! {

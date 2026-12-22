@@ -240,7 +240,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let sent = last_request();
         let shape: Vec<String> = sent
             .iter()
-            .map(|m| format!("{}{}", m["role"].as_str().unwrap(), m["tool_calls"].as_array().map_or(String::new(), |c| format!("+{}", c.len()))))
+            .map(|m| {
+                format!("{}{}", m["role"].as_str().unwrap(), m["tool_calls"].as_array().map_or(String::new(), |c| format!("+{}", c.len())))
+            })
             .collect();
         // Ce que le CLI a dit et fait lui arrive signé, pas comme ses propres réponses.
         assert_eq!(shape, ["system", "user"], "{sent:#?}");
@@ -275,12 +277,18 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         let heard: Value = serde_json::from_str(f.log("input.log").lines().next().unwrap()).unwrap();
         let heard = heard["message"]["content"].as_str().unwrap();
         assert!(heard.starts_with("[Willy] You are joining a conversation"), "{heard}");
-        for expected in ["User: Écris le lexer", "Zabrico: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"] {
+        for expected in
+            ["User: Écris le lexer", "Zabrico: Voilà le lexer.", "→ write_file lexer.rs", "Files written or edited meanwhile: lexer.rs"]
+        {
             assert!(heard.contains(expected), "il manque « {expected} » dans :\n{heard}");
         }
         assert!(heard.ends_with("The user's message:\n\nRelis ce qu'il a fait."), "{heard}");
         // Le fil le dit, et le message enregistré reste celui de l'utilisateur.
-        assert!(f.seen().iter().any(|e| e.contains("notice Faux CLI arrive dans la conversation") && e.contains("(3 messages)")), "{:?}", f.seen());
+        assert!(
+            f.seen().iter().any(|e| e.contains("notice Faux CLI arrive dans la conversation") && e.contains("(3 messages)")),
+            "{:?}",
+            f.seen()
+        );
         let stored = store.all_messages(&f.session).unwrap();
         assert_eq!(stored[3].message.content, "Relis ce qu'il a fait.");
 
@@ -506,8 +514,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Le mot est
         assert!(seen.iter().any(|e| e.starts_with("call write_file")), "{seen:?}");
         // Le modèle écrit « ok » ou « ok. » selon sa lecture de la consigne.
         assert!(std::fs::read_to_string(f.dir.join("note.txt")).unwrap().starts_with("ok"));
-        let roles: Vec<String> =
-            f.state.store.all_messages(&f.session).unwrap().iter().map(|m| m.message.role.clone()).collect();
+        let roles: Vec<String> = f.state.store.all_messages(&f.session).unwrap().iter().map(|m| m.message.role.clone()).collect();
         println!("{roles:?}");
         assert!(roles.contains(&"tool".to_string()) && roles.last().is_some_and(|r| r == "assistant"), "{roles:?}");
     }

@@ -5,12 +5,12 @@
 //! Ici : les préréglages, la commande lancée, et ce que partagent les routes d'un tour dans le fil. La
 //! recherche des programmes est dans `programs.rs`, le suivi des CLI en route dans `runs.rs`.
 
-use crate::agent::{say, Ctx};
+use crate::agent::{Ctx, say};
 use crate::room::desk::{self, Seat, TOKEN_VAR};
 use crate::rounds::{By, Cue};
 use crate::terminal::Program;
 use crate::types::{AgentEvent, Draft, ExternalAgent, Message};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -19,8 +19,7 @@ use tokio::process::{ChildStderr, Command};
 use tokio::task::JoinHandle;
 
 /// Variables qui feraient passer un CLI par l'API (facturée à l'usage) au lieu de l'abonnement.
-pub const API_KEY_VARS: [&str; 5] =
-    ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+pub const API_KEY_VARS: [&str; 5] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
 
 /// Dans les arguments d'un agent : remplacé par l'id de la conversation (un UUID).
 const SESSION: &str = "{session}";
@@ -42,8 +41,8 @@ pub use programs::{find, refresh_path};
 // Hors d'ici, seule la recherche du navigateur sous Linux s'en sert.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub use programs::user_path;
-pub use runs::{Runs, Status};
 use programs::{complete_or_bundled, in_path};
+pub use runs::{Runs, Status};
 
 fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> ExternalAgent {
     let list = |a: &[&str]| a.iter().map(|x| x.to_string()).collect();
@@ -64,10 +63,7 @@ fn preset(id: &str, name: &str, args: &[&str], resume_args: &[&str]) -> External
 /// reprennent la dernière conversation du dossier.
 pub fn presets() -> Vec<ExternalAgent> {
     vec![
-        ExternalAgent {
-            chat: chat::CLAUDE.into(),
-            ..preset("claude", "Claude Code", &["--session-id", SESSION], &["--resume", SESSION])
-        },
+        ExternalAgent { chat: chat::CLAUDE.into(), ..preset("claude", "Claude Code", &["--session-id", SESSION], &["--resume", SESSION]) },
         ExternalAgent {
             chat: codex::CODEX.into(),
             chat_args: vec!["app-server".into()],
@@ -187,7 +183,9 @@ impl Opening {
         parts.push(match &self.words {
             Words::Message { text, origin: None } if parts.is_empty() => text.clone(),
             Words::Message { text, origin: None } => format!("The user's message:\n\n{text}"),
-            Words::Message { text, origin: Some(by) } => format!("[Willy] {by} supervises this session for the user, and writes:\n\n{text}"),
+            Words::Message { text, origin: Some(by) } => {
+                format!("[Willy] {by} supervises this session for the user, and writes:\n\n{text}")
+            }
             Words::Turn(by) => crate::rounds::opens(ctx, by),
         });
         (parts.join("\n\n"), relay)

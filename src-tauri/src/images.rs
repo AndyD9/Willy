@@ -3,7 +3,7 @@
 //! Un modèle qui lit les images les reçoit avec le résultat de l'outil (`Encoded`), tout comme une
 //! image ouverte avec `read_file` ; les autres n'en reçoivent que la mention en texte.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -245,7 +245,6 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-
         crate::testing::temp_dir()
     }
 

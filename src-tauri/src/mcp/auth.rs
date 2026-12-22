@@ -5,14 +5,14 @@
 //! Les jetons sont gardés dans le rangement des secrets (`secrets.rs` : le trousseau du système),
 //! une entrée par adresse de serveur, et renouvelés avant leur expiration.
 
-use crate::clock::now_secs as now;
 use super::*;
+use crate::app_id::{self, DEFAULT_CALLBACK_PORT};
+use crate::clock::now_secs as now;
 use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
-use crate::app_id::{self, DEFAULT_CALLBACK_PORT};
 
 /// Temps laissé à l'utilisateur pour se connecter dans le navigateur.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -171,11 +171,7 @@ pub(super) fn challenge_param(header: &str, key: &str) -> Option<String> {
 fn trusted(url: &str) -> Result<reqwest::Url> {
     let u = reqwest::Url::parse(url).map_err(|_| anyhow!("adresse invalide annoncée par le serveur : {url}"))?;
     let local = matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if u.scheme() == "https" || (u.scheme() == "http" && local) {
-        Ok(u)
-    } else {
-        bail!("adresse refusée (ni https ni locale) : {url}")
-    }
+    if u.scheme() == "https" || (u.scheme() == "http" && local) { Ok(u) } else { bail!("adresse refusée (ni https ni locale) : {url}") }
 }
 
 async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
@@ -237,8 +233,10 @@ async fn discover(http: &reqwest::Client, server_url: &str, www_authenticate: Op
     for c in &candidates {
         let Some(v) = get_json(http, c).await else { continue };
         let (Some(authorization), Some(token)) = (v["authorization_endpoint"].as_str(), v["token_endpoint"].as_str()) else { continue };
-        let methods: Vec<&str> =
-            v["token_endpoint_auth_methods_supported"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).collect()).unwrap_or_default();
+        let methods: Vec<&str> = v["token_endpoint_auth_methods_supported"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|m| m.as_str()).collect())
+            .unwrap_or_default();
         let confidential = !methods.is_empty() && !methods.contains(&"none");
         return Ok(Endpoints {
             authorization: trusted(authorization)?.to_string(),

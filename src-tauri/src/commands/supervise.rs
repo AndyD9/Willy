@@ -1,6 +1,6 @@
 //! Pilotage par un agent CLI : réglages du serveur MCP, reprise en main d'une session.
 
-use super::{e, S};
+use super::{S, e};
 use crate::supervise;
 
 #[tauri::command]

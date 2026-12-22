@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::store::Store;
 use crate::tools;
 use crate::types::*;
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::json;
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;

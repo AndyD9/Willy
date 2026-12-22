@@ -5,9 +5,9 @@ use super::*;
 /// Transforme une question en requête FTS5 : mots significatifs reliés par OR.
 pub(super) fn fts_query(q: &str) -> Option<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "with", "that", "this", "what", "where", "how", "les", "des", "une", "est", "que",
-        "qui", "dans", "pour", "par", "sur", "avec", "pas", "plus", "son", "ses", "aux", "du", "de", "la", "le",
-        "un", "et", "en", "au", "a", "is", "of", "to", "in", "on",
+        "the", "and", "for", "with", "that", "this", "what", "where", "how", "les", "des", "une", "est", "que", "qui", "dans", "pour",
+        "par", "sur", "avec", "pas", "plus", "son", "ses", "aux", "du", "de", "la", "le", "un", "et", "en", "au", "a", "is", "of", "to",
+        "in", "on",
     ];
     let words: Vec<String> = q
         .split(|c: char| !c.is_alphanumeric())
@@ -41,17 +41,14 @@ pub async fn search(
     let mut semantic: Vec<i64> = vec![];
     if embeddings_enabled(settings) {
         let has = store.with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM doc_chunks WHERE project_id=?1 AND embedding IS NOT NULL)",
-                [project_id],
-                |r| r.get::<_, bool>(0),
-            )?)
+            Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM doc_chunks WHERE project_id=?1 AND embedding IS NOT NULL)", [project_id], |r| {
+                r.get::<_, bool>(0)
+            })?)
         })?;
         let q = if has { embed(http, settings, &[query.to_string()]).await.ok().and_then(|mut v| v.pop()) } else { None };
         if let Some(q) = q {
             let mut scored: Vec<(f32, i64)> = store.with_conn(|c| {
-                let mut st =
-                    c.prepare("SELECT id, embedding FROM doc_chunks WHERE project_id=?1 AND embedding IS NOT NULL")?;
+                let mut st = c.prepare("SELECT id, embedding FROM doc_chunks WHERE project_id=?1 AND embedding IS NOT NULL")?;
                 let rows = st.query_map([project_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
                 let mut v = Vec::new();
                 for row in rows {
@@ -88,11 +85,8 @@ pub async fn search(
     store.with_conn(|c| {
         let mut out = Vec::new();
         for (id, _, flags) in &ranked {
-            let (path, chunk, text): (String, i64, String) = c.query_row(
-                "SELECT path, chunk, text FROM doc_chunks WHERE id=?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
+            let (path, chunk, text): (String, i64, String) =
+                c.query_row("SELECT path, chunk, text FROM doc_chunks WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             let shown = match &root {
                 Some(r) => shown_path(Path::new(&path), r),
                 None => path,

@@ -6,7 +6,7 @@ use crate::agent::{self, Ctx, LoopEnd};
 use crate::assess::{self, Finding, Status};
 use crate::tools;
 use crate::types::*;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::json;
 
 /// Nombre d'étapes à partir duquel un plan écrit par le modèle est confié à l'orchestrateur.
@@ -54,13 +54,7 @@ pub fn should_take_over(ctx: &Ctx, policy: PlanPolicy, items: &[TodoItem]) -> bo
 /// manque, l'agent est renvoyé au travail (`MAX_FOLLOWUPS` fois) ; ce qui reste sans preuve est
 /// dit à l'utilisateur. Ce que l'utilisateur écrit pendant la vérification s'ajoute à la demande, et ses
 /// exigences sont listées de nouveau.
-pub(crate) async fn after_turn(
-    ctx: &Ctx,
-    history: &mut Vec<Message>,
-    goal: &str,
-    policy: PlanPolicy,
-    end: LoopEnd,
-) -> Result<()> {
+pub(crate) async fn after_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str, policy: PlanPolicy, end: LoopEnd) -> Result<()> {
     let LoopEnd { mut handoff, added, .. } = end;
     if handoff.is_none() {
         return Ok(());
@@ -141,9 +135,7 @@ async fn check(ctx: &Ctx, goal: &str, requirements: &[String], since: i64) -> Re
 
 /// Ce que l'agent principal reçoit quand il manque des preuves.
 fn gaps_note(gaps: &[Finding]) -> String {
-    let mut text = String::from(
-        "[Willy] An independent check compared the result with the request. The tool outputs do not show:\n",
-    );
+    let mut text = String::from("[Willy] An independent check compared the result with the request. The tool outputs do not show:\n");
     for g in gaps {
         let why = if g.status == Status::Unmet { "shown as not done" } else { "nothing shows it" };
         let note = if g.note.is_empty() { String::new() } else { format!(": {}", g.note) };
@@ -231,7 +223,8 @@ fn failure(report: &str) -> Option<&str> {
 
 /// Pourquoi une étape n'est pas finie, en une phrase : le début du rapport, coupé entre deux mots.
 fn reason(report: &str) -> String {
-    let first = report.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("Le sous-agent n'a pas dit pourquoi");
+    let first =
+        report.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("Le sous-agent n'a pas dit pourquoi");
     // Une raison tout entière entre parenthèses s'écrit comme une phrase.
     let inner = first.strip_prefix('(').and_then(|l| l.strip_suffix(')')).filter(|l| !l.contains(['(', ')']));
     let text = inner.unwrap_or(first);
@@ -412,9 +405,8 @@ mod tests {
     }
 
     fn plan(n: usize) -> Reply {
-        let todos: Vec<Value> = (1..=n)
-            .map(|k| json!({"content": format!("Étape numéro {k}"), "status": "pending", "independent": k == 3}))
-            .collect();
+        let todos: Vec<Value> =
+            (1..=n).map(|k| json!({"content": format!("Étape numéro {k}"), "status": "pending", "independent": k == 3})).collect();
         Reply::call("todo_write", json!({ "todos": todos }))
     }
 
@@ -488,7 +480,13 @@ mod tests {
     }
 
     fn notices(r: &Run) -> Vec<String> {
-        r.events.iter().filter_map(|e| match &e.event { AgentEvent::Notice { message } => Some(message.clone()), _ => None }).collect()
+        r.events
+            .iter()
+            .filter_map(|e| match &e.event {
+                AgentEvent::Notice { message } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn sub_requests(r: &Run) -> Vec<Value> {
@@ -497,8 +495,11 @@ mod tests {
 
     fn final_answer(r: &Run) -> String {
         let msgs = r.state.store.all_messages(&r.session).unwrap();
-        msgs.iter().rev().find(|m| m.parent.is_none() && m.message.role == "assistant" && !m.message.content.is_empty())
-            .map(|m| m.message.content.clone()).unwrap_or_default()
+        msgs.iter()
+            .rev()
+            .find(|m| m.parent.is_none() && m.message.role == "assistant" && !m.message.content.is_empty())
+            .map(|m| m.message.content.clone())
+            .unwrap_or_default()
     }
 
     #[tokio::test]
@@ -535,7 +536,12 @@ mod tests {
     }
 
     fn verifications(req: &Value) -> usize {
-        req["messages"].as_array().unwrap().iter().filter(|m| m["content"].as_str().unwrap_or("").contains("Every step of the plan has been done")).count()
+        req["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].as_str().unwrap_or("").contains("Every step of the plan has been done"))
+            .count()
     }
 
     /// Le modèle écrit un nouveau plan pendant la vérification : il est exécuté, le tour ne s'arrête pas là.
@@ -690,8 +696,15 @@ mod tests {
             link,
         )
         .await;
-        let listed: Vec<bool> =
-            r.mock.requests.lock().unwrap().iter().filter(|q| is_requirements(q)).map(|q| last_text(q).contains("Et en français.")).collect();
+        let listed: Vec<bool> = r
+            .mock
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| is_requirements(q))
+            .map(|q| last_text(q).contains("Et en français."))
+            .collect();
         assert_eq!(listed, [false, true]);
         assert!(first_user(&assessments(&r)[0]).contains("Et en français."));
         std::fs::remove_dir_all(&r.dir).ok();
@@ -786,8 +799,12 @@ mod tests {
         )
         .await;
         let reqs = r.mock.requests.lock().unwrap().clone();
-        let planner_tools: Vec<String> = reqs[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
-        assert!(planner_tools.contains(&"todo_write".to_string()) && !planner_tools.contains(&"write_file".to_string()), "{planner_tools:?}");
+        let planner_tools: Vec<String> =
+            reqs[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
+        assert!(
+            planner_tools.contains(&"todo_write".to_string()) && !planner_tools.contains(&"write_file".to_string()),
+            "{planner_tools:?}"
+        );
         assert!(last_text(&reqs[0]).contains("Plan this task"));
         assert_eq!(sub_requests(&r).len(), 2);
         assert_eq!(final_answer(&r), "Terminé.");

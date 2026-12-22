@@ -43,9 +43,7 @@ struct Running {
 
 impl Service {
     fn client_name(&self, mcp_session: Option<&str>) -> String {
-        mcp_session
-            .and_then(|id| self.clients.lock().unwrap().get(id).cloned())
-            .unwrap_or_else(|| "agent CLI".into())
+        mcp_session.and_then(|id| self.clients.lock().unwrap().get(id).cloned()).unwrap_or_else(|| "agent CLI".into())
     }
 
     fn add_client(&self, raw_name: &str) -> String {

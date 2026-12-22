@@ -5,7 +5,8 @@ use super::*;
 /// Répartit `total` tokens entre les catégories du prompt, au prorata des caractères.
 pub(super) fn context_usage(system: &str, specs: &[Value], history: &[Message], total: Option<u64>, window: u32) -> ContextUsage {
     let tools_chars = specs.iter().map(|s| s.to_string().len()).sum::<usize>();
-    let summary_chars = history.iter().filter(|m| m.is_summary == Some(true)).map(|m| compact::chars(std::slice::from_ref(m))).sum::<usize>();
+    let summary_chars =
+        history.iter().filter(|m| m.is_summary == Some(true)).map(|m| compact::chars(std::slice::from_ref(m))).sum::<usize>();
     let msg_chars = compact::chars(history).saturating_sub(summary_chars);
     let parts = [system.len(), tools_chars, msg_chars, summary_chars];
     let all: usize = parts.iter().sum::<usize>().max(1);
@@ -35,7 +36,8 @@ pub fn estimate_usage(state: &AppState, session_id: &str, root: &std::path::Path
     let history = crate::agents::relay::view(settings, &lead, state.store.history(session_id)?);
     let ep = settings.endpoint(RoleName::Main);
     if state.store.is_assistant(session_id) {
-        let (prompt, specs) = (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
+        let (prompt, specs) =
+            (super::prompt::assistant_prompt(state, session_id, settings), super::prompt::assistant_specs(state, session_id));
         return Ok(context_usage(&prompt, &specs, &history, None, ep.budget_window));
     }
     // Les mêmes outils et skills que le tour (voir `with_extensions`) ; les outils des serveurs MCP
@@ -225,9 +227,7 @@ pub(super) async fn manage_context(
                     ctx.emit(
                         parent,
                         AgentEvent::Notice {
-                            message: format!(
-                                "Résumé du contexte impossible ({e:#}). Willy raccourcit l'historique à la place."
-                            ),
+                            message: format!("Résumé du contexte impossible ({e:#}). Willy raccourcit l'historique à la place."),
                         },
                     );
                 }
@@ -272,11 +272,8 @@ pub(super) fn tracked_facts(ctx: &Ctx) -> compact::Facts {
     let mut commands: Vec<String> = Vec::new();
     let messages = ctx.state.store.all_messages(&ctx.session_id).unwrap_or_default();
     // Une écriture refusée ou ratée n'a changé aucun fichier.
-    let failed: HashSet<&str> = messages
-        .iter()
-        .filter(|m| m.message.is_error == Some(true))
-        .filter_map(|m| m.message.tool_call_id.as_deref())
-        .collect();
+    let failed: HashSet<&str> =
+        messages.iter().filter(|m| m.message.is_error == Some(true)).filter_map(|m| m.message.tool_call_id.as_deref()).collect();
     for m in &messages {
         for t in &m.message.tool_calls {
             let Ok(args) = tools::parse_args(&t.arguments) else { continue };

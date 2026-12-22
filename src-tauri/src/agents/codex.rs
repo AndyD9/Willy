@@ -14,14 +14,14 @@
 //! - `approvals.rs` : ses demandes d'accord.
 
 use super::reply::apply;
-use super::rpc::{self, response_to, Connection};
-use crate::agent::{in_reply, permission_mode, Ctx};
+use super::rpc::{self, Connection, response_to};
+use crate::agent::{Ctx, in_reply, permission_mode};
 use crate::app_id;
 use crate::room::desk::{self, Seat};
 use crate::rounds::Cue;
 use crate::types::*;
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Map, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Map, Value, json};
 
 mod approvals;
 mod translate;
@@ -100,7 +100,13 @@ fn hello() -> Value {
 
 /// Les modèles que le compte propose à l'utilisateur, d'après la réponse à `model/list`.
 fn shown(offered: &Value) -> Vec<String> {
-    offered["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect()
+    offered["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["hidden"] != true)
+        .filter_map(|m| m["model"].as_str().map(String::from))
+        .collect()
 }
 
 /// Les modèles que le compte propose, demandés à un Codex lancé pour l'occasion, hors de toute
@@ -224,30 +230,32 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
     let mut stop_by = None;
     let mut stopping = false;
     // Quoi qu'il arrive en route, `finish` garde ensuite ce qui a été affiché.
-    let answered = async { loop {
-        if let Some(message) = conn.hear(ctx, &mut stop_by).await? {
-            let params = &message["params"];
-            if let Some(result) = response_to(&message, asked) {
-                match result {
-                    Ok(started) => turn_id = started["turn"]["id"].as_str().map(String::from),
-                    Err(e) => bail!("{} s'est arrêté sur une erreur : {e:#}", agent.name),
-                }
-            } else if message["method"] == "turn/completed" && params["threadId"] == thread.as_str() {
-                return Ok(params["turn"].clone());
-            } else if message["id"].is_null() {
-                apply(ctx, translator.read(message["method"].as_str().unwrap_or_default(), params))?;
-            } else if message["method"].is_string() {
-                match decide(ctx, &translator, &message).await {
-                    Some(answer) => conn.reply(&message, answer).await?,
-                    None => conn.refuse(&message).await?,
+    let answered = async {
+        loop {
+            if let Some(message) = conn.hear(ctx, &mut stop_by).await? {
+                let params = &message["params"];
+                if let Some(result) = response_to(&message, asked) {
+                    match result {
+                        Ok(started) => turn_id = started["turn"]["id"].as_str().map(String::from),
+                        Err(e) => bail!("{} s'est arrêté sur une erreur : {e:#}", agent.name),
+                    }
+                } else if message["method"] == "turn/completed" && params["threadId"] == thread.as_str() {
+                    return Ok(params["turn"].clone());
+                } else if message["id"].is_null() {
+                    apply(ctx, translator.read(message["method"].as_str().unwrap_or_default(), params))?;
+                } else if message["method"].is_string() {
+                    match decide(ctx, &translator, &message).await {
+                        Some(answer) => conn.reply(&message, answer).await?,
+                        None => conn.refuse(&message).await?,
+                    }
                 }
             }
+            if let Some(turn_id) = turn_id.as_ref().filter(|_| stop_by.is_some() && !stopping) {
+                stopping = true;
+                let _ = conn.call("turn/interrupt", json!({ "threadId": thread, "turnId": turn_id })).await;
+            }
         }
-        if let Some(turn_id) = turn_id.as_ref().filter(|_| stop_by.is_some() && !stopping) {
-            stopping = true;
-            let _ = conn.call("turn/interrupt", json!({ "threadId": thread, "turnId": turn_id })).await;
-        }
-    } };
+    };
     let ended: Result<Value> = answered.await;
     let finished = apply(ctx, translator.finish());
     if ctx.cancel.is_cancelled() {
@@ -271,7 +279,10 @@ fn failure(agent: &ExternalAgent, error: &Value, model: Option<&str>, offered: &
         Some("usageLimitExceeded") => format!("{name} a atteint la limite de ton abonnement pour le moment : {said}"),
         Some("modelNotFound") => {
             let choices = if offered.is_empty() { String::new() } else { format!(" Ton compte propose : {}.", offered.join(", ")) };
-            format!("Ton compte ne donne pas accès au modèle « {} ». Choisis-en un autre pour ce bot dans Réglages → Bots.{choices}", model.unwrap_or("?"))
+            format!(
+                "Ton compte ne donne pas accès au modèle « {} ». Choisis-en un autre pour ce bot dans Réglages → Bots.{choices}",
+                model.unwrap_or("?")
+            )
         }
         Some("contextWindowExceeded") => format!("{name} s'est arrêté : la conversation est devenue trop longue pour lui."),
         Some("serverOverloaded") => format!("{name} s'est arrêté : les serveurs d'OpenAI sont surchargés. Réessaie dans un moment."),

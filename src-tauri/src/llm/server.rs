@@ -2,10 +2,10 @@
 //! lui-même (contexte par requête, slots), relu avant chaque tour.
 
 use super::catalog::{self, Price};
-use super::{base, extras, fetch, with_auth, Refused};
+use super::{Refused, base, extras, fetch, with_auth};
 use crate::types::{RoleName, Server, Settings};
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -96,10 +96,7 @@ pub async fn list_models(http: &reqwest::Client, s: &Server) -> Result<Vec<Strin
     let base = base(&s.base_url);
     let mut names: Vec<String> = if s.provider == "ollama" {
         let v = get_json(http.get(format!("{base}/api/tags")).timeout(LIST_TIMEOUT)).await?;
-        v["models"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
-            .unwrap_or_default()
+        v["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect()).unwrap_or_default()
     } else {
         check_key(http, s).await?;
         let v = get_json(with_auth(http.get(format!("{base}/models")), &s.api_key).timeout(LIST_TIMEOUT)).await?;
@@ -254,10 +251,8 @@ async fn ollama_info(http: &reqwest::Client, s: &Server, model: &str) -> ServerI
     }
     let req = http.post(format!("{}/api/show", base(&s.base_url))).json(&json!({ "model": model }));
     if let Some(v) = probe(req).await {
-        info.max_context = v["model_info"]
-            .as_object()
-            .and_then(|o| o.iter().find(|(k, _)| k.ends_with(".context_length")))
-            .and_then(|(_, n)| n.as_u64());
+        info.max_context =
+            v["model_info"].as_object().and_then(|o| o.iter().find(|(k, _)| k.ends_with(".context_length"))).and_then(|(_, n)| n.as_u64());
         let can = |what: &str| v["capabilities"].as_array().map(|c| c.iter().any(|x| x == what));
         (info.vision, info.tools) = (can("vision"), can("tools"));
     }
@@ -389,7 +384,8 @@ mod tests {
 
     #[tokio::test]
     async fn llama_cpp_gives_context_and_slots() {
-        let url = serve(&[("/props", r#"{"default_generation_settings":{"n_ctx":32768},"total_slots":3,"modalities":{"vision":true}}"#)]).await;
+        let url =
+            serve(&[("/props", r#"{"default_generation_settings":{"n_ctx":32768},"total_slots":3,"modalities":{"vision":true}}"#)]).await;
         let mut s = openai_server(&url);
         let info = server_info(&reqwest::Client::new(), &s, "qwen", false).await;
         assert_eq!((info.context_window, info.slots, info.kind.as_deref()), (Some(32768), Some(3), Some("llama.cpp")));

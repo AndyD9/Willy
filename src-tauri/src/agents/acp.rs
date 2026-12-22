@@ -13,14 +13,14 @@
 //! - `Translator` : une notification `session/update` → ce que Willy en fait (pur) ;
 //! - `turn` : un tour, de la demande au `stopReason`.
 
-use super::reply::{self, apply, Reply, Step};
-use super::rpc::{self, response_to, Connection};
-use crate::agent::{always_allowed, ask_permission_for, in_reply, Ctx};
+use super::reply::{self, Reply, Step, apply};
+use super::rpc::{self, Connection, response_to};
+use crate::agent::{Ctx, always_allowed, ask_permission_for, in_reply};
 use crate::images::Picture;
 use crate::rounds::Cue;
 use crate::types::*;
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Valeur de `ExternalAgent::chat` pour ce protocole.
@@ -235,7 +235,8 @@ async fn open(ctx: &Ctx, agent: &ExternalAgent) -> Result<Connection> {
     let cwd = ctx.root.to_string_lossy().to_string();
     let store = &ctx.state.store;
     let mut opened = None;
-    if let Some(saved) = store.memory(&ctx.session_id, &ctx.bot)?.conversation.filter(|_| hello["agentCapabilities"]["loadSession"] == true) {
+    if let Some(saved) = store.memory(&ctx.session_id, &ctx.bot)?.conversation.filter(|_| hello["agentCapabilities"]["loadSession"] == true)
+    {
         let load = json!({ "sessionId": saved, "cwd": cwd, "mcpServers": [] });
         // Il a pu la perdre (conversation effacée de son côté) : une nouvelle prendra sa place.
         if let Ok(result) = conn.ask("session/load", load, rpc::OPEN).await {
@@ -332,34 +333,36 @@ async fn converse(ctx: &Ctx, agent: &ExternalAgent, conn: &mut Connection, promp
     let mut translator = Translator::new(&ctx.root);
     let mut stop_by = None;
     // Quoi qu'il arrive en route, `finish` garde ensuite ce qui a été affiché.
-    let answered = async { loop {
-        let Some(message) = conn.hear(ctx, &mut stop_by).await? else {
-            let _ = conn.notify("session/cancel", json!({ "sessionId": conn.conversation })).await;
-            continue;
-        };
-        if let Some(result) = response_to(&message, asked) {
-            return result;
-        }
-        match message["method"].as_str() {
-            Some("session/update") => apply(ctx, translator.update(&message["params"]["update"]))?,
-            Some("session/request_permission") => {
-                let params = &message["params"];
-                let (steps, tool, title, detail) = translator.asked(&params["toolCall"]);
-                apply(ctx, steps)?;
-                let written = written_file(&params["toolCall"]).map(|p| ctx.root.join(p));
-                let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
-                let allowed = ctx.writes
-                    && (always_allowed(ctx, &tool, written.as_deref())
-                        || ask_permission_for(ctx, None, call, &tool, title, detail, written.as_deref()).await.is_ok());
-                let outcome = match option_for(&params["options"], allowed) {
-                    Some(option) if !ctx.cancel.is_cancelled() => json!({ "outcome": "selected", "optionId": option }),
-                    _ => json!({ "outcome": "cancelled" }),
-                };
-                conn.reply(&message, json!({ "outcome": outcome })).await?;
+    let answered = async {
+        loop {
+            let Some(message) = conn.hear(ctx, &mut stop_by).await? else {
+                let _ = conn.notify("session/cancel", json!({ "sessionId": conn.conversation })).await;
+                continue;
+            };
+            if let Some(result) = response_to(&message, asked) {
+                return result;
             }
-            _ => conn.refuse(&message).await?,
+            match message["method"].as_str() {
+                Some("session/update") => apply(ctx, translator.update(&message["params"]["update"]))?,
+                Some("session/request_permission") => {
+                    let params = &message["params"];
+                    let (steps, tool, title, detail) = translator.asked(&params["toolCall"]);
+                    apply(ctx, steps)?;
+                    let written = written_file(&params["toolCall"]).map(|p| ctx.root.join(p));
+                    let call = params["toolCall"]["toolCallId"].as_str().map(String::from);
+                    let allowed = ctx.writes
+                        && (always_allowed(ctx, &tool, written.as_deref())
+                            || ask_permission_for(ctx, None, call, &tool, title, detail, written.as_deref()).await.is_ok());
+                    let outcome = match option_for(&params["options"], allowed) {
+                        Some(option) if !ctx.cancel.is_cancelled() => json!({ "outcome": "selected", "optionId": option }),
+                        _ => json!({ "outcome": "cancelled" }),
+                    };
+                    conn.reply(&message, json!({ "outcome": outcome })).await?;
+                }
+                _ => conn.refuse(&message).await?,
+            }
         }
-    } };
+    };
     let stopped: Result<Value> = answered.await;
     let finished = apply(ctx, translator.finish());
     if ctx.cancel.is_cancelled() {

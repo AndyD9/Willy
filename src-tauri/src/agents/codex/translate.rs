@@ -1,8 +1,11 @@
 //! Ce que Codex raconte, traduit pour le fil : une notification → ce que Willy en fait (pur).
 
-use crate::agents::{self, reply::{self, Reply, Step}};
+use crate::agents::{
+    self,
+    reply::{self, Reply, Step},
+};
 use crate::types::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -77,7 +80,8 @@ impl Translator {
                 self.reply.call(id, name, &args)
             }
             Some("fileChange") if !self.changes.contains_key(id) => {
-                let changes: Vec<Change> = item["changes"].as_array().into_iter().flatten().map(|c| describe_change(&self.roots, c)).collect();
+                let changes: Vec<Change> =
+                    item["changes"].as_array().into_iter().flatten().map(|c| describe_change(&self.roots, c)).collect();
                 let steps = changes.iter().enumerate().flat_map(|(i, c)| self.reply.call(&change_id(id, i), c.name, &c.args)).collect();
                 self.changes.insert(id.to_string(), changes);
                 steps
@@ -294,7 +298,8 @@ mod tests {
     /// Un diff unifié redevient un avant et un après, que la carte de Willy sait montrer.
     #[test]
     fn a_diff_gives_both_sides() {
-        let (old, new) = sides("--- a\n+++ b\n@@ -1,2 +1,2 @@\n garde\n--- tiret\n+é neuf\n@@ -9 +9 @@\n-fin\n+FIN\n\\ No newline at end of file\n");
+        let (old, new) =
+            sides("--- a\n+++ b\n@@ -1,2 +1,2 @@\n garde\n--- tiret\n+é neuf\n@@ -9 +9 @@\n-fin\n+FIN\n\\ No newline at end of file\n");
         assert_eq!((old.as_str(), new.as_str()), ("garde\n-- tiret\n…\nfin\n", "garde\né neuf\n…\nFIN\n"));
     }
 
@@ -308,11 +313,24 @@ mod tests {
     #[test]
     fn other_items_take_willy_cards() {
         let mut t = Translator::new(Path::new("/projet"), "t1", "Codex");
-        let mut done = |item: Value| shown(&t.read("item/completed", &json!({ "threadId": "t1", "item": item }))).into_iter().filter(|s| !s.starts_with("store")).collect::<Vec<_>>();
-        assert_eq!(done(json!({"type": "webSearch", "id": "w1", "query": "willy", "action": {"type": "search"}})), [r#"call web_search {"query":"willy"}"#, "result false ok"]);
-        assert_eq!(done(json!({"type": "webSearch", "id": "w2", "query": "", "action": {"type": "openPage", "url": "https://a.fr"}})), [r#"call web_fetch {"url":"https://a.fr"}"#, "result false ok"]);
+        let mut done = |item: Value| {
+            shown(&t.read("item/completed", &json!({ "threadId": "t1", "item": item })))
+                .into_iter()
+                .filter(|s| !s.starts_with("store"))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            done(json!({"type": "mcpToolCall", "id": "p1", "server": "figma", "tool": "lire", "arguments": {"n": 1}, "status": "failed", "error": {"message": "non"}})),
+            done(json!({"type": "webSearch", "id": "w1", "query": "willy", "action": {"type": "search"}})),
+            [r#"call web_search {"query":"willy"}"#, "result false ok"]
+        );
+        assert_eq!(
+            done(json!({"type": "webSearch", "id": "w2", "query": "", "action": {"type": "openPage", "url": "https://a.fr"}})),
+            [r#"call web_fetch {"url":"https://a.fr"}"#, "result false ok"]
+        );
+        assert_eq!(
+            done(
+                json!({"type": "mcpToolCall", "id": "p1", "server": "figma", "tool": "lire", "arguments": {"n": 1}, "status": "failed", "error": {"message": "non"}})
+            ),
             [r#"call mcp__figma__lire {"n":1}"#, "result true non"]
         );
         assert_eq!(
@@ -320,8 +338,18 @@ mod tests {
                 {"path": "/projet/a", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-x\n+y\n"},
                 {"path": "/projet/b", "kind": {"type": "delete"}, "diff": "z"},
             ]})),
-            [r#"call edit_file {"path":"a","old_string":"x\n","new_string":"y\n"}"#, r#"call delete_file {"path":"b"}"#, "result false ok", "result false ok"]
+            [
+                r#"call edit_file {"path":"a","old_string":"x\n","new_string":"y\n"}"#,
+                r#"call delete_file {"path":"b"}"#,
+                "result false ok",
+                "result false ok"
+            ]
         );
-        assert_eq!(done(json!({"type": "commandExecution", "id": "c1", "command": "false", "status": "failed", "exitCode": 1, "aggregatedOutput": ""}))[1], "result true [code de sortie 1]");
+        assert_eq!(
+            done(
+                json!({"type": "commandExecution", "id": "c1", "command": "false", "status": "failed", "exitCode": 1, "aggregatedOutput": ""})
+            )[1],
+            "result true [code de sortie 1]"
+        );
     }
 }

@@ -156,14 +156,28 @@ ends completed
         assert_eq!(got, expected, "{seen:#?}");
         assert_eq!(
             f.stored(),
-            ["user Quel est le mot ?", "assistant Je lis.", "assistant [read_file]", "tool pamplemousse", "assistant Le mot est pamplemousse."]
+            [
+                "user Quel est le mot ?",
+                "assistant Je lis.",
+                "assistant [read_file]",
+                "tool pamplemousse",
+                "assistant Le mot est pamplemousse."
+            ]
         );
         let plan = f.state.store.plan(&f.session).unwrap();
         assert_eq!((plan[0].status.as_str(), plan[1].status.as_str()), ("completed", "in_progress"));
         assert_eq!(f.methods(), ["initialize", "initialized", "account/read", "config/read", "thread/start", "model/list", "turn/start"]);
-        assert!(f.heard("thread/start")[0]["params"]["developerInstructions"].as_str().unwrap().starts_with("In this conversation you are Faux CLI"));
+        assert!(
+            f.heard("thread/start")[0]["params"]["developerInstructions"]
+                .as_str()
+                .unwrap()
+                .starts_with("In this conversation you are Faux CLI")
+        );
         let sent = last_turn(&f);
-        assert_eq!((&sent["model"], &sent["approvalPolicy"], &sent["sandboxPolicy"]["type"]), (&json!("luna"), &json!("untrusted"), &json!("workspaceWrite")));
+        assert_eq!(
+            (&sent["model"], &sent["approvalPolicy"], &sent["sandboxPolicy"]["type"]),
+            (&json!("luna"), &json!("untrusted"), &json!("workspaceWrite"))
+        );
 
         // Tour suivant : le même processus, la même conversation.
         f.turn("Encore.").await;
@@ -198,7 +212,11 @@ ends completed
         let answered = f.answer(Verdict::Deny);
         f.turn("Écris neuf.txt").await;
         answered.await.unwrap();
-        assert!(f.seen().iter().any(|e| e.contains("PermissionRequest") && e.contains("Écrire neuf.txt") && e.contains("ordinary: true")), "{:#?}", f.seen());
+        assert!(
+            f.seen().iter().any(|e| e.contains("PermissionRequest") && e.contains("Écrire neuf.txt") && e.contains("ordinary: true")),
+            "{:#?}",
+            f.seen()
+        );
         assert!(f.seen().iter().any(|e| e == "result true refusé"), "{:#?}", f.seen());
         assert!(!f.dir.join("neuf.txt").exists());
         assert!(f.log("heard.log").contains("-32601"), "une demande inconnue ne le laisse pas attendre");
@@ -308,7 +326,9 @@ ends interrupted
 
         f.state.store.set_session_mode(&f.session, "auto").unwrap();
         // Il peut demander plusieurs fois : pour la commande, et s'il remplace le fichier en le supprimant.
-        let turn = f.turn("Avec apply_patch, remplace ce mot par « kiwi » dans mot.txt, puis lance la commande `touch fait.txt`. Réponds en une phrase.");
+        let turn = f.turn(
+            "Avec apply_patch, remplace ce mot par « kiwi » dans mot.txt, puis lance la commande `touch fait.txt`. Réponds en une phrase.",
+        );
         let yes = async {
             loop {
                 f.answer(Verdict::Allow).await.unwrap();

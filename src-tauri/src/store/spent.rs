@@ -49,7 +49,14 @@ impl Store {
         let mut st = c.prepare("SELECT bot, server, model, read, cached, written FROM spent WHERE session_id=?1 ORDER BY rowid")?;
         let count = |r: &rusqlite::Row, i: usize| r.get::<_, i64>(i).map(|n| n as u64);
         let rows = st.query_map([session], |r| {
-            Ok(Spent { bot: r.get(0)?, server: r.get(1)?, model: r.get(2)?, read: count(r, 3)?, cached: count(r, 4)?, written: count(r, 5)? })
+            Ok(Spent {
+                bot: r.get(0)?,
+                server: r.get(1)?,
+                model: r.get(2)?,
+                read: count(r, 3)?,
+                cached: count(r, 4)?,
+                written: count(r, 5)?,
+            })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -66,7 +73,12 @@ mod tests {
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
         let ep = |model: &str| Endpoint { server: "venice".into(), model: model.into(), ..Default::default() };
-        let call = |read, cached, written| Stats { prompt_tokens: Some(read), cached_tokens: cached, gen_tokens: Some(written), ..Default::default() };
+        let call = |read, cached, written| Stats {
+            prompt_tokens: Some(read),
+            cached_tokens: cached,
+            gen_tokens: Some(written),
+            ..Default::default()
+        };
         assert!(store.spend(&s.id, "zandoli", &ep("a"), &call(1000, None, 50)).unwrap());
         assert!(store.spend(&s.id, "zandoli", &ep("a"), &call(1200, Some(900), 70)).unwrap());
         assert!(store.spend(&s.id, "zandoli", &ep("b"), &call(10, None, 1)).unwrap());

@@ -138,11 +138,7 @@ impl Runs {
     pub fn attach(&self, session_id: &str) -> Option<Attached> {
         let map = self.map.lock().unwrap();
         let run = map.get(session_id)?;
-        Some(Attached {
-            term_id: run.term_id.clone(),
-            replay: run.replay.iter().copied().collect(),
-            status: run.tracker.status(),
-        })
+        Some(Attached { term_id: run.term_id.clone(), replay: run.replay.iter().copied().collect(), status: run.tracker.status() })
     }
 
     /// Sortie du terminal `term_id` de la session. Renvoie le nouveau statut s'il a changé.
@@ -260,8 +256,8 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_fake_agent_writes_rings_then_exits() {
-        use crate::terminal::{new_id, Program, Spawn, Terminals};
-        use std::sync::{mpsc, Arc};
+        use crate::terminal::{Program, Spawn, Terminals, new_id};
+        use std::sync::{Arc, mpsc};
         let dir = temp_dir();
         let program = Program {
             program: "sh".into(),

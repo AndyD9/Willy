@@ -8,13 +8,13 @@
 
 use crate::state::AppState;
 use anyhow::Result;
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use axum::Router;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::future::Future;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,13 @@ pub trait Desk: Send + Sync + 'static {
     }
     fn tools(state: &AppState, caller: &Self::Caller) -> Value;
     /// `session` : voir `opened`.
-    fn call(state: &Arc<AppState>, caller: Self::Caller, session: Option<&str>, tool: &str, args: &Value) -> impl Future<Output = Result<String>> + Send;
+    fn call(
+        state: &Arc<AppState>,
+        caller: Self::Caller,
+        session: Option<&str>,
+        tool: &str,
+        args: &Value,
+    ) -> impl Future<Output = Result<String>> + Send;
 }
 
 pub async fn serve<D: Desk>(listener: tokio::net::TcpListener, state: Arc<AppState>, stop: CancellationToken) {

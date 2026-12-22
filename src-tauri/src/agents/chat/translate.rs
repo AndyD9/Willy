@@ -4,7 +4,7 @@
 use crate::agents;
 use crate::images::Picture;
 use crate::types::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -255,7 +255,16 @@ impl Translator {
         let own_name = request["tool_name"].as_str().unwrap_or_default().to_string();
         let (tool, args) = translate_tool(&self.roots, &own_name, &input);
         let (title, detail) = crate::tools::describe(&tool, &args);
-        vec![Step::Ask(Ask { request_id, own_name, tool, title, detail: crate::tools::clip(&detail, agents::DETAIL_CHARS), input, parent, call })]
+        vec![Step::Ask(Ask {
+            request_id,
+            own_name,
+            tool,
+            title,
+            detail: crate::tools::clip(&detail, agents::DETAIL_CHARS),
+            input,
+            parent,
+            call,
+        })]
     }
 
     fn result(&self, v: &Value) -> Result<(), String> {
@@ -303,9 +312,7 @@ fn result_pictures(content: &Value) -> Vec<Picture> {
         .into_iter()
         .flatten()
         .filter(|b| b["type"] == "image" && b["source"]["type"] == "base64")
-        .filter_map(|b| {
-            Picture::new(b["source"]["media_type"].as_str().unwrap_or(""), b["source"]["data"].as_str().unwrap_or(""))
-        })
+        .filter_map(|b| Picture::new(b["source"]["media_type"].as_str().unwrap_or(""), b["source"]["data"].as_str().unwrap_or("")))
         .take(crate::images::MAX_PER_RESULT)
         .collect()
 }

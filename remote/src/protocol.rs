@@ -95,9 +95,15 @@ pub enum Command {
     // Voir.
     ListProjects,
     AssistantProject,
-    ListSessions { project_id: String },
-    SessionChanges { id: String },
-    SessionDiff { id: String },
+    ListSessions {
+        project_id: String,
+    },
+    SessionChanges {
+        id: String,
+    },
+    SessionDiff {
+        id: String,
+    },
     ObjectivesList,
     MachineStatus,
     /// Le modèle répond-il, et avec quelle autorisation travaille une session neuve. À lire : rien ici
@@ -105,9 +111,14 @@ pub enum Command {
     MacStatus,
     /// Les sessions au travail, les objectifs en cours, et les sessions où il s'est passé quelque
     /// chose depuis `since` (millisecondes depuis 1970). Réponse : une liste de `Recent`.
-    Recent { since: i64 },
+    Recent {
+        since: i64,
+    },
     // Agir.
-    CreateSession { project_id: String, isolated: bool },
+    CreateSession {
+        project_id: String,
+        isolated: bool,
+    },
     /// Du texte seulement : une pièce jointe est un chemin du Mac, lu sans demander.
     SendMessage {
         session_id: String,
@@ -115,18 +126,30 @@ pub enum Command {
         /// Donné par le téléphone. Le même message reçu deux fois ne part qu'une.
         sent_id: String,
     },
-    CancelTurn { session_id: String },
+    CancelTurn {
+        session_id: String,
+    },
     /// Oui ou non, pour cette fois : « toujours » ne se donne que sur le Mac. Répond `false` si la
     /// demande n'attendait plus.
-    RespondPermission { request_id: String, allow: bool },
+    RespondPermission {
+        request_id: String,
+        allow: bool,
+    },
     ObjectiveCreate {
         goal: String,
         #[serde(default)]
         budget_minutes: Option<u32>,
     },
-    ObjectiveSetState { session_id: String, value: ObjectiveState },
-    ObjectiveWakeNow { session_id: String },
-    ObjectiveSeen { session_id: String },
+    ObjectiveSetState {
+        session_id: String,
+        value: ObjectiveState,
+    },
+    ObjectiveWakeNow {
+        session_id: String,
+    },
+    ObjectiveSeen {
+        session_id: String,
+    },
     /// Arrête tous les tours et met les objectifs et la machine en pause.
     StopAll,
 }

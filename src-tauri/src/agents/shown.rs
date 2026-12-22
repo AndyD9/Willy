@@ -29,7 +29,9 @@ pub fn shown(steps: &[Step]) -> Vec<String> {
                 let calls: String = m.tool_calls.iter().map(|c| format!("[{}]", c.name)).collect();
                 vec![format!("store {} {}{calls}", m.role, m.content), kind(event)]
             }
-            Step::Plan(items) => vec![format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(","))],
+            Step::Plan(items) => {
+                vec![format!("plan {}", items.iter().map(|i| format!("{}:{}", i.content, i.status)).collect::<Vec<_>>().join(","))]
+            }
         })
         .collect()
 }

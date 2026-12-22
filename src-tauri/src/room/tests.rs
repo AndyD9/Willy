@@ -82,7 +82,14 @@ impl Fixture {
 
     /// Les sessions du salon, dans l'ordre.
     fn launched(&self, room: &str) -> Vec<Session> {
-        self.state.store.proposals(room).unwrap().iter().filter_map(|p| p.session.as_ref()).map(|id| self.state.store.session(id).unwrap()).collect()
+        self.state
+            .store
+            .proposals(room)
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.session.as_ref())
+            .map(|id| self.state.store.session(id).unwrap())
+            .collect()
     }
 }
 
@@ -125,7 +132,10 @@ async fn a_session_is_offered_launched_and_reported() {
     let [offered] = &store.proposals(&room.id).unwrap()[..] else { panic!("pas de proposition") };
     let result = f.said(&room.id).into_iter().find(|m| m.role == "tool").unwrap();
     assert!(result.content.starts_with(&format!("[proposal {}]", offered.id)), "{}", result.content);
-    assert_eq!((offered.state, offered.plan.lead.as_str(), &offered.plan.reviewers[..]), (Choice::Open, ZABRICO, &[ZANDOLI.to_string()][..]));
+    assert_eq!(
+        (offered.state, offered.plan.lead.as_str(), &offered.plan.reviewers[..]),
+        (Choice::Open, ZABRICO, &[ZANDOLI.to_string()][..])
+    );
     assert_eq!(store.sessions(&f.project).unwrap().len(), 1, "rien ne part tout seul");
 
     let plan = Plan { title: "Lecture par morceaux".into(), ..offered.plan.clone() };
@@ -137,7 +147,10 @@ async fn a_session_is_offered_launched_and_reported() {
 
     let said = f.said(&session.id);
     assert_eq!(said[0].content, "@Zabrico écrit, puis @Zandoli relit.\n\nÉcris lecture.py.");
-    assert_eq!(said.iter().filter(|m| m.role == "assistant" && !m.content.is_empty()).map(|m| m.content.as_str()).collect::<Vec<_>>(), ["Écrit.", "Rien à redire."]);
+    assert_eq!(
+        said.iter().filter(|m| m.role == "assistant" && !m.content.is_empty()).map(|m| m.content.as_str()).collect::<Vec<_>>(),
+        ["Écrit.", "Rien à redire."]
+    );
     let news = f.said(&room.id).pop().unwrap();
     assert_eq!(news.report.as_ref(), Some(&offered.id));
     assert_eq!(
@@ -175,9 +188,12 @@ async fn a_launched_session_is_reviewed_once() {
     .await;
     let f = Fixture::new(&mock.url);
     let room = open(&f.state, &f.project).unwrap();
-    let offered = f.offer(&room.id, json!({"title": "Lecture", "task": "Écris lecture.py.", "keyboard": "Zabrico", "reviewers": ["Zandoli"]})).unwrap();
+    let offered = f
+        .offer(&room.id, json!({"title": "Lecture", "task": "Écris lecture.py.", "keyboard": "Zabrico", "reviewers": ["Zandoli"]}))
+        .unwrap();
     let session = launch(&f.state, &offered.id, None).await.unwrap();
-    let replies = |f: &Fixture| f.said(&session.id).into_iter().filter(|m| m.role == "assistant").map(|m| m.bot.unwrap()).collect::<Vec<_>>();
+    let replies =
+        |f: &Fixture| f.said(&session.id).into_iter().filter(|m| m.role == "assistant").map(|m| m.bot.unwrap()).collect::<Vec<_>>();
     f.until("la fin", |s| s.store.proposal(&offered.id).unwrap().outcome.is_some()).await;
     assert_eq!(replies(&f), [ZABRICO, ZANDOLI, ZABRICO]);
 
@@ -347,13 +363,18 @@ async fn an_overseer_follows_its_sessions_to_the_end() {
                 (true, _) => Reply::text("C'est parti."),
                 (_, 0) => Reply::call(overseer::START, json!({"title": "Lecture", "task": "Écris lecture.py.", "questions": []})),
                 // Rappelé deux fois : la première, il manque les tests.
-                _ if text.contains("You have 4 starts") => Reply::call("message_session", json!({"session": "lecture", "message": "Il manque les tests."})),
+                _ if text.contains("You have 4 starts") => {
+                    Reply::call("message_session", json!({"session": "lecture", "message": "Il manque les tests."}))
+                }
                 _ => Reply::text("Tout est fait."),
             };
         }
         match last["role"] == "tool" {
             true => Reply::text("Fait."),
-            false => Reply::call("write_file", json!({"path": if text.contains("tests") { "tests.py" } else { "lecture.py" }, "content": "pass\n"})),
+            false => Reply::call(
+                "write_file",
+                json!({"path": if text.contains("tests") { "tests.py" } else { "lecture.py" }, "content": "pass\n"}),
+            ),
         }
     })
     .await;
@@ -367,7 +388,10 @@ async fn an_overseer_follows_its_sessions_to_the_end() {
     assert_eq!(session.permission_mode.as_deref(), Some("auto"), "jamais Complet, même si l'utilisateur travaille ainsi");
     assert_eq!(f.state.store.settings().unwrap().permission_mode, "full", "le sien ne change pas");
     let asked: Vec<_> = f.said(&session.id).into_iter().filter(|m| m.role == "user").map(|m| (m.origin.unwrap(), m.content)).collect();
-    assert_eq!(asked, [("Zabrico".to_string(), "Écris lecture.py.".to_string()), ("Zabrico".to_string(), "Il manque les tests.".to_string())]);
+    assert_eq!(
+        asked,
+        [("Zabrico".to_string(), "Écris lecture.py.".to_string()), ("Zabrico".to_string(), "Il manque les tests.".to_string())]
+    );
     let reports: Vec<_> = f.said(&room).into_iter().filter(|m| m.report.is_some()).map(|m| m.content).collect();
     assert!(reports.len() == 2 && reports[1].contains("2 fichiers modifiés"), "chaque retour se dit : {reports:?}");
     assert_eq!(f.said(&room).iter().filter(|m| m.is_from_user()).count(), 1);
@@ -427,7 +451,9 @@ async fn an_overseer_asks_before_it_starts() {
     let mock = MockLlm::start(|_, _| Reply::text("Fini.")).await;
     let f = Fixture::new(&mock.url);
     let room = f.overseen(false);
-    let start = async |questions: Value| f.tool(&room, overseer::START, json!({"title": "Météo", "task": "Fais.", "questions": questions})).await.unwrap();
+    let start = async |questions: Value| {
+        f.tool(&room, overseer::START, json!({"title": "Météo", "task": "Fais.", "questions": questions})).await.unwrap()
+    };
 
     let missing = f.tool(&room, overseer::START, json!({"title": "Météo", "task": "Fais."})).await.unwrap_err().to_string();
     assert!(missing.contains("questions"), "il doit dire ce qui n'est pas décidé : {missing}");
@@ -467,7 +493,9 @@ async fn an_overseer_only_acts_on_its_own_sessions() {
     let a = f.launched(&room)[0].id.clone();
     f.until("des nouvelles", |s| s.store.proposals(&room).unwrap()[0].outcome.is_some()).await;
     f.idle(&room).await;
-    let refused = async |name: &str, session: &str| format!("{:#}", f.tool(&room, name, json!({"session": session, "message": "x"})).await.unwrap_err());
+    let refused = async |name: &str, session: &str| {
+        format!("{:#}", f.tool(&room, name, json!({"session": session, "message": "x"})).await.unwrap_err())
+    };
     assert!(refused("read_session", &private).await.contains("no session"));
     assert!(f.tool(&room, "list_sessions", json!({})).await.unwrap().starts_with(&format!("- {a} — \"A\" — Zabrico writes — finished")));
 
@@ -486,7 +514,13 @@ async fn an_overseer_only_acts_on_its_own_sessions() {
     // Un autre superviseur : Zabrico redevient un bot comme les autres.
     overseer::appoint(&f.state, &room, Some(Overseer { bot: ZANDOLI.into(), answers: false })).unwrap();
     assert!(f.state.store.session(&a).unwrap().supervision_off);
-    assert!(f.tool(&room, overseer::START, json!({"title": "B", "task": "Fais.", "questions": []})).await.unwrap_err().to_string().contains("unknown tool"));
+    assert!(
+        f.tool(&room, overseer::START, json!({"title": "B", "task": "Fais.", "questions": []}))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("unknown tool")
+    );
     assert!(f.tool(&room, PROPOSE, json!({"title": "B", "task": "Fais."})).await.is_ok());
     // Parti du salon, plus personne ne supervise.
     f.state.store.dismiss(&room, ZANDOLI).unwrap();
@@ -657,7 +691,11 @@ async fn real_bots_use_the_room() {
     }));
     let room = open(&f.state, &f.project).unwrap().id;
 
-    f.ask(&room, "@Léza moyenne([2, 4]) dans calc.py donne 6. Regarde pourquoi, et propose une session où tu corriges et où Pélikan relit.").await;
+    f.ask(
+        &room,
+        "@Léza moyenne([2, 4]) dans calc.py donne 6. Regarde pourquoi, et propose une session où tu corriges et où Pélikan relit.",
+    )
+    .await;
     let first = store.proposals(&room).unwrap().pop().expect("Léza n'a rien proposé");
     assert_eq!((first.bot.as_str(), first.plan.lead.as_str(), &first.plan.reviewers[..]), (LEZA, LEZA, &[PELIKAN.to_string()][..]));
     f.ask(&room, "@Pélikan il manque aussi une fonction mediane(valeurs) dans calc.py. Propose une session où tu l'écris seul.").await;
@@ -701,7 +739,8 @@ async fn real_overseer_asks() {
 async fn real_overseer() {
     let f = Fixture::with_a_bug(test_settings());
     let room = f.overseen(true);
-    runner::send(&f.state, &room, "moyenne([2, 4]) dans calc.py donne 6. Occupe-toi de la corriger, et vérifie que c'est bon.".into()).unwrap();
+    runner::send(&f.state, &room, "moyenne([2, 4]) dans calc.py donne 6. Occupe-toi de la corriger, et vérifie que c'est bon.".into())
+        .unwrap();
     // Plus rien ne bouge nulle part pendant quelques secondes : il a fini.
     let mut quiet = 0;
     while quiet < 10 {

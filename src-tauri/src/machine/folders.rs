@@ -51,7 +51,11 @@ pub fn check(path: &Path, home: &Path, data_dir: &Path) -> Result<()> {
     if path.starts_with(home.join("Library")) || path.starts_with(data_dir) || data_dir.starts_with(path) {
         bail!("{shown} reste hors de la machine : il contient des réglages ou des données d'applications");
     }
-    let hidden = path.strip_prefix(home).unwrap_or(path).components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')));
+    let hidden = path
+        .strip_prefix(home)
+        .unwrap_or(path)
+        .components()
+        .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')));
     if hidden {
         bail!("{shown} reste hors de la machine : les dossiers cachés gardent souvent des clés et des mots de passe");
     }

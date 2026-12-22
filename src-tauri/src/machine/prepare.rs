@@ -96,11 +96,7 @@ async fn prepare_steps(state: &Arc<AppState>, cancel: &CancellationToken) -> Res
         if let Some(free) = free_space(&paths.dir)
             && free < SPACE_NEEDED
         {
-            bail!(
-                "pas assez de place : il faut {} Go libres, il en reste {}",
-                SPACE_NEEDED >> 30,
-                free >> 30
-            );
+            bail!("pas assez de place : il faut {} Go libres, il en reste {}", SPACE_NEEDED >> 30, free >> 30);
         }
         let archive = paths.archive();
         if !archive.exists() {

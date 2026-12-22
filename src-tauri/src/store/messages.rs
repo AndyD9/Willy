@@ -49,10 +49,7 @@ fn snippet(content: &str, word: &str) -> String {
 
 /// Ajoute un message à la session, qui remonte dans la liste.
 pub(super) fn insert_message(c: &Connection, session_id: &str, parent: Option<&str>, m: &Message) -> Result<i64> {
-    c.execute(
-        "INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)",
-        params![session_id, parent, serde_json::to_string(m)?],
-    )?;
+    c.execute("INSERT INTO messages(session_id, parent, body) VALUES(?1, ?2, ?3)", params![session_id, parent, serde_json::to_string(m)?])?;
     let id = c.last_insert_rowid();
     c.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", params![session_id, now()])?;
     Ok(id)
@@ -88,10 +85,7 @@ impl Store {
         let Some(si) = last_summary else { return Ok(all) };
         let until = all[si].summary_until.unwrap_or(0);
         let mut out = vec![all[si].clone()];
-        out.extend(
-            all.into_iter()
-                .filter(|m| m.is_summary != Some(true) && m.db_id.unwrap_or(0) > until),
-        );
+        out.extend(all.into_iter().filter(|m| m.is_summary != Some(true) && m.db_id.unwrap_or(0) > until));
         Ok(out)
     }
 
@@ -104,16 +98,11 @@ impl Store {
     }
 
     fn find_user(c: &Connection, session_id: &str, back: usize, expected: &str) -> Result<Option<Message>> {
-        let mut st = c.prepare(
-            "SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC",
-        )?;
+        let mut st = c.prepare("SELECT id, body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
         let rows = st.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         // Le dernier message qu'un bot présent garde dans sa propre conversation.
-        let kept: Option<i64> = c.query_row(
-            "SELECT max(seen) FROM session_bots WHERE session_id=?1 AND position IS NOT NULL",
-            [session_id],
-            |r| r.get(0),
-        )?;
+        let kept: Option<i64> =
+            c.query_row("SELECT max(seen) FROM session_bots WHERE session_id=?1 AND position IS NOT NULL", [session_id], |r| r.get(0))?;
         let mut skipped = 0;
         for row in rows {
             let (id, body) = row?;
@@ -160,7 +149,10 @@ impl Store {
             let Some(m) = Self::find_user(c, session_id, back, expected)? else { return Ok(None) };
             c.execute("DELETE FROM messages WHERE session_id=?1 AND id>=?2", params![session_id, m.db_id])?;
             // Un bot parti qui les avait vus repartira d'une conversation neuve s'il revient.
-            c.execute("UPDATE session_bots SET conversation=NULL, seen=NULL WHERE session_id=?1 AND seen>=?2", params![session_id, m.db_id])?;
+            c.execute(
+                "UPDATE session_bots SET conversation=NULL, seen=NULL WHERE session_id=?1 AND seen>=?2",
+                params![session_id, m.db_id],
+            )?;
             Ok(Some(m))
         })
     }
@@ -189,7 +181,8 @@ impl Store {
     pub fn copy_messages_before(&self, from: &str, to: &str, before: i64) -> Result<()> {
         self.together(|c| {
             let mut st = c.prepare("SELECT id, parent, body FROM messages WHERE session_id=?1 AND id<?2 ORDER BY id")?;
-            let rows = st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+            let rows =
+                st.query_map(params![from, before], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
             // Ancien id → nouvel id, dans l'ordre : un résumé dit jusqu'à quel id il couvre.
             let mut ids: Vec<(i64, i64)> = Vec::new();
             for row in rows {
@@ -414,7 +407,10 @@ mod tests {
         // Sans casse ni accents, tous les mots, un seul résultat par session (le plus récent).
         let hits = store.search_messages("CACHE", 10).unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!((hits[0].session_id.as_str(), hits[0].snippet.as_str(), hits[0].by_user), (a.id.as_str(), "Le cache expire trop tôt.", true));
+        assert_eq!(
+            (hits[0].session_id.as_str(), hits[0].snippet.as_str(), hits[0].by_user),
+            (a.id.as_str(), "Le cache expire trop tôt.", true)
+        );
         assert_eq!(store.search_messages("previsions cache", 10).unwrap().len(), 1);
         assert_eq!(store.search_messages("météo", 10).unwrap().len(), 1);
         assert!(store.search_messages("cache absent", 10).unwrap().is_empty());

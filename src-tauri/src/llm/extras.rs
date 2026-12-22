@@ -2,9 +2,9 @@
 //! serveur strict refuse toute la requête pour une option qu'il ne connaît pas. Willy retient alors
 //! laquelle, et s'en passe pour ce modèle.
 
-use super::{base, Refused};
+use super::{Refused, base};
 use crate::types::Endpoint;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
@@ -130,7 +130,9 @@ mod tests {
         .await;
         let ep = Settings::single("openai", &mock.url, "m", 8192).endpoint(RoleName::Title);
         let ep = Endpoint { model: "m".into(), ..ep };
-        let ask = || async { complete(&reqwest::Client::new(), &ep, &[Message::user("salut".into())], &[], &CancellationToken::new(), |_| {}).await };
+        let ask = || async {
+            complete(&reqwest::Client::new(), &ep, &[Message::user("salut".into())], &[], &CancellationToken::new(), |_| {}).await
+        };
         assert_eq!(ask().await.unwrap().content, "ok");
         assert_eq!(mock.requests.lock().unwrap().len(), 3);
         assert_eq!(ask().await.unwrap().content, "ok");
@@ -162,7 +164,9 @@ mod tests {
         })
         .await;
         let ep = Settings::single("openai", &mock.url, "m", 8192).endpoint(RoleName::Main);
-        let ask = || async { complete(&reqwest::Client::new(), &ep, &[Message::user("salut".into())], &[], &CancellationToken::new(), |_| {}).await };
+        let ask = || async {
+            complete(&reqwest::Client::new(), &ep, &[Message::user("salut".into())], &[], &CancellationToken::new(), |_| {}).await
+        };
         assert_eq!(ask().await.unwrap().content, "me voilà");
         let said = ask().await.err().unwrap().to_string();
         assert!(said.contains("crédit épuisé") && said.contains("Out of credits") && !said.contains('{'), "{said}");

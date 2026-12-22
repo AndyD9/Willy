@@ -1,6 +1,6 @@
 //! Tours de l'agent : message, plan, résumé du contexte, retour arrière, arrêt, permissions.
 
-use super::{apart, e, S};
+use super::{S, apart, e};
 use crate::state::AppState;
 use crate::types::Draft;
 use crate::{agent, runner};

@@ -1,6 +1,6 @@
 use crate::types::*;
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -79,7 +79,27 @@ impl Store {
         members::migrate(&conn)?;
         conn.execute_batch(spent::SCHEMA)?;
         // Migrations : colonnes ajoutées après la première version.
-        add_text_columns(&conn, "sessions", &["worktree", "branch", "base", "permission_mode", "supervisor", "supervision_off", "agent", "agent_started", "batch", "pins", "carried_files", "continued_from", "lead", "kind", "overseer"])?;
+        add_text_columns(
+            &conn,
+            "sessions",
+            &[
+                "worktree",
+                "branch",
+                "base",
+                "permission_mode",
+                "supervisor",
+                "supervision_off",
+                "agent",
+                "agent_started",
+                "batch",
+                "pins",
+                "carried_files",
+                "continued_from",
+                "lead",
+                "kind",
+                "overseer",
+            ],
+        )?;
         if !columns(&conn, "sessions")?.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
@@ -149,10 +169,7 @@ impl Store {
 
     pub fn kv_set(&self, key: &str, value: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
-        c.execute(
-            "INSERT INTO kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![key, value],
-        )?;
+        c.execute("INSERT INTO kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;
         Ok(())
     }
 }

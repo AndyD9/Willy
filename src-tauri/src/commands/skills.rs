@@ -1,6 +1,6 @@
 //! Skills d'un projet : liste, création, import, suppression.
 
-use super::{e, S};
+use super::{S, e};
 use crate::skills::{self, Skill};
 use crate::state::AppState;
 use serde::Serialize;

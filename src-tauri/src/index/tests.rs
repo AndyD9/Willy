@@ -1,5 +1,5 @@
-use super::*;
 use super::search::fts_query;
+use super::*;
 
 #[test]
 fn chunks_cover_text_with_overlap() {
@@ -72,8 +72,7 @@ fn pdf_docx_and_semantic_search() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let http = reqwest::Client::new();
     let mut settings = crate::types::test_settings();
-    settings.roles.embed.model =
-        std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.roles.main.model.clone());
+    settings.roles.embed.model = std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.roles.main.model.clone());
     let st = rt.block_on(sync(&store, &http, &settings, &p.id, &dir, &|_| {})).unwrap();
     println!("files={} chunks={} embedded={} embed_error={:?}", st.files, st.chunks, st.embedded, st.embed_error);
     if st.embed_error.is_some() {

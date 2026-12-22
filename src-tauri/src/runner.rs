@@ -7,7 +7,7 @@ use crate::rounds::{self, Call, Cue};
 use crate::state::AppState;
 use crate::types::*;
 use crate::worktree;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -152,7 +152,10 @@ fn send_now(state: &Arc<AppState>, session_id: &str, message: Draft, origin: Opt
 pub fn next_bot(state: &Arc<AppState>, session_id: &str, call: Option<Call>) {
     let Some(call) = call else { return };
     let cue = Cue::Turn { by: call.by.clone() };
-    let started = state.store.session_settings(session_id).and_then(|settings| launch(state, session_id, settings, &call.bot, cue, Opening::Called(call.clone())));
+    let started = state
+        .store
+        .session_settings(session_id)
+        .and_then(|settings| launch(state, session_id, settings, &call.bot, cue, Opening::Called(call.clone())));
     if let Err(e) = started {
         // Un message arrivé entre-temps a lancé un tour : le bot, toujours dans la file si ce message ne
         // s'adressait pas à lui, parlera à la fin de celui-là.
@@ -340,10 +343,9 @@ pub async fn create_session(state: &Arc<AppState>, project_id: &str, isolated: b
     let session = state.store.create_session(project_id)?;
     if isolated {
         let (data_dir, sid) = (state.data_dir.clone(), session.id.clone());
-        let created = tauri::async_runtime::spawn_blocking(move || {
-            worktree::create(&PathBuf::from(&project.path), &data_dir, &project.name, &sid)
-        })
-        .await?;
+        let created =
+            tauri::async_runtime::spawn_blocking(move || worktree::create(&PathBuf::from(&project.path), &data_dir, &project.name, &sid))
+                .await?;
         match created {
             Ok(wt) => state.store.set_worktree(&session.id, &wt.path.to_string_lossy(), &wt.branch, &wt.base)?,
             Err(err) => {

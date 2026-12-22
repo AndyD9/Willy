@@ -8,16 +8,16 @@
 //! (`close_orphans`) : chaque serveur a une fiche dans le dossier de données, verrouillée tant que
 //! le Willy qui l'a lancé tourne.
 
-use anyhow::{anyhow, bail, Context, Result};
+use crate::tools::number;
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio_util::sync::CancellationToken;
-use crate::tools::number;
 
 mod process;
 pub use process::{isolate, kill_tree};
@@ -268,7 +268,8 @@ impl Servers {
         cancel: &CancellationToken,
         notify: Notify,
     ) -> Result<String> {
-        let command = args["command"].as_str().map(str::trim).filter(|c| !c.is_empty()).ok_or_else(|| anyhow!("argument manquant : command"))?;
+        let command =
+            args["command"].as_str().map(str::trim).filter(|c| !c.is_empty()).ok_or_else(|| anyhow!("argument manquant : command"))?;
         let name = clean_name(args["name"].as_str());
         let port = number(&args["port"]).map(|p| u16::try_from(p).map_err(|_| anyhow!("port invalide : {p}"))).transpose()?;
         let wait = Duration::from_secs(number(&args["wait_secs"]).unwrap_or(WAIT_DEFAULT).clamp(1, WAIT_MAX));

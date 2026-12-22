@@ -153,9 +153,10 @@ fn instructions_section(root: &Path, global: &Path) -> String {
     let mut out = String::new();
     let mut push = |title: &str, path: &Path| {
         if let Ok(t) = std::fs::read_to_string(path)
-            && !t.trim().is_empty() {
-                out.push_str(&format!("\n{title}:\n{}\n", tools::clip(&t, INSTRUCTIONS_MAX)));
-            }
+            && !t.trim().is_empty()
+        {
+            out.push_str(&format!("\n{title}:\n{}\n", tools::clip(&t, INSTRUCTIONS_MAX)));
+        }
     };
     push("User instructions for all projects", global);
     if let Some(name) = instructions_file(root) {
@@ -204,10 +205,7 @@ fn memory_section(dir: &Path) -> String {
         Some((cut, _)) => format!("{}\n[… coupé : garde MEMOIRE.md court]", &main[..cut]),
         None => main,
     };
-    let mut others: Vec<String> = walkdir(dir)
-        .into_iter()
-        .filter(|f| f != "MEMOIRE.md")
-        .collect();
+    let mut others: Vec<String> = walkdir(dir).into_iter().filter(|f| f != "MEMOIRE.md").collect();
     others.sort();
     let others = if others.is_empty() {
         String::new()
@@ -310,7 +308,10 @@ fn working_note(settings: &Settings) -> String {
 pub(super) enum Who<'a> {
     SubAgent,
     /// Un bot de la session, avec ou sans le clavier (voir `Ctx::writes`).
-    Bot { id: &'a str, writes: bool },
+    Bot {
+        id: &'a str,
+        writes: bool,
+    },
 }
 
 pub(super) fn system_text(root_path: &Path, skills: &[crate::skills::Skill], settings: &Settings, who: Who) -> String {
@@ -365,7 +366,6 @@ mod tests {
     const BOT: Who = Who::Bot { id: crate::bots::ZABRICO, writes: true };
 
     fn temp() -> PathBuf {
-
         crate::testing::temp_dir()
     }
 

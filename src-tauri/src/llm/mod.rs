@@ -14,12 +14,12 @@ mod server;
 mod stream;
 
 pub use inline::extract_inline_tool_calls;
-pub use server::{list_models, server_info, sync_servers, ServerInfo};
+pub use server::{ServerInfo, list_models, server_info, sync_servers};
 
 use crate::tools;
 use crate::types::{Endpoint, Message, Server, Stats, ToolCall};
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -27,7 +27,11 @@ pub enum Delta {
     Text(String),
     Reasoning(String),
     /// llama.cpp : avancement de la lecture du prompt (tokens lus, total, repris du cache).
-    Progress { processed: u64, total: u64, cache: u64 },
+    Progress {
+        processed: u64,
+        total: u64,
+        cache: u64,
+    },
 }
 
 pub struct Completion {
@@ -129,11 +133,7 @@ fn base(url: &str) -> String {
 }
 
 pub(crate) fn with_auth(req: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
-    if key.trim().is_empty() {
-        req
-    } else {
-        req.bearer_auth(key.trim())
-    }
+    if key.trim().is_empty() { req } else { req.bearer_auth(key.trim()) }
 }
 
 /// Le serveur a refusé la requête.
@@ -150,12 +150,16 @@ impl std::error::Error for Refused {}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let told = serde_json::from_str::<Value>(&self.body).map_or_else(|_| self.body.clone(), |v| error_text(v.get("error").unwrap_or(&v)));
+        let told =
+            serde_json::from_str::<Value>(&self.body).map_or_else(|_| self.body.clone(), |v| error_text(v.get("error").unwrap_or(&v)));
         let told = tools::clip(told.trim(), 600);
         let status = self.status;
         match status {
             401 => write!(f, "clé d'API refusée ou manquante (401) : renseigne-la dans Réglages → Modèles"),
-            402 => write!(f, "crédit épuisé ou clé d'API manquante (402) : recharge ton compte chez le fournisseur, ou renseigne la clé dans Réglages → Modèles. {told}"),
+            402 => write!(
+                f,
+                "crédit épuisé ou clé d'API manquante (402) : recharge ton compte chez le fournisseur, ou renseigne la clé dans Réglages → Modèles. {told}"
+            ),
             403 => write!(f, "accès refusé à ce compte ou à cette clé (403). {told}"),
             429 => write!(f, "trop de demandes pour l'instant (429) : réessaie dans un moment. {told}"),
             _ => write!(f, "le serveur du modèle a répondu {status} : {told}"),
@@ -223,7 +227,9 @@ pub async fn try_tools(http: &reqwest::Client, server: &Server, model: &str) -> 
         Ok(c) => Ok(!c.tool_calls.is_empty() || !extract_inline_tool_calls(&c.content, &["read_file".into()]).is_empty()),
         // Un serveur qui n'en veut pas pour ce modèle refuse la requête en le disant.
         Err(e) => match e.downcast_ref::<Refused>() {
-            Some(r) if matches!(r.status, 400 | 404 | 422) && ["tool", "function"].iter().any(|w| r.body.to_lowercase().contains(w)) => Ok(false),
+            Some(r) if matches!(r.status, 400 | 404 | 422) && ["tool", "function"].iter().any(|w| r.body.to_lowercase().contains(w)) => {
+                Ok(false)
+            }
             _ => Err(e),
         },
     }
@@ -251,7 +257,9 @@ mod tests {
             ];
             let mut streamed = String::new();
             let c = complete(&http, &ep, &msgs, &specs, &CancellationToken::new(), |d| {
-                if let Delta::Text(t) = d { streamed.push_str(&t) }
+                if let Delta::Text(t) = d {
+                    streamed.push_str(&t)
+                }
             })
             .await
             .unwrap();

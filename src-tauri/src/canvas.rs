@@ -10,9 +10,9 @@
 //! L'interface affiche le canevas à côté du fil ; les cadres y sont servis par un petit serveur
 //! local (`server.rs`), que le navigateur intégré photographie aussi (`canvas_look`).
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 mod server;
@@ -232,11 +232,8 @@ pub fn save_retouched(root: &Path, canvas: &str, id: &str, html: &str, base: u64
 /// Les canevas du projet, pour l'interface : ceux dont le dossier a un `canvas.json`.
 pub fn list(root: &Path) -> Vec<CanvasView> {
     let Ok(entries) = std::fs::read_dir(root.join(DIR)) else { return vec![] };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.path().join(LAYOUT).is_file())
-        .filter_map(|e| e.file_name().to_str().map(String::from))
-        .collect();
+    let mut names: Vec<String> =
+        entries.flatten().filter(|e| e.path().join(LAYOUT).is_file()).filter_map(|e| e.file_name().to_str().map(String::from)).collect();
     names.sort();
     names
         .into_iter()
@@ -245,7 +242,8 @@ pub fn list(root: &Path) -> Vec<CanvasView> {
                 Ok(layout) => (layout, None),
                 Err(e) => (Layout::default(), Some(format!("{e:#}"))),
             };
-            let frames = layout.frames.into_iter().map(|frame| FrameView { version: version(&frame_path(root, &name, &frame.id)), frame }).collect();
+            let frames =
+                layout.frames.into_iter().map(|frame| FrameView { version: version(&frame_path(root, &name, &frame.id)), frame }).collect();
             CanvasView { name, frames, error }
         })
         .collect()
@@ -310,11 +308,7 @@ pub fn specs(can_look: bool) -> Vec<Value> {
                 "y": {"type": "integer"}
             })),
         ),
-        spec(
-            "canvas_remove",
-            "Remove a frame from a canvas and delete its file.",
-            props(json!({})),
-        ),
+        spec("canvas_remove", "Remove a frame from a canvas and delete its file.", props(json!({}))),
     ];
     if can_look {
         v.push(spec(

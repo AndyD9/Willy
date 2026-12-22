@@ -1,13 +1,13 @@
 //! Agents CLI (voir `agents.rs`) : liste, session confiée à un agent en terminal, lancement et
 //! reprise du CLI dans un terminal.
 
-use super::{e, S};
+use super::{S, e};
 use crate::agents::{self, Status};
+use crate::state::AppState;
 use crate::terminal::{self, Spawn, Terminals};
 use crate::types::{ExternalAgent, Session};
 use base64::Engine;
 use serde::Serialize;
-use crate::state::AppState;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -56,10 +56,7 @@ pub(crate) fn set_session_agent(state: S, id: String, agent: String) -> Result<S
     let agent = known(&state, &agent)?;
     super::bots::at_rest(&state, &id)?;
     if state.store.has_messages(&id).map_err(e)? {
-        return Err(format!(
-            "{} n'a que son terminal : Willy ne peut pas lui raconter une conversation commencée sans lui.",
-            agent.name
-        ));
+        return Err(format!("{} n'a que son terminal : Willy ne peut pas lui raconter une conversation commencée sans lui.", agent.name));
     }
     state.connections.close(&id, None);
     let branch = state.store.session(&id).map_err(e)?.branch;
@@ -80,10 +77,12 @@ fn emit_status(app: &AppHandle, session_id: &str, status: Status) {
 
 /// Toutes les secondes : un CLI qui n'écrit plus passe en attente.
 pub(crate) fn watch_status(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        for (session_id, status) in app.state::<Arc<AppState>>().agent_runs.tick() {
-            emit_status(&app, &session_id, status);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            for (session_id, status) in app.state::<Arc<AppState>>().agent_runs.tick() {
+                emit_status(&app, &session_id, status);
+            }
         }
     });
 }
@@ -161,9 +160,9 @@ pub(crate) async fn agent_open(
         true => agents::same_conversation(&agent, &conversation),
         false => agents::program(&agent, &conversation, resume),
     })
-        .await
-        .map_err(e)?
-        .map_err(e)?;
+    .await
+    .map_err(e)?
+    .map_err(e)?;
 
     if state.is_running(&session_id) {
         return Err(format!("{name} répond dans le fil de cette session : attends la fin du tour, ou arrête-le."));

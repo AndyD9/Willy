@@ -1,6 +1,6 @@
 //! Les bots d'une session : qui la mène, qui y est (voir `bots.rs`).
 
-use super::{e, S};
+use super::{S, e};
 use crate::types::{Session, SessionModel};
 
 /// Rien ne tourne dans la session : ses bots peuvent changer.

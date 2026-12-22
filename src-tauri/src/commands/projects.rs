@@ -1,6 +1,6 @@
 //! Projets : liste, ajout, retrait.
 
-use super::{e, S};
+use super::{S, e};
 use crate::state::AppState;
 use crate::terminal::Terminals;
 use crate::types::*;

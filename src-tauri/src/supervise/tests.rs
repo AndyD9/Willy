@@ -4,7 +4,7 @@ use crate::mock_llm::{MockLlm, Reply};
 use crate::state::AppState;
 use crate::store::Store;
 use crate::types::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -124,8 +124,9 @@ async fn a_cli_agent_starts_watches_steers_and_refuses() {
     // Recadrage pendant le tour, puis refus motivé.
     let (queued, _) = h.tool("willy_send", json!({"session": session, "message": "Ne supprime rien, liste seulement."})).await;
     assert!(queued.starts_with("Queued"), "{queued}");
-    let (answered, err) =
-        h.tool("willy_permission", json!({"session": session, "request_id": request, "decision": "deny", "reason": "pas de rm, utilise ls"})).await;
+    let (answered, err) = h
+        .tool("willy_permission", json!({"session": session, "request_id": request, "decision": "deny", "reason": "pas de rm, utilise ls"}))
+        .await;
     assert!(!err, "{answered}");
     let seen = h.wait_for(&session, &mut since, "turn ended").await;
     assert!(seen.contains("permission") && seen.contains("denied"), "{seen}");

@@ -3,23 +3,17 @@
 use super::new_call_id;
 use crate::types::ToolCall;
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-static TOOL_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>").unwrap());
+static TOOL_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>").unwrap());
 
 /// Beaucoup de petits modèles écrivent l'appel d'outil dans le texte au lieu
 /// d'utiliser le champ prévu. On le récupère ici.
 pub fn extract_inline_tool_calls(content: &str, names: &[String]) -> Vec<ToolCall> {
     let mut candidates: Vec<String> = TOOL_TAG.captures_iter(content).map(|c| c[1].to_string()).collect();
     if candidates.is_empty() {
-        let t = content
-            .trim()
-            .trim_start_matches("```json")
-            .trim_start_matches("```")
-            .trim_end_matches("```")
-            .trim();
+        let t = content.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
         if t.starts_with('{') && t.ends_with('}') {
             candidates.push(t.to_string());
         }

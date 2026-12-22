@@ -4,7 +4,7 @@
 use crate::llm;
 use crate::tools;
 use crate::types::{Endpoint, Message, Stats};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::fmt::Write as _;
 use tokio_util::sync::CancellationToken;
 
@@ -155,12 +155,7 @@ fn transcript(msgs: &[Message]) -> String {
 /// Résume `msgs`. Si le premier message est un résumé précédent, il est mis à jour avec la
 /// suite au lieu d'être résumé à son tour (l'information ne se dégrade pas d'un résumé à l'autre).
 /// Renvoie aussi les mesures de l'appel.
-pub async fn summarize(
-    http: &reqwest::Client,
-    ep: &Endpoint,
-    msgs: &[Message],
-    cancel: &CancellationToken,
-) -> Result<(String, Stats)> {
+pub async fn summarize(http: &reqwest::Client, ep: &Endpoint, msgs: &[Message], cancel: &CancellationToken) -> Result<(String, Stats)> {
     // La requête de résumé doit elle-même tenir dans le contexte.
     let max_chars = (ep.budget_window as usize) * 35 / 10 * 55 / 100;
     let (previous, rest) = match msgs.first() {
@@ -391,7 +386,8 @@ mod tests {
     /// voit, par blocs, et les vieux résultats raccourcis perdent les leurs.
     #[test]
     fn seen_images_count_in_the_budget_and_the_oldest_leave() {
-        let shot = || Message { role: "tool".into(), images: vec!["a.png".into()], look: Some(true), image_tokens: 2000, ..Default::default() };
+        let shot =
+            || Message { role: "tool".into(), images: vec!["a.png".into()], look: Some(true), image_tokens: 2000, ..Default::default() };
         let seen = |h: &[Message]| h.iter().filter(|m| m.look == Some(true)).count();
         let unseen = Message { look: None, ..shot() };
         assert_eq!(chars(&[shot()]), chars(&[unseen]) + 7000);

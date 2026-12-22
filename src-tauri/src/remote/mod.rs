@@ -170,7 +170,9 @@ fn own_key(store: &crate::secrets::SecretStore, known: bool) -> Result<SecretKey
         return text.parse().context("clé de ce Mac illisible dans le trousseau");
     }
     if known {
-        bail!("La clé de ce Mac n'est pas lisible dans le trousseau. Autorise son accès et relance Willy, ou retire les téléphones pour les ajouter de nouveau.");
+        bail!(
+            "La clé de ce Mac n'est pas lisible dans le trousseau. Autorise son accès et relance Willy, ou retire les téléphones pour les ajouter de nouveau."
+        );
     }
     let key = SecretKey::generate();
     store.put(SECRET_KEY, &willy_remote::key_text(&key))?;

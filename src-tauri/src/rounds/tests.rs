@@ -176,8 +176,7 @@ async fn real_bots_work_together() {
     assert!(!said.is_empty());
     let wrote_as = |bot: &'static str| {
         move |e: &(String, AgentEvent)| {
-            matches!(&e.1, AgentEvent::ToolCall { name, .. } if matches!(name.as_str(), "write_file" | "edit_file" | "bash"))
-                && e.0 == bot
+            matches!(&e.1, AgentEvent::ToolCall { name, .. } if matches!(name.as_str(), "write_file" | "edit_file" | "bash")) && e.0 == bot
         }
     };
     assert!(!events.lock().unwrap().iter().any(wrote_as(ZABRICO)), "Zabrico a écrit sans le clavier");
@@ -192,9 +191,7 @@ async fn real_bots_work_together() {
     let [fruits, other] = [0, 1].map(|i: usize| said[i].1.to_lowercase());
 
     // Redémarrage : le fil garde ses auteurs, et Léza sait ce que Zabrico a dit.
-    let authors = |state: &AppState| {
-        state.store.all_messages(&session).unwrap().into_iter().map(|m| m.message.bot).collect::<Vec<_>>()
-    };
+    let authors = |state: &AppState| state.store.all_messages(&session).unwrap().into_iter().map(|m| m.message.bot).collect::<Vec<_>>();
     let before = authors(&state);
     drop(watching);
     drop(state);

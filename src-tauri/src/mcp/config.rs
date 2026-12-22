@@ -211,7 +211,15 @@ fn read_configs(files: &[(&'static str, PathBuf)]) -> (Vec<ConfiguredServer>, Ve
                     let missing = secret_uses(cfg).into_iter().filter(|u| store.get(&secret_key(&u.id)).is_none()).collect();
                     let clear_secrets = clear_secrets(cfg).len();
                     let runs = runs(cfg, &config);
-                    servers.push(ConfiguredServer { name: name.clone(), scope, config, source: path.clone(), missing, clear_secrets, runs });
+                    servers.push(ConfiguredServer {
+                        name: name.clone(),
+                        scope,
+                        config,
+                        source: path.clone(),
+                        missing,
+                        clear_secrets,
+                        runs,
+                    });
                 }
                 Err(e) => errors.push(format!("{name} ({}) : {e:#}", path.display())),
             }
@@ -236,7 +244,8 @@ fn write_config(path: &Path, v: &Value) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(v)?)).with_context(|| format!("impossible d'écrire {}", path.display()))
+    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(v)?))
+        .with_context(|| format!("impossible d'écrire {}", path.display()))
 }
 
 /// Ajoute un serveur à un fichier de configuration (créé au besoin).

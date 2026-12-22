@@ -5,10 +5,10 @@
 use crate::store::Store;
 use crate::tools;
 use crate::types::Settings;
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, OptionalExtension};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -20,13 +20,13 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-pub use extract::{PDF_COMMAND, extract_text, is_document, print_pdf};
-pub use search::{format_hits, search};
-pub use sources::{add_source, remove_source, status};
-pub use sync::sync;
 use embed::*;
 use extract::*;
+pub use extract::{PDF_COMMAND, extract_text, is_document, print_pdf};
+pub use search::{format_hits, search};
 use sources::*;
+pub use sources::{add_source, remove_source, status};
+pub use sync::sync;
 
 /// Chemin affiché (au modèle, dans l'interface) : relatif au projet s'il y est, toujours avec des
 /// `/`, comme git et l'interface les écrivent, même sous Windows.

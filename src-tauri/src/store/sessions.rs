@@ -9,7 +9,13 @@ impl Store {
 
     /// Lit des sessions : `rest` est la suite de la requête, après `FROM sessions`.
     pub(super) fn select_sessions(c: &Connection, rest: &str, args: impl rusqlite::Params) -> Result<Vec<Session>> {
-        let mut st = c.prepare(&format!("SELECT {}, {}, {}, {} FROM sessions {rest}", Self::SESSION_COLS, members::PRESENT, proposals::ASKED_IN, members::CHOSEN))?;
+        let mut st = c.prepare(&format!(
+            "SELECT {}, {}, {}, {} FROM sessions {rest}",
+            Self::SESSION_COLS,
+            members::PRESENT,
+            proposals::ASKED_IN,
+            members::CHOSEN
+        ))?;
         let rows = st.query_map(args, Self::row_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -62,7 +68,14 @@ impl Store {
         let s = Session {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.into(),
-            title: if room { proposals::ROOM_TITLE } else if assistant { UNTITLED_CHAT } else { UNTITLED }.into(),
+            title: if room {
+                proposals::ROOM_TITLE
+            } else if assistant {
+                UNTITLED_CHAT
+            } else {
+                UNTITLED
+            }
+            .into(),
             created_at: t,
             updated_at: t,
             worktree: None,
@@ -94,10 +107,10 @@ impl Store {
     }
 
     pub fn set_worktree(&self, id: &str, worktree: &str, branch: &str, base: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute(
-            "UPDATE sessions SET worktree=?2, branch=?3, base=?4 WHERE id=?1",
-            params![id, worktree, branch, base],
-        )?;
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET worktree=?2, branch=?3, base=?4 WHERE id=?1", params![id, worktree, branch, base])?;
         Ok(())
     }
 
@@ -211,10 +224,7 @@ impl Store {
     }
 
     pub fn set_plan(&self, id: &str, items: &[TodoItem]) -> Result<()> {
-        self.conn.lock().unwrap().execute(
-            "UPDATE sessions SET plan=?2 WHERE id=?1",
-            params![id, serde_json::to_string(items)?],
-        )?;
+        self.conn.lock().unwrap().execute("UPDATE sessions SET plan=?2 WHERE id=?1", params![id, serde_json::to_string(items)?])?;
         Ok(())
     }
 
@@ -251,10 +261,10 @@ impl Store {
     }
 
     fn set_string_list(&self, id: &str, column: &'static str, items: &[String]) -> Result<()> {
-        self.conn.lock().unwrap().execute(
-            &format!("UPDATE sessions SET {column}=?2 WHERE id=?1"),
-            params![id, serde_json::to_string(items)?],
-        )?;
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(&format!("UPDATE sessions SET {column}=?2 WHERE id=?1"), params![id, serde_json::to_string(items)?])?;
         Ok(())
     }
 }
@@ -388,11 +398,9 @@ mod tests {
         let after = crate::clock::now_ms();
         let (kind, created, updated): (String, i64, i64) = store
             .with_conn(|c| {
-                Ok(c.query_row(
-                    "SELECT typeof(created_at), created_at, updated_at FROM sessions WHERE id=?1",
-                    [&s.id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )?)
+                Ok(c.query_row("SELECT typeof(created_at), created_at, updated_at FROM sessions WHERE id=?1", [&s.id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?)
             })
             .unwrap();
         assert_eq!(kind, "integer");

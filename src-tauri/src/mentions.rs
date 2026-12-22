@@ -1,7 +1,6 @@
 //! Ce que l'utilisateur cite dans son message, à n'importe quelle place : « /skill » et « @connecteur ».
 //! La zone de saisie les insère au curseur, au milieu d'une phrase comme en tête.
 
-
 /// Ponctuation collée à la fin d'une citation (« voir /commit. ») : elle n'est pas dans le nom.
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '»', '"', '\'', '…'];
 

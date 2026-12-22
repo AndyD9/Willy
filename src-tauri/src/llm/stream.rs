@@ -2,7 +2,7 @@
 //! reçoit les morceaux déjà décodés (texte, réflexion, appels d'outil, mesures), applique
 //! les garde-fous de boucle et produit la réponse finale.
 
-use super::{new_call_id, Completion, Delta, Looped};
+use super::{Completion, Delta, Looped, new_call_id};
 use crate::loopguard::LoopGuard;
 use crate::types::{Stats, ToolCall};
 use anyhow::Result;

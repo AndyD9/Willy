@@ -53,7 +53,8 @@ fn streamed_text_is_shown_once_and_stored() {
     assert_eq!(events(&t.read(&delta("jour"))), ["text jour"]);
     // Les autres événements du flux (fin de bloc, par exemple) ne s'affichent pas.
     assert!(t.read(&json!({"type":"stream_event","event":{"type":"content_block_stop","index":0}})).is_empty());
-    let whole = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Bonjour"}]},"parent_tool_use_id":null});
+    let whole =
+        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Bonjour"}]},"parent_tool_use_id":null});
     assert_eq!(events(&t.read(&whole)), ["store assistant", "end"]);
     // Que les blocs complets arrivent un par un ou tous à la fin, rien n'est répété.
     let thinking = json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Voyons."}},"parent_tool_use_id":null});
@@ -66,7 +67,8 @@ fn streamed_text_is_shown_once_and_stored() {
     // Le même texte redit ensuite sans flux est bien affiché.
     assert_eq!(events(&t.read(&block(json!({"type":"text","text":"Fait."})))), ["text Fait.", "store assistant", "end"]);
     // Sans flux (message d'un sous-agent, par exemple), le texte entier est affiché.
-    let sub = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Trouvé"}]},"parent_tool_use_id":"t9"});
+    let sub =
+        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Trouvé"}]},"parent_tool_use_id":"t9"});
     assert_eq!(events(&t.read(&sub)), ["[t9] text Trouvé", "store assistant", "[t9] end"]);
 }
 
@@ -109,7 +111,10 @@ fn a_permission_request_lands_where_the_tool_is() {
     let ask = json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/projet/a.txt","content":"ok"},"tool_use_id":"t1"}});
     match &t.read(&ask)[..] {
         [Step::Ask(a)] => {
-            assert_eq!((a.request_id.as_str(), a.tool.as_str(), a.title.as_str(), a.detail.as_str()), ("r1", "write_file", "Écrire a.txt", "ok"));
+            assert_eq!(
+                (a.request_id.as_str(), a.tool.as_str(), a.title.as_str(), a.detail.as_str()),
+                ("r1", "write_file", "Écrire a.txt", "ok")
+            );
             assert_eq!((a.parent.as_deref(), a.call.as_deref()), (Some("agent1"), Some("t1")));
             assert_eq!(a.input["file_path"], "/projet/a.txt");
         }

@@ -7,8 +7,8 @@
 use crate::agent::Ctx;
 use crate::room::desk::Seat;
 use crate::types::ExternalAgent;
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;

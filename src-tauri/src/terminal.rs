@@ -1,7 +1,7 @@
 //! Terminal intégré : un vrai pseudo-terminal (PTY) par onglet, affiché avec xterm.js.
 
-use anyhow::{anyhow, Result};
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use anyhow::{Result, anyhow};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -222,12 +222,7 @@ impl Terminals {
         let map = self.map.lock().unwrap();
         let t = map.get(id).ok_or_else(|| anyhow!("terminal fermé"))?;
         let master = t.master.lock().unwrap();
-        master.as_ref().ok_or_else(|| anyhow!("terminal fermé"))?.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        master.as_ref().ok_or_else(|| anyhow!("terminal fermé"))?.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         Ok(())
     }
 
@@ -341,7 +336,12 @@ mod tests {
         std::fs::write(dir.join("marqueur.txt"), "").unwrap();
         let program = Program {
             program: "sh".into(),
-            args: vec!["-c".into(), "ls; echo \"cle=${WILLY_TEST_KEY:-absente} gardee=$WILLY_TEST_KEPT arg=$1\"".into(), "sh".into(), "deux mots".into()],
+            args: vec![
+                "-c".into(),
+                "ls; echo \"cle=${WILLY_TEST_KEY:-absente} gardee=$WILLY_TEST_KEPT arg=$1\"".into(),
+                "sh".into(),
+                "deux mots".into(),
+            ],
             unset: vec!["WILLY_TEST_KEY".into()],
         };
         let terms = Terminals::default();

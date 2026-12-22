@@ -4,8 +4,8 @@
 use super::journal::{self, Entry};
 use crate::state::{AppState, Decision};
 use crate::{runner, tools as wtools, worktree};
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;

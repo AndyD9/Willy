@@ -128,7 +128,8 @@ async fn attach_pictures(ctx: &Ctx, msgs: &mut [Message]) {
     if wanted.is_empty() {
         return;
     }
-    let (data_dir, session, max) = (ctx.state.data_dir.clone(), ctx.session_id.clone(), crate::images::max_side(&ctx.settings.image_detail));
+    let (data_dir, session, max) =
+        (ctx.state.data_dir.clone(), ctx.session_id.clone(), crate::images::max_side(&ctx.settings.image_detail));
     let loaded = tokio::task::spawn_blocking(move || {
         let encode = |names: Vec<String>| names.iter().filter_map(|n| crate::images::encoded(&data_dir, &session, n, max)).collect();
         wanted.into_iter().map(|(i, names)| (i, encode(names))).collect::<Vec<(usize, Vec<crate::images::Encoded>)>>()
@@ -189,15 +190,9 @@ impl ToolsRun<'_> {
             }
             let group = &calls[i..j];
             for call in group {
-                ctx.emit(
-                    parent,
-                    AgentEvent::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone() },
-                );
+                ctx.emit(parent, AgentEvent::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone() });
             }
-            let counts: Vec<usize> = group
-                .iter()
-                .map(|call| watch.seen.get(&call_key(call)).map_or(0, |(_, times)| *times))
-                .collect();
+            let counts: Vec<usize> = group.iter().map(|call| watch.seen.get(&call_key(call)).map_or(0, |(_, times)| *times)).collect();
             watch.blocked += counts.iter().filter(|n| **n >= 2).count();
             let results = futures_util::future::join_all(group.iter().zip(counts.iter().copied()).enumerate().map(|(k, (call, n))| {
                 // Un slot par sous-agent, en évitant le slot 0 s'il est réservé.
@@ -269,8 +264,7 @@ pub(crate) async fn agent_loop(
 ) -> Result<LoopEnd> {
     // Un fournisseur refuse toute la requête si elle donne des outils à un modèle qui n'en veut pas.
     let specs = if ep.chat_only { &[] } else { specs };
-    let mut names: Vec<String> =
-        specs.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+    let mut names: Vec<String> = specs.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
     // Avec tool_search, les outils MCP ne sont pas dans la liste mais restent appelables.
     if !ep.chat_only {
         names.extend(mcp_tools(&ctx.state, &ctx.session_id).into_iter().map(|t| t.full_name));
@@ -396,12 +390,7 @@ pub(crate) async fn agent_loop(
             continue;
         }
 
-        let mut assistant = Message {
-            role: "assistant".into(),
-            content: content.clone(),
-            tool_calls: calls.clone(),
-            ..Default::default()
-        };
+        let mut assistant = Message { role: "assistant".into(), content: content.clone(), tool_calls: calls.clone(), ..Default::default() };
         assistant.db_id = Some(ctx.record(parent, &assistant, AgentEvent::AssistantEnd)?);
         history.push(assistant);
         if !content.trim().is_empty() {
@@ -424,12 +413,13 @@ pub(crate) async fn agent_loop(
         }
         watch.stale = if anything_new { 0 } else { watch.stale + 1 };
         if watch.stale == 2
-            && let Some(last) = history.last_mut() {
-                last.content.push_str(
-                    "\n\n[Willy] Tes dernières étapes n'ont rien appris de nouveau. Change d'approche, \
+            && let Some(last) = history.last_mut()
+        {
+            last.content.push_str(
+                "\n\n[Willy] Tes dernières étapes n'ont rien appris de nouveau. Change d'approche, \
                      ou réponds avec ce que tu sais déjà.",
-                );
-            }
+            );
+        }
     }
     bail!("limite de {max_steps} étapes atteinte, relance-moi pour continuer")
 }

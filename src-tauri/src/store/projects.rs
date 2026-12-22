@@ -40,16 +40,10 @@ impl Store {
     }
 
     pub fn add_project(&self, path: &str) -> Result<Project> {
-        let name = Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string());
+        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
         {
             let c = self.conn.lock().unwrap();
-            if let Some(id) = c
-                .query_row("SELECT id FROM projects WHERE path=?1", [path], |r| r.get::<_, String>(0))
-                .optional()?
-            {
+            if let Some(id) = c.query_row("SELECT id FROM projects WHERE path=?1", [path], |r| r.get::<_, String>(0)).optional()? {
                 // Le dossier d'une session sans dossier, ajouté à la main : elle y est rangée.
                 c.execute("UPDATE projects SET loose=NULL, name=?2 WHERE id=?1 AND loose IS NOT NULL", params![id, name])?;
                 drop(c);
@@ -99,7 +93,8 @@ impl Store {
     /// projet : un autre dépôt mis au même endroit la redemande.
     pub fn connector_trust(&self, project_id: &str) -> Result<Trust> {
         let c = self.conn.lock().unwrap();
-        let answer: Option<String> = c.query_row("SELECT connectors FROM projects WHERE id=?1", [project_id], |r| r.get(0)).optional()?.flatten();
+        let answer: Option<String> =
+            c.query_row("SELECT connectors FROM projects WHERE id=?1", [project_id], |r| r.get(0)).optional()?.flatten();
         Ok(match answer.as_deref() {
             Some("allowed") => Trust::Allowed,
             Some("refused") => Trust::Refused,

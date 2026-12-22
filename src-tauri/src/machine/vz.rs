@@ -84,7 +84,12 @@ define_class!(
 
     unsafe impl VZVirtioSocketListenerDelegate for Listener {
         #[unsafe(method(listener:shouldAcceptNewConnection:fromSocketDevice:))]
-        fn should_accept(&self, _listener: &VZVirtioSocketListener, connection: &VZVirtioSocketConnection, _device: &VZVirtioSocketDevice) -> bool {
+        fn should_accept(
+            &self,
+            _listener: &VZVirtioSocketListener,
+            connection: &VZVirtioSocketConnection,
+            _device: &VZVirtioSocketDevice,
+        ) -> bool {
             let fd = unsafe { libc::dup(connection.fileDescriptor()) };
             fd >= 0 && self.ivars().tx.send(unsafe { OwnedFd::from_raw_fd(fd) }).is_ok()
         }
@@ -100,8 +105,11 @@ fn nat() -> Retained<VZNetworkDeviceAttachment> {
 /// framework, dont des classes manquent sur les macOS plus anciens.
 pub fn supported() -> bool {
     use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
-    let recent = NSProcessInfo::processInfo()
-        .isOperatingSystemAtLeastVersion(NSOperatingSystemVersion { majorVersion: 14, minorVersion: 0, patchVersion: 0 });
+    let recent = NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion {
+        majorVersion: 14,
+        minorVersion: 0,
+        patchVersion: 0,
+    });
     cfg!(target_arch = "aarch64") && recent && unsafe { VZVirtualMachine::isSupported() }
 }
 
@@ -359,11 +367,7 @@ impl Vm {
                 reply(match (unsafe { conn.as_ref() }, unsafe { err.as_ref() }) {
                     (Some(conn), _) => {
                         let fd = unsafe { libc::dup(conn.fileDescriptor()) };
-                        if fd < 0 {
-                            Err(std::io::Error::last_os_error().into())
-                        } else {
-                            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-                        }
+                        if fd < 0 { Err(std::io::Error::last_os_error().into()) } else { Ok(unsafe { OwnedFd::from_raw_fd(fd) }) }
                     }
                     (None, Some(e)) => Err(ns_error(e)),
                     (None, None) => Err(anyhow!("connexion vsock refusée")),

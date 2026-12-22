@@ -1,6 +1,6 @@
 //! Connecteurs (serveurs MCP) d'un projet : état, relance, ajout, retrait, connexion OAuth.
 
-use super::{e, S};
+use super::{S, e};
 use crate::mcp;
 use crate::state::AppState;
 use serde::Serialize;
@@ -118,7 +118,9 @@ pub(crate) async fn mcp_remove(state: S<'_>, project_id: String, name: String) -
 #[tauri::command]
 pub(crate) async fn mcp_login(state: S<'_>, project_id: String, name: String) -> Result<McpOverview, String> {
     let root = project_root(&state, &project_id)?;
-    let open = |url: &str| tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| anyhow::anyhow!("impossible d'ouvrir le navigateur : {e}"));
+    let open = |url: &str| {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| anyhow::anyhow!("impossible d'ouvrir le navigateur : {e}"))
+    };
     state.mcp.login(&root, &name, open).await.map_err(e)?;
     state.mcp.tools_for(&home(&state, &project_id)?).await;
     mcp_overview(&state, &project_id).await
@@ -139,7 +141,13 @@ pub(crate) async fn mcp_logout(state: S<'_>, project_id: String, name: String) -
 
 /// Saisit sur ce poste un secret que la configuration du connecteur désigne (`${secret:id}`).
 #[tauri::command]
-pub(crate) async fn mcp_set_secret(state: S<'_>, project_id: String, name: String, id: String, value: String) -> Result<McpOverview, String> {
+pub(crate) async fn mcp_set_secret(
+    state: S<'_>,
+    project_id: String,
+    name: String,
+    id: String,
+    value: String,
+) -> Result<McpOverview, String> {
     let root = project_root(&state, &project_id)?;
     state.mcp.set_secret(&root, &name, &id, &value).await.map_err(e)?;
     state.mcp.tools_for(&home(&state, &project_id)?).await;

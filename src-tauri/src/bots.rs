@@ -6,7 +6,7 @@
 //! `session_bots`) ; qui répond à un message est décidé par `runner.rs`.
 
 use crate::types::{ExternalAgent, Role, Settings};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
@@ -294,7 +294,10 @@ mod tests {
         assert_eq!(seen.bot(LEZA).unwrap().cli_model(), Some("opus"));
         // Zabrico suivait l'agent principal : il en garde la réflexion, pas ce qui a été lu de son modèle.
         let Engine::Model(role) = &seen.bot(ZABRICO).unwrap().engine else { panic!() };
-        assert_eq!((role.server.as_str(), role.model.as_str(), role.thinking.as_str(), role.context_window), ("venice", "grand", "on", None));
+        assert_eq!(
+            (role.server.as_str(), role.model.as_str(), role.thinking.as_str(), role.context_window),
+            ("venice", "grand", "on", None)
+        );
         assert_eq!(seen.roles.main, s.roles.main, "l'agent principal ne change pas");
     }
 

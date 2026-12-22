@@ -67,10 +67,7 @@ impl Manager {
                 e.client = None;
                 e.tools.clear();
                 e.needs_auth = None;
-                e.error = Some(format!(
-                    "secret manquant sur ce poste : {}. Saisis-le dans Réglages → Connecteurs",
-                    first.label
-                ));
+                e.error = Some(format!("secret manquant sur ce poste : {}. Saisis-le dans Réglages → Connecteurs", first.label));
                 continue;
             }
             let changed = e.config != s.config;

@@ -1,6 +1,6 @@
 //! Le salon d'un projet et les sessions que les bots y proposent (voir `room.rs`).
 
-use super::{e, S};
+use super::{S, e};
 use crate::room;
 use crate::store::{Plan, Proposal};
 use crate::types::{Overseer, Session};

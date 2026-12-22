@@ -6,8 +6,8 @@
 use crate::agent::Ctx;
 use crate::mcp_http::Desk;
 use crate::state::AppState;
-use anyhow::{bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;

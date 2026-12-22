@@ -129,7 +129,8 @@ async fn confirmed(state: &AppState, conn: &Connection, key: &str, name: &str) -
 
 /// Le nom que le téléphone se donne, sur une ligne et sans caractère invisible.
 fn shown_name(raw: &str) -> String {
-    let plain: String = raw.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control() && !invisible(*c)).collect();
+    let plain: String =
+        raw.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control() && !invisible(*c)).collect();
     let name: String = plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX).collect();
     if name.is_empty() { "Téléphone".into() } else { name }
 }

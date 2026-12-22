@@ -32,9 +32,7 @@ pub fn status(store: &Store, project_id: &str) -> Result<Status> {
             chunks: q("SELECT COUNT(*) FROM doc_chunks WHERE project_id=?1")?,
             embedded: q("SELECT COUNT(*) FROM doc_chunks WHERE project_id=?1 AND embedding IS NOT NULL")?,
             errors: q("SELECT COUNT(*) FROM doc_files WHERE project_id=?1 AND error IS NOT NULL")?,
-            indexed_at: c
-                .query_row("SELECT indexed_at FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0))
-                .optional()?,
+            indexed_at: c.query_row("SELECT indexed_at FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0)).optional()?,
             sources: vec![],
             embed_error: None,
         })

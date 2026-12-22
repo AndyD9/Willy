@@ -18,12 +18,20 @@ pub enum Outcome {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
     TurnStart,
-    TextDelta { text: String },
-    ReasoningDelta { text: String },
+    TextDelta {
+        text: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
     /// Le texte streamé était en fait un appel d'outil : l'effacer.
     ClearText,
     AssistantEnd,
-    ToolCall { id: String, name: String, arguments: String },
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: String,
+    },
     ToolResult {
         id: String,
         content: String,
@@ -44,7 +52,10 @@ pub enum AgentEvent {
         /// téléphone demande Face ID pour tout le reste.
         ordinary: bool,
     },
-    PermissionResolved { request_id: String, allowed: bool },
+    PermissionResolved {
+        request_id: String,
+        allowed: bool,
+    },
     /// Un message vient d'être enregistré : de l'utilisateur, ou d'`origin` (superviseur, réveil).
     UserMessage {
         text: String,
@@ -60,32 +71,70 @@ pub enum AgentEvent {
         sent_id: Option<String>,
     },
     /// Le message qui partira à la fin du tour ; aucun s'il est parti ou annulé.
-    Queued { message: Option<Draft> },
+    Queued {
+        message: Option<Draft>,
+    },
     /// Un agent CLI (`by`) pilote la session ; `active` = false quand l'utilisateur a repris la main.
-    Supervision { by: String, active: bool },
-    Plan { items: Vec<TodoItem> },
-    Usage { usage: ContextUsage },
-    Stats { stats: Stats },
+    Supervision {
+        by: String,
+        active: bool,
+    },
+    Plan {
+        items: Vec<TodoItem>,
+    },
+    Usage {
+        usage: ContextUsage,
+    },
+    Stats {
+        stats: Stats,
+    },
     /// Ce que la session a consommé jusqu'ici, bot par bot.
-    Spent { spent: Vec<crate::store::Spent> },
+    Spent {
+        spent: Vec<crate::store::Spent>,
+    },
     /// llama.cpp : lecture du prompt en cours (tokens lus sur le total, dont repris du cache).
-    PromptProgress { processed: u64, total: u64, cache: u64 },
+    PromptProgress {
+        processed: u64,
+        total: u64,
+        cache: u64,
+    },
     /// Titre de session proposé par le modèle des titres.
-    Title { title: String },
+    Title {
+        title: String,
+    },
     Compacting,
-    Compacted { summary: String, covered: usize },
-    Error { message: String },
+    Compacted {
+        summary: String,
+        covered: usize,
+    },
+    Error {
+        message: String,
+    },
     /// Information non bloquante (gestion du contexte, etc.).
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     /// Une session proposée dans ce salon, nouvelle ou qui a changé.
-    Proposal { proposal: Box<crate::store::Proposal> },
+    Proposal {
+        proposal: Box<crate::store::Proposal>,
+    },
     /// Des nouvelles, enregistrées dans le salon, de la session lancée par cette proposition.
-    Report { proposal: String, text: String },
+    Report {
+        proposal: String,
+        text: String,
+    },
     /// Plusieurs bots répondent : ceux qui parleront après celui-ci, et les réponses qu'ils se sont
     /// demandées entre eux (`used`) sur ce qui leur est permis (`max`).
-    Round { queue: Vec<String>, used: u32, max: u32 },
+    Round {
+        queue: Vec<String>,
+        used: u32,
+        max: u32,
+    },
     /// `next` : un autre tour suit aussitôt (message en attente, bot suivant).
-    TurnEnd { outcome: Outcome, next: bool },
+    TurnEnd {
+        outcome: Outcome,
+        next: bool,
+    },
 }
 
 /// Occupation du contexte de l'agent principal, par catégorie (en tokens).

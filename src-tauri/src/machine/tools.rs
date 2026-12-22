@@ -168,7 +168,9 @@ pub fn specs() -> Vec<Value> {
 /// action suivante.
 pub fn handback_text(note: &str) -> String {
     let said = if note.is_empty() { String::new() } else { format!(" Il dit : « {note} ».") };
-    format!("[L'utilisateur avait pris la main sur ta machine ; il te l'a rendue.{said} L'écran a pu changer : regarde-le avant d'y agir.]\n\n")
+    format!(
+        "[L'utilisateur avait pris la main sur ta machine ; il te l'a rendue.{said} L'écran a pu changer : regarde-le avant d'y agir.]\n\n"
+    )
 }
 
 /// Entre apostrophes pour bash.
@@ -262,7 +264,9 @@ mod run {
                 let bytes = g.read(p).await.map_err(|e| anyhow!("impossible de lire {p} : {e:#}"))?;
                 if let Some(mime) = crate::images::mime_of(std::path::Path::new(p)) {
                     if !sees_images {
-                        bail!("{p} est une image et tu ne lis pas les images : décris ce que tu en sais, ou demande à l'utilisateur de regarder");
+                        bail!(
+                            "{p} est une image et tu ne lis pas les images : décris ce que tu en sais, ou demande à l'utilisateur de regarder"
+                        );
                     }
                     return Ok(Output { text: format!("{p}\n[image {mime}]"), image: Some((mime, bytes)) });
                 }
@@ -290,10 +294,8 @@ mod run {
                 if entries.is_empty() {
                     return Ok("(dossier vide)".to_string().into());
                 }
-                let lines: Vec<String> = entries
-                    .iter()
-                    .map(|e| if e.dir { format!("{}/", e.name) } else { format!("{} ({} o)", e.name, e.size) })
-                    .collect();
+                let lines: Vec<String> =
+                    entries.iter().map(|e| if e.dir { format!("{}/", e.name) } else { format!("{} ({} o)", e.name, e.size) }).collect();
                 lines.join("\n").into()
             }
             "find_files" => {
@@ -360,7 +362,8 @@ mod tests {
         // Les outils de fichiers et bash gardent les arguments de Code.
         let code = crate::tools::specs(false);
         for name in ["bash", "read_file", "write_file", "edit_file", "list_dir", "find_files", "grep"] {
-            let of = |list: &[Value]| list.iter().find(|s| s["function"]["name"] == name).unwrap()["function"]["parameters"]["required"].clone();
+            let of =
+                |list: &[Value]| list.iter().find(|s| s["function"]["name"] == name).unwrap()["function"]["parameters"]["required"].clone();
             assert_eq!(of(&specs()), of(&code), "{name}");
         }
     }

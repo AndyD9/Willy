@@ -1,6 +1,6 @@
 //! Index des documents d'un projet : sources, indexation en arrière-plan, recherche.
 
-use super::{e, S};
+use super::{S, e};
 use crate::index;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
@@ -40,10 +40,7 @@ pub(crate) fn index_project(app: AppHandle, state: S, project_id: String) -> Res
         let r = index::sync(&st.store, &st.http, &settings, &project_id, &PathBuf::from(&project.path), &progress).await;
         drop(running);
         if let Err(err) = r {
-            let _ = app.emit(
-                "index",
-                index::Progress { project_id, phase: format!("error:{err:#}"), done: 0, total: 0, current: None },
-            );
+            let _ = app.emit("index", index::Progress { project_id, phase: format!("error:{err:#}"), done: 0, total: 0, current: None });
         }
     });
     Ok(())

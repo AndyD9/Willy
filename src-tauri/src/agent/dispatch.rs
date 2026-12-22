@@ -303,8 +303,7 @@ async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Re
 }
 
 fn write_plan(ctx: &Ctx, policy: PlanPolicy, args: &Value) -> Result<ToolOutput> {
-    let items: Vec<TodoItem> =
-        serde_json::from_value(args["todos"].clone()).map_err(|e| anyhow!("liste de tâches invalide : {e}"))?;
+    let items: Vec<TodoItem> = serde_json::from_value(args["todos"].clone()).map_err(|e| anyhow!("liste de tâches invalide : {e}"))?;
     ctx.state.store.set_plan(&ctx.session_id, &items)?;
     ctx.emit(None, AgentEvent::Plan { items: items.clone() });
     let n = items.len();
@@ -323,8 +322,7 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
             let project_id = ctx.state.store.session(&ctx.session_id)?.project_id;
             let search = async {
                 let failed = ensure_index(ctx, &project_id).await?;
-                let hits =
-                    crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit).await?;
+                let hits = crate::index::search(&ctx.state.store, &ctx.state.http, &ctx.settings, &project_id, query, limit).await?;
                 let text = crate::index::format_hits(&hits);
                 Ok(match failed {
                     Some(why) => format!("{text}\n\n(recherche par mots seulement, le modèle d'embeddings ne répond pas : {why})"),
@@ -366,12 +364,14 @@ async fn run_parsed(ctx: &Ctx, parent: Option<&str>, call: &ToolCall, args: Valu
         name => {
             let target = args["path"].as_str().map(|p| tools::resolve(&ctx.root, p));
             if let (Some(path), "edit_file" | "write_file") = (&target, name)
-                && path.is_file() && !is_known_file(ctx, path) {
-                    bail!(
-                        "{} existe déjà et tu ne l'as pas lu dans cette session : lis-le avec read_file avant de le modifier",
-                        args["path"].as_str().unwrap_or_default()
-                    );
-                }
+                && path.is_file()
+                && !is_known_file(ctx, path)
+            {
+                bail!(
+                    "{} existe déjà et tu ne l'as pas lu dans cette session : lis-le avec read_file avant de le modifier",
+                    args["path"].as_str().unwrap_or_default()
+                );
+            }
             let written = target.as_deref().filter(|_| tools::access(name) == Access::Edit);
             let guard = written.and_then(|path| tools::guarded(&ctx.root, path));
             if guard.is_some() && !acts_alone(ctx) || needs_permission(ctx, name) {
@@ -446,8 +446,7 @@ pub(super) fn needs_permission(ctx: &Ctx, name: &str) -> bool {
 /// Mode d'autorisation de la session (ou celui des réglages). Relu à chaque fois :
 /// l'utilisateur peut le changer pendant un tour.
 pub(crate) fn permission_mode(ctx: &Ctx) -> String {
-    ctx
-        .state
+    ctx.state
         .store
         .session(&ctx.session_id)
         .ok()

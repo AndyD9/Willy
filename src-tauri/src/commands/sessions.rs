@@ -1,6 +1,6 @@
 //! Sessions : création (isolée ou non), suppression, modifications, contenu affiché.
 
-use super::{apart, e, S};
+use super::{S, apart, e};
 use crate::state::AppState;
 use crate::terminal::Terminals;
 use crate::types::*;
@@ -18,12 +18,7 @@ pub(crate) fn list_sessions(state: S, project_id: String) -> Result<Vec<Session>
 /// `isolated` : la session travaille dans son propre worktree git, sur sa propre branche.
 /// `bot` : elle est menée par ce bot au lieu du bot par défaut.
 #[tauri::command]
-pub(crate) async fn create_session(
-    state: S<'_>,
-    project_id: String,
-    isolated: bool,
-    bot: Option<String>,
-) -> Result<Session, String> {
+pub(crate) async fn create_session(state: S<'_>, project_id: String, isolated: bool, bot: Option<String>) -> Result<Session, String> {
     let Some(bot) = bot else {
         return crate::runner::create_session(&state, &project_id, isolated).await.map_err(e);
     };
@@ -55,12 +50,7 @@ fn led_by(state: &S, session: &Session, bot: &str) -> Result<Session, String> {
 
 /// Lance la même demande chez plusieurs bots, une session isolée par bot : voir `batch.rs`.
 #[tauri::command]
-pub(crate) async fn launch_batch(
-    state: S<'_>,
-    project_id: String,
-    bots: Vec<String>,
-    message: Draft,
-) -> Result<Vec<Session>, String> {
+pub(crate) async fn launch_batch(state: S<'_>, project_id: String, bots: Vec<String>, message: Draft) -> Result<Vec<Session>, String> {
     crate::batch::launch(&state, &project_id, bots, message).await.map_err(e)
 }
 
@@ -71,11 +61,7 @@ pub(crate) async fn keep_session(state: S<'_>, id: String) -> Result<crate::batc
 }
 
 #[tauri::command]
-pub(crate) async fn delete_session(
-    state: S<'_>,
-    terms: State<'_, Terminals>,
-    id: String,
-) -> Result<(), String> {
+pub(crate) async fn delete_session(state: S<'_>, terms: State<'_, Terminals>, id: String) -> Result<(), String> {
     halt(&state, &terms, &id)?;
     let session = state.store.session(&id).map_err(e)?;
     if let Some(wt) = session.worktree.clone() {
@@ -198,10 +184,7 @@ pub(crate) struct SessionData {
 
 #[tauri::command]
 pub(crate) async fn get_session_data(state: S<'_>, id: String) -> Result<SessionData, String> {
-    apart(&state, move |state| {
-        session_data(state, &id).map_err(e)
-    })
-    .await
+    apart(&state, move |state| session_data(state, &id).map_err(e)).await
 }
 
 /// Tout ce qu'il faut pour afficher une session, même en plein tour.
@@ -252,19 +235,14 @@ pub(crate) fn instructions_state(state: S, session_id: String) -> Result<agent::
 /// Sessions dont un message contient tous les mots cherchés (⌘K).
 #[tauri::command]
 pub(crate) async fn search_messages(state: S<'_>, query: String) -> Result<Vec<crate::store::MessageHit>, String> {
-    apart(&state, move |state| {
-        state.store.search_messages(&query, 20).map_err(e)
-    })
-    .await
+    apart(&state, move |state| state.store.search_messages(&query, 20).map_err(e)).await
 }
 
 /// Chemins du dossier de la session qui correspondent à la saisie (pièces jointes).
 #[tauri::command]
 pub(crate) async fn search_files(state: S<'_>, session_id: String, query: String) -> Result<Vec<String>, String> {
     let root = state.store.session_root(&session_id).map_err(e)?;
-    tauri::async_runtime::spawn_blocking(move || tools::search_paths(&root, &query))
-        .await
-        .map_err(e)
+    tauri::async_runtime::spawn_blocking(move || tools::search_paths(&root, &query)).await.map_err(e)
 }
 
 #[cfg(test)]
@@ -277,10 +255,13 @@ mod tests {
     /// s'ajoute à ce qu'il a lu.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_read_during_a_turn_is_complete() {
-        let mock = MockLlm::start(|_req, n| {
-            if n == 0 { Reply::call("bash", serde_json::json!({"command": "echo bonjour"})) } else { Reply::text("Fait.") }
-        })
-        .await;
+        let mock =
+            MockLlm::start(
+                |_req, n| {
+                    if n == 0 { Reply::call("bash", serde_json::json!({"command": "echo bonjour"})) } else { Reply::text("Fait.") }
+                },
+            )
+            .await;
         let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
@@ -348,7 +329,8 @@ mod tests {
             });
             while !writer.is_finished() {
                 let data = session_data(&state, &id).unwrap();
-                let live = data.live.iter().filter_map(|e| if let AgentEvent::TextDelta { text } = &e.event { Some(text.clone()) } else { None });
+                let live =
+                    data.live.iter().filter_map(|e| if let AgentEvent::TextDelta { text } = &e.event { Some(text.clone()) } else { None });
                 let seen: Vec<String> = data.messages.into_iter().map(|m| m.message.content).chain(live).collect();
                 assert_eq!(seen, (0..seen.len()).map(|n| n.to_string()).collect::<Vec<_>>());
             }

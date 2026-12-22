@@ -29,7 +29,11 @@ pub struct Host {
 
 impl Host {
     pub fn detect() -> Host {
-        Host { keyboard: keyboard(&mac_layout().unwrap_or_default()), locale: locale(&mac_locale().unwrap_or_default()), timezone: timezone() }
+        Host {
+            keyboard: keyboard(&mac_layout().unwrap_or_default()),
+            locale: locale(&mac_locale().unwrap_or_default()),
+            timezone: timezone(),
+        }
     }
 }
 

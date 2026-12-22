@@ -523,7 +523,14 @@ mod tests {
             let mut last = String::new();
             loop {
                 let s = state.machine.status(dir);
-                let line = format!("{} {:?} {:?} prête={} installée={}", s.state, s.step, s.progress.map(|(d, t)| d * 100 / t.max(1)), s.ready, s.installed);
+                let line = format!(
+                    "{} {:?} {:?} prête={} installée={}",
+                    s.state,
+                    s.step,
+                    s.progress.map(|(d, t)| d * 100 / t.max(1)),
+                    s.ready,
+                    s.installed
+                );
                 if line != last {
                     eprintln!("[{what}] {line}");
                     last = line;

@@ -11,7 +11,7 @@
 //! ont le dossier sous la main pour le détail. Pas de résumé à attendre, et la bascule marche même
 //! quand le serveur du modèle local est arrêté.
 
-use crate::types::{Message, Settings, REPORT_TAG};
+use crate::types::{Message, REPORT_TAG, Settings};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
@@ -184,7 +184,14 @@ pub fn view(settings: &Settings, bot: &str, history: Vec<Message>) -> Vec<Messag
 }
 
 /// Ajoute à `out` la suite `run` : telle quelle si l'utilisateur y est seul, sinon en un message.
-fn close(out: &mut Vec<Message>, run: &mut Vec<Message>, other: &impl Fn(&Message) -> bool, settings: &Settings, bot: &str, failed: &HashSet<&str>) {
+fn close(
+    out: &mut Vec<Message>,
+    run: &mut Vec<Message>,
+    other: &impl Fn(&Message) -> bool,
+    settings: &Settings,
+    bot: &str,
+    failed: &HashSet<&str>,
+) {
     if !run.iter().any(other) {
         out.append(run);
         return;
@@ -213,7 +220,8 @@ fn close(out: &mut Vec<Message>, run: &mut Vec<Message>, other: &impl Fn(&Messag
         }
     }
     let files = account.files_note();
-    merged.content = std::iter::once(OTHERS_SPOKE.to_string()).chain(account.entries).chain(files).chain(words).collect::<Vec<_>>().join("\n");
+    merged.content =
+        std::iter::once(OTHERS_SPOKE.to_string()).chain(account.entries).chain(files).chain(words).collect::<Vec<_>>().join("\n");
     out.push(merged);
 }
 
@@ -367,8 +375,14 @@ mod tests {
         history.push(by("leza", said("De rien.")));
         let next = view(&settings, "zabrico", history.clone());
         assert_eq!(next[1].content, seen[1].content);
-        assert!(next[3].content.ends_with("It is your turn: the user asked you too. You have read the answers given before yours: \
-            add what is missing or wrong, without repeating them."), "{}", next[3].content);
+        assert!(
+            next[3].content.ends_with(
+                "It is your turn: the user asked you too. You have read the answers given before yours: \
+            add what is missing or wrong, without repeating them."
+            ),
+            "{}",
+            next[3].content
+        );
         history.push(by("leza", said("@Zabrico, un dernier avis ?")));
         let called = view(&settings, "zabrico", history.clone());
         assert!(called[3].content.ends_with("It is your turn: Léza called you in its last answer. Reply to it."), "{}", called[3].content);

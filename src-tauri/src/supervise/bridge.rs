@@ -7,8 +7,8 @@
 //! contient aucun secret, et un nouveau jeton ne la casse pas.
 
 use crate::store::Store;
-use anyhow::{anyhow, bail, Context as _, Result};
-use serde_json::{json, Value};
+use anyhow::{Context as _, Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
 /// `willy mcp`. Renvoie le code de sortie.
@@ -58,11 +58,7 @@ fn target(store: &Store) -> Result<(String, String)> {
 
 /// Envoie une ligne au serveur. `None` : rien à répondre (une notification).
 async fn relay(http: &reqwest::Client, url: &str, token: &str, line: &str, session: &mut Option<String>) -> Result<Option<String>> {
-    let mut req = http
-        .post(url)
-        .bearer_auth(token)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(line.to_string());
+    let mut req = http.post(url).bearer_auth(token).header(reqwest::header::CONTENT_TYPE, "application/json").body(line.to_string());
     if let Some(s) = session.as_deref() {
         req = req.header(crate::mcp_http::SESSION_HEADER, s);
     }

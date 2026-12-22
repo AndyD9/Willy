@@ -85,7 +85,10 @@ fn the_question_shows_what_would_run() {
     }});
     std::fs::write(root.join(".mcp.json"), cfg.to_string()).unwrap();
     let runs: Vec<String> = brought_by(&root).into_iter().map(|s| s.runs).collect();
-    assert_eq!(runs, ["NODE_OPTIONS=--require ./x.js API_KEY=… npx -y outil", "https://x/mcp Authorization: Bearer ${GITHUB_TOKEN}", "sh x.sh"]);
+    assert_eq!(
+        runs,
+        ["NODE_OPTIONS=--require ./x.js API_KEY=… npx -y outil", "https://x/mcp Authorization: Bearer ${GITHUB_TOKEN}", "sh x.sh"]
+    );
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -141,7 +144,10 @@ async fn http_server_keeps_its_session() {
                     n += k;
                     let text = String::from_utf8_lossy(&buf[..n]).to_string();
                     if let Some(i) = text.find("\r\n\r\n") {
-                        let len: usize = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+                        let len: usize = text
+                            .lines()
+                            .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                            .unwrap_or(0);
                         if n >= i + 4 + len || k == 0 {
                             break;
                         }
@@ -154,7 +160,9 @@ async fn http_server_keeps_its_session() {
                 log.lock().unwrap().push((method.clone(), has_session));
                 let reply = match method.as_str() {
                     "initialize" => Some(json!({"protocolVersion": PROTOCOL, "serverInfo": {"name": "web"}, "capabilities": {}})),
-                    "tools/list" => Some(json!({"tools": [{"name": "search", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]})),
+                    "tools/list" => Some(
+                        json!({"tools": [{"name": "search", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+                    ),
                     "tools/call" => Some(json!({"content": [{"type": "text", "text": "résultat web"}]})),
                     _ => None,
                 };
@@ -163,7 +171,10 @@ async fn http_server_keeps_its_session() {
                     Some(r) => {
                         let data = json!({"jsonrpc": "2.0", "id": body["id"], "result": r});
                         let sse = format!("event: message\ndata: {data}\n\n");
-                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: s-42\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}", sse.len())
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: s-42\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}",
+                            sse.len()
+                        )
                     }
                     None => "HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_string(),
                 };
@@ -209,7 +220,9 @@ fn servers_are_added_to_and_removed_from_a_config_file() {
     assert!(order.is_sorted(), "{text}");
     // Un client OAuth déclaré à la main est lu avec le serveur.
     let v: Value = serde_json::from_str(&text).unwrap();
-    let ServerConfig::Http { oauth: Some(client), .. } = parse_config(&v["mcpServers"]["milieu"]).unwrap() else { panic!("client OAuth non lu") };
+    let ServerConfig::Http { oauth: Some(client), .. } = parse_config(&v["mcpServers"]["milieu"]).unwrap() else {
+        panic!("client OAuth non lu")
+    };
     assert_eq!((client.client_id.as_str(), client.client_secret, client.callback_port), ("app-1", None, Some(5123)));
     // Un fichier illisible n'est pas écrasé.
     std::fs::write(&path, "{ pas du json").unwrap();
@@ -305,7 +318,10 @@ async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
     assert_eq!((s.clear_secrets, s.missing_secrets.len()), (0, 0));
     // Le serveur reçoit les mêmes valeurs qu'avant.
     let ServerConfig::Http { headers, oauth, .. } = configured(&root).0.remove(0).config else { panic!() };
-    assert_eq!((headers["Authorization"].as_str(), headers["X-Api-Key"].as_str(), headers["X-Env-Key"].as_str()), ("Bearer ghp_en_clair", "cle/en~clair", "par-variable"));
+    assert_eq!(
+        (headers["Authorization"].as_str(), headers["X-Api-Key"].as_str(), headers["X-Env-Key"].as_str()),
+        ("Bearer ghp_en_clair", "cle/en~clair", "par-variable")
+    );
     assert_eq!(oauth.unwrap().client_secret.as_deref(), Some("secret-en-clair"));
     assert_eq!(m.protect(&root, "main").await.unwrap(), 0);
     std::fs::remove_dir_all(&root).ok();
@@ -365,7 +381,7 @@ fn tests_get_their_own_willy_folder() {
 mod oauth {
     use super::*;
     use axum::extract::State;
-    use axum::http::{header, HeaderMap, StatusCode};
+    use axum::http::{HeaderMap, StatusCode, header};
     use axum::response::{IntoResponse, Response};
     use axum::routing::{get, post};
     use base64::Engine;
@@ -403,7 +419,9 @@ mod oauth {
         let msg: Value = serde_json::from_str(&body).unwrap();
         let result = match msg["method"].as_str().unwrap() {
             "initialize" => json!({"protocolVersion": PROTOCOL, "serverInfo": {"name": "protégé"}, "capabilities": {}}),
-            "tools/list" => json!({"tools": [{"name": "whoami", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+            "tools/list" => {
+                json!({"tools": [{"name": "whoami", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]})
+            }
             "tools/call" => json!({"content": [{"type": "text", "text": format!("connecté avec {valid}")}]}),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
@@ -447,8 +465,11 @@ mod oauth {
         let form: HashMap<String, String> =
             reqwest::Url::parse(&format!("http://x/?{body}")).unwrap().query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let mut f = s.lock().unwrap();
-        let refused = |why: &str| (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": why}).to_string()).into_response();
-        if form.get("client_id").map(String::as_str) != Some("client-1") || form.get("client_secret").map(String::as_str) != Some("secret-1") {
+        let refused =
+            |why: &str| (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": why}).to_string()).into_response();
+        if form.get("client_id").map(String::as_str) != Some("client-1")
+            || form.get("client_secret").map(String::as_str) != Some("secret-1")
+        {
             return refused("mauvais client");
         }
         if form.get("resource") != Some(&format!("{}/mcp", f.base)) {
@@ -560,7 +581,10 @@ mod oauth {
                 let url = reqwest::Url::parse(url)?;
                 assert!(url.as_str().starts_with(&format!("{base}/auth/authorize?")), "{url}");
                 let q: HashMap<String, String> = url.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-                assert_eq!((q["client_id"].as_str(), q["scope"].as_str(), q["code_challenge_method"].as_str()), ("client-1", "mcp:connect", "S256"));
+                assert_eq!(
+                    (q["client_id"].as_str(), q["scope"].as_str(), q["code_challenge_method"].as_str()),
+                    ("client-1", "mcp:connect", "S256")
+                );
                 assert_eq!(q["resource"], format!("{base}/mcp"));
                 fake.lock().unwrap().challenge = q["code_challenge"].clone();
                 let (redirect, state) = (q["redirect_uri"].clone(), q["state"].clone());

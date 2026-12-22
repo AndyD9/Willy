@@ -67,7 +67,16 @@ mod tests {
         for ordinary in ["src/a.rs", "neuf/dossier/b.rs", ".github/workflows/ci.yml", ".gitignore", "mcp.json"] {
             assert_eq!(why(ordinary), None, "{ordinary}");
         }
-        for runs in [".git/config", ".GIT/hooks/pre-commit", "sous/.git/config", ".mcp.json", ".MCP.json", ".claude/settings.json", ".willy/skills/x/SKILL.md", ".husky/pre-commit"] {
+        for runs in [
+            ".git/config",
+            ".GIT/hooks/pre-commit",
+            "sous/.git/config",
+            ".mcp.json",
+            ".MCP.json",
+            ".claude/settings.json",
+            ".willy/skills/x/SKILL.md",
+            ".husky/pre-commit",
+        ] {
             assert_eq!(why(runs), Some("peut lancer des commandes"), "{runs}");
         }
         assert_eq!(why("../ailleurs"), Some("hors du projet"));
