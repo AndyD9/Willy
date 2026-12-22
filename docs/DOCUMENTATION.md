@@ -587,6 +587,8 @@ src-tauri/src/           Cœur en Rust
                          mode, titre, plan) · store/messages.rs (historique, retour en arrière, recherche)
                          · store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
                          · store/loose.rs (sessions sans dossier : un projet caché et son dossier dans ~/Willy/Sessions)
+  types.rs               Types partagés avec l'interface : types/settings.rs (réglages, serveurs, rôles) · message.rs
+                         · session.rs (projet, session, plan) · event.rs (événements d'un tour)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
