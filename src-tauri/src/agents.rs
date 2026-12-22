@@ -859,6 +859,19 @@ mod tests {
         assert_eq!(t.output(b"\x07", t0), Some(Status::Waiting), "un vrai BEL, hors séquence");
     }
 
+    /// Où que tombe la coupure entre deux lectures, même au milieu d'une séquence ou d'un caractère, le
+    /// BEL du titre n'est pas une sonnerie et le dernier en est une.
+    #[test]
+    fn a_bell_is_heard_however_the_output_is_cut() {
+        let t0 = Instant::now();
+        let output = "\x1b]0;tâche\x07\x1b[1mje travaille…\x1b]8;;lien\x1b\\\x07".as_bytes();
+        for size in 1..=output.len() {
+            let mut t = Tracker::new(t0);
+            let seen: Vec<Status> = output.chunks(size).filter_map(|part| t.output(part, t0)).collect();
+            assert_eq!(seen, [Status::Waiting], "lu par {size} octets");
+        }
+    }
+
     #[test]
     fn typing_does_not_count_as_work() {
         let t0 = Instant::now();
