@@ -594,8 +594,9 @@ src-tauri/src/           Cœur en Rust
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
-  machine.rs             La machine de l'Assistant : préparation, démarrage, arrêt, état ; machine/vz.rs
-                         (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
+  machine.rs             La machine de l'Assistant : état, dossiers donnés, qui a la main ; machine/prepare.rs
+                         (préparation, suppression) · power.rs (démarrage, arrêt, pause, instantané)
+                         · paths.rs (ses fichiers sur le Mac) · vz.rs (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
                          (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
                          · tools.rs (outils de l'Assistant, qui agissent dans la machine)
