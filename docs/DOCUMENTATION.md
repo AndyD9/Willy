@@ -582,8 +582,10 @@ src-tauri/src/           Cœur en Rust
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
-  store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
-                         store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
+  store.rs               SQLite : ouverture de la base, migrations, réglages
+                         store/projects.rs (projets, et celui, caché, de l'Assistant) · store/sessions.rs (sessions,
+                         mode, titre, plan) · store/messages.rs (historique, retour en arrière, recherche)
+                         · store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
                          · store/loose.rs (sessions sans dossier : un projet caché et son dossier dans ~/Willy/Sessions)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
