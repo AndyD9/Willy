@@ -163,7 +163,7 @@ pub async fn call(state: &Arc<AppState>, client: &str, name: &str, args: &Value)
         "willy_send" => {
             let id = claim(state, client, args)?;
             let message = str_arg(args, "message")?;
-            runner::model_lead(state, &id, &state.store.settings()?)?;
+            runner::model_lead(state, &id, &state.store.session_settings(&id)?)?;
             if runner::supervisor_message(state, &id, message.to_string())? {
                 Ok("Sent: the model started a new turn. Follow it with willy_wait.".into())
             } else {

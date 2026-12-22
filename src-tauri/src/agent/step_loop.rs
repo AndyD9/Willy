@@ -38,8 +38,8 @@ pub(super) fn loop_messages(kind: &llm::Looped) -> (String, String) {
 /// au modèle, qu'il soit en train de lire, d'écrire ou de tester : le message que l'utilisateur a
 /// envoyé entre-temps, puis ceux du superviseur. Le modèle en tient compte sans attendre la fin du
 /// tour. Un message qui cite un autre bot, ou écrit dans un salon, attend la fin du tour : il ne
-/// s'adresse pas qu'au bot en train de parler. Renvoie true si l'utilisateur a écrit.
-async fn take_waiting(ctx: &Ctx, history: &mut Vec<Message>) -> Result<bool> {
+/// s'adresse pas qu'au bot en train de parler. Renvoie ce que l'utilisateur a écrit.
+async fn take_waiting(ctx: &Ctx, history: &mut Vec<Message>) -> Result<Option<String>> {
     let session = ctx.state.store.session(&ctx.session_id)?;
     let bots = rounds::present(&ctx.settings, &session);
     let queued = ctx.state.session(&ctx.session_id, |s| {
@@ -66,19 +66,18 @@ async fn take_waiting(ctx: &Ctx, history: &mut Vec<Message>) -> Result<bool> {
             history.push(msg);
         }
     }
-    Ok(queued.is_some())
+    Ok(queued.map(|d| d.text))
 }
 
-/// La demande du tour, avec ce que l'utilisateur a ajouté en route : c'est ce que le plan doit
-/// accomplir et ce que la vérification sur preuves contrôle. Les messages lus pendant le tour
-/// portent `SENT_DURING_TURN`, qui n'est jamais enregistré : ils ne viennent que de ce tour.
-pub(super) fn request_of_turn(text: &str, history: &[Message]) -> String {
-    let added = history.iter().filter_map(|m| m.content.strip_suffix(SENT_DURING_TURN)).filter(|t| !t.trim().is_empty());
+/// La demande du tour, avec ce que l'utilisateur a ajouté en route (`LoopEnd::added`) : c'est ce que
+/// le plan doit accomplir et ce que la vérification sur preuves contrôle.
+pub(crate) fn request_of_turn(text: &str, added: &[String]) -> String {
+    let added = added.iter().map(String::as_str).filter(|t| !t.trim().is_empty());
     std::iter::once(text).chain(added).collect::<Vec<_>>().join("\n\n")
 }
 
 /// Ajouté (sans être enregistré) au message que l'utilisateur a envoyé pendant le tour.
-pub(super) const SENT_DURING_TURN: &str = "\n\n[Willy] The user sent this while you were working. Take it into account \
+const SENT_DURING_TURN: &str = "\n\n[Willy] The user sent this while you were working. Take it into account \
     in what you are doing now: it may correct, narrow or add to the task.";
 
 /// Clé d'un appel d'outil, pour repérer les répétitions à l'identique.
@@ -111,11 +110,13 @@ fn result_hash(ctx: &Ctx, text: &str, images: &[String]) -> u64 {
 pub(crate) struct LoopEnd {
     pub text: String,
     pub handoff: Option<Vec<TodoItem>>,
+    /// Ce que l'utilisateur a écrit pendant la boucle et que le modèle a lu en route.
+    pub added: Vec<String>,
 }
 
 impl LoopEnd {
-    fn answer(text: String) -> Self {
-        LoopEnd { text, handoff: None }
+    fn answer(text: String, added: Vec<String>) -> Self {
+        LoopEnd { text, handoff: None, added }
     }
 }
 
@@ -139,6 +140,124 @@ async fn attach_pictures(ctx: &Ctx, msgs: &mut [Message]) {
     }
 }
 
+/// Ce que les outils ont donné depuis le début de la boucle : de quoi voir que le modèle tourne en rond.
+#[derive(Default)]
+struct Watch {
+    /// Par appel : son dernier résultat, et combien de fois de suite il l'a donné.
+    seen: HashMap<String, (u64, usize)>,
+    /// Appels refusés parce que répétés à l'identique.
+    blocked: usize,
+    /// Étapes d'affilée dont les résultats n'apportent rien de neuf.
+    stale: usize,
+    outputs: HashSet<u64>,
+    /// Lectures par fichier.
+    reads: HashMap<String, usize>,
+}
+
+/// Les appels d'outils d'une boucle d'agent.
+struct ToolsRun<'a> {
+    ctx: &'a Ctx,
+    parent: Option<&'a str>,
+    policy: PlanPolicy,
+    /// Le modèle lit les images.
+    vision: bool,
+    /// Voir `sub_slots`.
+    slots: (bool, u32, usize),
+}
+
+impl ToolsRun<'_> {
+    /// Fait les appels d'une étape et range leurs résultats dans l'historique ; les appels `task`
+    /// consécutifs tournent en parallèle, dans la limite des slots du serveur. Renvoie le plan confié à
+    /// l'orchestrateur, s'il y en a un, et si l'étape a appris quelque chose.
+    async fn run(
+        &self,
+        calls: &[ToolCall],
+        history: &mut Vec<Message>,
+        budget: &Budget,
+        watch: &mut Watch,
+    ) -> Result<(Option<Vec<TodoItem>>, bool)> {
+        let ToolsRun { ctx, parent, policy, slots: (pinned, free_slots, parallel), .. } = *self;
+        let mut anything_new = false;
+        let mut handoff = None;
+        let mut i = 0;
+        while i < calls.len() {
+            let mut j = i + 1;
+            if calls[i].name == "task" {
+                while j < calls.len() && calls[j].name == "task" && j - i < parallel {
+                    j += 1;
+                }
+            }
+            let group = &calls[i..j];
+            for call in group {
+                ctx.emit(
+                    parent,
+                    AgentEvent::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone() },
+                );
+            }
+            let counts: Vec<usize> = group
+                .iter()
+                .map(|call| watch.seen.get(&call_key(call)).map_or(0, |(_, times)| *times))
+                .collect();
+            watch.blocked += counts.iter().filter(|n| **n >= 2).count();
+            let results = futures_util::future::join_all(group.iter().zip(counts.iter().copied()).enumerate().map(|(k, (call, n))| {
+                // Un slot par sous-agent, en évitant le slot 0 s'il est réservé.
+                let sub_slot = pinned.then(|| 1 + (k as u32) % free_slots);
+                async move {
+                    if n >= 2 {
+                        // Les petits modèles tournent parfois en rond : on les arrête.
+                        return Err(anyhow!(
+                            "tu as déjà fait exactement cet appel {n} fois avec le même résultat. \
+                             Change d'approche (autre outil, autres arguments) ou donne ta réponse avec ce que tu sais."
+                        ));
+                    }
+                    run_tool(ctx, parent, call, sub_slot, policy).await
+                }
+            }))
+            .await;
+            for ((call, result), n) in group.iter().zip(results).zip(counts) {
+                let (out, images, is_error) = match result {
+                    Ok(o) => {
+                        handoff = o.handoff.or(handoff);
+                        (o.text, o.images, false)
+                    }
+                    Err(e) if ctx.cancel.is_cancelled() => return Err(e),
+                    Err(e) => (format!("Erreur : {e:#}"), vec![], true),
+                };
+                let mut out = tools::clip(&out, budget.tool_cap(&call.name));
+                if n < 2 {
+                    note_result(&mut watch.seen, call, result_hash(ctx, &out, &images), is_error);
+                }
+                // Deux captures rendent le même texte (« [image image/png] ») : une image compte comme du neuf.
+                anything_new |= watch.outputs.insert(hash_of(&out)) || !images.is_empty();
+                if call.name == "read_file" && !is_error {
+                    let path = tools::parse_args(&call.arguments).ok().and_then(|a| a["path"].as_str().map(String::from));
+                    let n = watch.reads.entry(path.unwrap_or_default()).or_insert(0);
+                    *n += 1;
+                    if *n == 4 {
+                        out.push_str(
+                            "\n\n[Willy] Tu as déjà lu ce fichier 4 fois dans ce tour. Ce que tu cherches y est \
+                             peut-être déjà : relis tes résultats précédents ou utilise grep.",
+                        );
+                    }
+                }
+                let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
+                // Un modèle qui lit les images les reçoit avec le résultat.
+                msg.look = (self.vision && !images.is_empty()).then_some(true);
+                if msg.look.is_some() {
+                    let max = crate::images::max_side(&ctx.settings.image_detail);
+                    msg.image_tokens = crate::images::cost(&ctx.state.data_dir, &ctx.session_id, &images, max);
+                }
+                msg.images = images.clone();
+                let event = AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images };
+                msg.db_id = Some(ctx.record(parent, &msg, event)?);
+                history.push(msg);
+            }
+            i = j;
+        }
+        Ok((handoff, anything_new))
+    }
+}
+
 pub(crate) async fn agent_loop(
     ctx: &Ctx,
     parent: Option<&str>,
@@ -158,14 +277,9 @@ pub(crate) async fn agent_loop(
     }
     let system = system_prompt(ctx, parent.is_some());
     let mut last_text = String::new();
-    // Par appel : son dernier résultat, et combien de fois de suite il l'a donné.
-    let mut seen: HashMap<String, (u64, usize)> = HashMap::new();
-    let (pinned, free_slots, parallel) = sub_slots(ctx);
-    let mut blocked = 0;
-    // Étapes d'affilée dont les résultats n'apportent rien de neuf, et lectures par fichier.
-    let mut stale = 0;
-    let mut outputs_seen: HashSet<u64> = HashSet::new();
-    let mut reads: HashMap<String, usize> = HashMap::new();
+    let mut added = Vec::new();
+    let mut watch = Watch::default();
+    let tools_run = ToolsRun { ctx, parent, policy, vision: ep.vision, slots: sub_slots(ctx) };
     let mut budget = Budget::new(ep.budget_window, &system, specs);
     // Boucles repérées dans le flux du modèle, consigne à lui donner à l'étape suivante, et
     // réflexion coupée après une boucle dans la réflexion.
@@ -177,12 +291,16 @@ pub(crate) async fn agent_loop(
     for step in 0..max_steps {
         manage_context(ctx, parent, history, ep.slot, &mut budget, step).await?;
         // Au dernier passage, plus d'outils : un message en attente partira plutôt avec le tour suivant.
-        if parent.is_none() && step + 1 < max_steps && take_waiting(ctx, history).await? {
+        if parent.is_none()
+            && step + 1 < max_steps
+            && let Some(text) = take_waiting(ctx, history).await?
+        {
             // Une demande neuve : le modèle n'est plus réputé tourner en rond.
-            (blocked, stale) = (0, 0);
+            (watch.blocked, watch.stale) = (0, 0);
+            added.push(text);
         }
         // Dernier tour, ou le modèle tourne en rond : plus d'outils, il doit conclure.
-        let final_round = step + 1 == max_steps || blocked >= 3 || stale >= 4 || loops >= 2;
+        let final_round = step + 1 == max_steps || watch.blocked >= 3 || watch.stale >= 4 || loops >= 2;
         compact::cap_seen_images(history);
         let mut msgs = vec![Message::system(system.clone())];
         msgs.extend(prepare_history(history));
@@ -273,7 +391,7 @@ pub(crate) async fn agent_loop(
         if looped.is_some() && content.trim().is_empty() {
             ctx.emit(parent, AgentEvent::AssistantEnd);
             if loops >= 3 {
-                return Ok(LoopEnd::answer(last_text));
+                return Ok(LoopEnd::answer(last_text, added));
             }
             continue;
         }
@@ -291,98 +409,21 @@ pub(crate) async fn agent_loop(
         }
         if looped.is_some() {
             if loops >= 3 {
-                return Ok(LoopEnd::answer(last_text));
+                return Ok(LoopEnd::answer(last_text, added));
             }
             continue;
         }
         if calls.is_empty() {
-            return Ok(LoopEnd::answer(last_text));
+            return Ok(LoopEnd::answer(last_text, added));
         }
 
-        // Les appels `task` consécutifs tournent en parallèle, dans la limite des slots du serveur.
-        let mut anything_new = false;
-        let mut handoff = None;
-        let mut i = 0;
-        while i < calls.len() {
-            let mut j = i + 1;
-            if calls[i].name == "task" {
-                while j < calls.len() && calls[j].name == "task" && j - i < parallel {
-                    j += 1;
-                }
-            }
-            let group = &calls[i..j];
-            for call in group {
-                ctx.emit(
-                    parent,
-                    AgentEvent::ToolCall { id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone() },
-                );
-            }
-            let counts: Vec<usize> = group
-                .iter()
-                .map(|call| seen.get(&call_key(call)).map_or(0, |(_, times)| *times))
-                .collect();
-            blocked += counts.iter().filter(|n| **n >= 2).count();
-            let results = futures_util::future::join_all(group.iter().zip(counts.iter().copied()).enumerate().map(|(k, (call, n))| {
-                // Un slot par sous-agent, en évitant le slot 0 s'il est réservé.
-                let sub_slot = pinned.then(|| 1 + (k as u32) % free_slots);
-                async move {
-                    if n >= 2 {
-                        // Les petits modèles tournent parfois en rond : on les arrête.
-                        return Err(anyhow!(
-                            "tu as déjà fait exactement cet appel {n} fois avec le même résultat. \
-                             Change d'approche (autre outil, autres arguments) ou donne ta réponse avec ce que tu sais."
-                        ));
-                    }
-                    run_tool(ctx, parent, call, sub_slot, policy).await
-                }
-            }))
-            .await;
-            for ((call, result), n) in group.iter().zip(results).zip(counts) {
-                let (out, images, is_error) = match result {
-                    Ok(o) => {
-                        handoff = o.handoff.or(handoff);
-                        (o.text, o.images, false)
-                    }
-                    Err(e) if ctx.cancel.is_cancelled() => return Err(e),
-                    Err(e) => (format!("Erreur : {e:#}"), vec![], true),
-                };
-                let mut out = tools::clip(&out, budget.tool_cap(&call.name));
-                if n < 2 {
-                    note_result(&mut seen, call, result_hash(ctx, &out, &images), is_error);
-                }
-                // Deux captures rendent le même texte (« [image image/png] ») : une image compte comme du neuf.
-                anything_new |= outputs_seen.insert(hash_of(&out)) || !images.is_empty();
-                if call.name == "read_file" && !is_error {
-                    let path = tools::parse_args(&call.arguments).ok().and_then(|a| a["path"].as_str().map(String::from));
-                    let n = reads.entry(path.unwrap_or_default()).or_insert(0);
-                    *n += 1;
-                    if *n == 4 {
-                        out.push_str(
-                            "\n\n[Willy] Tu as déjà lu ce fichier 4 fois dans ce tour. Ce que tu cherches y est \
-                             peut-être déjà : relis tes résultats précédents ou utilise grep.",
-                        );
-                    }
-                }
-                let mut msg = Message::tool_result(&call.id, &call.name, out.clone(), is_error);
-                // Un modèle qui lit les images les reçoit avec le résultat.
-                msg.look = (ep.vision && !images.is_empty()).then_some(true);
-                if msg.look.is_some() {
-                    let max = crate::images::max_side(&ctx.settings.image_detail);
-                    msg.image_tokens = crate::images::cost(&ctx.state.data_dir, &ctx.session_id, &images, max);
-                }
-                msg.images = images.clone();
-                let event = AgentEvent::ToolResult { id: call.id.clone(), content: out, is_error, images };
-                msg.db_id = Some(ctx.record(parent, &msg, event)?);
-                history.push(msg);
-            }
-            i = j;
-        }
+        let (handoff, anything_new) = tools_run.run(&calls, history, &budget, &mut watch).await?;
         // Un plan assez long a été écrit : l'orchestrateur prend la suite.
         if handoff.is_some() {
-            return Ok(LoopEnd { text: last_text, handoff });
+            return Ok(LoopEnd { text: last_text, handoff, added });
         }
-        stale = if anything_new { 0 } else { stale + 1 };
-        if stale == 2
+        watch.stale = if anything_new { 0 } else { watch.stale + 1 };
+        if watch.stale == 2
             && let Some(last) = history.last_mut() {
                 last.content.push_str(
                     "\n\n[Willy] Tes dernières étapes n'ont rien appris de nouveau. Change d'approche, \

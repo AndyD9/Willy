@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn a_file_that_runs_by_itself_is_not_an_ordinary_edit() {
-        let root = std::env::temp_dir().join(format!("willy-garde-{}", uuid::Uuid::new_v4()));
+        let root = crate::testing::temp_dir();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
         let why = |p: &str| guarded(&root, &root.join(p));
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn links_are_followed() {
         use std::os::unix::fs::symlink;
-        let base = std::env::temp_dir().join(format!("willy-garde-{}", uuid::Uuid::new_v4()));
+        let base = crate::testing::temp_dir();
         let root = base.join(".claude/worktrees/projet");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(base.join("dehors")).unwrap();

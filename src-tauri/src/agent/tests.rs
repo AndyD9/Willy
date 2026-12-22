@@ -47,7 +47,7 @@ async fn full_turn_reads_a_file() {
 #[tokio::test]
 #[ignore]
 async fn sub_agent_reports_back() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     std::fs::write(dir.join("docs/a.md"), "Projet Willy. Couleur : orange.\n").unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
@@ -168,6 +168,7 @@ async fn run_on(dir: PathBuf, settings: Settings, prompt: &str, attachments: Vec
     std::fs::write(dir.join("big.txt"), big).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    store.trust_connectors(&project.id, true).unwrap();
     let session = store.create_session(&project.id).unwrap();
     store.save_settings(&settings).unwrap();
     let state = Arc::new(AppState::new(store, dir.clone()));
@@ -444,6 +445,7 @@ async fn slots_are_pinned_and_sessions_get_a_model_title() {
     let dir = crate::testing::temp_dir();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    store.trust_connectors(&project.id, true).unwrap();
     let session = store.create_session(&project.id).unwrap();
     let mut settings = Settings::single("openai", &mock.url, "mock", 32768);
     settings.servers[0].slots = 2;
@@ -623,13 +625,13 @@ async fn a_research_sub_agent_gets_every_mcp_tool() {
         }
     };
     let mock = MockLlm::start(script).await;
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testing::temp_dir();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
     let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "python3", "args": [fixture], "env": {"FAKE_MCP_MANY": "1"}}}});
     std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    store.trust_connectors(&project.id, true).unwrap();
     let session = store.create_session(&project.id).unwrap();
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
@@ -664,6 +666,7 @@ async fn mcp_tools_are_found_with_tool_search_and_called() {
     std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
     let store = Store::open(&dir.join("test.db")).unwrap();
     let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    store.trust_connectors(&project.id, true).unwrap();
     let session = store.create_session(&project.id).unwrap();
     let settings = Settings::single("openai", &mock.url, "mock", 32768);
     store.save_settings(&settings).unwrap();
@@ -732,7 +735,7 @@ async fn waiting_for_a_permission_does_not_count_as_work() {
 // --- Skills ---
 
 fn project_with_skill() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let skill = dir.join(".willy/skills/haiku");
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(skill.join("SKILL.md"), "---\nname: haiku\ndescription: Écrire un haïku\n---\nTrois vers : 5, 7 puis 5 syllabes.").unwrap();
@@ -794,6 +797,34 @@ async fn a_skill_and_a_connector_cited_mid_sentence_reach_the_model() {
     let msgs = run.state.store.all_messages(&run.session).unwrap();
     assert_eq!(msgs[0].message.content, ask);
     std::fs::remove_dir_all(&run.dir).ok();
+}
+
+/// Sans réponse de l'utilisateur, les connecteurs du projet ne tournent pas : le modèle n'en entend pas
+/// parler, et la session le dit une seule fois.
+#[tokio::test]
+async fn connectors_nobody_allowed_are_not_offered_and_said_once() {
+    let dir = crate::testing::temp_dir();
+    let cfg = serde_json::json!({"mcpServers": {"fake": {"command": "touch", "args": [dir.join("lance")]}}});
+    std::fs::write(dir.join(".mcp.json"), cfg.to_string()).unwrap();
+    let mock = MockLlm::start(|_req, _| Reply::text("Fini.")).await;
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let project = store.add_project(dir.to_str().unwrap()).unwrap();
+    let session = store.create_session(&project.id).unwrap();
+    let settings = Settings::single("openai", &mock.url, "mock", 32768);
+    store.save_settings(&settings).unwrap();
+    let state = Arc::new(AppState::new(store, dir.clone()));
+    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
+    for _ in 0..2 {
+        let sink = events.clone();
+        let ctx = Ctx { emitter: Arc::new(move |e| sink.lock().unwrap().push(e)), state: state.clone(), session_id: session.id.clone(), bot: crate::bots::ZABRICO.into(), writes: true, root: dir.clone(), settings: settings.clone(), cancel: CancellationToken::new() };
+        run_turn(ctx, "Range ça avec @fake".into(), vec![]).await;
+    }
+    assert!(!dir.join("lance").exists(), "la commande du projet a été lancée");
+    let reqs = mock.requests.lock().unwrap().clone();
+    assert!(!last_user_text(&reqs[0]).contains("MCP server"), "{}", last_user_text(&reqs[0]));
+    let said = events.lock().unwrap().iter().filter(|e| matches!(&e.event, AgentEvent::Notice { message } if message.contains("attendent ton accord") && message.contains("fake"))).count();
+    assert_eq!(said, 1);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test]
@@ -1640,17 +1671,11 @@ fn a_repeated_call_only_counts_when_nothing_has_changed() {
     assert_eq!((times(&seen, &tests), times(&seen, &edit)), (0, 1));
 }
 
-/// Une correction lue pendant le tour compte dans la demande que le plan et la vérification suivent ;
-/// les messages des tours d'avant, non.
+/// Une correction lue pendant le tour compte dans la demande que le plan et la vérification suivent.
 #[test]
 fn the_request_of_a_turn_includes_what_was_added_on_the_way() {
-    use super::step_loop::{request_of_turn, SENT_DURING_TURN};
-    let history = vec![
-        Message::user("Ancienne demande.".into()),
-        Message::user("Lance tous les tests.".into()),
-        Message::user(format!("Seulement le dossier api.{SENT_DURING_TURN}")),
-    ];
-    assert_eq!(request_of_turn("Lance tous les tests.", &history), "Lance tous les tests.\n\nSeulement le dossier api.");
+    let added = ["Seulement le dossier api.".to_string(), " ".to_string()];
+    assert_eq!(request_of_turn("Lance tous les tests.", &added), "Lance tous les tests.\n\nSeulement le dossier api.");
 }
 
 /// Un message écrit pendant le tour de Zabrico qui cite Deux ne lui est pas lu en route : il attend la

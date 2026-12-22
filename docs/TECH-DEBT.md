@@ -44,7 +44,7 @@ Audit du 7 décembre 2026, après le découpage de `agent.rs`, `tools.rs`, `mcp.
   fois au plus par tour. Le relais passe par la valeur de retour de la boucle d'agent (`LoopEnd`)
   et par un paramètre (`PlanPolicy`) : `handoff` et `plan_requested` ne sont plus dans
   `SessionState`.
-- **17 décembre 2026, passe sur tout le code** : voir plus bas.
+- **17 et 22 décembre 2026, passes sur tout le code** : voir plus bas.
 - **Reste 14 (signature)** : c'est une décision et un coût, pas du code. Il faut un compte Apple
   Developer (99 $/an) pour signer et notariser sous macOS, et un certificat de signature de code
   pour Windows (par exemple Azure Trusted Signing, quelques euros par mois, ou un certificat OV).
@@ -93,103 +93,50 @@ Cœur en Rust, interface, téléphone, CI et dépendances, relus en entier. Tout
 | Aperçu sans Tauri : 31 commandes manquantes, sans que rien ne le dise | Tests | 3 | 2 | 2 | **20** |
 | Fenêtres et menus mal tenus au clavier (Échap, Tab, flèches, nom annoncé) | Accessibilité | 2 | 2 | 2 | **16** |
 
-Restent, avec la raison :
+## Passe du 22 décembre 2026, sur tout le code
+
+Relecture de tout ce qui a changé depuis le 17 décembre (0.7.1 à 0.7.4), et recherches mécaniques sur
+l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. Tout ce qui suit est corrigé.
+
+| Élément | Type | I | R | E | Score |
+|---------|------|---|---|---|-------|
+| Message écrit pendant un plan oublié par la vérification sur preuves : perdu si le contexte était résumé, ou s'il arrivait après le début du plan | Code | 2 | 4 | 1 | **30** |
+| Modèle choisi pour une session ignoré par les contrôles : nommer un superviseur, inviter un bot, lui donner la main, `willy_send` | Code | 2 | 3 | 1 | **25** |
+| 15, connecteurs d'un projet lancés sans demander : Willy demande une fois par projet, en montrant ce qui serait lancé. Un oui vaut aussi pour ce que le fichier contiendra plus tard | Sécurité | 2 | 4 | 2 | **24** |
+| `agent_loop` : 252 lignes ; l'exécution des outils est sortie dans `ToolsRun`, les garde-fous dans `Watch` | Code | 3 | 2 | 2 | **20** |
+| Dépendances : correctifs et versions mineures, TypeScript 7.1 | Dépendances | 1 | 2 | 1 | **15** |
+| Dossier temporaire des tests recopié dans 18 fichiers (`testing::temp_dir`), réponse du modèle construite à la main (`Message::assistant`) | Tests | 1 | 1 | 1 | **10** |
+| Messages d'avant les bots lus sans leur bot par deux lectures de `store.rs` ; commentaires faux ou mal placés ; ce registre | Code, docs | 1 | 1 | 1 | **10** |
+
+## Ce qui reste, avec la raison
 
 | Élément | Type | I | R | E | Score | Pourquoi pas maintenant |
 |---------|------|---|---|---|-------|-------------------------|
-| 15, connecteurs d'un projet lancés sans demander | Sécurité | 2 | 4 | 2 | **24** | Choix de produit : quand demander, et pour combien de temps |
 | Copies isolées (worktrees) gardées quand on retire leur projet | Données | 2 | 2 | 2 | **16** | Choix de produit : les effacer peut perdre du travail |
-| Test instable : `agents::tests::a_fake_agent_writes_rings_then_exits` a échoué une fois dans la suite complète (20 décembre 2026) | Tests | 1 | 2 | 2 | **12** | Jamais reproduit seul : à surveiller |
-| `rustfmt` jamais appliqué (environ 1 800 écarts) | Code | 2 | 1 | 2 | **12** | Toucherait tout le code : conflits avec la branche des bots, à faire une fois fusionnée |
+| Vieux worktrees de développement (`.claude/worktrees`, 44 Go) et une trentaine de branches déjà fusionnées | Infra | 2 | 1 | 1 | **15** | Suppression définitive : à confirmer |
+| 16, test instable du faux agent | Tests | 1 | 2 | 2 | **12** | Jamais reproduit ; il dit maintenant ce qu'il a vu |
+| `rustfmt` jamais appliqué | Code | 2 | 1 | 2 | **12** | Plus de branche en conflit, mais il réécrit presque tout : à décider, avec quelle largeur de ligne |
 | 14, signature | Infra | 2 | 3 | 4 | **10** | Coût et compte à ouvrir |
 | `essais/liaison`, programme d'essai | Code | 1 | 1 | 1 | **10** | Sert encore à l'essai du téléphone entre deux réseaux (docs/PLAN-mobile.md) |
+| Fichiers de plus de 600 lignes hors tests : `machine.rs`, `types.rs`, `store.rs`, `agents.rs`, `agents/codex.rs`, `agents/chat.rs` | Code | 2 | 1 | 3 | **9** | Gros chantier sans défaut connu : un fichier à la fois, quand on y touche ; `machine.rs` se vérifie avec une vraie machine |
 | 5 dépendances indirectes plus maintenues | Dépendances | 1 | 2 | 3 | **9** | Tirées par d'autres bibliothèques ; aucune faille connue |
 
 ## Détail
 
-**1. Release : `latest.json` et double déclenchement.** Les builds Windows et macOS écrivaient
-chacun `latest.json` ; en 0.2.2 ils ont fini à 0,4 s d'écart et macOS a effacé Windows : les
-Willy installés sur Windows ne voient pas la mise à jour. Le correctif (fichier écrit une seule
-fois par l'étape `publish`) est prêt dans `release.yml`, pas encore commité. Reste : réparer le
-`latest.json` de la 0.2.2, et faire échouer `create-release` si une release existe déjà pour le
-tag (le push du tag a déclenché un second run dix minutes après le lancement manuel).
-*Pourquoi :* sans ça, chaque release est une loterie pour les mises à jour automatiques.
-
-**2. CI de tests.** `windows.yml` ne fait que construire, et seulement à la main. Un workflow sur
-push et PR avec `cargo test --lib`, `cargo clippy -- -D warnings` (après le point 12) et
-`tsc --noEmit` prend une heure à écrire.
-*Pourquoi :* le découpage de cette semaine a déplacé 3 000 lignes ; seuls les tests locaux l'ont
-vérifié.
-
-**3. État par session.** `running`, `pending`, `always_allowed`, `known_files`, `handoff`,
-`plan_requested`, `skipped`, `mcp_tools`, `mcp_warned`… chacune est une table indexée par session.
-`known_files`, `always_allowed`, `mcp_tools` et `mcp_warned` ne sont jamais vidées, même à la
-suppression d'une session. Regrouper dans une `SessionState` par session, retirée d'un coup.
-*Pourquoi :* oublis de nettoyage, et chaque nouvelle fonction ajoute une table de plus.
-
-**4. Tours dupliqués.** Chaque point d'entrée refait : `TurnStart`, gestion de l'erreur
-(« Interrompu. » ou message), retrait de `running`, `TurnEnd`. Un `with_turn(ctx, async {…})`
-suffit.
-*Pourquoi :* une correction faite dans un seul des quatre laisse les trois autres en l'état.
-
-**5. Tests de l'interface.** Vitest sur `blocks.ts` (événements → blocs, permission en attente,
-résumés) et `appHelpers.ts`.
-*Pourquoi :* c'est là que se trouvent les bugs d'affichage du fil, aujourd'hui vérifiés à l'œil.
-
-**6. `willy run`.** Un test qui lance la commande contre le faux serveur (`mock_llm.rs`) dans un
-dossier temporaire, et vérifie le JSON et le code de sortie. Sur Windows, l'app est compilée sans
-console : vérifier que `AttachConsole` suffit, sinon garder `--out`.
-*Pourquoi :* c'est l'interface avec les orchestrateurs ; une régression y passe inaperçue.
-
-**7. Clients LLM.** `complete_openai` et `complete_ollama` refont chacun le découpage du flux,
-les garde-fous de boucle, la coupe et les mesures. Extraire la partie commune (accumulateur de
-flux) et ne garder que le format propre à chaque API.
-*Pourquoi :* le détecteur de boucle a dû être branché deux fois ; ce sera pareil pour la suite.
-
-**8. Paniques.** Avec `panic = "abort"`, un `unwrap` qui échoue ferme l'app entière, sessions en
-cours comprises. Les verrous ne peuvent pas être empoisonnés (abort), donc le risque vient des
-autres `unwrap`/`expect` hors tests : à passer en revue.
-
-**9. `App.tsx`.** Sortir `useSessions` (projets, sessions, sélection) et `useAgentEvents`
-(écoute, notifications, file d'attente). Les composants d'affichage sont déjà sortis.
-
-**10. Fichiers lourds restants.** Même méthode que pour `agent/` : découper par responsabilité,
-sans changer le comportement. `lib.rs` → un dossier `commands/` par domaine.
-
-**11. Dépendances.** Aucune faille connue (`cargo audit`, 594 crates). `chrono` sert surtout à
-la date du prompt : `std` ou `time` suffisent. Les 4 autres viennent de Tauri (Linux) et de
-l'extraction PDF : attendre leurs mises à jour.
-
-**12. Clippy.** `cargo clippy --fix`, puis relire les 4 restants.
-
-**13. Docs et versions.** Archiver `docs/PLAN.md` (phase 3 finie), ajouter la mise à jour de
-`changelog.ts` au mode d'emploi de release, aligner `Cargo.toml` sur `package.json`.
+Les points 1 à 13 et 15 sont réglés (voir « Où on en est »).
 
 **14. Signature.** Certificat Windows et compte Apple Developer (notarisation) : coût et
 démarches, à décider quand Willy sort de l'alpha.
 
-**15. Serveurs MCP d'un projet.** Ouvrir un dépôt cloné puis y écrire un message suffit à lancer ce que
-son `.mcp.json` demande. Le modèle ne peut plus l'écrire sans accord, mais un dépôt peut l'apporter.
-Claude Code demande une fois par projet s'il faut s'y fier. À décider : la même question dans Willy, ou
-seulement un avertissement.
-
 **16. Test du faux agent instable.** Le 20 décembre 2026, `a_fake_agent_writes_rings_then_exits`
-a échoué une fois dans `cargo test --lib` (dernier statut vu différent de « attend », `agents.rs`),
-puis a passé seul, dans la suite complète trois fois et lancé 12 fois en parallèle. L'ordre lecture
-puis `on_exit` de `terminal.rs` est bon ; la cause reste inconnue. À reprendre s'il échoue de nouveau,
-en notant le statut obtenu.
+a échoué une fois dans `cargo test --lib` (dernier statut vu différent de « attend », `agents.rs`).
+Depuis, il passe : seul, dans la suite complète, et 96 fois de suite le 22 décembre, douze à la fois sur
+une machine chargée. L'ordre lecture puis `on_exit` de `terminal.rs` est bon ; la cause reste inconnue.
+S'il échoue de nouveau, son message donne les statuts vus et toute la sortie du terminal.
 
-## Plan par étapes, à côté des fonctionnalités
+## Plan, à côté des fonctionnalités
 
-**Étape 0 — tout de suite (une demi-journée).** 1, 2, 12, 13. Fiabilise les releases et met un
-filet sous les prochains changements.
-
-**Étape 1 — avec la prochaine fonctionnalité (2 à 3 jours).** 4, 3, 5, 6. Petits refactors qui
-rendent l'ajout de fonctions plus sûr, et les tests qui manquent sur les parties les plus
-touchées.
-
-**Étape 2 — au fil de l'eau.** 7, 9, 8, 10 : à traiter quand on touche ces fichiers pour autre
-chose, un fichier à la fois.
-
-**Étape 3 — décisions.** 11 (remplacer `chrono`), 14 (signature) : à planifier avant une sortie
-publique.
+1. **À décider d'abord** : les copies isolées gardées, puis le ménage des worktrees de développement.
+2. **D'un coup, entre deux branches** : `rustfmt`, dans un commit à lui seul.
+3. **Au fil de l'eau** : les gros fichiers, un à la fois, quand on les touche pour autre chose.
+4. **Avant une sortie publique** : 14 (signature).

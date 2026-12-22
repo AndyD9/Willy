@@ -215,15 +215,18 @@
         { id: "zandoli", name: "Zandoli", color: "green", icon: "anole", card: "Tu donnes un avis franc, et des idées.", engine: { kind: "model", ...role("grand-modele"), server: "venice" }, retired: false },
       ];
       const connector = (name, transport, state, tools, extra = {}) => ({
-        name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, signed_in: state === "prêt" && transport.startsWith("http · https"),
+        name, scope: "global", source: "/Users/demo/.willy/mcp.json", transport, state, runs: transport.split(" · ")[1], signed_in: state === "prêt" && transport.startsWith("http · https"),
         remote: transport.startsWith("http"), missing_secrets: [], clear_secrets: 0, error: null, tools, log: state === "prêt" ? [`connecté : ${name} (protocole 2025-06-18)`] : [], ...extra,
       });
       let connectors = [
         connector("figma", "http · https://mcp.figma.com/mcp", "prêt", ["get_design_context", "get_screenshot", "get_metadata", "get_variable_defs"]),
         connector("notion", "http · https://mcp.notion.com/mcp", "à connecter", []),
-        connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
+        connector("playwright", "stdio · npx", "prêt", ["browser_navigate", "browser_click", "browser_snapshot"], { scope: "projet", runs: "npx -y @playwright/mcp@latest", source: "/Users/demo/Projets/meteo-cli/.mcp.json" }),
       ];
-      const connectorsOverview = () => ({ servers: connectors, errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
+      // La scène « connecteurs » s'ouvre avant la réponse à la question posée une fois par projet.
+      let trust = location.hash === "#connecteurs" ? "unanswered" : "allowed";
+      const waits = (c) => c.scope === "projet" && trust !== "allowed";
+      const connectorsOverview = () => ({ trust, servers: connectors.map((c) => (waits(c) ? { ...c, state: "à autoriser", tools: [], log: [] } : c)), errors: [], global_config: "~/.willy/mcp.json", project_config: ".mcp.json", oauth_callback: "http://127.0.0.1:47323/callback" });
       let skills = [
         { name: "note-de-version", description: "Écrire la note de version à partir des commits depuis la dernière étiquette", scope: "projet", dir: "/Users/demo/Projets/meteo-cli/.willy/skills/note-de-version" },
         { name: "revue-de-pr", description: "Relire une pull request : sécurité, tests manquants, lisibilité", scope: "global", dir: "/Users/demo/.willy/skills/revue-de-pr" },
@@ -505,6 +508,7 @@
         },
         mcp_status: connectorsOverview,
         mcp_restart: connectorsOverview,
+        mcp_trust: (a) => { trust = a.allow ? "allowed" : "refused"; return connectorsOverview(); },
         mcp_add: (a) => {
           const transport = a.server.url ? `http · ${a.server.url}` : `stdio · ${a.server.command}`;
           connectors.push(connector(a.name, transport, a.server.url ? "à connecter" : "prêt", [], { scope: a.global ? "global" : "projet" }));
@@ -937,6 +941,7 @@
         fiche: async () => { await click("Relecture du client réseau"); await click("Réglages"); await click("Bots"); await click("Claude Code · ton abonnement"); },
         servers: async () => { await click("Arrondi des températures"); },
         // Menus de la zone de saisie ouverts au milieu d'une phrase : « / » (skills) et « @ » (connecteurs, fichiers).
+        connecteurs: async () => { await click("Cache des prévisions"); },
         "saisie-skill": async () => { await click("Cache des prévisions"); await typeInComposer("Relis le cache puis /no avant de livrer", 23); },
         "saisie-connecteur": async () => { await click("Cache des prévisions"); await typeInComposer("Compare le rendu avec @ puis corrige l'écart", 23); },
         design: async () => { await click("Arrondi des températures"); document.querySelector("[aria-label=\"Plus d'actions\"]").click(); await click("Canevas de design"); },

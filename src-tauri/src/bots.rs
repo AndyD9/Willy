@@ -281,7 +281,6 @@ mod tests {
         assert_eq!(Settings::from_json(serde_json::to_value(&before).unwrap()).bots, presets());
     }
 
-    /// Le modèle d'un bot prend le rôle principal pour son tour, sans déplacer les autres rôles.
     #[test]
     fn a_session_gives_its_bots_their_model() {
         let mut s = Settings::default();
@@ -299,6 +298,7 @@ mod tests {
         assert_eq!(seen.roles.main, s.roles.main, "l'agent principal ne change pas");
     }
 
+    /// Le modèle d'un bot prend le rôle principal pour son tour, sans déplacer les autres rôles.
     #[test]
     fn a_turn_runs_on_the_model_of_its_bot() {
         let mut s = Settings::single("openai", "http://localhost:1", "local", 32768);

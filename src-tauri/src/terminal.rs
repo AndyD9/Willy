@@ -228,11 +228,8 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::temp_dir;
     use std::time::Duration;
-
-    fn temp_dir() -> std::path::PathBuf {
-        crate::testing::temp_dir()
-    }
 
     #[cfg(not(windows))]
     #[test]

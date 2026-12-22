@@ -10,8 +10,6 @@ pub(super) struct Entry {
     tools: Vec<McpTool>,
     error: Option<String>,
     log: Arc<Mutex<VecDeque<String>>>,
-    scope: &'static str,
-    source: PathBuf,
     /// Le serveur a répondu 401 : ce qu'il a dit de son serveur d'autorisation, s'il l'a dit.
     needs_auth: Option<Option<String>>,
 }
@@ -19,7 +17,7 @@ pub(super) struct Entry {
 /// Les serveurs lancés, par dossier de projet et nom.
 #[derive(Default)]
 pub struct Manager {
-    entries: tokio::sync::Mutex<HashMap<String, Entry>>,
+    pub(super) entries: tokio::sync::Mutex<HashMap<String, Entry>>,
     /// Tenu par dossier pendant que ses serveurs démarrent : un seul démarrage à la fois pour un projet,
     /// sans faire attendre les autres.
     starts: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
@@ -40,13 +38,15 @@ impl Manager {
     }
 
     /// Lance les serveurs configurés pour ce projet (s'ils ne tournent pas déjà) et renvoie
-    /// leurs outils, avec les erreurs à signaler.
-    pub async fn tools_for(&self, root: &Path) -> (Vec<McpTool>, Vec<String>) {
+    /// leurs outils, avec les erreurs à signaler. Ceux que le projet apporte attendent l'accord de
+    /// l'utilisateur (`Home::runnable`) : rien d'autre ne lance un serveur.
+    pub async fn tools_for(&self, home: &Home) -> (Vec<McpTool>, Vec<String>) {
+        let root = home.root.as_path();
         let start = self.starts.lock().unwrap().entry(root.to_path_buf()).or_default().clone();
         let _start = start.lock().await;
-        let (servers, mut errors) = configured(root);
+        let (servers, mut errors) = home.runnable();
         let mut entries = self.entries.lock().await;
-        // Les serveurs retirés de la configuration sont arrêtés.
+        // Les serveurs retirés de la configuration, ou qui ne sont plus autorisés, sont arrêtés.
         let prefix = format!("{}::", root.display());
         let wanted: Vec<String> = servers.iter().map(|s| key(root, &s.name)).collect();
         entries.retain(|k, _| !k.starts_with(&prefix) || wanted.contains(k));
@@ -60,8 +60,6 @@ impl Manager {
                 tools: Vec::new(),
                 error: None,
                 log: Arc::default(),
-                scope: s.scope,
-                source: s.source.clone(),
                 needs_auth: None,
             });
             if let Some(first) = s.missing.first() {
@@ -151,7 +149,7 @@ impl Manager {
     }
 
     /// Appelle un outil ; relance le serveur une fois s'il s'est arrêté.
-    pub async fn call(&self, root: &Path, tool: &McpTool, args: &Value) -> Result<Reply> {
+    pub async fn call(&self, home: &Home, tool: &McpTool, args: &Value) -> Result<Reply> {
         for attempt in 0..2 {
             let client = {
                 let entries = self.entries.lock().await;
@@ -160,7 +158,7 @@ impl Manager {
             let client = match client {
                 Some(c) if c.alive() => c,
                 _ if attempt == 0 => {
-                    self.tools_for(root).await;
+                    self.tools_for(home).await;
                     continue;
                 }
                 _ => bail!("le serveur MCP {} n'est pas disponible", tool.server),
@@ -173,18 +171,22 @@ impl Manager {
         bail!("le serveur MCP {} s'est arrêté", tool.server)
     }
 
-    pub async fn status(&self, root: &Path) -> (Vec<ServerStatus>, Vec<String>) {
+    pub async fn status(&self, home: &Home) -> (Vec<ServerStatus>, Vec<String>) {
+        let root = home.root.as_path();
         let (servers, errors) = configured(root);
         let entries = self.entries.lock().await;
         let list = servers
             .iter()
             .map(|s| {
-                let e = entries.get(&key(root, &s.name));
+                let waits = s.scope == PROJECT && home.trust != Trust::Allowed;
+                // Sous ce nom peut tourner celui de l'utilisateur, que le projet voudrait remplacer.
+                let e = entries.get(&key(root, &s.name)).filter(|_| !waits);
                 let url = match &s.config {
                     ServerConfig::Http { url, .. } => Some(url),
                     ServerConfig::Stdio { .. } => None,
                 };
                 let state = match e {
+                    _ if waits => "à autoriser",
                     _ if !s.missing.is_empty() => "secret manquant",
                     None => "arrêté",
                     Some(e) if e.needs_auth.is_some() => "à connecter",
@@ -195,8 +197,9 @@ impl Manager {
                 };
                 ServerStatus {
                     name: s.name.clone(),
-                    scope: e.map(|e| e.scope).unwrap_or(s.scope).into(),
-                    source: e.map(|e| e.source.clone()).unwrap_or(s.source.clone()).display().to_string(),
+                    scope: s.scope.into(),
+                    source: s.source.display().to_string(),
+                    runs: s.runs.clone(),
                     transport: match &s.config {
                         ServerConfig::Stdio { command, .. } => format!("stdio · {command}"),
                         ServerConfig::Http { url, .. } => format!("http · {url}"),

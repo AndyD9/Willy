@@ -176,7 +176,7 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
     impl Fixture {
         fn new(script: &str) -> Self {
             use std::os::unix::fs::PermissionsExt;
-            let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+            let dir = crate::testing::temp_dir();
             let tools = dir.join("outils");
             std::fs::create_dir_all(&tools).unwrap();
             let cli = tools.join("faux-claude");
@@ -219,7 +219,7 @@ echo '{"type":"system","subtype":"init","session_id":"s","model":"faux"}'
             std::fs::write(self.dir.join(path), content).unwrap();
             let arguments = serde_json::json!({ "path": path, "content": content }).to_string();
             let write = ToolCall { id: "w1".into(), name: "write_file".into(), arguments };
-            let reply = Message { role: "assistant".into(), content: answered.into(), tool_calls: vec![write], ..Default::default() };
+            let reply = Message { tool_calls: vec![write], ..Message::assistant(answered.into()) };
             for m in [Message::user(asked.into()), reply, Message::tool_result("w1", "write_file", "ok".into(), false)] {
                 self.state.store.add_message(&self.session, None, &m).unwrap();
             }

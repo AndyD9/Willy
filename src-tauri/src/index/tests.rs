@@ -21,7 +21,7 @@ fn query_drops_stopwords() {
 
 #[test]
 fn full_text_search_with_fts5() {
-    let dir = std::env::temp_dir().join(format!("willy-idx-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     std::fs::write(dir.join("docs/deploiement.md"), "# Déploiement\nOn déploie le jeudi sur le serveur Hélios.\n").unwrap();
     std::fs::write(dir.join("docs/equipe.txt"), "L'équipe compte cinq personnes.\n").unwrap();

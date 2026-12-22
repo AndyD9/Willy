@@ -293,9 +293,9 @@ async fn run_mcp(ctx: &Ctx, parent: Option<&str>, name: &str, args: Value) -> Re
         let detail = serde_json::to_string_pretty(&args).unwrap_or_default();
         ask_permission(ctx, parent, name, title, tools::clip(&detail, 4000)).await?;
     }
-    let root = own_project_root(ctx);
+    let home = own_mcp_home(ctx);
     let reply = tokio::select! {
-        reply = ctx.state.mcp.call(&root, &tool, &args) => reply?,
+        reply = ctx.state.mcp.call(&home, &tool, &args) => reply?,
         _ = ctx.cancel.cancelled() => bail!("interrompu"),
     };
     let images = crate::images::keep(&ctx.state.data_dir, &ctx.session_id, &reply.pictures);

@@ -20,7 +20,7 @@ impl Fixture {
     }
 
     fn with(mut settings: Settings) -> Self {
-        let tmp = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::testing::temp_dir();
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         for args in [
@@ -440,6 +440,19 @@ async fn an_overseer_asks_before_it_starts() {
     runner::send(&f.state, &room, "Des données simulées.".into()).unwrap();
     f.idle(&room).await;
     assert!(start(json!([])).await.contains("on branch"));
+}
+
+/// Le modèle choisi pour le salon compte, pas celui des réglages, qui ici ne sait pas appeler d'outils.
+#[tokio::test]
+async fn an_overseer_is_judged_on_the_model_it_has_in_the_room() {
+    let mut settings = Settings::single("openai", "http://localhost:1", "bavard", 32768);
+    settings.roles.main.tools = Some(false);
+    let f = Fixture::with(settings);
+    let room = open(&f.state, &f.project).unwrap().id;
+    let appoint = || overseer::appoint(&f.state, &room, Some(Overseer { bot: ZABRICO.into(), answers: false }));
+    assert!(appoint().unwrap_err().to_string().contains("ne sait pas appeler d'outils"));
+    f.state.store.set_session_model(&room, ZABRICO, Some(&SessionModel { server: String::new(), model: "outillé".into() })).unwrap();
+    appoint().unwrap();
 }
 
 /// L'utilisateur reprend une session, ou change de superviseur : celui-ci ne peut plus que la lire. Les

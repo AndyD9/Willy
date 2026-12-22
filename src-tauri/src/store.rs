@@ -1,4 +1,5 @@
 use crate::text::fold;
+use crate::mcp::Trust;
 use crate::types::*;
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -147,7 +148,7 @@ impl Store {
         if !columns(&conn, "sessions")?.iter().any(|c| c == "work_ms") {
             conn.execute("ALTER TABLE sessions ADD COLUMN work_ms INTEGER NOT NULL DEFAULT 0", [])?;
         }
-        add_text_columns(&conn, "projects", &["loose"])?;
+        add_text_columns(&conn, "projects", &["loose", "connectors"])?;
         conn.execute_batch(proposals::SCHEMA)?;
         let store = Self { conn: Mutex::new(conn), keys: Default::default() };
         let _ = store.move_keys();
@@ -294,6 +295,24 @@ impl Store {
 
     pub fn remove_project(&self, id: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("DELETE FROM projects WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Ce que l'utilisateur a répondu pour les connecteurs que ce projet apporte. La réponse part avec le
+    /// projet : un autre dépôt mis au même endroit la redemande.
+    pub fn connector_trust(&self, project_id: &str) -> Result<Trust> {
+        let c = self.conn.lock().unwrap();
+        let answer: Option<String> = c.query_row("SELECT connectors FROM projects WHERE id=?1", [project_id], |r| r.get(0)).optional()?.flatten();
+        Ok(match answer.as_deref() {
+            Some("allowed") => Trust::Allowed,
+            Some("refused") => Trust::Refused,
+            _ => Trust::Unanswered,
+        })
+    }
+
+    pub fn trust_connectors(&self, project_id: &str, allow: bool) -> Result<()> {
+        let answer = if allow { "allowed" } else { "refused" };
+        self.conn.lock().unwrap().execute("UPDATE projects SET connectors=?2 WHERE id=?1", params![project_id, answer])?;
         Ok(())
     }
 
@@ -779,7 +798,7 @@ impl Store {
         let rows = st.query_map(args, |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for body in rows {
-            if let Ok(m) = serde_json::from_str(&body?) {
+            if let Ok(m) = read_message(&body?) {
                 out.push(m);
             }
         }
@@ -791,7 +810,7 @@ impl Store {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT body FROM messages WHERE session_id=?1 AND parent IS NULL ORDER BY id DESC")?;
         for body in st.query_map([session_id], |r| r.get::<_, String>(0))? {
-            let Ok(m) = serde_json::from_str::<Message>(&body?) else { continue };
+            let Ok(m) = read_message(&body?) else { continue };
             match m.role.as_str() {
                 _ if m.is_summary == Some(true) || m.report.is_some() => {}
                 "assistant" if !m.content.trim().is_empty() => return Ok(LastWord::Agent(m.content)),
@@ -806,6 +825,23 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La question des connecteurs a une réponse par projet, qui survit à un redémarrage et part avec lui.
+    #[test]
+    fn the_answer_about_connectors_is_kept_per_project() {
+        let dir = crate::testing::temp_dir();
+        let store = Store::open(&dir.join("test.db")).unwrap();
+        let (a, b) = (store.add_project("/tmp/a").unwrap().id, store.add_project("/tmp/b").unwrap().id);
+        store.trust_connectors(&a, true).unwrap();
+        let store = Store::open(&dir.join("test.db")).unwrap();
+        assert_eq!((store.connector_trust(&a).unwrap(), store.connector_trust(&b).unwrap()), (Trust::Allowed, Trust::Unanswered));
+        store.trust_connectors(&a, false).unwrap();
+        assert_eq!(store.connector_trust(&a).unwrap(), Trust::Refused);
+        store.remove_project(&a).unwrap();
+        let again = store.add_project("/tmp/a").unwrap().id;
+        assert_eq!(store.connector_trust(&again).unwrap(), Trust::Unanswered);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn work_time_and_supervision_are_kept_with_the_session() {
@@ -904,7 +940,7 @@ mod tests {
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
-        let reply = |t: &str| Message { role: "assistant".into(), content: t.into(), ..Default::default() };
+        let reply = |t: &str| Message::assistant(t.into());
         store.add_message(&s.id, None, &Message::user("premier".into())).unwrap();
         store.add_message(&s.id, None, &reply("réponse 1")).unwrap();
         store.add_message(&s.id, None, &Message::user("second".into())).unwrap();
@@ -929,7 +965,7 @@ mod tests {
         let store = Store::open(&dir.join("t.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap();
-        let reply = |t: &str| Message { role: "assistant".into(), content: t.into(), ..Default::default() };
+        let reply = |t: &str| Message::assistant(t.into());
         store.add_message(&s.id, None, &Message::user("un".into())).unwrap();
         store.add_message(&s.id, None, &reply("réponse 1")).unwrap();
         store.add_message(&s.id, None, &Message::user("deux".into())).unwrap();

@@ -237,7 +237,7 @@ mod tests {
         Message::user(text.into())
     }
     fn said(text: &str) -> Message {
-        Message { role: "assistant".into(), content: text.into(), ..Default::default() }
+        Message::assistant(text.into())
     }
     fn call(id: &str, name: &str, args: &str) -> Message {
         Message {

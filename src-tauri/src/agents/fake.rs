@@ -25,7 +25,7 @@ impl Fixture {
     /// son premier scénario.
     pub fn new(script: &str, chat: &str, args: &[&str], prompt: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::testing::temp_dir();
         let tools = dir.join("outils");
         std::fs::create_dir_all(&tools).unwrap();
         let cli = tools.join("faux-cli");

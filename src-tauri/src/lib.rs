@@ -210,6 +210,7 @@ pub fn run() {
             commands::supervise::supervise_new_token,
             commands::supervise::set_supervision,
             commands::mcp::mcp_status,
+            commands::mcp::mcp_trust,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_config_file,
             commands::mcp::mcp_add,

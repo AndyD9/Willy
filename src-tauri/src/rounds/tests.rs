@@ -90,7 +90,7 @@ async fn real_bots_work_together() {
     const BUG: &str = "def moyenne(valeurs):\n    return sum(valeurs) / (len(valeurs) - 1)\n";
     const CHECK: &str = "from calc import moyenne\n\nassert moyenne([2, 4]) == 3\nprint('ok')\n";
 
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let project = dir.join("projet");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("calc.py"), BUG).unwrap();

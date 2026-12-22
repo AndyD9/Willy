@@ -18,7 +18,7 @@ Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
 retouche comme le ferait Willy). Une commande de plus dans l'interface s'ajoute aussi à ce backend :
-`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. La scène `#connecteurs` montre la question posée avant de lancer ceux d'un projet. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
 Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
 exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
@@ -133,6 +133,7 @@ willy run tache.md --dir ~/code/mon-projet --mode auto --json
   Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
   `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
   `full` (tout, shell compris).
+- **Connecteurs du projet** : seulement si tu les as déjà autorisés dans l'app ; sinon la commande le dit et fait sans.
 - **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
 - La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
 - `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
@@ -510,7 +511,7 @@ src/                     Interface React + Tailwind
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Assistant, sessions sans dossier, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@bot, @connecteur, @fichier, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
-                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ConnectorsQuestion (accord pour les connecteurs du projet), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
@@ -776,6 +777,7 @@ ignore les marges d'un `<select>` nu.
   montre, en la citant. Le rapport d'un sous-agent ne compte pas. Willy contrôle que chaque exigence a
   son verdict et que chaque preuve citée existe, et redemande sinon (deux fois au plus). S'il manque
   des preuves, l'agent est renvoyé au travail une fois ; ce qui reste sans preuve est dit dans le fil.
+  Ce que tu écris pendant ce temps s'ajoute à la demande, donc à ce qui est vérifié.
   L'examinateur prend le modèle principal, sur le dernier slot quand les slots sont épinglés, pour ne
   pas écraser le cache de l'agent principal (`assess.rs`).
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
@@ -846,7 +848,11 @@ ignore les marges d'un `<select>` nu.
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
-  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
+  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les connecteurs du `.mcp.json` d'un projet
+  lancent des programmes sur le poste, et un dépôt cloné peut en apporter : Willy demande une fois par projet, au-dessus de
+  la zone de saisie, en montrant ce qui serait lancé. Sans réponse ou après un refus, ils ne tournent pas. Un oui vaut
+  aussi pour ce que le fichier contiendra plus tard ; la réponse se change dans Réglages → Connecteurs et s'oublie quand on retire
+  le projet. Un premier connecteur ajouté au projet depuis les réglages vaut accord. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
   `tool_search`. `@nom-du-connecteur` dans un message, à n'importe quelle place, dit au modèle d'utiliser
   ses outils pour cette partie de la demande. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture

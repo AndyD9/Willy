@@ -194,7 +194,7 @@ impl Translator {
         let mut steps = vec![];
         for (parent, shown) in std::mem::take(&mut self.streamed) {
             if !shown.text.trim().is_empty() {
-                let message = Message { role: "assistant".into(), content: shown.text, ..Default::default() };
+                let message = Message::assistant(shown.text);
                 steps.push(Step::Store(parent, Box::new(message), AgentEvent::AssistantEnd));
             } else if !shown.thinking.is_empty() {
                 steps.push(Step::Emit(parent, AgentEvent::AssistantEnd));
@@ -289,7 +289,7 @@ impl Translator {
                     steps.push(if text.trim().is_empty() {
                         Step::Emit(parent.clone(), AgentEvent::AssistantEnd)
                     } else {
-                        let message = Message { role: "assistant".into(), content: text, ..Default::default() };
+                        let message = Message::assistant(text);
                         Step::Store(parent.clone(), Box::new(message), AgentEvent::AssistantEnd)
                     });
                 }

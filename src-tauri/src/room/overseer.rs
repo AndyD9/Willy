@@ -41,7 +41,7 @@ pub fn appoint(state: &Arc<AppState>, room: &str, overseer: Option<Overseer>) ->
         bail!("Un superviseur se nomme dans le salon.");
     }
     if let Some(o) = &overseer {
-        let settings = state.store.settings()?;
+        let settings = state.store.session_settings(room)?;
         if !session.bots.contains(&o.bot) {
             bail!("{} n'est pas dans le salon : invite-le d'abord.", settings.bot_name(&o.bot));
         }

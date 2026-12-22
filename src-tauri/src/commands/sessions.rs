@@ -342,7 +342,7 @@ mod tests {
             let writer = s.spawn(|| {
                 for n in 0..300 {
                     ctx.emit(None, AgentEvent::TextDelta { text: n.to_string() });
-                    let reply = Message { role: "assistant".into(), content: n.to_string(), ..Default::default() };
+                    let reply = Message::assistant(n.to_string());
                     ctx.record(None, &reply, AgentEvent::AssistantEnd).unwrap();
                 }
             });

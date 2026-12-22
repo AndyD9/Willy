@@ -135,7 +135,7 @@ async fn real_browser_fills_a_form_and_follows_the_pages() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_browser_left_by_a_killed_willy_is_closed_at_startup() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let profile = profile_dir(&dir, "s1");
     std::fs::create_dir_all(&profile).unwrap();
     let mut orphan = std::process::Command::new(executable().expect("aucun navigateur"))

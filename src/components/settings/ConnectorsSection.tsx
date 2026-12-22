@@ -10,6 +10,7 @@ const STATE_STYLE: Record<McpServerStatus["state"], string> = {
   prêt: "bg-ok",
   erreur: "bg-bad",
   démarrage: "bg-warn",
+  "à autoriser": "bg-warn",
   "à connecter": "bg-warn",
   "secret manquant": "bg-warn",
   arrêté: "bg-faint",
@@ -120,7 +121,9 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
 
   const servers = data?.servers ?? [];
   const suggestions = CATALOG.filter((c) => !servers.some((s) => s.name === c.name));
-  const started = servers.some((s) => s.state !== "arrêté");
+  const allowed = servers.filter((s) => s.state !== "à autoriser");
+  const started = allowed.some((s) => s.state !== "arrêté");
+  const brought = servers.some((s) => s.scope === "projet");
 
   return (
     <>
@@ -129,7 +132,7 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
         actions={
           <>
             {busy && <Spinner className="text-muted" />}
-            {servers.length > 0 && (
+            {allowed.length > 0 && (
               <button className="btn" disabled={busy} onClick={() => run(() => (started ? api.mcpRestart(projectId) : api.mcpStatus(projectId, true)))}>
                 {started ? "Relancer" : "Démarrer"}
               </button>
@@ -143,6 +146,23 @@ export function ConnectorsSection({ projectId }: { projectId: string | null }) {
           </Note>
         ))}
         {data && servers.length === 0 && <Note>Aucun pour l'instant. Un connecteur donne au modèle les outils d'un service : Figma, Notion, un navigateur…</Note>}
+        {data && brought && (
+          <Row
+            label="Connecteurs de ce projet"
+            desc={data.trust === "allowed" ? "Autorisés : Willy les lance." : data.trust === "refused" ? "Refusés : Willy ne les lance pas." : "Ils attendent ton accord."}
+            more="Ils viennent du fichier .mcp.json du projet et lancent des programmes sur ton poste. Willy demande une fois par projet : un oui vaut aussi pour ceux que le fichier ajoutera."
+          >
+            {data.trust === "allowed" ? (
+              <button className="btn" disabled={busy} onClick={() => run(() => api.mcpTrust(projectId, false))}>
+                Bloquer
+              </button>
+            ) : (
+              <button className="btn btn-primary" disabled={busy} onClick={() => run(() => api.mcpTrust(projectId, true))}>
+                Autoriser
+              </button>
+            )}
+          </Row>
+        )}
         {servers.map((s) => (
           <Connector
             key={s.name}
@@ -250,7 +270,8 @@ function Connector({
       desc={`${scopeLabel(s.scope)} · ${waiting ? "termine la connexion dans ton navigateur" : state}`}
       below={
         <>
-          {s.missing_secrets.map((m) => (
+          {s.state === "à autoriser" && <p className="px-4 pb-3 text-xs leading-5 text-muted font-mono wrap-anywhere selectable">{s.runs}</p>}
+          {s.state !== "à autoriser" && s.missing_secrets.map((m) => (
             <MissingSecret key={m.id} label={m.label} busy={busy} onSave={(value) => onSecret(m.id, value)} />
           ))}
           {s.clear_secrets > 0 && (

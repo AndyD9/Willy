@@ -509,6 +509,10 @@ impl Message {
     pub fn user(content: String) -> Self {
         Self { role: "user".into(), content, ..Default::default() }
     }
+    /// Une réponse du modèle, sans appel d'outil.
+    pub fn assistant(content: String) -> Self {
+        Self { role: "assistant".into(), content, ..Default::default() }
+    }
     pub fn tool_result(id: &str, name: &str, content: String, is_error: bool) -> Self {
         Self {
             role: "tool".into(),

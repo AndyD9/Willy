@@ -698,11 +698,7 @@ impl Runs {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_dir() -> PathBuf {
-
-        crate::testing::temp_dir()
-    }
+    use crate::testing::temp_dir;
 
     #[test]
     fn expands_windows_variables_and_keeps_unknown_ones() {
@@ -908,8 +904,9 @@ mod tests {
             )
             .unwrap();
         rx.recv_timeout(Duration::from_secs(20)).expect("le faux agent aurait dû se terminer");
-        assert_eq!(seen.lock().unwrap().last(), Some(&Status::Waiting), "il a sonné : il attend");
         let replay = String::from_utf8_lossy(&runs.attach("s").unwrap().replay).to_string();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.last(), Some(&Status::Waiting), "il a sonné : il attend. Statuts : {seen:?}, sortie : {replay:?}");
         assert!(replay.contains("je travaille"), "{replay}");
         assert!(runs.exited("s", &id));
         assert!(runs.attach("s").is_none());

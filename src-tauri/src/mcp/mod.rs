@@ -2,7 +2,8 @@
 //!
 //! Configuration au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` (global)
 //! et `.mcp.json` à la racine du projet. Les serveurs sont lancés à la première utilisation,
-//! relancés s'ils s'arrêtent, et leurs outils apparaissent sous le nom `mcp__serveur__outil`.
+//! relancés s'ils s'arrêtent ; ceux du projet attendent d'abord l'accord de l'utilisateur, demandé
+//! une fois par projet (`Trust`). Leurs outils apparaissent sous le nom `mcp__serveur__outil`.
 //! Un serveur distant qui demande une connexion passe par OAuth (`auth.rs`).
 
 use anyhow::{anyhow, bail, Context as _, Result};
@@ -71,7 +72,9 @@ pub struct ServerStatus {
     pub scope: String,
     pub source: String,
     pub transport: String,
-    /// "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur"
+    /// Ce que son lancement fait, à montrer avant de l'autoriser.
+    pub runs: String,
+    /// "à autoriser" | "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur"
     pub state: String,
     /// Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir.
     pub missing_secrets: Vec<SecretUse>,

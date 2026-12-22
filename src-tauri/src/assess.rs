@@ -156,7 +156,7 @@ pub async fn assess(ctx: &Ctx, goal: &str, requirements: &[String], evidence: &[
             Ok(findings) => return Ok(findings),
             Err(e) => problem = format!("{e:#}"),
         }
-        request.push(Message { role: "assistant".into(), content: reply, ..Default::default() });
+        request.push(Message::assistant(reply));
         request.push(Message::user(format!(
             "This verdict cannot be used: {problem}. Reply again with the JSON only, one verdict per \
              requirement, citing only observation ids that exist."
@@ -256,8 +256,7 @@ mod tests {
     /// apporte, et un résumé du contexte entre-temps n'y change rien.
     #[test]
     fn evidence_is_read_from_the_session_log() {
-        let dir = std::env::temp_dir().join(format!("willy-assess-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap().id;

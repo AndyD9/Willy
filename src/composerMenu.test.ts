@@ -91,7 +91,7 @@ describe("slashItems", () => {
 });
 
 const server = (name: string, state: McpServerStatus["state"], tools: string[] = []): McpServerStatus => ({
-  name, scope: "global", source: "", transport: "http", state, missing_secrets: [], clear_secrets: 0, signed_in: false, remote: true, error: null, tools, log: [],
+  name, scope: "global", source: "", transport: "http", state, runs: "", missing_secrets: [], clear_secrets: 0, signed_in: false, remote: true, error: null, tools, log: [],
 });
 
 describe("connectorItems", () => {

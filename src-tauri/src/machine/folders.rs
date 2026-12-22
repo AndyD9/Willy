@@ -140,7 +140,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn paths_resolve_from_home() {
-        let home = std::env::temp_dir().join(format!("willy-home-{}", uuid::Uuid::new_v4()));
+        let home = crate::testing::temp_dir();
         std::fs::create_dir_all(home.join("Documents/Factures")).unwrap();
         let real = home.canonicalize().unwrap();
         assert_eq!(resolve("~/Documents/Factures", &home).unwrap(), real.join("Documents/Factures"));

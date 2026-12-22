@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn changes_name_files_as_they_are_from_the_folder_of_the_session() {
-        let repo = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let repo = crate::testing::temp_dir();
         let dir = repo.join("partie");
         std::fs::create_dir_all(dir.join("sous")).unwrap();
         let run = |args: &[&str]| git(&repo, args).unwrap();
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn worktree_lifecycle_and_changes() {
-        let tmp = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::testing::temp_dir();
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]).unwrap();

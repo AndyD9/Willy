@@ -940,7 +940,7 @@ mod tests {
 
     #[test]
     fn status_of_a_new_machine_is_absent() {
-        let dir = std::env::temp_dir().join(format!("willy-machine-{}", uuid::Uuid::new_v4()));
+        let dir = crate::testing::temp_dir();
         let m = Machine::default();
         let s = m.status(&dir);
         assert_eq!((s.state, s.installed, s.ready, s.disk_used), ("absent", false, false, 0));

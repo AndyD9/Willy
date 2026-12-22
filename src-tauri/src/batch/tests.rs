@@ -18,7 +18,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(settings: Settings) -> Self {
-        let tmp = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::testing::temp_dir();
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]).unwrap();
