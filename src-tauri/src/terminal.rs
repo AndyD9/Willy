@@ -175,9 +175,10 @@ impl Terminals {
         cmd.cwd(spawn.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        // Les tests lancent le vrai shell : oh-my-zsh pourrait s'y arrêter sur « Would you like to update? ».
+        // Les tests ne dépendent pas de la configuration de qui les lance : son `.zshrc` peut écrire ce qu'il
+        // veut, quand il veut, ou poser une question (mise à jour d'oh-my-zsh).
         #[cfg(test)]
-        cmd.env("DISABLE_AUTO_UPDATE", "true");
+        cmd.env("ZDOTDIR", crate::testing::zsh_dir());
         let mut child = pty.slave.spawn_command(cmd)?;
         drop(pty.slave);
         let reader = pty.master.try_clone_reader()?;

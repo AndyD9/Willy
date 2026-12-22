@@ -34,6 +34,13 @@ La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la 
 L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
 **Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
 
+**Signer l'app** (macOS), pour supprimer cet avertissement : il faut un compte Apple Developer (99 $/an) et
+un certificat « Developer ID Application ». `release.yml` signe et notarise dès que ces six secrets GitHub
+existent, tous ensemble : `APPLE_CERTIFICATE` (le `.p12` en base64), `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY` (« Developer ID Application: … »), `APPLE_ID`, `APPLE_PASSWORD` (un mot de passe
+d'application) et `APPLE_TEAM_ID`. Jamais essayé, faute de compte : vérifier la première app signée, machine de l'Assistant
+comprise, avant de publier, puis retirer les consignes « clic droit → Ouvrir » (ici, README, texte de la release).
+
 Pour Windows et macOS, le plus simple est la dernière [release](https://github.com/AndyD9/Willy/releases/latest) :
 `Willy_*_x64-setup.exe` ou `Willy_*_aarch64.dmg`. L'installateur Windows n'est pas signé : SmartScreen
 demande « Informations complémentaires » → **Exécuter quand même**. Pour un build d'essai Windows sans

@@ -89,6 +89,33 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      # Signature et notarisation Apple, le jour où ses secrets existent (voir « Signer l'app » dans
+      # docs/DOCUMENTATION.md). Sans eux, rien n'est posé et l'app garde sa signature ad hoc : des variables
+      # vides, elles, feraient échouer la construction.
+      - name: Signature macOS
+        if: matrix.platform == 'macos-latest'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          ID: ${{ secrets.APPLE_ID }}
+          PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          names="CERTIFICATE CERTIFICATE_PASSWORD SIGNING_IDENTITY ID PASSWORD TEAM_ID"
+          missing=""
+          for name in $names; do [ -n "${!name}" ] || missing="$missing APPLE_$name"; done
+          if [ "$(echo $missing | wc -w)" -eq 6 ]; then
+            echo "Pas de secrets Apple : signature ad hoc."
+            exit 0
+          elif [ -n "$missing" ]; then
+            echo "::error::Signature macOS incomplète, il manque :$missing"
+            exit 1
+          fi
+          for name in $names; do
+            { echo "APPLE_$name<<FIN_DU_SECRET"; echo "${!name}"; echo "FIN_DU_SECRET"; } >> "$GITHUB_ENV"
+          done
+
       # Construit, signe les paquets de mise à jour et les joint à la release. latest.json est
       # écrit une seule fois par « publish » : quand les deux constructions finissaient en même
       # temps, chacune réécrivait le fichier et l'une effaçait l'autre (0.2.2 sans Windows).
