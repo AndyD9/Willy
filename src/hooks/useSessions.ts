@@ -102,7 +102,7 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
       title: `Retirer « ${p.name} » de Willy ?`,
       message:
         "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés." +
-        (isolated ? " Les copies de travail des sessions isolées sont effacées, sauf celles qui ont du travail non commité. Leurs branches sont conservées." : ""),
+        (isolated ? " Les copies de travail des sessions isolées sont effacées, sauf celles où il reste du travail. Leurs branches sont conservées." : ""),
       confirmLabel: "Retirer",
       danger: true,
     });

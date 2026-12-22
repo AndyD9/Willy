@@ -104,6 +104,7 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 | Modèle choisi pour une session ignoré par les contrôles : nommer un superviseur, inviter un bot, lui donner la main, `willy_send` | Code | 2 | 3 | 1 | **25** |
 | 15, connecteurs d'un projet lancés sans demander : Willy demande une fois par projet, en montrant ce qui serait lancé. Un oui vaut aussi pour ce que le fichier contiendra plus tard | Sécurité | 2 | 4 | 2 | **24** |
 | `agent_loop` : 252 lignes ; l'exécution des outils est sortie dans `ToolsRun`, les garde-fous dans `Watch` | Code | 3 | 2 | 2 | **20** |
+| Copies isolées gardées pour toujours au retrait de leur projet : effacées si rien ne peut s'y perdre, sinon gardées et montrées. Les objectifs de ces sessions restaient aussi | Données | 2 | 2 | 2 | **16** |
 | Dépendances : correctifs et versions mineures, TypeScript 7.1 | Dépendances | 1 | 2 | 1 | **15** |
 | Dossier temporaire des tests recopié dans 18 fichiers (`testing::temp_dir`), réponse du modèle construite à la main (`Message::assistant`) | Tests | 1 | 1 | 1 | **10** |
 | Messages d'avant les bots lus sans leur bot par deux lectures de `store.rs` ; commentaires faux ou mal placés ; ce registre | Code, docs | 1 | 1 | 1 | **10** |
@@ -112,7 +113,6 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 
 | Élément | Type | I | R | E | Score | Pourquoi pas maintenant |
 |---------|------|---|---|---|-------|-------------------------|
-| Copies isolées (worktrees) gardées quand on retire leur projet | Données | 2 | 2 | 2 | **16** | Choix de produit : les effacer peut perdre du travail |
 | Vieux worktrees de développement (`.claude/worktrees`, 44 Go) et une trentaine de branches déjà fusionnées | Infra | 2 | 1 | 1 | **15** | Suppression définitive : à confirmer |
 | 16, test instable du faux agent | Tests | 1 | 2 | 2 | **12** | Jamais reproduit ; il dit maintenant ce qu'il a vu |
 | `rustfmt` jamais appliqué | Code | 2 | 1 | 2 | **12** | Plus de branche en conflit, mais il réécrit presque tout : à décider, avec quelle largeur de ligne |

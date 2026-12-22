@@ -73,6 +73,7 @@ Willy se met à jour tout seul : quand une nouvelle version sort, il te propose 
 
 - Le modèle tourne sur ta machine : tes fichiers et tes conversations ne sortent pas.
 - Tu choisis ce que Willy peut faire seul : tout te demander, ou le laisser modifier tes fichiers.
+- Un projet récupéré ailleurs ne lance pas ses connecteurs sans ton accord, demandé une fois.
 - Les agents en ligne (Claude Code, Codex…) ne travaillent que si tu les choisis. Quand l'un
   reprend une conversation du modèle local, ou qu'un bot passe sur un modèle en ligne, Willy te
   demande avant de la lui envoyer.
