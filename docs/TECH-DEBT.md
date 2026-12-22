@@ -105,7 +105,10 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 | 15, connecteurs d'un projet lancés sans demander : Willy demande une fois par projet, en montrant ce qui serait lancé. Un oui vaut aussi pour ce que le fichier contiendra plus tard | Sécurité | 2 | 4 | 2 | **24** |
 | `agent_loop` : 252 lignes ; l'exécution des outils est sortie dans `ToolsRun`, les garde-fous dans `Watch` | Code | 3 | 2 | 2 | **20** |
 | Copies isolées gardées pour toujours au retrait de leur projet : effacées si rien ne peut s'y perdre, sinon gardées et montrées. Les objectifs de ces sessions restaient aussi | Données | 2 | 2 | 2 | **16** |
+| Terminal : un signal reçu pendant une lecture passait pour la fin du programme ; fermer un terminal terminé visait un numéro de processus peut-être repris par un autre | Code | 2 | 3 | 2 | **20** |
 | Dépendances : correctifs et versions mineures, TypeScript 7.1 | Dépendances | 1 | 2 | 1 | **15** |
+| `rustfmt` jamais appliqué : lignes de 140 caractères (`rustfmt.toml`), vérifié par la CI ; `.git-blame-ignore-revs` saute ce commit | Code | 2 | 1 | 2 | **12** |
+| Six fichiers Rust de plus de 600 lignes : `store.rs`, `types.rs`, `machine.rs`, `agents.rs`, `agents/codex.rs` et `agents/chat.rs` découpés par sujet | Code | 2 | 1 | 3 | **9** |
 | Dossier temporaire des tests recopié dans 18 fichiers (`testing::temp_dir`), réponse du modèle construite à la main (`Message::assistant`) | Tests | 1 | 1 | 1 | **10** |
 | Messages d'avant les bots lus sans leur bot par deux lectures de `store.rs` ; commentaires faux ou mal placés ; ce registre | Code, docs | 1 | 1 | 1 | **10** |
 
@@ -113,13 +116,11 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 
 | Élément | Type | I | R | E | Score | Pourquoi pas maintenant |
 |---------|------|---|---|---|-------|-------------------------|
-| Vieux worktrees de développement (`.claude/worktrees`, 44 Go) et une trentaine de branches déjà fusionnées | Infra | 2 | 1 | 1 | **15** | Suppression définitive : à confirmer |
+| Vieux worktrees de développement (`.claude/worktrees` ; leurs caches de compilation, 43 Go, sont vidés) et une trentaine de branches déjà fusionnées | Infra | 2 | 1 | 1 | **15** | Suppression définitive : à confirmer |
 | 16, test instable du faux agent | Tests | 1 | 2 | 2 | **12** | Jamais reproduit ; il dit maintenant ce qu'il a vu |
-| `rustfmt` jamais appliqué | Code | 2 | 1 | 2 | **12** | Plus de branche en conflit, mais il réécrit presque tout : à décider, avec quelle largeur de ligne |
 | 14, signature | Infra | 2 | 3 | 4 | **10** | Coût et compte à ouvrir |
 | `essais/liaison`, programme d'essai | Code | 1 | 1 | 1 | **10** | Sert encore à l'essai du téléphone entre deux réseaux (docs/PLAN-mobile.md) |
-| Fichiers de plus de 600 lignes hors tests : `machine.rs`, `types.rs`, `store.rs`, `agents.rs`, `agents/codex.rs`, `agents/chat.rs` | Code | 2 | 1 | 3 | **9** | Gros chantier sans défaut connu : un fichier à la fois, quand on y touche ; `machine.rs` se vérifie avec une vraie machine |
-| 5 dépendances indirectes plus maintenues | Dépendances | 1 | 2 | 3 | **9** | Tirées par d'autres bibliothèques ; aucune faille connue |
+| 5 dépendances indirectes plus maintenues : `chrono` (iroh), `ttf-parser` (pdf-extract), `zvariant`, `zvariant_derive` et `zbus_names` (modules de Tauri, Linux) | Dépendances | 1 | 2 | 3 | **9** | Aucune faille connue, et aucune version plus récente de ce qui les tire : à revoir à chaque mise à jour |
 
 ## Détail
 
@@ -129,14 +130,16 @@ Les points 1 à 13 et 15 sont réglés (voir « Où on en est »).
 démarches, à décider quand Willy sort de l'alpha.
 
 **16. Test du faux agent instable.** Le 20 décembre 2026, `a_fake_agent_writes_rings_then_exits`
-a échoué une fois dans `cargo test --lib` (dernier statut vu différent de « attend », `agents.rs`).
-Depuis, il passe : seul, dans la suite complète, et 96 fois de suite le 22 décembre, douze à la fois sur
-une machine chargée. L'ordre lecture puis `on_exit` de `terminal.rs` est bon ; la cause reste inconnue.
-S'il échoue de nouveau, son message donne les statuts vus et toute la sortie du terminal.
+(aujourd'hui dans `agents/runs.rs`) a échoué une fois dans `cargo test --lib` : dernier statut vu différent
+de « attend ». Il est repassé 96 fois de suite le 22 décembre, douze à la fois sur une machine chargée.
+Écartés : une séquence coupée entre deux lectures (testé à toutes les tailles), le regroupement des
+lectures, les minuteries, un lecteur en retard. Deux défauts de `terminal.rs` trouvés en cherchant sont
+corrigés, sans preuve que l'un d'eux soit la cause ; la question de mise à jour d'oh-my-zsh, qui pouvait
+bloquer les tests de terminal, est coupée. S'il échoue de nouveau, son message donne les statuts vus et
+toute la sortie du terminal.
 
 ## Plan, à côté des fonctionnalités
 
-1. **À décider d'abord** : les copies isolées gardées, puis le ménage des worktrees de développement.
-2. **D'un coup, entre deux branches** : `rustfmt`, dans un commit à lui seul.
-3. **Au fil de l'eau** : les gros fichiers, un à la fois, quand on les touche pour autre chose.
-4. **Avant une sortie publique** : 14 (signature).
+1. **À confirmer** : le ménage des worktrees de développement et des branches fusionnées.
+2. **À chaque mise à jour des dépendances** : revoir les 5 qui ne sont plus maintenues.
+3. **Avant une sortie publique** : 14 (signature).
