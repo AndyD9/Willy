@@ -3,12 +3,7 @@
  * le changement. `npm version` en fait l'entrée de la nouvelle version (scripts/sync-version.mjs)
  * et vide la liste. Le numéro de version ne change qu'à ce moment-là.
  */
-export const UPCOMING: string[] = [
-  "Ce que tu écris pendant un plan compte aussi dans la vérification finale.",
-  "Willy demande une fois par projet avant de lancer les connecteurs que le projet apporte.",
-  "Retirer un projet efface aussi les copies de ses sessions isolées, sauf s'il y reste du travail : Willy te dit alors où elles sont.",
-  "Un PDF ou un DOCX piégé ne peut plus remplir la mémoire.",
-];
+export const UPCOMING: string[] = [];
 
 /**
  * Nouveautés de chaque version, affichées au clic sur le numéro de version (barre latérale).
@@ -16,6 +11,15 @@ export const UPCOMING: string[] = [
  * ce qu'il peut faire de nouveau, sans détail technique ni nom de fichier.
  */
 export const CHANGELOG: { version: string; changes: string[] }[] = [
+  {
+    version: "0.7.5",
+    changes: [
+      "Ce que tu écris pendant un plan compte aussi dans la vérification finale.",
+      "Willy demande une fois par projet avant de lancer les connecteurs que le projet apporte.",
+      "Retirer un projet efface aussi les copies de ses sessions isolées, sauf s'il y reste du travail : Willy te dit alors où elles sont.",
+      "Un PDF ou un DOCX piégé ne peut plus remplir la mémoire.",
+    ],
+  },
   {
     version: "0.7.4",
     changes: [
