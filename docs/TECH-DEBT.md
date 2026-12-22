@@ -109,6 +109,7 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 | Quatre vieux worktrees de développement, leurs caches (près de 58 Go) et 31 branches déjà fusionnées | Infra | 2 | 1 | 1 | **15** |
 | Dépendances : correctifs et versions mineures, TypeScript 7.1 | Dépendances | 1 | 2 | 1 | **15** |
 | 16, test instable du faux agent : les tests de terminal lançaient le vrai `.zshrc` ; ils ont maintenant une configuration vide | Tests | 1 | 2 | 2 | **12** |
+| Un petit PDF ou DOCX piégé remplissait la mémoire (1 Mo → 2 Go) : lecteur de PDF arrêté à 1 Go, DOCX à 100 Mo décompressés | Code | 1 | 3 | 1 | **20** |
 | `essais/liaison`, programme jetable que la vraie liaison remplace | Code | 1 | 1 | 1 | **10** |
 | `rustfmt` jamais appliqué : lignes de 140 caractères (`rustfmt.toml`), vérifié par la CI ; `.git-blame-ignore-revs` saute ce commit | Code | 2 | 1 | 2 | **12** |
 | Six fichiers Rust de plus de 600 lignes : `store.rs`, `types.rs`, `machine.rs`, `agents.rs`, `agents/codex.rs` et `agents/chat.rs` découpés par sujet | Code | 2 | 1 | 3 | **9** |
@@ -120,7 +121,7 @@ l'ensemble : code mort, doublons, commandes sans appel, paniques, dépendances. 
 | Élément | Type | I | R | E | Score | Pourquoi pas maintenant |
 |---------|------|---|---|---|-------|-------------------------|
 | 14, signature | Infra | 2 | 3 | 4 | **10** | Coût et compte à ouvrir |
-| 5 dépendances indirectes plus maintenues : `chrono` (iroh), `ttf-parser` (pdf-extract), `zvariant`, `zvariant_derive` et `zbus_names` (modules de Tauri, Linux) | Dépendances | 1 | 2 | 3 | **9** | Aucune faille connue, et aucune version plus récente de ce qui les tire : à revoir à chaque mise à jour |
+| 5 dépendances indirectes plus maintenues : `chrono` (iroh), `ttf-parser` (pdf-extract), `zvariant`, `zvariant_derive` et `zbus_names` (modules de Tauri, Linux) | Dépendances | 1 | 2 | 3 | **9** | Aucune version publiée de ce qui les tire ne s'en passe : à revoir à chaque mise à jour. `ttf-parser` partira avec la demande 163 de `pdf-extract` (lopdf 0.45), déjà écrite, pas encore acceptée. Essayé avec lopdf 0.48 : même texte aux blancs près sur 482 PDF |
 
 ## Détail
 

@@ -7,6 +7,7 @@ export const UPCOMING: string[] = [
   "Ce que tu écris pendant un plan compte aussi dans la vérification finale.",
   "Willy demande une fois par projet avant de lancer les connecteurs que le projet apporte.",
   "Retirer un projet efface aussi les copies de ses sessions isolées, sauf s'il y reste du travail : Willy te dit alors où elles sont.",
+  "Un PDF ou un DOCX piégé ne peut plus remplir la mémoire.",
 ];
 
 /**
