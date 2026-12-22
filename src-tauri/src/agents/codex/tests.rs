@@ -1,42 +1,5 @@
 use super::*;
 
-fn changes(list: Value) -> Value {
-    json!({ "type": "fileChange", "id": "f1", "status": "inProgress", "changes": list })
-}
-
-/// Le shell qui lance une commande n'est pas montré ; une commande qu'on ne sait pas déballer sans
-/// risque de la déformer l'est telle quelle.
-#[test]
-fn the_shell_around_a_command_is_hidden() {
-    assert_eq!(unwrapped("/bin/zsh -lc 'cat mot.txt'"), "cat mot.txt");
-    assert_eq!(unwrapped(r#"/bin/zsh -lc "printf 'x' > \"a b\" && echo \$HOME""#), r#"printf 'x' > "a b" && echo $HOME"#);
-    assert_eq!(unwrapped("bash -c 'ls'"), "ls");
-    for kept in ["ls -la", r"/bin/zsh -lc 'echo '\''oui'\'''", r#"zsh -lc "a" "b""#, "git -c x=y log", "sudo sh -c 'rm a'"] {
-        assert_eq!(unwrapped(kept), kept);
-    }
-}
-
-#[test]
-fn commands_that_read_take_the_reading_cards() {
-    let roots = [PathBuf::from("/projet")];
-    let card = |actions: Value| {
-        let (name, args) = describe_command(&roots, &json!({ "command": "/bin/zsh -lc 'x'", "commandActions": actions }));
-        format!("{name} {args}")
-    };
-    assert_eq!(card(json!([{"type": "read", "path": "/projet/src/a.rs"}])), r#"read_file {"path":"src/a.rs"}"#);
-    assert_eq!(card(json!([{"type": "listFiles", "path": null}])), r#"list_dir {"path":"."}"#);
-    assert_eq!(card(json!([{"type": "search", "query": "TODO", "path": "/projet/src"}])), r#"grep {"pattern":"TODO","path":"src"}"#);
-    assert_eq!(card(json!([{"type": "search", "query": null}])), r#"bash {"command":"x"}"#);
-    assert_eq!(card(json!([{"type": "read", "path": "a"}, {"type": "unknown"}])), r#"bash {"command":"x"}"#);
-}
-
-/// Un diff unifié redevient un avant et un après, que la carte de Willy sait montrer.
-#[test]
-fn a_diff_gives_both_sides() {
-    let (old, new) = sides("--- a\n+++ b\n@@ -1,2 +1,2 @@\n garde\n--- tiret\n+é neuf\n@@ -9 +9 @@\n-fin\n+FIN\n\\ No newline at end of file\n");
-    assert_eq!((old.as_str(), new.as_str()), ("garde\n-- tiret\n…\nfin\n", "garde\né neuf\n…\nFIN\n"));
-}
-
 /// Le modèle réglé dans Codex ne sert que si le compte le propose.
 #[test]
 fn the_model_is_one_the_account_offers() {
@@ -67,27 +30,6 @@ fn without_the_keyboard_codex_only_reads() {
     assert_eq!(salon["bearer_token_env_var"], desk::TOKEN_VAR);
     assert_eq!(salon["omit_tools_from"], json!(["deferred", "code_mode"]), "le modèle voit l'outil d'emblée");
     assert!(room["mcp_servers"]["figma"]["enabled"] == false && !room.to_string().contains("secret"));
-    assert_eq!(mcp_name(&json!({ "server": desk::SERVER, "tool": crate::room::PROPOSE })), crate::room::PROPOSE);
-}
-
-/// Une demande d'accord montre chaque fichier touché, et rien n'est demandé sur ce qu'on ne peut montrer.
-#[test]
-fn an_approval_shows_every_file() {
-    let mut t = Translator::new(Path::new("/projet"), "t1", "Codex");
-    let two = changes(json!([
-        { "path": "/projet/a.txt", "kind": { "type": "add" }, "diff": "un\n" },
-        { "path": "/projet/b.txt", "kind": { "type": "update", "move_path": "/ailleurs/c.txt" }, "diff": "@@ -1 +1 @@\n-x\n+y\n" },
-    ]));
-    t.read("item/started", &json!({ "threadId": "t1", "item": two }));
-    let asked = change_question(&t, &json!({ "itemId": "f1" })).unwrap();
-    assert_eq!(asked.title, "Modifier 2 fichiers");
-    assert!(asked.detail.contains("Écrire a.txt\nun") && asked.detail.contains("Déplacer b.txt vers /ailleurs/c.txt\n@@"), "{}", asked.detail);
-    assert_eq!(asked.files, ["/projet/a.txt", "/projet/b.txt", "/ailleurs/c.txt"].map(PathBuf::from));
-    assert!(change_question(&t, &json!({ "itemId": "inconnu" })).is_none());
-
-    let params = json!({ "itemId": "c9", "command": "/bin/zsh -lc 'npm i'", "cwd": "/ailleurs", "reason": "réseau" });
-    let asked = command_question(&t, &params);
-    assert_eq!((asked.tool.as_str(), asked.detail.as_str(), asked.call), ("bash", "npm i\n\nDossier : /ailleurs\n\nRaison donnée : réseau", None));
 }
 
 #[test]
@@ -106,7 +48,6 @@ fn a_failed_turn_says_what_to_do() {
 mod process {
     use super::*;
     use crate::agents::fake::Fixture;
-    use crate::agents::shown::shown;
     use crate::state::Verdict;
     use std::time::Duration;
 
@@ -349,27 +290,6 @@ ends interrupted
         f.plays(READS);
         f.turn("Encore").await;
         assert_eq!(f.stored().last().unwrap(), "assistant Le mot est pamplemousse.");
-    }
-
-    /// Les outils qui ne se disent qu'une fois finis, les connecteurs, et un fichier par carte.
-    #[test]
-    fn other_items_take_willy_cards() {
-        let mut t = Translator::new(Path::new("/projet"), "t1", "Codex");
-        let mut done = |item: Value| shown(&t.read("item/completed", &json!({ "threadId": "t1", "item": item }))).into_iter().filter(|s| !s.starts_with("store")).collect::<Vec<_>>();
-        assert_eq!(done(json!({"type": "webSearch", "id": "w1", "query": "willy", "action": {"type": "search"}})), [r#"call web_search {"query":"willy"}"#, "result false ok"]);
-        assert_eq!(done(json!({"type": "webSearch", "id": "w2", "query": "", "action": {"type": "openPage", "url": "https://a.fr"}})), [r#"call web_fetch {"url":"https://a.fr"}"#, "result false ok"]);
-        assert_eq!(
-            done(json!({"type": "mcpToolCall", "id": "p1", "server": "figma", "tool": "lire", "arguments": {"n": 1}, "status": "failed", "error": {"message": "non"}})),
-            [r#"call mcp__figma__lire {"n":1}"#, "result true non"]
-        );
-        assert_eq!(
-            done(json!({"type": "fileChange", "id": "f1", "status": "completed", "changes": [
-                {"path": "/projet/a", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-x\n+y\n"},
-                {"path": "/projet/b", "kind": {"type": "delete"}, "diff": "z"},
-            ]})),
-            [r#"call edit_file {"path":"a","old_string":"x\n","new_string":"y\n"}"#, r#"call delete_file {"path":"b"}"#, "result false ok", "result false ok"]
-        );
-        assert_eq!(done(json!({"type": "commandExecution", "id": "c1", "command": "false", "status": "failed", "exitCode": 1, "aggregatedOutput": ""}))[1], "result true [code de sortie 1]");
     }
 
     /// Le vrai Codex, sur le compte de l'utilisateur (deux messages courts) :

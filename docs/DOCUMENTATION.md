@@ -535,10 +535,12 @@ src-tauri/src/           Cœur en Rust
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
   assess.rs              Vérification sur preuves à la fin d'un plan : exigences, examinateur, contrôle des citations
-  agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
-                         le terminal : statut (travaille, attend), sortie rejouée
-  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
-                         événements de Willy, ses demandes d'autorisation
+  agents.rs              Agents CLI qui mènent une session : préréglages, commande lancée, ce que partagent leurs
+                         routes dans le fil
+  agents/programs.rs     Où sont leurs programmes : PATH du terminal de l'utilisateur, CLI embarqué par une app
+  agents/runs.rs         Ceux qui tournent dans un terminal : statut (travaille, attend), sortie rejouée
+  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses demandes d'autorisation ;
+                         chat/translate.rs : ses événements JSON traduits en événements de Willy
   bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
                          que chacun en sait de son côté : store/members.rs
   rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
@@ -547,8 +549,8 @@ src-tauri/src/           Cœur en Rust
   mcp_http.rs            Serveur MCP en HTTP, partagé par room/desk.rs et supervise/
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
-  agents/codex.rs        Codex dans le fil : `codex app-server`, ses éléments et ses demandes d'accord, le modèle que le
-                         compte accepte
+  agents/codex.rs        Codex dans le fil : `codex app-server`, un tour, le modèle que le compte accepte ;
+                         codex/translate.rs (ses éléments traduits), codex/approvals.rs (ses demandes d'accord)
   agents/rpc.rs          Processus gardé ouvert et JSON-RPC, partagés par acp.rs et codex.rs ; agents/reply.rs : leur
                          réponse dans le fil
   agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
