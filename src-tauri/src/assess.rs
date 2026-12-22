@@ -12,7 +12,7 @@ use crate::agent::Ctx;
 use crate::store::Store;
 use crate::types::*;
 use crate::{llm, tools};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -105,13 +105,8 @@ pub fn evidence(store: &Store, session_id: &str, since: i64) -> Result<Vec<Evide
 
 /// Ajoute à `out` les sorties d'outils d'une conversation. Le rapport d'un sous-agent est remplacé
 /// par les sorties d'outils de sa conversation (`sub_agent` la donne, d'après l'id de l'appel).
-fn collect(
-    messages: &[Message],
-    sub_agent: &dyn Fn(&str) -> Result<Vec<Message>>,
-    out: &mut Vec<(String, String)>,
-) -> Result<()> {
-    let calls: HashMap<&str, &ToolCall> =
-        messages.iter().flat_map(|m| &m.tool_calls).map(|c| (c.id.as_str(), c)).collect();
+fn collect(messages: &[Message], sub_agent: &dyn Fn(&str) -> Result<Vec<Message>>, out: &mut Vec<(String, String)>) -> Result<()> {
+    let calls: HashMap<&str, &ToolCall> = messages.iter().flat_map(|m| &m.tool_calls).map(|c| (c.id.as_str(), c)).collect();
     for m in messages.iter().filter(|m| m.role == "tool") {
         let Some(call) = m.tool_call_id.as_deref().and_then(|id| calls.get(id)) else { continue };
         if call.name == "task" {
@@ -156,7 +151,7 @@ pub async fn assess(ctx: &Ctx, goal: &str, requirements: &[String], evidence: &[
             Ok(findings) => return Ok(findings),
             Err(e) => problem = format!("{e:#}"),
         }
-        request.push(Message { role: "assistant".into(), content: reply, ..Default::default() });
+        request.push(Message::assistant(reply));
         request.push(Message::user(format!(
             "This verdict cannot be used: {problem}. Reply again with the JSON only, one verdict per \
              requirement, citing only observation ids that exist."
@@ -239,8 +234,14 @@ mod tests {
     fn a_verdict_that_does_not_hold_is_refused() {
         let bad = [
             ("{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"E1\"]}]}", "no verdict"),
-            ("{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"E9\"]}, {\"requirement\": 2, \"status\": \"unmet\"}]}", "E9"),
-            ("{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\"}, {\"requirement\": 2, \"status\": \"unmet\"}]}", "without any observation"),
+            (
+                "{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"E9\"]}, {\"requirement\": 2, \"status\": \"unmet\"}]}",
+                "E9",
+            ),
+            (
+                "{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\"}, {\"requirement\": 2, \"status\": \"unmet\"}]}",
+                "without any observation",
+            ),
             ("{\"verdicts\": [{\"requirement\": 3, \"status\": \"unmet\"}]}", "does not exist"),
             ("{\"verdicts\": [{\"requirement\": 1, \"status\": \"unmet\"}, {\"requirement\": 1, \"status\": \"unmet\"}]}", "two verdicts"),
             ("{\"verdicts\": [{\"requirement\": 1, \"status\": \"done\"}]}", "unknown status"),
@@ -256,8 +257,7 @@ mod tests {
     /// apporte, et un résumé du contexte entre-temps n'y change rien.
     #[test]
     fn evidence_is_read_from_the_session_log() {
-        let dir = std::env::temp_dir().join(format!("willy-assess-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let project = store.add_project(dir.to_str().unwrap()).unwrap();
         let s = store.create_session(&project.id).unwrap().id;
@@ -284,7 +284,10 @@ mod tests {
         let turn = vec![
             Message {
                 role: "assistant".into(),
-                tool_calls: vec![call("t1", "task", serde_json::json!({"prompt": "p"})), call("b1", "bash", serde_json::json!({"command": "cargo test"}))],
+                tool_calls: vec![
+                    call("t1", "task", serde_json::json!({"prompt": "p"})),
+                    call("b1", "bash", serde_json::json!({"command": "cargo test"})),
+                ],
                 ..Default::default()
             },
             Message::tool_result("t1", "task", "J'ai tout fait.".into(), false),

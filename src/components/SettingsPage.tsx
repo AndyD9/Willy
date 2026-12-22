@@ -192,7 +192,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
     if (!projectId) return setToConnect(false);
     let left = false;
     api.mcpStatus(projectId, false).then(
-      (o) => !left && setToConnect(o.servers.some((x) => x.state === "à connecter" || x.state === "secret manquant")),
+      (o) => !left && setToConnect(o.servers.some((x) => x.state === "à connecter" || x.state === "secret manquant" || (o.trust === "unanswered" && x.state === "à autoriser"))),
       () => {},
     );
     return () => {
@@ -247,7 +247,7 @@ export function SettingsPage({ settings: s, projectId, onSkillsChange, assistant
               <button key={t.id} className="nav" aria-current={t.id === current.id ? "page" : undefined} onClick={() => onTab(t.id)}>
                 <span className="flex-1">{t.label}</span>
                 {t.id === "mcp" && toConnect && (
-                  <span className="inline-flex items-center h-6 px-2 rounded-sm bg-accent-soft text-accent-ink text-xs font-medium">À connecter</span>
+                  <span className="inline-flex items-center h-6 px-2 rounded-sm bg-accent-soft text-accent-ink text-xs font-medium">En attente</span>
                 )}
               </button>
             ))}

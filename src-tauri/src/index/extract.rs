@@ -7,14 +7,87 @@ use std::time::{Duration, Instant};
 
 const MAX_TEXT_BYTES: u64 = 2_000_000;
 const MAX_DOC_BYTES: u64 = 60_000_000;
+/// Texte d'un DOCX une fois décompressé. Il est lu dans l'app : un petit fichier piégé, qui gonfle sans
+/// fin, l'emporterait avec lui.
+const MAX_XML_BYTES: u64 = 100_000_000;
 
 const TEXT_EXT: &[&str] = &[
-    "md", "markdown", "mdx", "txt", "text", "rst", "org", "adoc", "tex", "csv", "tsv", "json", "jsonl", "yaml",
-    "yml", "toml", "ini", "cfg", "conf", "xml", "html", "htm", "rs", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx",
-    "go", "java", "kt", "kts", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "sh", "bash", "zsh",
-    "fish", "sql", "css", "scss", "sass", "less", "vue", "svelte", "lua", "r", "dart", "scala", "ex", "exs",
-    "erl", "hs", "ml", "clj", "pl", "proto", "graphql", "gql", "tf", "nix", "dockerfile", "make", "cmake",
-    "gradle", "ipynb", "log",
+    "md",
+    "markdown",
+    "mdx",
+    "txt",
+    "text",
+    "rst",
+    "org",
+    "adoc",
+    "tex",
+    "csv",
+    "tsv",
+    "json",
+    "jsonl",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "cfg",
+    "conf",
+    "xml",
+    "html",
+    "htm",
+    "rs",
+    "py",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "go",
+    "java",
+    "kt",
+    "kts",
+    "swift",
+    "c",
+    "h",
+    "cc",
+    "cpp",
+    "hpp",
+    "cs",
+    "rb",
+    "php",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "sql",
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "vue",
+    "svelte",
+    "lua",
+    "r",
+    "dart",
+    "scala",
+    "ex",
+    "exs",
+    "erl",
+    "hs",
+    "ml",
+    "clj",
+    "pl",
+    "proto",
+    "graphql",
+    "gql",
+    "tf",
+    "nix",
+    "dockerfile",
+    "make",
+    "cmake",
+    "gradle",
+    "ipynb",
+    "log",
 ];
 
 fn ext(path: &Path) -> String {
@@ -39,19 +112,13 @@ static XML_TAG: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"<[
 fn docx_text(path: &Path) -> Result<String> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
     let mut xml = String::new();
-    zip.by_name("word/document.xml")?.read_to_string(&mut xml)?;
-    let xml = xml
-        .replace("</w:p>", "\n")
-        .replace("<w:tab/>", "\t")
-        .replace("<w:br/>", "\n")
-        .replace("<w:cr/>", "\n");
+    zip.by_name("word/document.xml")?.take(MAX_XML_BYTES + 1).read_to_string(&mut xml)?;
+    if xml.len() as u64 > MAX_XML_BYTES {
+        bail!("document trop gros une fois décompressé");
+    }
+    let xml = xml.replace("</w:p>", "\n").replace("<w:tab/>", "\t").replace("<w:br/>", "\n").replace("<w:cr/>", "\n");
     let text = XML_TAG.replace_all(&xml, "");
-    Ok(text
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&"))
+    Ok(text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
 }
 
 /// Sous-commande cachée de Willy qui lit un PDF (voir `pdf_text`).
@@ -60,9 +127,59 @@ pub const PDF_COMMAND: &str = "pdf-text";
 const PDF_MARK: &str = "\u{1}willy-pdf\u{1}";
 /// Temps laissé à un PDF : certains, mal formés, n'en finissent pas.
 const PDF_WAIT: Duration = Duration::from_secs(120);
+/// Mémoire laissée à un PDF : 1 Mo piégé peut en occuper 2 Go. Un long contrat n'en prend que 30 Mo.
+const PDF_MEMORY: u64 = 1_000_000_000;
+/// Code de sortie du lecteur qui a dépassé `PDF_MEMORY`.
+const PDF_TOO_BIG: i32 = 3;
+
+/// Plus haut niveau de mémoire atteint par ce processus, en octets. 0 si le système ne le dit pas.
+#[cfg(unix)]
+fn peak_memory() -> u64 {
+    // SAFETY : `usage` est une structure C sans pointeur, que `getrusage` remplit.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    // En octets sur macOS, en Ko ailleurs.
+    usage.ru_maxrss as u64 * if cfg!(target_os = "macos") { 1 } else { 1024 }
+}
+
+#[cfg(windows)]
+fn peak_memory() -> u64 {
+    /// PROCESS_MEMORY_COUNTERS (psapi.h).
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        others: [usize; 7],
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut counters = Counters { size, ..Default::default() };
+    // SAFETY : `counters` a la taille annoncée, et le système n'écrit que dedans.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+    counters.peak_working_set as u64
+}
+
+/// Arrête ce processus dès qu'il dépasse `PDF_MEMORY` : la bibliothèque décompresse sans limite.
+fn stop_when_too_big() {
+    std::thread::spawn(|| {
+        while peak_memory() < PDF_MEMORY {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::process::exit(PDF_TOO_BIG);
+    });
+}
 
 /// `willy pdf-text <fichier>` : écrit le texte du PDF. Renvoie le code de sortie.
 pub fn print_pdf(path: &Path) -> i32 {
+    stop_when_too_big();
     match pdf_extract::extract_text(path) {
         Ok(text) => {
             let _ = std::io::stdout().write_all(format!("{PDF_MARK}{text}").as_bytes());
@@ -96,13 +213,19 @@ fn run_reader(mut reader: std::process::Command, wait: Duration) -> Result<Strin
         stdout.read_to_end(&mut bytes).map(|_| bytes)
     });
     let deadline = Instant::now() + wait;
-    while child.try_wait()?.is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
             bail!("PDF illisible : trop long à lire");
         }
         std::thread::sleep(Duration::from_millis(20));
+    };
+    if status.code() == Some(PDF_TOO_BIG) {
+        bail!("PDF illisible : il demande trop de mémoire");
     }
     let said = said.join().map_err(|_| anyhow!("lecture interrompue"))??;
     let said = String::from_utf8_lossy(&said);
@@ -126,6 +249,30 @@ mod tests {
         assert_eq!(run_reader(sh(&format!("echo bruit; printf '{PDF_MARK}Le texte'")), wait).unwrap(), "Le texte");
         assert!(run_reader(sh("echo bruit; kill -ABRT $$"), wait).unwrap_err().to_string().contains("non pris en charge"));
         assert!(run_reader(sh("exec sleep 30"), Duration::from_millis(100)).unwrap_err().to_string().contains("trop long"));
+        assert!(run_reader(sh(&format!("exit {PDF_TOO_BIG}")), wait).unwrap_err().to_string().contains("trop de mémoire"));
+    }
+
+    /// L'unité change d'un système à l'autre : ce test occupe au moins 20 Mo, et bien moins que la limite.
+    #[test]
+    fn peak_memory_is_in_bytes() {
+        let block = std::hint::black_box(vec![1u8; 20_000_000]);
+        assert!((block.len() as u64..PDF_MEMORY).contains(&peak_memory()), "{}", peak_memory());
+    }
+
+    #[test]
+    fn a_docx_that_inflates_without_end_is_refused() {
+        let dir = crate::testing::temp_dir();
+        let path = dir.join("gonfle.docx");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        let block = vec![b' '; 1_000_000];
+        for _ in 0..=MAX_XML_BYTES / 1_000_000 {
+            zip.write_all(&block).unwrap();
+        }
+        zip.finish().unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < 1_000_000);
+        assert!(extract_text(&path).unwrap_err().to_string().contains("trop gros"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
 

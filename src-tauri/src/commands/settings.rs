@@ -1,6 +1,6 @@
 //! Réglages et serveurs de modèles.
 
-use super::{e, S};
+use super::{S, e};
 use crate::llm;
 use crate::types::*;
 

@@ -5,7 +5,7 @@
 use crate::state::AppState;
 use crate::types::*;
 use crate::{runner, worktree};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,12 +13,7 @@ use std::sync::Arc;
 
 /// Lance la demande chez chaque bot, chacun dans sa session isolée. Renvoie les sessions du lot, dans
 /// l'ordre des bots.
-pub async fn launch(
-    state: &Arc<AppState>,
-    project_id: &str,
-    bots: Vec<String>,
-    message: Draft,
-) -> Result<Vec<Session>> {
+pub async fn launch(state: &Arc<AppState>, project_id: &str, bots: Vec<String>, message: Draft) -> Result<Vec<Session>> {
     let settings = state.store.settings()?;
     if bots.len() < 2 {
         bail!("Choisis au moins deux bots à comparer.");

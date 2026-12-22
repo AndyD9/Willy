@@ -1,5 +1,5 @@
-use super::*;
 use super::search::fts_query;
+use super::*;
 
 #[test]
 fn chunks_cover_text_with_overlap() {
@@ -21,7 +21,7 @@ fn query_drops_stopwords() {
 
 #[test]
 fn full_text_search_with_fts5() {
-    let dir = std::env::temp_dir().join(format!("willy-idx-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     std::fs::write(dir.join("docs/deploiement.md"), "# Déploiement\nOn déploie le jeudi sur le serveur Hélios.\n").unwrap();
     std::fs::write(dir.join("docs/equipe.txt"), "L'équipe compte cinq personnes.\n").unwrap();
@@ -72,8 +72,7 @@ fn pdf_docx_and_semantic_search() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let http = reqwest::Client::new();
     let mut settings = crate::types::test_settings();
-    settings.roles.embed.model =
-        std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.roles.main.model.clone());
+    settings.roles.embed.model = std::env::var("WILLY_TEST_EMBED_MODEL").unwrap_or_else(|_| settings.roles.main.model.clone());
     let st = rt.block_on(sync(&store, &http, &settings, &p.id, &dir, &|_| {})).unwrap();
     println!("files={} chunks={} embedded={} embed_error={:?}", st.files, st.chunks, st.embedded, st.embed_error);
     if st.embed_error.is_some() {

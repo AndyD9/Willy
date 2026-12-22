@@ -2,12 +2,13 @@
 //!
 //! Configuration au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` (global)
 //! et `.mcp.json` à la racine du projet. Les serveurs sont lancés à la première utilisation,
-//! relancés s'ils s'arrêtent, et leurs outils apparaissent sous le nom `mcp__serveur__outil`.
+//! relancés s'ils s'arrêtent ; ceux du projet attendent d'abord l'accord de l'utilisateur, demandé
+//! une fois par projet (`Trust`). Leurs outils apparaissent sous le nom `mcp__serveur__outil`.
 //! Un serveur distant qui demande une connexion passe par OAuth (`auth.rs`).
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -71,7 +72,9 @@ pub struct ServerStatus {
     pub scope: String,
     pub source: String,
     pub transport: String,
-    /// "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur"
+    /// Ce que son lancement fait, à montrer avant de l'autoriser.
+    pub runs: String,
+    /// "à autoriser" | "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur"
     pub state: String,
     /// Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir.
     pub missing_secrets: Vec<SecretUse>,
@@ -128,7 +131,18 @@ pub fn search(tools: &[McpTool], query: &str) -> String {
         .map(|t| {
             let hay = format!("{} {} {}", t.server, t.name, t.description).to_lowercase();
             let name = t.name.to_lowercase();
-            let score = words.iter().map(|w| if name.contains(w.as_str()) { 3 } else if hay.contains(w.as_str()) { 1 } else { 0 }).sum();
+            let score = words
+                .iter()
+                .map(|w| {
+                    if name.contains(w.as_str()) {
+                        3
+                    } else if hay.contains(w.as_str()) {
+                        1
+                    } else {
+                        0
+                    }
+                })
+                .sum();
             (score, t)
         })
         .filter(|(s, _)| *s > 0)

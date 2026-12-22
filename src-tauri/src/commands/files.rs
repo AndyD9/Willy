@@ -1,6 +1,6 @@
 //! Éditeur de fichier : ouvrir, enregistrer et chercher un fichier du dossier de la session.
 
-use super::{e, S};
+use super::{S, e};
 use crate::{editor, tools};
 
 #[tauri::command]
@@ -21,10 +21,7 @@ pub(crate) async fn save_file(
     force: bool,
 ) -> Result<Option<String>, String> {
     let root = state.store.session_root(&session_id).map_err(e)?;
-    tauri::async_runtime::spawn_blocking(move || editor::save(&root, &path, &text, &version, force))
-        .await
-        .map_err(e)?
-        .map_err(e)
+    tauri::async_runtime::spawn_blocking(move || editor::save(&root, &path, &text, &version, force)).await.map_err(e)?.map_err(e)
 }
 
 /// Fichiers du dossier de la session qui correspondent à la saisie, ceux que git ignore compris.

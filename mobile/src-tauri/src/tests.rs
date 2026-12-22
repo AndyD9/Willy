@@ -34,7 +34,14 @@ struct FakeMac {
 impl FakeMac {
     async fn new() -> FakeMac {
         let endpoint = bind(SecretKey::generate(), Reach::ThisMachine).await.unwrap();
-        let mac = FakeMac { endpoint, hellos: Arc::default(), watches: Arc::default(), shows: Arc::default(), links: Arc::default(), refuses: Arc::default() };
+        let mac = FakeMac {
+            endpoint,
+            hellos: Arc::default(),
+            watches: Arc::default(),
+            shows: Arc::default(),
+            links: Arc::default(),
+            refuses: Arc::default(),
+        };
         let me = mac.clone();
         tokio::spawn(async move {
             while let Some(incoming) = me.endpoint.accept().await {
@@ -66,8 +73,20 @@ impl FakeMac {
                     Request::Watch { from, show } => {
                         me.watches.lock().unwrap().push((from, show));
                         let at = Position { launch: "l".into(), seq: 7 };
-                        wire::send(&mut send, &Update::Here { at, continued: false, running: vec![], asks: vec![asked("a", json!(true)), asked("b", json!(false))] }).await.ok()?;
-                        wire::send(&mut send, &Update::Events { seq: 9, events: vec![asked("c", json!(true)), asked("d", json!("true"))] }).await.ok()?;
+                        wire::send(
+                            &mut send,
+                            &Update::Here {
+                                at,
+                                continued: false,
+                                running: vec![],
+                                asks: vec![asked("a", json!(true)), asked("b", json!(false))],
+                            },
+                        )
+                        .await
+                        .ok()?;
+                        wire::send(&mut send, &Update::Events { seq: 9, events: vec![asked("c", json!(true)), asked("d", json!("true"))] })
+                            .await
+                            .ok()?;
                         while let Ok(Some(Show { session })) = wire::receive(&mut recv, Limit::PHONE).await {
                             me.shows.lock().unwrap().push(session);
                         }
@@ -101,7 +120,8 @@ impl Drop for Phone {
 
 impl Phone {
     fn new(mac: &FakeMac) -> Phone {
-        let dir = std::env::temp_dir().join(format!("willy-mobile-{:x}", u64::from_be_bytes(SecretKey::generate().to_bytes()[..8].try_into().unwrap())));
+        let dir = std::env::temp_dir()
+            .join(format!("willy-mobile-{:x}", u64::from_be_bytes(SecretKey::generate().to_bytes()[..8].try_into().unwrap())));
         let shelf = Arc::new(Shelf::new(dir.clone()).unwrap());
         let told: Seen<Told> = Arc::default();
         let heard = told.clone();
@@ -159,7 +179,8 @@ async fn a_scanned_code_adds_the_mac_once_and_for_all() {
 async fn a_lost_link_comes_back_where_it_was() {
     let mac = FakeMac::new().await;
     let phone = Phone::linked(&mac).await;
-    until("les événements", || phone.told.lock().unwrap().iter().any(|t| matches!(t, Told::Update { update: Update::Events { .. } }))).await;
+    until("les événements", || phone.told.lock().unwrap().iter().any(|t| matches!(t, Told::Update { update: Update::Events { .. } })))
+        .await;
     phone.line.show(Some("s".into()));
     until("la session demandée", || *mac.shows.lock().unwrap() == [Some("s".to_string())]).await;
     mac.cut(None);

@@ -123,7 +123,9 @@ impl Objectives {
         });
         let before = list.clone();
         let out = f(list);
-        if *list != before && let Err(e) = json_file::write(&path(data_dir), list) {
+        if *list != before
+            && let Err(e) = json_file::write(&path(data_dir), list)
+        {
             eprintln!("{e:#}");
         }
         out
@@ -316,7 +318,8 @@ pub fn prompt_section(o: &Objective) -> String {
         Some(w) => format!("Next wake: {} ({}).", describe(w.at), w.note),
         None => "No wake scheduled.".into(),
     };
-    let log: Vec<String> = o.log.iter().rev().take(LOG_IN_PROMPT).rev().map(|e| format!("- {} [{}] {}", describe(e.t), e.kind, e.text)).collect();
+    let log: Vec<String> =
+        o.log.iter().rev().take(LOG_IN_PROMPT).rev().map(|e| format!("- {} [{}] {}", describe(e.t), e.kind, e.text)).collect();
     let log = if log.is_empty() { "(empty)".to_string() } else { log.join("\n") };
     format!(
         "\n## Your objective\n\n\
@@ -530,13 +533,16 @@ mod tests {
     #[test]
     fn wake_times_are_read_in_local_time() {
         let now = datetime!(2026-12-15 14:30 +01:00);
-        let at = |a: Value| wake_time(&a, now, |_| now.offset()).map(|t| OffsetDateTime::from_unix_timestamp(t as i64).unwrap().to_offset(now.offset()));
+        let at = |a: Value| {
+            wake_time(&a, now, |_| now.offset()).map(|t| OffsetDateTime::from_unix_timestamp(t as i64).unwrap().to_offset(now.offset()))
+        };
         assert_eq!(at(json!({"in_minutes": 90})).unwrap(), datetime!(2026-12-15 16:00 +01:00));
         assert_eq!(at(json!({"at": "18:00"})).unwrap(), datetime!(2026-12-15 18:00 +01:00));
         // Déjà passée aujourd'hui : demain.
         assert_eq!(at(json!({"at": "08:00"})).unwrap(), datetime!(2026-12-16 08:00 +01:00));
         assert_eq!(at(json!({"at": "2026-12-20 09:15"})).unwrap(), datetime!(2026-12-20 09:15 +01:00));
-        for bad in [json!({}), json!({"in_minutes": 0}), json!({"at": "25:00"}), json!({"at": "2026-12-01 09:00"}), json!({"at": "demain"})] {
+        for bad in [json!({}), json!({"in_minutes": 0}), json!({"at": "25:00"}), json!({"at": "2026-12-01 09:00"}), json!({"at": "demain"})]
+        {
             assert!(at(bad.clone()).is_err(), "{bad}");
         }
     }
@@ -595,7 +601,7 @@ mod tests {
 
     #[test]
     fn objectives_are_kept_on_disk() {
-        let dir = std::env::temp_dir().join(format!("willy-objectifs-{}", uuid::Uuid::new_v4()));
+        let dir = crate::testing::temp_dir();
         let o = Objective {
             session_id: "s1".into(),
             goal: "surveiller".into(),

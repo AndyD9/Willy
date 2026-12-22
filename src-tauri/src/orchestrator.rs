@@ -2,11 +2,11 @@
 //! fois, chacune par un sous-agent au contexte neuf. Un modèle local s'en sort bien sur une
 //! tâche courte avec un contexte propre, mal sur une longue tâche où le contexte s'encombre.
 
-use crate::agent::{self, Ctx};
+use crate::agent::{self, Ctx, LoopEnd};
 use crate::assess::{self, Finding, Status};
 use crate::tools;
 use crate::types::*;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::json;
 
 /// Nombre d'étapes à partir duquel un plan écrit par le modèle est confié à l'orchestrateur.
@@ -52,32 +52,22 @@ pub fn should_take_over(ctx: &Ctx, policy: PlanPolicy, items: &[TodoItem]) -> bo
 /// Quand l'agent conclut, sa conclusion est contrôlée sur preuves (`assess`) : les exigences de la
 /// demande, listées avant le plan, doivent chacune être montrées par une sortie d'outil. S'il en
 /// manque, l'agent est renvoyé au travail (`MAX_FOLLOWUPS` fois) ; ce qui reste sans preuve est
-/// dit à l'utilisateur.
-pub async fn after_turn(
-    ctx: &Ctx,
-    history: &mut Vec<Message>,
-    goal: &str,
-    policy: PlanPolicy,
-    mut handoff: Option<Vec<TodoItem>>,
-) -> Result<()> {
+/// dit à l'utilisateur. Ce que l'utilisateur écrit pendant la vérification s'ajoute à la demande, et ses
+/// exigences sont listées de nouveau.
+pub(crate) async fn after_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str, policy: PlanPolicy, end: LoopEnd) -> Result<()> {
+    let LoopEnd { mut handoff, added, .. } = end;
     if handoff.is_none() {
         return Ok(());
     }
+    let mut goal = agent::request_of_turn(goal, &added);
     // Les preuves : ce qui est enregistré après le dernier message déjà dans le journal.
     let since = history.iter().rev().find_map(|m| m.db_id).unwrap_or(0);
-    let requirements = match assess::requirements(ctx, goal).await {
-        Ok(r) => Some(r),
-        Err(e) if ctx.cancel.is_cancelled() => return Err(e),
-        Err(e) => {
-            ctx.emit(None, AgentEvent::Notice { message: format!("Pas de vérification sur preuves : exigences non listées ({e:#}).") });
-            None
-        }
-    };
+    let mut requirements = requirements(ctx, &goal).await?;
     let (mut replans, mut followups) = (0, 0);
     loop {
         if let Some(items) = handoff.take() {
             ctx.state.session(&ctx.session_id, |s| s.skipped.clear());
-            if !run(ctx, history, items, goal).await? {
+            if !run(ctx, history, items, &goal).await? {
                 return Ok(());
             }
             history.push(Message::user(
@@ -88,7 +78,7 @@ pub async fn after_turn(
             ));
         } else {
             let Some(requirements) = &requirements else { return Ok(()) };
-            let gaps = match check(ctx, goal, requirements, since).await {
+            let gaps = match check(ctx, &goal, requirements, since).await {
                 Ok(gaps) => gaps,
                 Err(e) if ctx.cancel.is_cancelled() => return Err(e),
                 Err(e) => {
@@ -112,9 +102,26 @@ pub async fn after_turn(
         // Dernier passage : un plan écrit pendant la vérification reste au modèle.
         let policy = if replans == MAX_REPLANS { PlanPolicy::Keep } else { policy };
         let ep = agent::main_endpoint(ctx);
-        handoff = agent::agent_loop(ctx, None, history, &specs, &ep, agent::MAIN_MAX_STEPS, policy).await?.handoff;
+        let end = agent::agent_loop(ctx, None, history, &specs, &ep, agent::MAIN_MAX_STEPS, policy).await?;
+        handoff = end.handoff;
+        if !end.added.is_empty() {
+            goal = agent::request_of_turn(&goal, &end.added);
+            requirements = self::requirements(ctx, &goal).await?;
+        }
         if handoff.is_some() {
             replans += 1;
+        }
+    }
+}
+
+/// Les exigences de la demande ; None, et l'utilisateur le sait, si le modèle n'en donne pas de lisibles.
+async fn requirements(ctx: &Ctx, goal: &str) -> Result<Option<Vec<String>>> {
+    match assess::requirements(ctx, goal).await {
+        Ok(r) => Ok(Some(r)),
+        Err(e) if ctx.cancel.is_cancelled() => Err(e),
+        Err(e) => {
+            ctx.emit(None, AgentEvent::Notice { message: format!("Pas de vérification sur preuves : exigences non listées ({e:#}).") });
+            Ok(None)
         }
     }
 }
@@ -128,9 +135,7 @@ async fn check(ctx: &Ctx, goal: &str, requirements: &[String], since: i64) -> Re
 
 /// Ce que l'agent principal reçoit quand il manque des preuves.
 fn gaps_note(gaps: &[Finding]) -> String {
-    let mut text = String::from(
-        "[Willy] An independent check compared the result with the request. The tool outputs do not show:\n",
-    );
+    let mut text = String::from("[Willy] An independent check compared the result with the request. The tool outputs do not show:\n");
     for g in gaps {
         let why = if g.status == Status::Unmet { "shown as not done" } else { "nothing shows it" };
         let note = if g.note.is_empty() { String::new() } else { format!(": {}", g.note) };
@@ -152,7 +157,7 @@ fn unproven(ctx: &Ctx, history: &mut Vec<Message>, total: usize, gaps: &[Finding
         text.push_str(&format!("\n- {} : {why}{note}", g.requirement));
     }
     ctx.emit(None, AgentEvent::TextDelta { text: text.clone() });
-    let mut msg = Message { role: "assistant".into(), content: text, ..Default::default() };
+    let mut msg = Message::assistant(text);
     msg.db_id = Some(ctx.record(None, &msg, AgentEvent::AssistantEnd)?);
     history.push(msg);
     Ok(())
@@ -218,7 +223,8 @@ fn failure(report: &str) -> Option<&str> {
 
 /// Pourquoi une étape n'est pas finie, en une phrase : le début du rapport, coupé entre deux mots.
 fn reason(report: &str) -> String {
-    let first = report.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("Le sous-agent n'a pas dit pourquoi");
+    let first =
+        report.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("Le sous-agent n'a pas dit pourquoi");
     // Une raison tout entière entre parenthèses s'écrit comme une phrase.
     let inner = first.strip_prefix('(').and_then(|l| l.strip_suffix(')')).filter(|l| !l.contains(['(', ')']));
     let text = inner.unwrap_or(first);
@@ -365,7 +371,7 @@ async fn run(ctx: &Ctx, history: &mut Vec<Message>, mut items: Vec<TodoItem>, go
         if let Some((k, error)) = failed {
             let text = failed_step(k, &items[k].content, &error);
             ctx.emit(None, AgentEvent::TextDelta { text: text.clone() });
-            let mut msg = Message { role: "assistant".into(), content: text, ..Default::default() };
+            let mut msg = Message::assistant(text);
             msg.db_id = Some(ctx.record(None, &msg, AgentEvent::AssistantEnd)?);
             history.push(msg);
             return Ok(false);
@@ -399,9 +405,8 @@ mod tests {
     }
 
     fn plan(n: usize) -> Reply {
-        let todos: Vec<Value> = (1..=n)
-            .map(|k| json!({"content": format!("Étape numéro {k}"), "status": "pending", "independent": k == 3}))
-            .collect();
+        let todos: Vec<Value> =
+            (1..=n).map(|k| json!({"content": format!("Étape numéro {k}"), "status": "pending", "independent": k == 3})).collect();
         Reply::call("todo_write", json!({ "todos": todos }))
     }
 
@@ -427,6 +432,15 @@ mod tests {
 
     /// Le script répond aussi à la liste des exigences et à l'examinateur.
     async fn run_checked(script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static, slash_plan: bool) -> Run {
+        run_linked(script, slash_plan, Arc::default()).await
+    }
+
+    /// `link` donne au script la session en cours : de quoi y écrire pendant le tour.
+    async fn run_linked(
+        script: impl Fn(&Value, usize) -> Reply + Send + Sync + 'static,
+        slash_plan: bool,
+        link: Arc<std::sync::OnceLock<(Arc<AppState>, String)>>,
+    ) -> Run {
         let mock = MockLlm::start(script).await;
         let dir = crate::testing::temp_dir();
         let store = Store::open(&dir.join("test.db")).unwrap();
@@ -438,6 +452,7 @@ mod tests {
         settings.pin_slots = true;
         store.save_settings(&settings).unwrap();
         let state = Arc::new(AppState::new(store, dir.clone()));
+        link.set((state.clone(), session.id.clone())).ok();
         let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
         let sink = events.clone();
         let ctx = Ctx {
@@ -465,7 +480,13 @@ mod tests {
     }
 
     fn notices(r: &Run) -> Vec<String> {
-        r.events.iter().filter_map(|e| match &e.event { AgentEvent::Notice { message } => Some(message.clone()), _ => None }).collect()
+        r.events
+            .iter()
+            .filter_map(|e| match &e.event {
+                AgentEvent::Notice { message } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn sub_requests(r: &Run) -> Vec<Value> {
@@ -474,8 +495,11 @@ mod tests {
 
     fn final_answer(r: &Run) -> String {
         let msgs = r.state.store.all_messages(&r.session).unwrap();
-        msgs.iter().rev().find(|m| m.parent.is_none() && m.message.role == "assistant" && !m.message.content.is_empty())
-            .map(|m| m.message.content.clone()).unwrap_or_default()
+        msgs.iter()
+            .rev()
+            .find(|m| m.parent.is_none() && m.message.role == "assistant" && !m.message.content.is_empty())
+            .map(|m| m.message.content.clone())
+            .unwrap_or_default()
     }
 
     #[tokio::test]
@@ -512,7 +536,12 @@ mod tests {
     }
 
     fn verifications(req: &Value) -> usize {
-        req["messages"].as_array().unwrap().iter().filter(|m| m["content"].as_str().unwrap_or("").contains("Every step of the plan has been done")).count()
+        req["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].as_str().unwrap_or("").contains("Every step of the plan has been done"))
+            .count()
     }
 
     /// Le modèle écrit un nouveau plan pendant la vérification : il est exécuté, le tour ne s'arrête pas là.
@@ -641,6 +670,46 @@ mod tests {
         std::fs::remove_dir_all(&r.dir).ok();
     }
 
+    /// Ce que l'utilisateur ajoute pendant que le plan s'exécute compte dans ce qui est vérifié.
+    #[tokio::test]
+    async fn what_the_user_adds_during_the_plan_is_checked_too() {
+        let link: Arc<std::sync::OnceLock<(Arc<AppState>, String)>> = Arc::default();
+        let (seen, written) = (link.clone(), std::sync::Once::new());
+        let r = run_linked(
+            move |req, _| {
+                if is_requirements(req) {
+                    return Reply::text("{\"requirements\": [\"Le dossier est listé\"]}");
+                }
+                if is_assessment(req) {
+                    return Reply::text("{\"verdicts\": [{\"requirement\": 1, \"status\": \"satisfied\", \"evidence\": [\"E1\"]}]}");
+                }
+                if system(req).starts_with("You are a sub-agent") {
+                    written.call_once(|| {
+                        let (state, id) = seen.get().unwrap();
+                        state.session(id, |s| s.queued = Some("Et en français.".into()));
+                    });
+                    return looking_sub_agent(req);
+                }
+                main_agent(req)
+            },
+            false,
+            link,
+        )
+        .await;
+        let listed: Vec<bool> = r
+            .mock
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| is_requirements(q))
+            .map(|q| last_text(q).contains("Et en français."))
+            .collect();
+        assert_eq!(listed, [false, true]);
+        assert!(first_user(&assessments(&r)[0]).contains("Et en français."));
+        std::fs::remove_dir_all(&r.dir).ok();
+    }
+
     /// Un verdict qui cite une preuve inexistante est redemandé, pas cru.
     #[tokio::test]
     async fn a_verdict_citing_missing_evidence_is_asked_again() {
@@ -730,8 +799,12 @@ mod tests {
         )
         .await;
         let reqs = r.mock.requests.lock().unwrap().clone();
-        let planner_tools: Vec<String> = reqs[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
-        assert!(planner_tools.contains(&"todo_write".to_string()) && !planner_tools.contains(&"write_file".to_string()), "{planner_tools:?}");
+        let planner_tools: Vec<String> =
+            reqs[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
+        assert!(
+            planner_tools.contains(&"todo_write".to_string()) && !planner_tools.contains(&"write_file".to_string()),
+            "{planner_tools:?}"
+        );
         assert!(last_text(&reqs[0]).contains("Plan this task"));
         assert_eq!(sub_requests(&r).len(), 2);
         assert_eq!(final_answer(&r), "Terminé.");

@@ -279,10 +279,9 @@ async fn an_older_phone_is_told_to_update() {
 /// Une demande suivie de bout en bout : message, accord, réponse, comme depuis la fenêtre.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_leads_a_whole_turn() {
-    let mock = MockLlm::start(|_, n| {
-        if n == 0 { Reply::call("bash", json!({"command": "echo bonjour"})) } else { Reply::text("C'est fait.") }
-    })
-    .await;
+    let mock =
+        MockLlm::start(|_, n| if n == 0 { Reply::call("bash", json!({"command": "echo bonjour"})) } else { Reply::text("C'est fait.") })
+            .await;
     let mac = Mac::new(&mock).await;
     let phone = Phone::new().await;
     let call = mac.add(&phone).await;
@@ -316,7 +315,11 @@ async fn a_phone_leads_a_whole_turn() {
     assert_eq!(call.run(yes.clone()).await.unwrap(), true);
     assert_eq!(call.run(yes).await.unwrap(), false, "seule la première réponse compte");
     let after = read_until(&mut watch, |u| has(u, "turn_end")).await;
-    let said: String = events(&after).iter().filter(|e| e["event"]["type"] == "text_delta").map(|e| e["event"]["text"].as_str().unwrap().to_string()).collect();
+    let said: String = events(&after)
+        .iter()
+        .filter(|e| e["event"]["type"] == "text_delta")
+        .map(|e| e["event"]["text"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(said, "C'est fait.");
     assert!(events(&after).iter().all(|e| e["seq"].as_u64() > data["seq"].as_u64()), "rien n'est envoyé deux fois");
 }
@@ -422,7 +425,12 @@ async fn a_long_answer_takes_few_sends() {
             state.feed.agent(&crate::types::EventEnvelope { session_id: session.clone(), parent: None, bot: None, event });
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        state.feed.agent(&crate::types::EventEnvelope { session_id: session, parent: None, bot: None, event: crate::types::AgentEvent::AssistantEnd });
+        state.feed.agent(&crate::types::EventEnvelope {
+            session_id: session,
+            parent: None,
+            bot: None,
+            event: crate::types::AgentEvent::AssistantEnd,
+        });
     });
     let sends = read_until(&mut watch, |u| has(u, "assistant_end")).await;
     let text: String = events(&sends).iter().filter_map(|e| e["event"]["text"].as_str().map(str::to_string)).collect();

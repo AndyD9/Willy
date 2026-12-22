@@ -1,7 +1,7 @@
 //! Ce que Willy propose au modèle : le navigateur trouvé sur le poste, la définition des outils
 //! `browser_*`, et les adresses (complétées, et reconnues comme locales ou non).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Le navigateur à lancer : `WILLY_BROWSER` s'il est donné, sinon le premier trouvé.
@@ -27,7 +27,11 @@ fn candidates() -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn candidates() -> Vec<PathBuf> {
-    let apps = [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"];
+    let apps = [
+        r"Google\Chrome\Application\chrome.exe",
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    ];
     ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
         .iter()
         .filter_map(std::env::var_os)
@@ -109,7 +113,9 @@ pub fn target_url(root: &Path, url: &str) -> String {
     }
     let path = crate::tools::resolve(root, url);
     // Les espaces, `#`, `?` et `%` d'un nom de fichier sont protégés.
-    if path.is_file() && let Ok(file) = reqwest::Url::from_file_path(&path) {
+    if path.is_file()
+        && let Ok(file) = reqwest::Url::from_file_path(&path)
+    {
         return file.into();
     }
     format!("http://{url}")

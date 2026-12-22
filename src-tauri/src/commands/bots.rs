@@ -1,6 +1,6 @@
 //! Les bots d'une session : qui la mène, qui y est (voir `bots.rs`).
 
-use super::{e, S};
+use super::{S, e};
 use crate::types::{Session, SessionModel};
 
 /// Rien ne tourne dans la session : ses bots peuvent changer.
@@ -25,7 +25,7 @@ pub(super) fn renewed(state: &S, id: &str) -> Result<Session, String> {
 /// pas ; un bot en ligne reçoit alors, avec le prochain message, le compte rendu de ce qui précède.
 #[tauri::command]
 pub(crate) fn set_session_lead(state: S, id: String, bot: String) -> Result<Session, String> {
-    let settings = state.store.settings().map_err(e)?;
+    let settings = state.store.session_settings(&id).map_err(e)?;
     crate::runner::check_bot(&settings, &bot).map_err(e)?;
     at_rest(&state, &id)?;
     // Dans une session vide, il est seul : personne d'autre n'a encore été invité.
@@ -40,7 +40,7 @@ pub(crate) fn set_session_lead(state: S, id: String, bot: String) -> Result<Sess
 
 #[tauri::command]
 pub(crate) fn invite_bot(state: S, id: String, bot: String) -> Result<Session, String> {
-    let settings = state.store.settings().map_err(e)?;
+    let settings = state.store.session_settings(&id).map_err(e)?;
     crate::runner::check_bot(&settings, &bot).map_err(e)?;
     state.store.invite(&id, &bot).map_err(e)?;
     renewed(&state, &id)

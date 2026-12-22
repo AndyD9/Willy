@@ -41,7 +41,7 @@ pub fn appoint(state: &Arc<AppState>, room: &str, overseer: Option<Overseer>) ->
         bail!("Un superviseur se nomme dans le salon.");
     }
     if let Some(o) = &overseer {
-        let settings = state.store.settings()?;
+        let settings = state.store.session_settings(room)?;
         if !session.bots.contains(&o.bot) {
             bail!("{} n'est pas dans le salon : invite-le d'abord.", settings.bot_name(&o.bot));
         }
@@ -329,7 +329,10 @@ async fn start(state: &Arc<AppState>, room: &str, bot: &str, args: &Value) -> Re
     }
     check_room_left(state, room, bot, &settings)?;
     if !take_launch(state, room, &settings) {
-        let why = format!("You already started {} since the user wrote, the most allowed, so this one waits for them.", settings.overseer_launches);
+        let why = format!(
+            "You already started {} since the user wrote, the most allowed, so this one waits for them.",
+            settings.overseer_launches
+        );
         return Ok(offer(state, room, bot, plan)?.told(&settings, &why));
     }
     // Elle part seule : les propositions qui attendent l'utilisateur ne la retiennent pas.
@@ -419,11 +422,13 @@ fn same_path(text: &str) -> String {
 fn left_to_user(tool: &str, command: &str, project: &str) -> bool {
     let words: Vec<&str> = command.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_')).collect();
     let moves = |w: &&str| matches!(*w, "merge" | "push" | "pull" | "fetch" | "rebase" | "cherry-pick" | "update-ref" | "symbolic-ref");
-    let sets_branch = words.contains(&"branch") && words.iter().any(|w| matches!(*w, "-f" | "--force" | "-d" | "-D" | "--delete" | "-m" | "-M" | "--move"));
+    let sets_branch = words.contains(&"branch")
+        && words.iter().any(|w| matches!(*w, "-f" | "--force" | "-d" | "-D" | "--delete" | "-m" | "-M" | "--move"));
     let moves_branch = words.contains(&"git") && (words.iter().any(moves) || sets_branch);
     let in_home = crate::tools::home_dir().and_then(|home| Some(PathBuf::from(project).strip_prefix(home).ok()?.display().to_string()));
     let written = same_path(command);
-    let in_project = [Some(project.to_string()), in_home].into_iter().flatten().any(|path| !path.is_empty() && written.contains(&same_path(&path)));
+    let in_project =
+        [Some(project.to_string()), in_home].into_iter().flatten().any(|path| !path.is_empty() && written.contains(&same_path(&path)));
     // `gh` publie et fusionne sans passer par git.
     !matches!(tool, "bash" | "server_start") || moves_branch || in_project || words.contains(&"gh") || crate::tools::is_clipped(command)
 }

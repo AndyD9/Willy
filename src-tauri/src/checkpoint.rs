@@ -288,7 +288,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::testing::temp_dir();
         std::fs::create_dir_all(dir.join("project")).unwrap();
         dir
     }

@@ -4,8 +4,8 @@
 use super::journal::{self, Entry};
 use crate::state::{AppState, Decision};
 use crate::{runner, tools as wtools, worktree};
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -163,7 +163,7 @@ pub async fn call(state: &Arc<AppState>, client: &str, name: &str, args: &Value)
         "willy_send" => {
             let id = claim(state, client, args)?;
             let message = str_arg(args, "message")?;
-            runner::model_lead(state, &id, &state.store.settings()?)?;
+            runner::model_lead(state, &id, &state.store.session_settings(&id)?)?;
             if runner::supervisor_message(state, &id, message.to_string())? {
                 Ok("Sent: the model started a new turn. Follow it with willy_wait.".into())
             } else {

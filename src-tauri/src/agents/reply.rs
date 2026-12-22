@@ -77,7 +77,7 @@ impl Reply {
         if text.trim().is_empty() {
             return vec![Step::Emit(AgentEvent::AssistantEnd)];
         }
-        let message = Message { role: "assistant".into(), content: text, ..Default::default() };
+        let message = Message::assistant(text);
         vec![Step::Store(Box::new(message), AgentEvent::AssistantEnd)]
     }
 

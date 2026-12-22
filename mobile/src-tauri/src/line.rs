@@ -53,8 +53,13 @@ pub struct Status {
 pub enum Told {
     Link(Status),
     /// `failed` : pourquoi le Mac n'a pas été ajouté ; rien s'il l'est.
-    Paired { failed: Option<String>, refusal: Option<Refusal> },
-    Update { update: Update },
+    Paired {
+        failed: Option<String>,
+        refusal: Option<Refusal>,
+    },
+    Update {
+        update: Update,
+    },
 }
 
 /// Pourquoi une demande n'a pas abouti.
@@ -117,7 +122,17 @@ impl Line {
         let mac = shelf.mac();
         let state = if mac.is_some() { State::Connecting } else { State::Alone };
         let status = Status { state, mac, refusal: None };
-        let inner = Inner { status, link: None, endpoint: None, at: None, show: None, shows: None, pairing: None, ordinary: HashSet::new(), story: 0 };
+        let inner = Inner {
+            status,
+            link: None,
+            endpoint: None,
+            at: None,
+            show: None,
+            shows: None,
+            pairing: None,
+            ordinary: HashSet::new(),
+            story: 0,
+        };
         Arc::new(Line {
             shelf,
             reach,
@@ -352,7 +367,8 @@ impl Line {
     /// Demande à rejoindre le Mac dont on a lu le QR code. Rend le nombre à comparer ; la suite arrive
     /// par `Told::Paired`, quand l'utilisateur a répondu sur le Mac.
     pub async fn pair(self: &Arc<Self>, text: &str) -> Result<String, Failure> {
-        let Invitation { mac, code } = text.parse().map_err(|_| Failure { lost: false, message: "Ce n'est pas un code de Willy.".into() })?;
+        let Invitation { mac, code } =
+            text.parse().map_err(|_| Failure { lost: false, message: "Ce n'est pas un code de Willy.".into() })?;
         let endpoint = self.endpoint().await?;
         let number = check_number(&mac, &endpoint.id());
         let line = self.clone();

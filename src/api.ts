@@ -127,7 +127,9 @@ export interface McpServerStatus {
   scope: string;
   source: string;
   transport: string;
-  state: "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur";
+  /** Ce que son lancement fait (commande ou adresse, variables), à montrer avant de l'autoriser. */
+  runs: string;
+  state: "à autoriser" | "arrêté" | "démarrage" | "prêt" | "à connecter" | "secret manquant" | "erreur";
   /** Secrets que la configuration désigne et que ce poste n'a pas : à ressaisir. */
   missing_secrets: { id: string; label: string }[];
   /** Nombre de secrets écrits en clair dans le fichier de configuration. */
@@ -178,6 +180,8 @@ export interface SkillsOverview {
 
 export interface McpOverview {
   servers: McpServerStatus[];
+  /** La réponse de l'utilisateur pour les connecteurs que le projet apporte, demandée une fois par projet. */
+  trust: "unanswered" | "allowed" | "refused";
   errors: string[];
   global_config: string;
   project_config: string;
@@ -232,6 +236,13 @@ export interface Project {
   is_git: boolean;
   /** Dossier créé par Willy pour une session commencée sans dossier : elle seule y travaille, hors de Dossiers. */
   loose: boolean;
+}
+
+/** La copie de travail d'une session isolée, restée sur le disque au retrait de son projet. */
+export interface KeptCopy {
+  /** Titre de la session. */
+  title: string;
+  path: string;
 }
 
 export interface Session {
@@ -612,7 +623,8 @@ export const api = {
   /** Projet caché des conversations de l'Assistant, créé au premier appel. */
   assistantProject: () => call<Project>("assistant_project"),
   addProject: (path: string) => call<Project>("add_project", { path }),
-  removeProject: (id: string) => call<void>("remove_project", { id }),
+  /** Renvoie les copies de sessions isolées restées sur le disque : elles ont encore du travail à elles. */
+  removeProject: (id: string) => call<KeptCopy[]>("remove_project", { id }),
   /** Range une session sans dossier dans Dossiers, sous son titre : son dossier ne bouge pas. */
   keepLooseProject: (id: string) => call<Project>("keep_loose_project", { id }),
   listSessions: (projectId: string) => call<Session[]>("list_sessions", { projectId }),
@@ -655,6 +667,8 @@ export const api = {
   planTask: (sessionId: string, message: Draft) => call<void>("plan_task", { sessionId, message }),
   skipStep: (sessionId: string, index: number) => call<void>("skip_step", { sessionId, index }),
   mcpStatus: (projectId: string, start: boolean) => call<McpOverview>("mcp_status", { projectId, start }),
+  /** Autorise (et lance) ou refuse (et arrête) les connecteurs que le projet apporte. */
+  mcpTrust: (projectId: string, allow: boolean) => call<McpOverview>("mcp_trust", { projectId, allow }),
   mcpRestart: (projectId: string) => call<McpOverview>("mcp_restart", { projectId }),
   mcpConfigFile: (projectId: string | null) => call<string>("mcp_config_file", { projectId }),
   /** Ajoute un connecteur : pour tous les projets (`global`), ou dans le `.mcp.json` de celui-ci. */
@@ -714,7 +728,7 @@ export const api = {
   getSessionData: (id: string) => call<SessionData>("get_session_data", { id }),
   /** Sessions où un tour est en cours, ouvertes ici ou non. */
   runningSessions: () => call<string[]>("running_sessions"),
-  /** Envoie un message. false : un tour est en cours, le message partira à sa fin. */
+  /** Envoie un message. false : un tour est en cours, le message attend (voir `SessionData.queued`). */
   sendMessage: (sessionId: string, message: Draft) => call<boolean>("send_message", { sessionId, message }),
   /** Retire le message en attente. */
   cancelQueued: (sessionId: string) => call<void>("cancel_queued", { sessionId }),

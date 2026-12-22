@@ -1,0 +1,3 @@
+# Le style déjà en place dans le code : des lignes longues, coupées seulement quand il le faut.
+max_width = 140
+use_small_heuristics = "Max"

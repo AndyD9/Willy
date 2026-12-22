@@ -77,7 +77,8 @@ La liaison est le plus gros inconnu : on la vérifie avant de bâtir dessus.
 - **Fini quand** : l'iPhone, en 5G, rejoint le Mac en moins de trois secondes. Sinon, on revient sur
   le choix d'iroh avant l'étape 2.
 
-**Premiers résultats (16 décembre 2026)**, avec [essais/liaison](../essais/liaison/README.md), les deux
+**Premiers résultats (16 décembre 2026)**, avec un programme jetable (`essais/liaison`, retiré le 22 décembre 2026 : l'app
+et `remote/examples/phone.rs` passent par la vraie liaison), les deux
 programmes sur le même Mac. La colonne « relais » passe vraiment par Internet (relais public en
 Europe) ; la colonne « directe » ne dit rien d'un vrai réseau.
 

@@ -2,7 +2,6 @@ use super::*;
 use std::sync::Arc;
 
 fn project() -> PathBuf {
-
     crate::testing::temp_dir()
 }
 
@@ -14,7 +13,8 @@ fn read(root: &Path, rel: &str) -> String {
 fn a_new_frame_is_a_page_that_loads_the_shared_styles() {
     let root = project();
     let (canvas, frame) =
-        put_frame(&root, &json!({ "id": "Login", "title": "Connexion", "html": "<main>Bonjour</main>", "width": 390, "height": "844" })).unwrap();
+        put_frame(&root, &json!({ "id": "Login", "title": "Connexion", "html": "<main>Bonjour</main>", "width": 390, "height": "844" }))
+            .unwrap();
     assert_eq!(canvas, "main");
     assert_eq!(frame, Frame { id: "login".into(), title: "Connexion".into(), x: 0, y: 0, width: 390, height: 844 });
     let html = read(&root, "design/main/login.html");

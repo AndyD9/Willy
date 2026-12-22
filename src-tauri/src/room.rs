@@ -13,13 +13,13 @@ use crate::bots::Bot;
 use crate::rounds::names;
 use crate::runner::{self, tell};
 use crate::state::AppState;
-use crate::store::{Choice, Plan, Proposal, ASSISTANT_PROJECT};
+use crate::store::{ASSISTANT_PROJECT, Choice, Plan, Proposal};
 use crate::text::fold;
 use crate::tools::clip;
 use crate::types::*;
 use crate::worktree;
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -111,7 +111,13 @@ fn propose_spec() -> Value {
 
 /// Le bot appelle un outil du salon, d'où qu'il lui vienne. En boîte : une session lancée d'ici a des tours
 /// qui reviennent ici.
-pub fn call<'a>(state: &'a Arc<AppState>, room: &'a str, bot: &'a str, tool: &'a str, args: &'a Value) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
+pub fn call<'a>(
+    state: &'a Arc<AppState>,
+    room: &'a str,
+    bot: &'a str,
+    tool: &'a str,
+    args: &'a Value,
+) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
     Box::pin(async move {
         // Relus à chaque appel : l'utilisateur a pu changer de superviseur pendant le tour.
         let session = state.store.session(room)?;
@@ -444,9 +450,12 @@ fn deliver(state: &Arc<AppState>, room: &str) -> Result<Vec<String>> {
             }
             Ok(waiting)
         })?;
-        Ok(told.into_iter().map(|(proposal, text)| {
-            tell(state, room, AgentEvent::Report { proposal: proposal.clone(), text });
-            proposal
-        }).collect())
+        Ok(told
+            .into_iter()
+            .map(|(proposal, text)| {
+                tell(state, room, AgentEvent::Report { proposal: proposal.clone(), text });
+                proposal
+            })
+            .collect())
     })
 }

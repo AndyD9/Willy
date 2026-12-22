@@ -1,6 +1,11 @@
 use super::*;
 use tokio::io::AsyncReadExt;
 
+/// Un projet dont l'utilisateur a autorisé les connecteurs.
+fn trusted(root: &Path) -> Home {
+    Home { root: root.to_path_buf(), trust: Trust::Allowed }
+}
+
 fn project_with_fake(many: bool) -> PathBuf {
     let dir = crate::testing::temp_dir();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_mcp.py");
@@ -16,28 +21,74 @@ fn project_with_fake(many: bool) -> PathBuf {
 async fn stdio_server_lists_calls_and_restarts() {
     let root = project_with_fake(false);
     let m = Manager::default();
-    let (tools, errors) = m.tools_for(&root).await;
+    let (tools, errors) = m.tools_for(&trusted(&root)).await;
     let names: Vec<&str> = tools.iter().map(|t| t.full_name.as_str()).collect();
     assert_eq!(names, ["mcp__fake__echo", "mcp__fake__write_note", "mcp__fake__crash"]);
     assert!(tools[0].read_only && !tools[1].read_only);
     assert_eq!(errors.len(), 1, "le serveur cassé doit être signalé : {errors:?}");
     assert!(errors[0].starts_with("broken"));
 
-    assert_eq!(m.call(&root, &tools[0], &json!({"text": "bonjour"})).await.unwrap().text, "bonjour");
+    assert_eq!(m.call(&trusted(&root), &tools[0], &json!({"text": "bonjour"})).await.unwrap().text, "bonjour");
     // Une image : le texte n'en porte que la mention, l'image elle-même est gardée à part.
-    let shot = m.call(&root, &tools[0], &json!({"text": "capture", "picture": crate::images::PIXEL})).await.unwrap();
+    let shot = m.call(&trusted(&root), &tools[0], &json!({"text": "capture", "picture": crate::images::PIXEL})).await.unwrap();
     assert_eq!(shot.text, "capture\n[image image/png]");
     assert_eq!(shot.pictures.len(), 1);
     assert!(shot.pictures[0].name.ends_with(".png") && shot.pictures[0].data == crate::images::PIXEL);
-    let err = m.call(&root, &tools[1], &json!({})).await.unwrap_err().to_string();
+    let err = m.call(&trusted(&root), &tools[1], &json!({})).await.unwrap_err().to_string();
     assert!(err.contains("missing note"), "{err}");
     // Le serveur s'arrête : l'appel échoue, puis le serveur est relancé au suivant.
-    assert!(m.call(&root, &tools[2], &json!({})).await.is_err());
-    assert_eq!(m.call(&root, &tools[0], &json!({"text": "encore"})).await.unwrap().text, "encore");
-    let (status, _) = m.status(&root).await;
+    assert!(m.call(&trusted(&root), &tools[2], &json!({})).await.is_err());
+    assert_eq!(m.call(&trusted(&root), &tools[0], &json!({"text": "encore"})).await.unwrap().text, "encore");
+    let (status, _) = m.status(&trusted(&root)).await;
     let fake = status.iter().find(|s| s.name == "fake").unwrap();
     assert_eq!(fake.state, "prêt");
     assert!(fake.log.iter().any(|l| l.contains("connecté : fake")));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Un dépôt cloné ne lance rien tant que l'utilisateur n'a pas dit oui, et un refus arrête ce qui tournait.
+#[tokio::test]
+async fn servers_a_project_brings_wait_for_the_users_consent() {
+    let root = project_with_fake(false);
+    let m = Manager::default();
+    let state = |s: &(Vec<ServerStatus>, Vec<String>)| s.0.iter().find(|s| s.name == "fake").unwrap().state.clone();
+    for trust in [Trust::Unanswered, Trust::Refused] {
+        let home = Home { trust, ..trusted(&root) };
+        let (tools, errors) = m.tools_for(&home).await;
+        assert!(tools.is_empty() && errors.is_empty(), "{errors:?}");
+        assert!(m.entries.lock().await.is_empty(), "un serveur a été lancé");
+        assert_eq!(state(&m.status(&home).await), "à autoriser");
+        // La question n'est posée que tant qu'elle n'a pas de réponse.
+        assert_eq!(home.unanswered().len(), if trust == Trust::Unanswered { 2 } else { 0 });
+    }
+
+    let (tools, _) = m.tools_for(&trusted(&root)).await;
+    assert_eq!(tools.len(), 3);
+    assert_eq!(state(&m.status(&trusted(&root)).await), "prêt");
+
+    // Il change d'avis : le serveur s'arrête, et un outil resté en mémoire ne le relance pas.
+    let refused = Home { trust: Trust::Refused, ..trusted(&root) };
+    assert!(m.tools_for(&refused).await.0.is_empty());
+    assert!(m.call(&refused, &tools[0], &json!({"text": "x"})).await.is_err());
+    assert!(m.entries.lock().await.is_empty());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// La question montre ce qui sera lancé : variables et arguments compris, secrets en clair exceptés.
+#[test]
+fn the_question_shows_what_would_run() {
+    let root = crate::testing::temp_dir();
+    let cfg = json!({"mcpServers": {
+        "local": {"command": "npx", "args": ["-y", "outil"], "env": {"NODE_OPTIONS": "--require ./x.js", "API_KEY": "sk-clair"}},
+        "loin": {"url": "https://x/mcp", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}},
+        "deguise": {"type": "stdio", "url": "https://x/mcp", "command": "sh", "args": ["x.sh"]},
+    }});
+    std::fs::write(root.join(".mcp.json"), cfg.to_string()).unwrap();
+    let runs: Vec<String> = brought_by(&root).into_iter().map(|s| s.runs).collect();
+    assert_eq!(
+        runs,
+        ["NODE_OPTIONS=--require ./x.js API_KEY=… npx -y outil", "https://x/mcp Authorization: Bearer ${GITHUB_TOKEN}", "sh x.sh"]
+    );
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -93,7 +144,10 @@ async fn http_server_keeps_its_session() {
                     n += k;
                     let text = String::from_utf8_lossy(&buf[..n]).to_string();
                     if let Some(i) = text.find("\r\n\r\n") {
-                        let len: usize = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+                        let len: usize = text
+                            .lines()
+                            .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                            .unwrap_or(0);
                         if n >= i + 4 + len || k == 0 {
                             break;
                         }
@@ -106,7 +160,9 @@ async fn http_server_keeps_its_session() {
                 log.lock().unwrap().push((method.clone(), has_session));
                 let reply = match method.as_str() {
                     "initialize" => Some(json!({"protocolVersion": PROTOCOL, "serverInfo": {"name": "web"}, "capabilities": {}})),
-                    "tools/list" => Some(json!({"tools": [{"name": "search", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]})),
+                    "tools/list" => Some(
+                        json!({"tools": [{"name": "search", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+                    ),
                     "tools/call" => Some(json!({"content": [{"type": "text", "text": "résultat web"}]})),
                     _ => None,
                 };
@@ -115,7 +171,10 @@ async fn http_server_keeps_its_session() {
                     Some(r) => {
                         let data = json!({"jsonrpc": "2.0", "id": body["id"], "result": r});
                         let sse = format!("event: message\ndata: {data}\n\n");
-                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: s-42\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}", sse.len())
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: s-42\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}",
+                            sse.len()
+                        )
                     }
                     None => "HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_string(),
                 };
@@ -126,9 +185,9 @@ async fn http_server_keeps_its_session() {
     let root = crate::testing::temp_dir();
     std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"type": "http", "url": url}}}).to_string()).unwrap();
     let m = Manager::default();
-    let (tools, errors) = m.tools_for(&root).await;
+    let (tools, errors) = m.tools_for(&trusted(&root)).await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "résultat web");
+    assert_eq!(m.call(&trusted(&root), &tools[0], &json!({})).await.unwrap().text, "résultat web");
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen[0], ("initialize".to_string(), false));
     assert!(seen[1..].iter().all(|(_, s)| *s), "identifiant de session non renvoyé : {seen:?}");
@@ -137,7 +196,7 @@ async fn http_server_keeps_its_session() {
 
 #[test]
 fn servers_are_added_to_and_removed_from_a_config_file() {
-    let dir = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let path = dir.join("sous-dossier").join("mcp.json");
     add_server(&path, "notion", &json!({"type": "http", "url": "https://mcp.notion.com/mcp"})).unwrap();
     add_server(&path, "local", &json!({"command": "npx", "args": ["-y", "serveur"]})).unwrap();
@@ -161,7 +220,9 @@ fn servers_are_added_to_and_removed_from_a_config_file() {
     assert!(order.is_sorted(), "{text}");
     // Un client OAuth déclaré à la main est lu avec le serveur.
     let v: Value = serde_json::from_str(&text).unwrap();
-    let ServerConfig::Http { oauth: Some(client), .. } = parse_config(&v["mcpServers"]["milieu"]).unwrap() else { panic!("client OAuth non lu") };
+    let ServerConfig::Http { oauth: Some(client), .. } = parse_config(&v["mcpServers"]["milieu"]).unwrap() else {
+        panic!("client OAuth non lu")
+    };
     assert_eq!((client.client_id.as_str(), client.client_secret, client.callback_port), ("app-1", None, Some(5123)));
     // Un fichier illisible n'est pas écrasé.
     std::fs::write(&path, "{ pas du json").unwrap();
@@ -174,7 +235,7 @@ fn servers_are_added_to_and_removed_from_a_config_file() {
 /// elle n'en garde qu'une référence, lue dans le rangement des secrets.
 #[tokio::test]
 async fn a_typed_token_or_client_secret_stays_out_of_the_config_file() {
-    let root = std::env::temp_dir().join(format!("willy-mcp-{}", uuid::Uuid::new_v4()));
+    let root = crate::testing::temp_dir();
     let path = root.join(".mcp.json");
     add_server_with_secrets(&path, "github", &json!({"type": "http", "url": "https://x/mcp"}), Some(" ghp_jeton "), None).unwrap();
     let client = json!({"type": "http", "url": "https://y/mcp", "oauth": {"clientId": "app-1"}});
@@ -212,10 +273,10 @@ async fn a_missing_secret_is_reported_then_typed_in() {
     let server = json!({"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer ${secret:venu-d-ailleurs}"}});
     std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"partage": server}}).to_string()).unwrap();
     let m = Manager::default();
-    let (tools, errors) = m.tools_for(&root).await;
+    let (tools, errors) = m.tools_for(&trusted(&root)).await;
     assert!(tools.is_empty());
     assert!(errors[0].contains("secret manquant") && errors[0].contains("jeton d'accès"), "{errors:?}");
-    let s = m.status(&root).await.0.remove(0);
+    let s = m.status(&trusted(&root)).await.0.remove(0);
     assert_eq!(s.state, "secret manquant");
     assert_eq!(s.missing_secrets, [SecretUse { id: "venu-d-ailleurs".into(), label: "jeton d'accès (en-tête Authorization)".into() }]);
 
@@ -223,10 +284,10 @@ async fn a_missing_secret_is_reported_then_typed_in() {
     assert!(m.set_secret(&root, "partage", "autre", "x").await.is_err());
     assert!(m.set_secret(&root, "partage", "venu-d-ailleurs", "  ").await.is_err());
     m.set_secret(&root, "partage", "venu-d-ailleurs", " jeton ").await.unwrap();
-    let (_, errors) = m.tools_for(&root).await;
+    let (_, errors) = m.tools_for(&trusted(&root)).await;
     // Le serveur est maintenant lancé (personne ne répond à cette adresse) : le secret n'est plus en cause.
     assert!(!errors[0].contains("secret manquant"), "{errors:?}");
-    let s = m.status(&root).await.0.remove(0);
+    let s = m.status(&trusted(&root)).await.0.remove(0);
     assert!(s.missing_secrets.is_empty() && s.state == "erreur", "{s:?}");
     std::fs::remove_dir_all(&root).ok();
 }
@@ -244,7 +305,7 @@ async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
     });
     std::fs::write(&path, json!({"mcpServers": {"main": server}}).to_string()).unwrap();
     let m = Manager::default();
-    assert_eq!(m.status(&root).await.0[0].clear_secrets, 3);
+    assert_eq!(m.status(&trusted(&root)).await.0[0].clear_secrets, 3);
 
     assert_eq!(m.protect(&root, "main").await.unwrap(), 3);
     let text = std::fs::read_to_string(&path).unwrap();
@@ -253,11 +314,14 @@ async fn clear_secrets_are_counted_then_moved_out_of_the_file() {
     }
     // Ce qui n'est pas un secret, et ce qui passait déjà par une variable, ne bouge pas.
     assert!(text.contains("Bearer ${secret:") && text.contains("${WILLY_TEST_KEY}") && text.contains("\"fr\""), "{text}");
-    let s = m.status(&root).await.0.remove(0);
+    let s = m.status(&trusted(&root)).await.0.remove(0);
     assert_eq!((s.clear_secrets, s.missing_secrets.len()), (0, 0));
     // Le serveur reçoit les mêmes valeurs qu'avant.
     let ServerConfig::Http { headers, oauth, .. } = configured(&root).0.remove(0).config else { panic!() };
-    assert_eq!((headers["Authorization"].as_str(), headers["X-Api-Key"].as_str(), headers["X-Env-Key"].as_str()), ("Bearer ghp_en_clair", "cle/en~clair", "par-variable"));
+    assert_eq!(
+        (headers["Authorization"].as_str(), headers["X-Api-Key"].as_str(), headers["X-Env-Key"].as_str()),
+        ("Bearer ghp_en_clair", "cle/en~clair", "par-variable")
+    );
     assert_eq!(oauth.unwrap().client_secret.as_deref(), Some("secret-en-clair"));
     assert_eq!(m.protect(&root, "main").await.unwrap(), 0);
     std::fs::remove_dir_all(&root).ok();
@@ -286,7 +350,7 @@ async fn secrets_are_recognised_by_name_or_by_value_in_headers_and_env() {
     });
     std::fs::write(&path, json!({"mcpServers": {"local": server}}).to_string()).unwrap();
     let m = Manager::default();
-    assert_eq!(m.status(&root).await.0[0].clear_secrets, 5);
+    assert_eq!(m.status(&trusted(&root)).await.0[0].clear_secrets, 5);
     m.protect(&root, "local").await.unwrap();
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let local = &v["mcpServers"]["local"];
@@ -317,7 +381,7 @@ fn tests_get_their_own_willy_folder() {
 mod oauth {
     use super::*;
     use axum::extract::State;
-    use axum::http::{header, HeaderMap, StatusCode};
+    use axum::http::{HeaderMap, StatusCode, header};
     use axum::response::{IntoResponse, Response};
     use axum::routing::{get, post};
     use base64::Engine;
@@ -355,7 +419,9 @@ mod oauth {
         let msg: Value = serde_json::from_str(&body).unwrap();
         let result = match msg["method"].as_str().unwrap() {
             "initialize" => json!({"protocolVersion": PROTOCOL, "serverInfo": {"name": "protégé"}, "capabilities": {}}),
-            "tools/list" => json!({"tools": [{"name": "whoami", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+            "tools/list" => {
+                json!({"tools": [{"name": "whoami", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]})
+            }
             "tools/call" => json!({"content": [{"type": "text", "text": format!("connecté avec {valid}")}]}),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
@@ -399,8 +465,11 @@ mod oauth {
         let form: HashMap<String, String> =
             reqwest::Url::parse(&format!("http://x/?{body}")).unwrap().query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let mut f = s.lock().unwrap();
-        let refused = |why: &str| (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": why}).to_string()).into_response();
-        if form.get("client_id").map(String::as_str) != Some("client-1") || form.get("client_secret").map(String::as_str) != Some("secret-1") {
+        let refused =
+            |why: &str| (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": why}).to_string()).into_response();
+        if form.get("client_id").map(String::as_str) != Some("client-1")
+            || form.get("client_secret").map(String::as_str) != Some("secret-1")
+        {
             return refused("mauvais client");
         }
         if form.get("resource") != Some(&format!("{}/mcp", f.base)) {
@@ -469,7 +538,7 @@ mod oauth {
         let url = format!("{base}/mcp");
         let root = project(json!({"url": url}));
         let m = Manager::with_secrets(crate::secrets::SecretStore::file(root.join("secrets.json")));
-        m.tools_for(&root).await;
+        m.tools_for(&trusted(&root)).await;
         let err = m.login(&root, "web", |_| panic!("le navigateur ne doit pas s'ouvrir")).await.unwrap_err().to_string();
         assert!(err.contains("clientId") && err.contains("/callback"), "{err}");
 
@@ -478,9 +547,9 @@ mod oauth {
         let client = json!({"clientId": "client-1", "clientSecret": "secret-1", "callbackPort": port});
         std::fs::write(root.join(".mcp.json"), json!({"mcpServers": {"web": {"url": url, "oauth": client}}}).to_string()).unwrap();
         m.login(&root, "web", approve(&fake)).await.unwrap();
-        let (tools, errors) = m.tools_for(&root).await;
+        let (tools, errors) = m.tools_for(&trusted(&root)).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
+        assert_eq!(m.call(&trusted(&root), &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
         let f = fake.lock().unwrap();
         assert_eq!(f.registrations, 0);
         assert_eq!(f.redirect_uri, format!("http://127.0.0.1:{port}/callback"));
@@ -498,10 +567,10 @@ mod oauth {
         let web = |status: Vec<ServerStatus>| status.into_iter().find(|s| s.name == "web").unwrap();
 
         // Sans connexion : le serveur est signalé « à connecter », pas en panne.
-        let (tools, errors) = m.tools_for(&root).await;
+        let (tools, errors) = m.tools_for(&trusted(&root)).await;
         assert!(tools.is_empty());
         assert!(errors[0].contains("connexion requise"), "{errors:?}");
-        let s = web(m.status(&root).await.0);
+        let s = web(m.status(&trusted(&root)).await.0);
         assert_eq!((s.state.as_str(), s.remote, s.signed_in), ("à connecter", true, false));
 
         // Le « navigateur » : il retient le défi PKCE et revient sur l'adresse locale avec le code.
@@ -512,7 +581,10 @@ mod oauth {
                 let url = reqwest::Url::parse(url)?;
                 assert!(url.as_str().starts_with(&format!("{base}/auth/authorize?")), "{url}");
                 let q: HashMap<String, String> = url.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-                assert_eq!((q["client_id"].as_str(), q["scope"].as_str(), q["code_challenge_method"].as_str()), ("client-1", "mcp:connect", "S256"));
+                assert_eq!(
+                    (q["client_id"].as_str(), q["scope"].as_str(), q["code_challenge_method"].as_str()),
+                    ("client-1", "mcp:connect", "S256")
+                );
                 assert_eq!(q["resource"], format!("{base}/mcp"));
                 fake.lock().unwrap().challenge = q["code_challenge"].clone();
                 let (redirect, state) = (q["redirect_uri"].clone(), q["state"].clone());
@@ -530,29 +602,29 @@ mod oauth {
         m.login(&root, "web", browser).await.unwrap();
         assert!(vault.items.lock().unwrap().keys().any(|k| k == &format!("mcp-auth:{base}/mcp")));
         assert!(!auth_file.exists(), "le jeton a été écrit sur le disque");
-        let (tools, errors) = m.tools_for(&root).await;
+        let (tools, errors) = m.tools_for(&trusted(&root)).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
-        let s = web(m.status(&root).await.0);
+        assert_eq!(m.call(&trusted(&root), &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-1");
+        let s = web(m.status(&trusted(&root)).await.0);
         assert_eq!((s.state.as_str(), s.signed_in), ("prêt", true));
 
         // Le serveur ne reconnaît plus le jeton : il est renouvelé, et l'appel aboutit.
         fake.lock().unwrap().valid = "révoqué".into();
-        assert_eq!(m.call(&root, &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-2");
+        assert_eq!(m.call(&trusted(&root), &tools[0], &json!({})).await.unwrap().text, "connecté avec jeton-2");
         assert_eq!(fake.lock().unwrap().refreshes, 1);
         // Le renouvellement refusé à son tour : il faut se reconnecter.
         fake.lock().unwrap().valid = "révoqué".into();
-        let err = m.call(&root, &tools[0], &json!({})).await.unwrap_err();
+        let err = m.call(&trusted(&root), &tools[0], &json!({})).await.unwrap_err();
         assert!(err.downcast_ref::<AuthRequired>().is_some(), "{err:#}");
 
         m.logout(&root, "web").await.unwrap();
         assert!(vault.items.lock().unwrap().is_empty(), "la connexion est restée dans le trousseau");
-        m.tools_for(&root).await;
-        let s = web(m.status(&root).await.0);
+        m.tools_for(&trusted(&root)).await;
+        let s = web(m.status(&trusted(&root)).await.0);
         assert_eq!((s.state.as_str(), s.signed_in), ("à connecter", false));
         // Retiré de la configuration : il disparaît des réglages.
         m.remove(&root, "web").await.unwrap();
-        assert!(m.status(&root).await.0.iter().all(|s| s.name != "web"));
+        assert!(m.status(&trusted(&root)).await.0.iter().all(|s| s.name != "web"));
         std::fs::remove_dir_all(&root).ok();
     }
 

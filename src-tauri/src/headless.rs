@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::store::Store;
 use crate::tools;
 use crate::types::*;
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::json;
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -348,7 +348,7 @@ mod tests {
 
     /// Un projet vide, un dossier de données réglé sur `mock`, et `willy run` dans ce mode.
     async fn run_in(mock: &MockLlm, mode: &str) -> (Result<Outcome>, PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("willy-run-{}", uuid::Uuid::new_v4()));
+        let base = crate::testing::temp_dir();
         let (project, data) = (base.join("projet"), base.join("data"));
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&data).unwrap();

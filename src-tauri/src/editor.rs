@@ -3,7 +3,7 @@
 //! configuration).
 
 use crate::tools;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -74,7 +74,6 @@ mod tests {
     use super::*;
 
     fn dir() -> PathBuf {
-
         crate::testing::temp_dir()
     }
 
@@ -132,7 +131,10 @@ mod tests {
         std::fs::write(d.join("src/.env"), "B=2\n").unwrap();
         std::fs::write(d.join("node_modules/pkg/.env"), "C=3\n").unwrap();
         let found = tools::search_editable(&d, "env");
-        assert!(found.contains(&".env".to_string()) && found.iter().any(|p| p.ends_with("src/.env") || p.ends_with("src\\.env")), "{found:?}");
+        assert!(
+            found.contains(&".env".to_string()) && found.iter().any(|p| p.ends_with("src/.env") || p.ends_with("src\\.env")),
+            "{found:?}"
+        );
         assert!(!found.iter().any(|p| p.contains("node_modules")), "{found:?}");
         // L'autocomplétion des pièces jointes, elle, suit git.
         assert!(!tools::search_paths(&d, "env").contains(&".env".to_string()));

@@ -91,9 +91,13 @@ pub enum Gesture {
         to_x: i32,
         to_y: i32,
     },
-    Type { text: String },
+    Type {
+        text: String,
+    },
     /// Touches au format xdotool, séparées par des espaces : `ctrl+l Return`.
-    Key { keys: String },
+    Key {
+        keys: String,
+    },
 }
 
 /// Envoie une demande sur `stream` et lit les réponses jusqu'à la dernière (`ok`). Chaque
@@ -184,11 +188,7 @@ mod client {
                     on_out(s);
                 })
                 .await?;
-            Ok(Exec {
-                output,
-                exit: v["exit"].as_i64().map(|c| c as i32),
-                timed_out: v["timeout"].as_bool().unwrap_or(false),
-            })
+            Ok(Exec { output, exit: v["exit"].as_i64().map(|c| c as i32), timed_out: v["timeout"].as_bool().unwrap_or(false) })
         }
 
         /// Chemins relatifs : depuis `/home/willy`.

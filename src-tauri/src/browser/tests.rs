@@ -1,5 +1,5 @@
-use super::*;
 use super::specs::*;
+use super::*;
 
 #[test]
 fn addresses_are_completed_and_local_ones_recognised() {
@@ -14,7 +14,13 @@ fn addresses_are_completed_and_local_ones_recognised() {
         assert!(is_local(local), "{local}");
     }
     // Un nom qui ressemble à localhost, ou localhost en identifiant, reste une adresse distante.
-    for remote in ["https://exemple.fr", "http://localhost.exemple.fr/", "http://localhost@exemple.fr/", "http://exemple.fr/?u=localhost", "ftp://localhost"] {
+    for remote in [
+        "https://exemple.fr",
+        "http://localhost.exemple.fr/",
+        "http://localhost@exemple.fr/",
+        "http://exemple.fr/?u=localhost",
+        "ftp://localhost",
+    ] {
         assert!(!is_local(remote), "{remote}");
     }
     std::fs::remove_dir_all(&dir).ok();
@@ -32,8 +38,16 @@ fn the_page_is_described_with_numbered_elements() {
         "more": true, "text": "Bienvenue\n",
     });
     let text = describe(&state);
-    assert!(text.starts_with("Page: Connexion\nURL: http://localhost:3000/login\nViewport: 390×844 (page height 1600, scrolled to 200)"), "{text}");
-    assert!(text.contains("[1] input email \"Adresse\" = \"a@b.fr\"\n[2] input checkbox \"Rester connecté\" (checked)\n[3] button \"Entrer\" (disabled)"), "{text}");
+    assert!(
+        text.starts_with("Page: Connexion\nURL: http://localhost:3000/login\nViewport: 390×844 (page height 1600, scrolled to 200)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "[1] input email \"Adresse\" = \"a@b.fr\"\n[2] input checkbox \"Rester connecté\" (checked)\n[3] button \"Entrer\" (disabled)"
+        ),
+        "{text}"
+    );
     assert!(text.contains("more elements further down") && text.ends_with("Text:\nBienvenue"), "{text}");
     assert!(describe(&json!({ "title": "", "url": "about:blank", "elements": [] })).contains("No interactive element."));
 }
@@ -65,11 +79,19 @@ async fn serve_site() -> String {
             let head = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
             let body = match path.split('?').next().unwrap_or("/") {
-                "/home" => format!("<!doctype html><title>Accueil</title><p id=q>{}</p><button onclick=\"alert('ok'); document.title='Cliqué'\">Compter</button>", path),
-                "/aide" => "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Aide</title><p>Mode d'emploi</p>".to_string(),
+                "/home" => format!(
+                    "<!doctype html><title>Accueil</title><p id=q>{}</p><button onclick=\"alert('ok'); document.title='Cliqué'\">Compter</button>",
+                    path
+                ),
+                "/aide" => {
+                    "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Aide</title><p>Mode d'emploi</p>".to_string()
+                }
                 _ => LOGIN.to_string(),
             };
-            let out = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let out = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             let _ = sock.write_all(out.as_bytes()).await;
             let _ = sock.shutdown().await;
         }
@@ -94,7 +116,11 @@ async fn real_browser_fills_a_form_and_follows_the_pages() {
 
     let page = run("browser_open", json!({ "url": site })).await.unwrap();
     println!("{}\n", page.text);
-    assert!(page.text.contains("Page: Connexion") && page.text.contains("[1] input text \"Nom\"") && page.text.contains("Inventaire"), "{}", page.text);
+    assert!(
+        page.text.contains("Page: Connexion") && page.text.contains("[1] input text \"Nom\"") && page.text.contains("Inventaire"),
+        "{}",
+        page.text
+    );
     let picture = page.picture.expect("pas de capture");
     let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &picture.data).unwrap();
     assert_eq!(image::load_from_memory(&png).map(|i| (i.width(), i.height())).unwrap(), (1280, 800));
@@ -135,7 +161,7 @@ async fn real_browser_fills_a_form_and_follows_the_pages() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_browser_left_by_a_killed_willy_is_closed_at_startup() {
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let profile = profile_dir(&dir, "s1");
     std::fs::create_dir_all(&profile).unwrap();
     let mut orphan = std::process::Command::new(executable().expect("aucun navigateur"))

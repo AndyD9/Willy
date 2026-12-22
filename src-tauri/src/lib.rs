@@ -21,8 +21,10 @@ mod llm;
 mod loopguard;
 mod machine;
 mod mcp;
-mod mentions;
 mod mcp_http;
+mod mentions;
+#[cfg(test)]
+mod mock_llm;
 mod objectives;
 mod orchestrator;
 mod remote;
@@ -32,14 +34,12 @@ mod runner;
 mod secrets;
 mod servers;
 mod skills;
-#[cfg(test)]
-mod mock_llm;
-#[cfg(test)]
-mod testing;
 mod state;
 mod store;
 mod supervise;
 mod terminal;
+#[cfg(test)]
+mod testing;
 mod text;
 mod tools;
 mod types;
@@ -62,9 +62,7 @@ pub(crate) fn database_path(dir: &std::path::Path) -> PathBuf {
     let dev = dir.join("willy-dev.db");
     if !dev.exists() && main.exists() {
         // VACUUM INTO donne une copie cohérente même si la base est en mode WAL.
-        let copied = rusqlite::Connection::open(&main).and_then(|c| {
-            c.execute("VACUUM INTO ?1", [dev.to_string_lossy().as_ref()])
-        });
+        let copied = rusqlite::Connection::open(&main).and_then(|c| c.execute("VACUUM INTO ?1", [dev.to_string_lossy().as_ref()]));
         if let Err(e) = copied {
             eprintln!("copie de willy.db vers willy-dev.db impossible : {e}");
         }
@@ -131,7 +129,9 @@ pub fn run() {
                 };
             }));
             app.manage(watching);
-            if state.store.settings()?.keep_awake && let Err(e) = state.awake.set(true) {
+            if state.store.settings()?.keep_awake
+                && let Err(e) = state.awake.set(true)
+            {
                 eprintln!("impossible de garder le Mac éveillé : {e}");
             }
             let started = state.clone();
@@ -210,6 +210,7 @@ pub fn run() {
             commands::supervise::supervise_new_token,
             commands::supervise::set_supervision,
             commands::mcp::mcp_status,
+            commands::mcp::mcp_trust,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_config_file,
             commands::mcp::mcp_add,
@@ -295,7 +296,9 @@ pub fn run() {
             // au lancement suivant.
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
                 let state = app.state::<Arc<AppState>>();
-                if state.objectives.has_wakes(&state.data_dir) && let Some(w) = app.get_webview_window("main") {
+                if state.objectives.has_wakes(&state.data_dir)
+                    && let Some(w) = app.get_webview_window("main")
+                {
                     api.prevent_close();
                     let _ = w.hide();
                 }

@@ -3,7 +3,7 @@
 //! (compaction, anti-boucle, orchestrateur) sans modèle et sans réseau.
 //! Une requête sur `/api/chat` reçoit la même réponse au format d'Ollama (NDJSON).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -83,11 +83,7 @@ impl MockLlm {
                         l.len() - 1
                     };
                     let reply = script(&req, n);
-                    let out = if path.ends_with("/api/chat") {
-                        render_ollama(&body, &reply)
-                    } else {
-                        render(&req, &body, &reply)
-                    };
+                    let out = if path.ends_with("/api/chat") { render_ollama(&body, &reply) } else { render(&req, &body, &reply) };
                     let _ = sock.write_all(out.as_bytes()).await;
                     let _ = sock.shutdown().await;
                 });
@@ -117,10 +113,7 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<(String, Vec<u
     };
     let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
-    let len: usize = head
-        .lines()
-        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
-        .unwrap_or(0);
+    let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0))).unwrap_or(0);
     while buf.len() < header_end + len {
         let n = sock.read(&mut chunk).await.ok()?;
         if n == 0 {
@@ -181,10 +174,7 @@ fn render(req: &Value, body: &[u8], reply: &Reply) -> String {
 
 fn http_error(status: u16) -> String {
     let msg = r#"{"error":"panne simulée"}"#;
-    format!(
-        "HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
-        msg.len()
-    )
+    format!("HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}", msg.len())
 }
 
 /// Format d'Ollama : une ligne JSON par morceau, texte et réflexion mot par mot, appels

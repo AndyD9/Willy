@@ -3,6 +3,7 @@ import { activeBots, aiOf, botOf, goesOut, onlyTalks, readyBots, serverOfBot, te
 import { modelGroups } from "../../botModels";
 import { lastUserBlock, pendingPermission, userBlocksAfter } from "../../blocks";
 import { Composer } from "../Composer";
+import { ConnectorsQuestion } from "../ConnectorsQuestion";
 import { ComposerFooter } from "../ComposerFooter";
 import type { Members } from "../MembersBar";
 import { PlanPanel } from "../PlanPanel";
@@ -62,6 +63,10 @@ export function SessionInput(p: Props) {
             servers={p.devServers}
             onStop={(name) => api.stopServer(session.id, name).catch((e) => showError(`Impossible d'arrêter le serveur ${name}`, e))}
           />
+          {/* Les agents CLI ont leurs propres connecteurs : la question ne vaut que pour un bot à modèle. */}
+          {!chat && members.some((b) => b.engine.kind === "model") && (
+            <ConnectorsQuestion key={project.id} projectId={project.id} running={view.running} showError={showError} />
+          )}
           <SessionBanners
             supervision={view.supervision}
             onSetSupervision={(on) => api.setSupervision(session.id, on).catch((e) => showError("Impossible de changer la supervision", e))}

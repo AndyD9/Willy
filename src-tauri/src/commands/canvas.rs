@@ -1,7 +1,7 @@
 //! Canevas de design de la session : affichés par le panneau à côté du fil, où l'utilisateur
 //! déplace et redimensionne les cadres.
 
-use super::{e, S};
+use super::{S, e};
 use crate::canvas::{self, CanvasView, Placement};
 use serde::Serialize;
 

@@ -2,11 +2,11 @@
 //! (`data: {…}`), appels d'outil envoyés par fragments.
 
 use super::server::is_llama_cpp;
-use super::stream::{collect, Accumulator};
-use super::{base, error_text, extras, picture_parts, send, wire_messages, with_auth, Completion, Delta};
+use super::stream::{Accumulator, collect};
+use super::{Completion, Delta, base, error_text, extras, picture_parts, send, wire_messages, with_auth};
 use crate::types::{Endpoint, Message};
-use anyhow::{bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
 
 pub(super) async fn complete(
     http: &reqwest::Client,
@@ -142,7 +142,7 @@ fn read_line(acc: &mut Accumulator<impl FnMut(Delta)>, line: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
-    use super::super::{server, Looped};
+    use super::super::{Looped, server};
     use super::*;
     use crate::mock_llm::{MockLlm, Reply};
 
@@ -152,7 +152,10 @@ mod tests {
     fn tool_pictures_follow_the_tool_results_in_a_user_message() {
         let ep = crate::types::Settings::single("openai", "http://x/v1", "m", 8192).endpoint(crate::types::RoleName::Main);
         let picture = |data: &str| crate::images::Encoded { mime: "image/png", data: data.into() };
-        let shot = |id: &str, data: &str| Message { pictures: vec![picture(data)], ..Message::tool_result(id, "read_file", "[image image/png]".into(), false) };
+        let shot = |id: &str, data: &str| Message {
+            pictures: vec![picture(data)],
+            ..Message::tool_result(id, "read_file", "[image image/png]".into(), false)
+        };
         // Une image jointe par l'utilisateur reste dans son message.
         let joined = Message { pictures: vec![picture("JJJJ")], ..Message::user("regarde".into()) };
         let msgs = [joined, shot("a", "AAAA"), shot("b", "BBBB"), Message::user("et alors ?".into()), shot("c", "CCCC")];
@@ -201,9 +204,7 @@ mod tests {
         let mock = MockLlm::start(|_, _| Reply::text("ok")).await;
         let mut ep = crate::types::Settings::single("openai", &mock.url, "m", 8192).endpoint(crate::types::RoleName::Summary);
         ep.slot = Some(1);
-        let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], |_| {})
-            .await
-            .unwrap();
+        let c = complete(&reqwest::Client::new(), &ep, &[Message::user("hi".into())], &[], |_| {}).await.unwrap();
         let req = mock.requests.lock().unwrap()[0].clone();
         assert_eq!(req["chat_template_kwargs"]["enable_thinking"], json!(false));
         assert_eq!(req["id_slot"], json!(1));
@@ -261,7 +262,8 @@ mod tests {
         let chunk = "Le réseau d'échange permet aux opérateurs de s'interconnecter localement, \
             ce qui réduit la latence et les coûts de transit pour tout le monde. ";
         let mut acc = Accumulator::new(|_| {});
-        let first = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"write_file","arguments":""}}]}}]});
+        let first =
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"write_file","arguments":""}}]}}]});
         assert!(read_line(&mut acc, &format!("data: {first}")).unwrap());
         let next = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":chunk}}]}}]});
         let line = format!("data: {next}");

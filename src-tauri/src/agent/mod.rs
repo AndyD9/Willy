@@ -6,7 +6,7 @@ use crate::state::{AppState, Decision, Verdict};
 use crate::tools::{self, Access};
 use crate::types::*;
 use crate::{compact, llm};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -23,16 +23,16 @@ mod step_loop;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use context::run_compact;
 pub use context::estimate_usage;
-pub(crate) use dispatch::{run_tool, sub_slots};
+pub(crate) use context::run_compact;
 pub use context::run_continue;
-pub use prompt::{ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state, Instructions};
-pub(crate) use step_loop::agent_loop;
 use context::*;
-pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
 use dispatch::*;
+pub(crate) use dispatch::{acts_alone, always_allowed, ask_permission_for, permission_mode};
+pub(crate) use dispatch::{run_tool, sub_slots};
 use prompt::*;
+pub use prompt::{Instructions, ensure_global_instructions_file, ensure_instructions_file, instructions_file, instructions_state};
+pub(crate) use step_loop::{LoopEnd, agent_loop, request_of_turn};
 
 pub(crate) const MAIN_MAX_STEPS: usize = 60;
 const SUB_MAX_STEPS: usize = 30;
@@ -273,7 +273,9 @@ pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<Strin
     let assistant = ctx.state.store.is_assistant(&ctx.session_id);
     let mut context = tools::attachment_context(&ctx.root, &attachments).await;
     // Des fichiers sans un mot : le modèle sait qu'il n'y a pas de demande à deviner.
-    if text.trim().is_empty() && let Some(c) = &mut context {
+    if text.trim().is_empty()
+        && let Some(c) = &mut context
+    {
         c.push_str(FILES_ONLY_NOTE);
     }
     // Ce que l'utilisateur cite, en tête du message ou au milieu d'une phrase : les instructions des
@@ -290,7 +292,7 @@ pub(super) async fn user_message(ctx: &Ctx, text: String, attachments: Vec<Strin
         if !invoked.is_empty() {
             loaded.push(crate::skills::invocation_context(&invoked)?);
         }
-        loaded.extend(crate::mentions::mcp_context(&root, &text));
+        loaded.extend(crate::mentions::mcp_context(&own_mcp_home(ctx), &text));
     }
     if !loaded.is_empty() {
         let loaded = loaded.join("\n\n");
@@ -337,8 +339,7 @@ async fn main_turn(ctx: &Ctx, history: &mut Vec<Message>, goal: &str) -> Result<
     }
     let specs = with_extensions(ctx, tools::specs(true), false);
     let end = agent_loop(ctx, None, history, &specs, &main_endpoint(ctx), MAIN_MAX_STEPS, PlanPolicy::Auto).await?;
-    let goal = step_loop::request_of_turn(goal, history);
-    crate::orchestrator::after_turn(ctx, history, &goal, PlanPolicy::Auto, end.handoff).await
+    crate::orchestrator::after_turn(ctx, history, goal, PlanPolicy::Auto, end).await
 }
 
 /// Consigne ajoutée (sans être enregistrée) au message d'un tour autonome : mode Yolo ou `willy run`.
@@ -382,14 +383,28 @@ fn own_project_root(ctx: &Ctx) -> PathBuf {
     project_root(&ctx.state, &ctx.session_id).unwrap_or_else(|| ctx.root.clone())
 }
 
+/// Le même dossier, avec ce que l'utilisateur a répondu pour les connecteurs du projet.
+fn own_mcp_home(ctx: &Ctx) -> crate::mcp::Home {
+    let store = &ctx.state.store;
+    let trust = store.session(&ctx.session_id).and_then(|s| store.connector_trust(&s.project_id)).unwrap_or_default();
+    crate::mcp::Home { root: own_project_root(ctx), trust }
+}
+
 /// Au début d'un tour : lance les serveurs MCP du projet et lit ses skills, et retient les deux
 /// pour la session. La boucle d'agent et les sous-agents s'en servent sans relire le disque.
 async fn load_extensions(ctx: &Ctx) {
-    let root = own_project_root(ctx);
-    let skills = crate::skills::list(&root);
+    let home = own_mcp_home(ctx);
+    let skills = crate::skills::list(&home.root);
     ctx.state.session(&ctx.session_id, |s| s.skills = skills);
+    let waiting = home.unanswered();
+    // Dite une fois par session : la question, elle, reste au-dessus de la zone de saisie.
+    if !waiting.is_empty() && ctx.state.session(&ctx.session_id, |s| s.mcp_warned.insert(waiting.join(", "))) {
+        let message =
+            format!("Connecteurs du projet pas lancés, ils attendent ton accord (Réglages → Connecteurs) : {}", waiting.join(", "));
+        ctx.emit(None, AgentEvent::Notice { message });
+    }
     let (tools, errors) = tokio::select! {
-        started = ctx.state.mcp.tools_for(&root) => started,
+        started = ctx.state.mcp.tools_for(&home) => started,
         // Le tour s'arrête à l'appel suivant au modèle.
         _ = ctx.cancel.cancelled() => return,
     };
@@ -479,7 +494,7 @@ async fn plan(ctx: &Ctx, message: Draft) -> Result<()> {
     if end.handoff.is_none() {
         bail!("le modèle n'a pas écrit de plan (todo_write)");
     }
-    crate::orchestrator::after_turn(ctx, &mut history, &text, PlanPolicy::Always, end.handoff).await
+    crate::orchestrator::after_turn(ctx, &mut history, &text, PlanPolicy::Always, end).await
 }
 
 /// Le modèle principal, épinglé sur le slot 0 si l'utilisateur l'a demandé.

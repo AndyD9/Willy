@@ -1,11 +1,11 @@
 //! API native d'Ollama (`/api/chat`) : une ligne JSON par morceau, appels d'outil entiers,
 //! mesures sur la dernière ligne (`done`).
 
-use super::stream::{collect, Accumulator};
-use super::{base, fetch, Refused, new_call_id, wire_messages, Completion, Delta};
+use super::stream::{Accumulator, collect};
+use super::{Completion, Delta, Refused, base, fetch, new_call_id, wire_messages};
 use crate::types::{Endpoint, Message, ToolCall};
-use anyhow::{bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
 
 pub(super) async fn complete(
     http: &reqwest::Client,

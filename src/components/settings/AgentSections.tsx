@@ -5,7 +5,7 @@ import { roleServer } from "./logic";
 
 /** Tailles proposées pour le contexte utile ; 0 = toute la fenêtre du serveur. */
 const CONTEXTS = [16384, 32768, 65536, 131072];
-/** Celle de départ (DEFAULT_USEFUL_CONTEXT, types.rs). */
+/** Celle de départ (DEFAULT_USEFUL_CONTEXT, types/settings.rs). */
 const ADVISED = 65536;
 
 const contextLabel = (n: number) => `${n.toLocaleString("fr-FR")} tokens${n === ADVISED ? " (conseillé)" : ""}`;

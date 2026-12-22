@@ -120,9 +120,7 @@ pub fn run() {
         tauri::async_runtime::spawn(line.hold());
         Ok(())
     })
-    .invoke_handler(tauri::generate_handler![
-        begin, wake, show, direct, pair, cancel_pair, forget, run_on_mac, approve, image, keep, kept
-    ])
+    .invoke_handler(tauri::generate_handler![begin, wake, show, direct, pair, cancel_pair, forget, run_on_mac, approve, image, keep, kept])
     .run(tauri::generate_context!())
     .expect("l'app ne peut pas s'ouvrir");
 }

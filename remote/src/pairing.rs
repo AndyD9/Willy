@@ -64,7 +64,14 @@ mod tests {
         let one = Invitation { mac: iroh::SecretKey::generate().public(), code: "a1b2".into() };
         assert_eq!(one.to_string().parse(), Ok(one.clone()));
         let mac = one.mac;
-        for text in ["", "https://exemple.fr", "willy://telephone/abc/a1", &format!("{PREFIX}{mac}"), &format!("{PREFIX}{mac}/"), &format!("{PREFIX}{mac}/a/b")] {
+        for text in [
+            "",
+            "https://exemple.fr",
+            "willy://telephone/abc/a1",
+            &format!("{PREFIX}{mac}"),
+            &format!("{PREFIX}{mac}/"),
+            &format!("{PREFIX}{mac}/a/b"),
+        ] {
             assert_eq!(text.parse::<Invitation>(), Err(NotAnInvitation), "{text}");
         }
     }

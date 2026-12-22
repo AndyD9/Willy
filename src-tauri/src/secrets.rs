@@ -7,7 +7,7 @@
 //! ils vont dans `secrets.json` du dossier de l'app (`willy_dir`), lisible par l'utilisateur seul ; ce qui s'y trouve
 //! rejoint le trousseau dès qu'il l'accepte.
 
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};

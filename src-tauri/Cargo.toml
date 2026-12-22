@@ -55,7 +55,7 @@ tokio-tungstenite = "0.30.0"
 # Machine de l'Assistant : image Debian (.tar.xz) décompressée sans outil externe (machine/image.rs).
 lzma-rust2 = { version = "0.25", features = ["xz"] }
 tar = "0.4"
-# Place libre et clonage du disque de la machine (machine.rs, machine/snapshots.rs), arrêt d'un
+# Place libre et clonage du disque de la machine (machine/paths.rs, machine/snapshots.rs), arrêt d'un
 # serveur lancé par l'agent avec toute sa descendance (servers/process.rs).
 libc = "0.2"
 # Reconnaître un fichier sous un autre nom (tools/fs.rs).

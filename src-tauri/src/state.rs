@@ -150,7 +150,11 @@ impl AppState {
     }
 
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
-        let loose_dir = if cfg!(test) { data_dir.join("Sessions") } else { crate::tools::home_dir().unwrap_or_default().join(crate::app_id::NAME).join("Sessions") };
+        let loose_dir = if cfg!(test) {
+            data_dir.join("Sessions")
+        } else {
+            crate::tools::home_dir().unwrap_or_default().join(crate::app_id::NAME).join("Sessions")
+        };
         Self {
             store,
             interactive: true,

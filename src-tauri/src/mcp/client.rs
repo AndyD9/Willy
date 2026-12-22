@@ -110,7 +110,8 @@ impl Client {
                     });
                 }
                 {
-                    let (pending, alive, stdin, log, root) = (pending.clone(), alive.clone(), stdin.clone(), log.clone(), root.to_path_buf());
+                    let (pending, alive, stdin, log, root) =
+                        (pending.clone(), alive.clone(), stdin.clone(), log.clone(), root.to_path_buf());
                     tokio::spawn(async move {
                         let mut lines = BufReader::new(stdout).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
@@ -128,9 +129,10 @@ impl Client {
                                 continue; // notification : rien à faire
                             }
                             if let Some(id) = msg["id"].as_u64()
-                                && let Some(tx) = pending.lock().unwrap().remove(&id) {
-                                    let _ = tx.send(rpc_result(&msg));
-                                }
+                                && let Some(tx) = pending.lock().unwrap().remove(&id)
+                            {
+                                let _ = tx.send(rpc_result(&msg));
+                            }
                         }
                         alive.store(false, Ordering::SeqCst);
                         push_log(&log, "(le serveur s'est arrêté)".into());
@@ -334,9 +336,10 @@ impl Client {
             }
         }
         if text.is_empty()
-            && let Some(s) = r.get("structuredContent") {
-                text = s.to_string();
-            }
+            && let Some(s) = r.get("structuredContent")
+        {
+            text = s.to_string();
+        }
         if r["isError"].as_bool() == Some(true) {
             bail!("{}", if text.is_empty() { "l'outil a échoué".into() } else { text });
         }

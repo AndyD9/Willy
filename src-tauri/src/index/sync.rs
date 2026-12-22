@@ -3,11 +3,7 @@
 use super::*;
 
 fn mtime(m: &std::fs::Metadata) -> i64 {
-    m.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// Liste les fichiers à indexer : le dossier du projet et les sources ajoutées.
@@ -76,10 +72,7 @@ pub async fn sync(
         Ok(())
     })?;
 
-    let changed: Vec<&(PathBuf, i64, i64)> = files
-        .iter()
-        .filter(|(p, m, s)| known.get(&*p.to_string_lossy()) != Some(&(*m, *s)))
-        .collect();
+    let changed: Vec<&(PathBuf, i64, i64)> = files.iter().filter(|(p, m, s)| known.get(&*p.to_string_lossy()) != Some(&(*m, *s))).collect();
     let total = changed.len();
     for (i, (path, m, size)) in changed.into_iter().enumerate() {
         let shown = shown_path(path, root);
@@ -115,8 +108,7 @@ pub async fn sync(
     if embeddings_enabled(settings) {
         // Changement de modèle d'embeddings : les anciens vecteurs ne sont plus comparables.
         let previous: Option<String> = store.with_conn(|c| {
-            Ok(c.query_row("SELECT embed_model FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0))
-                .optional()?)
+            Ok(c.query_row("SELECT embed_model FROM doc_meta WHERE project_id=?1", [project_id], |r| r.get(0)).optional()?)
         })?;
         if previous.as_deref().is_some_and(|p| !p.is_empty() && p != settings.endpoint(crate::types::RoleName::Embed).model) {
             store.with_conn(|c| {
@@ -125,9 +117,7 @@ pub async fn sync(
             })?;
         }
         let todo: Vec<(i64, String, String)> = store.with_conn(|c| {
-            let mut st = c.prepare(
-                "SELECT id, path, text FROM doc_chunks WHERE project_id=?1 AND embedding IS NULL ORDER BY id",
-            )?;
+            let mut st = c.prepare("SELECT id, path, text FROM doc_chunks WHERE project_id=?1 AND embedding IS NULL ORDER BY id")?;
             let rows = st.query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             Ok(rows.collect::<Result<_, _>>()?)
         })?;

@@ -1,8 +1,6 @@
 //! Ce que l'utilisateur cite dans son message, à n'importe quelle place : « /skill » et « @connecteur ».
 //! La zone de saisie les insère au curseur, au milieu d'une phrase comme en tête.
 
-use std::path::Path;
-
 /// Ponctuation collée à la fin d'une citation (« voir /commit. ») : elle n'est pas dans le nom.
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '»', '"', '\'', '…'];
 
@@ -18,14 +16,14 @@ pub fn cited(text: &str, sigil: char) -> Vec<&str> {
     out
 }
 
-/// Contexte joint au message qui cite des connecteurs MCP configurés pour ce projet avec « @ »
+/// Contexte joint au message qui cite des connecteurs MCP utilisables dans ce projet avec « @ »
 /// (envoyé au modèle, pas affiché). Rien si aucun mot en « @ » n'est un connecteur.
-pub fn mcp_context(root: &Path, text: &str) -> Option<String> {
+pub fn mcp_context(home: &crate::mcp::Home, text: &str) -> Option<String> {
     let words = cited(text, '@');
     if words.is_empty() {
         return None;
     }
-    let (servers, _) = crate::mcp::configured(root);
+    let (servers, _) = home.runnable();
     let names: Vec<&str> = words.into_iter().filter(|w| servers.iter().any(|s| s.name == *w)).collect();
     mcp_note(&names)
 }
@@ -64,6 +62,6 @@ mod tests {
         assert!(mcp_note(&[]).is_none());
         let note = mcp_note(&["figma", "my.server"]).unwrap();
         assert!(note.contains("servers @figma (tools mcp__figma__…), @my.server (tools mcp__my_server__…)"), "{note}");
-        assert!(mcp_context(Path::new("/nulle/part"), "sans citation").is_none());
+        assert!(mcp_context(&crate::mcp::Home { root: "/nulle/part".into(), trust: Default::default() }, "sans citation").is_none());
     }
 }

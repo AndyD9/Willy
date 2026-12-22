@@ -96,7 +96,9 @@ fn shortened(text: &str) -> String {
 pub(super) fn brief(arguments: &str) -> String {
     let Ok(Value::Object(all)) = serde_json::from_str(arguments) else { return "{}".into() };
     let short = all.into_iter().filter_map(|(key, value)| match value {
-        Value::String(s) if s.chars().nth(ARGUMENT).is_some() => Some((key, Value::String(s.chars().take(ARGUMENT).chain(['…']).collect()))),
+        Value::String(s) if s.chars().nth(ARGUMENT).is_some() => {
+            Some((key, Value::String(s.chars().take(ARGUMENT).chain(['…']).collect())))
+        }
         Value::Array(_) | Value::Object(_) => None,
         other => Some((key, other)),
     });

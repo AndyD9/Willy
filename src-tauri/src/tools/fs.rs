@@ -49,10 +49,7 @@ pub fn rel(root: &Path, p: &Path) -> String {
 }
 
 pub(super) fn walker(root: &Path) -> ignore::Walk {
-    ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .filter_entry(|e| e.file_name() != ".git")
-        .build()
+    ignore::WalkBuilder::new(root).hidden(false).filter_entry(|e| e.file_name() != ".git").build()
 }
 
 /// Une image, d'après son extension : `read_file` le dit au modèle au lieu d'échouer sur l'encodage.
@@ -83,7 +80,9 @@ pub(super) async fn read_file(args: &Value, root: &Path) -> Result<String> {
             .map_err(|e| anyhow!("impossible de lire {} : {e:#}", rel(root, &path)))?
     } else {
         tokio::fs::read_to_string(&path).await.map_err(|e| match e.kind() {
-            std::io::ErrorKind::InvalidData => anyhow!("{} n'est pas un fichier texte : read_file ne lit que du texte, des PDF et des DOCX", rel(root, &path)),
+            std::io::ErrorKind::InvalidData => {
+                anyhow!("{} n'est pas un fichier texte : read_file ne lit que du texte, des PDF et des DOCX", rel(root, &path))
+            }
             _ => anyhow!("impossible de lire {} : {e}", rel(root, &path)),
         })?
     };
@@ -174,9 +173,10 @@ pub(super) fn grep(args: &Value, root: &Path) -> Result<String> {
         }
         let r = rel(root, e.path());
         if let Some(f) = &filter
-            && !f.is_match(&r) {
-                continue;
-            }
+            && !f.is_match(&r)
+        {
+            continue;
+        }
         if e.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) || crate::secrets::holds(e.path()) {
             continue;
         }
@@ -205,20 +205,13 @@ pub(super) async fn write_file(args: &Value, root: &Path) -> Result<String> {
     }
     let existed = path.exists();
     tokio::fs::write(&path, content).await?;
-    Ok(format!(
-        "{} {} ({} lignes)",
-        if existed { "Écrasé" } else { "Créé" },
-        rel(root, &path),
-        content.lines().count()
-    ))
+    Ok(format!("{} {} ({} lignes)", if existed { "Écrasé" } else { "Créé" }, rel(root, &path), content.lines().count()))
 }
 
 pub(super) async fn edit_file(args: &Value, root: &Path) -> Result<String> {
     let path = resolve(root, str_arg(args, "path")?);
     ensure_inside(root, &path)?;
-    let text = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|e| anyhow!("impossible de lire {} : {e}", rel(root, &path)))?;
+    let text = tokio::fs::read_to_string(&path).await.map_err(|e| anyhow!("impossible de lire {} : {e}", rel(root, &path)))?;
     let (updated, how) = edited(&text, args, &rel(root, &path))?;
     tokio::fs::write(&path, updated).await?;
     Ok(format!("Modifié {} ({how})", rel(root, &path)))
@@ -284,9 +277,7 @@ pub async fn attachment_context(root: &Path, paths: &[String]) -> Option<String>
             let _ = writeln!(out, "<image path=\"{label}\" />");
         } else {
             let p = path.clone();
-            let read = tokio::task::spawn_blocking(move || crate::index::extract_text(&p))
-                .await
-                .unwrap_or_else(|e| Err(anyhow!("{e}")));
+            let read = tokio::task::spawn_blocking(move || crate::index::extract_text(&p)).await.unwrap_or_else(|e| Err(anyhow!("{e}")));
             match read {
                 Ok(t) => {
                     let _ = writeln!(out, "<file path=\"{label}\">\n{}\n</file>", clip(&t, 24_000));

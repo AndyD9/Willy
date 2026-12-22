@@ -18,7 +18,7 @@ Pour regarder l'interface sans Tauri, serveur de développement lancé :
 `http://localhost:1420/docs/captures.html` l'affiche dans un navigateur, avec un backend simulé et des
 données de démo (dont les maquettes du canevas, `docs/demo-design/`, que Vite sert avec le script de
 retouche comme le ferait Willy). Une commande de plus dans l'interface s'ajoute aussi à ce backend :
-`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
+`src/captures.test.ts` compare les deux listes. La scène `#reprise` montre une fenêtre ouverte en plein tour. La scène `#connecteurs` montre la question posée avant de lancer ceux d'un projet. `sh scripts/captures.sh` s'en sert pour refaire les captures du README (il faut
 Chrome). L'app sur Mac tourne dans WebKit, qui ne dessine pas tout comme Chrome (les menus déroulants, par
 exemple) : `swift scripts/webkit-shot.swift '<url>#<scène>' sortie.png` photographie la page dans ce moteur.
 
@@ -33,6 +33,13 @@ La clé signe les paquets de mise à jour : sans elle, le build s'arrête à la 
 
 L'app n'est pas notarisée : au premier lancement, macOS la bloque. Clic droit sur Willy.app →
 **Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+
+**Signer l'app** (macOS), pour supprimer cet avertissement : il faut un compte Apple Developer (99 $/an) et
+un certificat « Developer ID Application ». `release.yml` signe et notarise dès que ces six secrets GitHub
+existent, tous ensemble : `APPLE_CERTIFICATE` (le `.p12` en base64), `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY` (« Developer ID Application: … »), `APPLE_ID`, `APPLE_PASSWORD` (un mot de passe
+d'application) et `APPLE_TEAM_ID`. Jamais essayé, faute de compte : vérifier la première app signée, machine de l'Assistant
+comprise, avant de publier, puis retirer les consignes « clic droit → Ouvrir » (ici, README, texte de la release).
 
 Pour Windows et macOS, le plus simple est la dernière [release](https://github.com/AndyD9/Willy/releases/latest) :
 `Willy_*_x64-setup.exe` ou `Willy_*_aarch64.dmg`. L'installateur Windows n'est pas signé : SmartScreen
@@ -133,6 +140,7 @@ willy run tache.md --dir ~/code/mon-projet --mode auto --json
   Ce que le mode n'autorise pas est refusé, et l'agent le signale dans son résumé.
   `--mode read` (lecture seule), `auto` (modifie les fichiers, pas de shell, par défaut) ou
   `full` (tout, shell compris).
+- **Connecteurs du projet** : seulement si tu les as déjà autorisés dans l'app ; sinon la commande le dit et fait sans.
 - **Codes de sortie** : 0 terminé, 1 erreur, 2 mauvais arguments, 3 plan resté inachevé.
 - La session est enregistrée comme les autres : on peut la rouvrir dans l'app pour voir le détail.
 - `willy run -` lit les instructions sur l'entrée standard ; `willy run --help` liste les options.
@@ -510,7 +518,7 @@ src/                     Interface React + Tailwind
   components/objectives/ Objectifs de l'Assistant : barre, création, « depuis ta dernière visite » (objectivesApi.ts)
   components/            Sidebar (Accueil, Assistant, sessions sans dossier, dossiers et leurs sessions, outils, jauge de contexte : ContextCard),
                          Home (accueil), SessionList (les sessions, dépliées sous leur dossier ou leur salon), PageHeader (accueil, réglages), Transcript, Composer (@bot, @connecteur, @fichier, /compact, /init, /nom-du-skill, insérés au curseur : composerMenu.ts), SessionHeader, SessionBanners,
-                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
+                         ComposerFooter (bots, mode), MembersBar (bots de la session et leur menu), MentionMenu (menu @ : bots, connecteurs, fichiers), RoundLine (qui répond, qui suit), ConnectorsQuestion (accord pour les connecteurs du projet), ModeSelect, transcript/ActionLines (actions réunies en une ligne, sous-agent), transcript/TurnSummary (« En bref », fichiers modifiés), PlanPanel, ChangesDialog (diff), DocsDialog (index),
                          TerminalPanel (xterm.js), AgentTerminal (terminal d'un agent CLI), BotsDialog et
                          CompareDialog (une demande chez plusieurs bots), SettingsPage (réglages : sections à gauche,
                          lignes au centre, appliquées tout de suite ; settings/fields.tsx en donne les briques : Group, Row, Toggle, Choice…), Welcome (accueil de l'Assistant, session vide), UpdateCard,
@@ -534,10 +542,12 @@ src-tauri/src/           Cœur en Rust
   headless.rs            `willy run` : Willy sans fenêtre, lancé par un script ou un orchestrateur
   orchestrator.rs        Exécution d'un plan étape par étape, un sous-agent neuf par étape (/plan)
   assess.rs              Vérification sur preuves à la fin d'un plan : exigences, examinateur, contrôle des citations
-  agents.rs              Agents CLI qui mènent une session : préréglages, recherche des programmes, et pour
-                         le terminal : statut (travaille, attend), sortie rejouée
-  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses événements JSON traduits en
-                         événements de Willy, ses demandes d'autorisation
+  agents.rs              Agents CLI qui mènent une session : préréglages, commande lancée, ce que partagent leurs
+                         routes dans le fil
+  agents/programs.rs     Où sont leurs programmes : PATH du terminal de l'utilisateur, CLI embarqué par une app
+  agents/runs.rs         Ceux qui tournent dans un terminal : statut (travaille, attend), sortie rejouée
+  agents/chat.rs         Claude Code dans le fil : son CLI sans fenêtre, ses demandes d'autorisation ;
+                         chat/translate.rs : ses événements JSON traduits en événements de Willy
   bots.rs                Les bots : préréglages, IA de chacun, réglages d'un tour. Qui est dans une session, et ce
                          que chacun en sait de son côté : store/members.rs
   rounds.rs              Qui répond après un message : les bots cités, leur file, le plafond entre bots
@@ -546,8 +556,8 @@ src-tauri/src/           Cœur en Rust
   mcp_http.rs            Serveur MCP en HTTP, partagé par room/desk.rs et supervise/
   agents/acp.rs          Un CLI dans le fil par un protocole commun : client de l'Agent Client Protocol (JSON-RPC sur l'entrée et
                          la sortie du CLI), un processus gardé ouvert par bot et par session
-  agents/codex.rs        Codex dans le fil : `codex app-server`, ses éléments et ses demandes d'accord, le modèle que le
-                         compte accepte
+  agents/codex.rs        Codex dans le fil : `codex app-server`, un tour, le modèle que le compte accepte ;
+                         codex/translate.rs (ses éléments traduits), codex/approvals.rs (ses demandes d'accord)
   agents/rpc.rs          Processus gardé ouvert et JSON-RPC, partagés par acp.rs et codex.rs ; agents/reply.rs : leur
                          réponse dans le fil
   agents/relay.rs        Compte rendu de ce qu'un bot en CLI a manqué quand il reprend une conversation
@@ -581,16 +591,21 @@ src-tauri/src/           Cœur en Rust
                          · sync.rs (mise à jour) · search.rs (SQLite FTS5 + embeddings, fusion RRF)
   worktree.rs            Sessions isolées (git worktree + branche willy/…), modifications, diff, fusion
   terminal.rs            Terminal intégré (PTY) : le shell, ou le CLI d'un agent
-  store.rs               SQLite : projets (et celui, caché, de l'Assistant), sessions, messages, plan, réglages
-                         store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
+  store.rs               SQLite : ouverture de la base, migrations, réglages
+                         store/projects.rs (projets, et celui, caché, de l'Assistant) · store/sessions.rs (sessions,
+                         mode, titre, plan) · store/messages.rs (historique, retour en arrière, recherche)
+                         · store/keys.rs (clés des serveurs, dans le trousseau) · store/spent.rs (tokens par bot)
                          · store/loose.rs (sessions sans dossier : un projet caché et son dossier dans ~/Willy/Sessions)
+  types.rs               Types partagés avec l'interface : types/settings.rs (réglages, serveurs, rôles) · message.rs
+                         · session.rs (projet, session, plan) · event.rs (événements d'un tour)
   images.rs              Images des outils, gardées par session pour le fil et pour un modèle qui les lit
                          (réduites avant l'envoi, coût estimé d'après la taille)
   browser.rs             Navigateur intégré : pilote sans fenêtre le Chrome du poste (protocole DevTools) ;
                          browser/specs.rs (navigateur trouvé, outils browser_*, adresses) · page.rs (scripts
                          joués dans la page, texte rendu au modèle)
-  machine.rs             La machine de l'Assistant : préparation, démarrage, arrêt, état ; machine/vz.rs
-                         (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
+  machine.rs             La machine de l'Assistant : état, dossiers donnés, qui a la main ; machine/prepare.rs
+                         (préparation, suppression) · power.rs (démarrage, arrêt, pause, instantané)
+                         · paths.rs (ses fichiers sur le Mac) · vz.rs (Virtualization.framework) · image.rs (Debian, somme, disque creux) · seed.rs
                          (cloud-init du premier démarrage, script de démarrage) · config.rs (machine.json)
                          · guest.rs (client vsock de willy-guest) et guest.py (willy-guest lui-même)
                          · tools.rs (outils de l'Assistant, qui agissent dans la machine)
@@ -684,7 +699,9 @@ ignore les marges d'un `<select>` nu.
 
 - **Sessions isolées** : sur un dépôt git, « + » propose une session isolée, qui travaille dans un
   worktree séparé (dans les données de l'app) sur sa branche `willy/…`. Supprimer la session supprime le
-  worktree mais garde la branche.
+  worktree mais garde la branche. Retirer le projet n'efface que les worktrees sans rien à perdre : tout
+  y est commité sur une branche, aucune opération git n'est en cours, et les seuls fichiers ignorés sont dans
+  `node_modules`, `target`, `dist`, `.venv` ou `__pycache__`. Willy garde les autres et dit où ils sont.
 - **Sessions sans dossier** : « Sans dossier », en tête de Dossiers dans la barre latérale (son « + »,
   ou un clic tant qu'elle est vide), « Sans dossier » dans le lanceur de l'accueil, ou ⌘K. Willy crée
   à la session son propre dossier, `~/Willy/Sessions/AAAA-MM-JJ 14h05` : les bots y écrivent, avec
@@ -698,7 +715,7 @@ ignore les marges d'un `<select>` nu.
   point de départ de la session (ou au dernier commit).
 - **Documents** : index plein texte des fichiers texte, PDF et DOCX du projet et des sources ajoutées,
   interrogé par l'agent avec `search_docs`. Un PDF est lu par un autre processus (`willy pdf-text`), deux
-  minutes au plus : un fichier abîmé ne ferme pas l'app. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
+  minutes et 1 Go de mémoire au plus : un fichier abîmé ou piégé ne ferme pas l'app. Avec un modèle pour « Recherche par le sens » (Réglages → Modèles), cherche aussi par le sens.
 - **Résumé du contexte** : automatique à 75 % du contexte utile (64k par défaut, réglable : les modèles locaux bouclent au-delà), ou avec `/compact`. Le journal complet reste affiché.
 - **Terminal** : un shell par session, dans son dossier de travail (Ctrl+`).
 - **Suivi** : pendant un tour, Willy affiche ce que fait le modèle (lecture du prompt avec son
@@ -776,6 +793,7 @@ ignore les marges d'un `<select>` nu.
   montre, en la citant. Le rapport d'un sous-agent ne compte pas. Willy contrôle que chaque exigence a
   son verdict et que chaque preuve citée existe, et redemande sinon (deux fois au plus). S'il manque
   des preuves, l'agent est renvoyé au travail une fois ; ce qui reste sans preuve est dit dans le fil.
+  Ce que tu écris pendant ce temps s'ajoute à la demande, donc à ce qui est vérifié.
   L'examinateur prend le modèle principal, sur le dernier slot quand les slots sont épinglés, pour ne
   pas écraser le cache de l'agent principal (`assess.rs`).
 - **Skills** : un skill est un dossier d'instructions pour un type de tâche (relire une PR, écrire une
@@ -846,7 +864,11 @@ ignore les marges d'un `<select>` nu.
   son identifiant au connecteur (formulaire « Autre serveur MCP », ou clé `oauth` : `clientId`,
   `clientSecret`, `callbackPort`). La configuration
   est au format de Claude Code (`mcpServers`), dans `~/.willy/mcp.json` ou le `.mcp.json` du projet, en
-  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les outils d'un connecteur demandent
+  stdio ou en HTTP ; `${VAR}` et `${VAR:-défaut}` y sont remplacés. Les connecteurs du `.mcp.json` d'un projet
+  lancent des programmes sur le poste, et un dépôt cloné peut en apporter : Willy demande une fois par projet, au-dessus de
+  la zone de saisie, en montrant ce qui serait lancé. Sans réponse ou après un refus, ils ne tournent pas. Un oui vaut
+  aussi pour ce que le fichier contiendra plus tard ; la réponse se change dans Réglages → Connecteurs et s'oublie quand on retire
+  le projet. Un premier connecteur ajouté au projet depuis les réglages vaut accord. Les outils d'un connecteur demandent
   une autorisation, sauf ceux marqués en lecture seule ; au-delà de 10 outils, le modèle les trouve avec
   `tool_search`. `@nom-du-connecteur` dans un message, à n'importe quelle place, dit au modèle d'utiliser
   ses outils pour cette partie de la demande. État, journaux et relance au même endroit. Une image renvoyée par un outil (capture
@@ -857,6 +879,7 @@ ignore les marges d'un `<select>` nu.
 
 ```bash
 cd src-tauri
+cargo fmt --all                           # mise en forme, vérifiée par la CI (rustfmt.toml)
 cargo test --workspace                    # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
 cargo test -- --ignored --nocapture --skip real_claude --skip real_bots --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \

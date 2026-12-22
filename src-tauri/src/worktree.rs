@@ -1,7 +1,7 @@
 //! Sessions isolées : un worktree git par session, sur sa propre branche, et la
 //! vue des modifications d'une session par rapport à son point de départ.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,10 +28,7 @@ fn run_git_env(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> R
         Some((&"diff", rest)) => cmd.args(["diff", "--no-ext-diff"]).args(rest),
         _ => cmd.args(args),
     };
-    cmd
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .context("impossible de lancer git")
+    cmd.env("GIT_TERMINAL_PROMPT", "0").output().context("impossible de lancer git")
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -77,11 +74,7 @@ pub fn is_repo(dir: &Path) -> bool {
 }
 
 fn slug(s: &str) -> String {
-    let s: String = s
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
+    let s: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
 
@@ -117,6 +110,56 @@ pub fn remove(repo: &Path, path: &Path) -> Result<()> {
         let _ = git(repo, &["worktree", "prune"]);
     }
     Ok(())
+}
+
+/// Dossiers qu'une commande refait : ignorés par git, ils ne retiennent pas une copie.
+const REBUILT: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
+
+/// Ce que git laisse dans son dossier quand une opération n'est pas finie.
+const UNFINISHED: [&str; 8] =
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer", "index.lock"];
+
+/// Supprime le worktree s'il n'a rien à perdre ; la branche est conservée. Faux : il est gardé. Une
+/// erreur de git aussi veut dire qu'il est encore là.
+pub fn remove_if_spare(repo: &Path, path: &Path) -> Result<bool> {
+    if !path.try_exists()? {
+        return Ok(true);
+    }
+    if !is_spare(path)? {
+        return Ok(false);
+    }
+    // Sans `--force` : git revérifie, et refuse une copie modifiée entre-temps ou verrouillée.
+    git(repo, &["worktree", "remove", utf8(path)?])?;
+    Ok(true)
+}
+
+/// Tout ce que contient ce worktree est commité sur une branche, ou se refait.
+fn is_spare(path: &Path) -> Result<bool> {
+    // Un worktree abîmé répondrait pour le dépôt qui contient son dossier.
+    let top = git(path, &["rev-parse", "--show-toplevel"])?;
+    if Path::new(top.trim_end_matches(['\r', '\n'])).canonicalize()? != path.canonicalize()? {
+        return Ok(false);
+    }
+    // Hors d'une branche, ses commits partiraient avec lui.
+    git(path, &["symbolic-ref", "-q", "HEAD"])?;
+    let git_dir = git(path, &["rev-parse", "--absolute-git-dir"])?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\r', '\n']));
+    for name in UNFINISHED {
+        if git_dir.join(name).try_exists()? {
+            return Ok(false);
+        }
+    }
+    // Les fichiers que l'on a dit à git de ne plus regarder : `status` tairait leurs modifications.
+    if git(path, &["ls-files", "-v"])?.lines().any(|l| l.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase())) {
+        return Ok(false);
+    }
+    let status = git(path, &["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"])?;
+    Ok(status.split_terminator('\0').all(|entry| entry.strip_prefix("!! ").is_some_and(is_rebuilt)))
+}
+
+/// Ce chemin ignoré est un dossier connu (git finit un dossier par `/`), ou se trouve dedans.
+fn is_rebuilt(ignored: &str) -> bool {
+    ignored.rsplit_once('/').is_some_and(|(folders, _)| folders.split('/').any(|f| REBUILT.contains(&f)))
 }
 
 /// Commite tout le travail en cours du dossier, fichiers nouveaux compris, s'il y en a.
@@ -169,10 +212,7 @@ pub struct Changes {
 /// Modifications du dossier par rapport à `base` (commits + travail non commité + fichiers nouveaux).
 pub fn changes(dir: &Path, base: &str) -> Result<Changes> {
     let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
-    let commits = git(dir, &["rev-list", "--count", &format!("{base}..HEAD")])
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
+    let commits = git(dir, &["rev-list", "--count", &format!("{base}..HEAD")]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     // `-z` : les noms tels quels, accents et tabulations compris. `--relative` : depuis ce dossier, même
     // s'il n'est qu'une partie du dépôt, comme le fait `ls-files`.
     let mut counts = HashMap::new();
@@ -236,7 +276,7 @@ mod tests {
 
     #[test]
     fn changes_name_files_as_they_are_from_the_folder_of_the_session() {
-        let repo = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let repo = crate::testing::temp_dir();
         let dir = repo.join("partie");
         std::fs::create_dir_all(dir.join("sous")).unwrap();
         let run = |args: &[&str]| git(&repo, args).unwrap();
@@ -266,9 +306,82 @@ mod tests {
         std::fs::remove_dir_all(&repo).ok();
     }
 
+    /// Un dépôt d'un commit, qui ignore `node_modules` et `.env`, et la copie d'une session.
+    fn isolated() -> (PathBuf, PathBuf, Created) {
+        let tmp = crate::testing::temp_dir();
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "un\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "node_modules\n.env\n").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"],
+            &["config", "user.name", "Test"],
+            &["add", "."],
+            &["commit", "-q", "-m", "init"],
+        ] {
+            git(&repo, args).unwrap();
+        }
+        let copy = create(&repo, &tmp, "Repo", "0123456789abcdef").unwrap();
+        (tmp, repo, copy)
+    }
+
+    #[test]
+    fn a_copy_with_nothing_to_lose_is_removed_and_its_branch_stays() {
+        let (tmp, repo, copy) = isolated();
+        std::fs::write(copy.path.join("a.txt"), "deux\n").unwrap();
+        commit_all(&copy.path, "travail").unwrap();
+        std::fs::create_dir_all(copy.path.join("web/node_modules/pkg")).unwrap();
+        std::fs::write(copy.path.join("web/node_modules/pkg/i.js"), "1\n").unwrap();
+        assert!(remove_if_spare(&repo, &copy.path).unwrap());
+        assert!(!copy.path.exists());
+        assert_eq!(git(&repo, &["show", &format!("{}:a.txt", copy.branch)]).unwrap(), "deux\n");
+        assert!(remove_if_spare(&repo, &copy.path).unwrap(), "déjà partie : rien à garder");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn a_copy_with_something_to_lose_is_kept() {
+        type Spoil = fn(&Path);
+        let cases: [(&str, Spoil); 7] = [
+            ("fichier modifié", |p| std::fs::write(p.join("a.txt"), "deux\n").unwrap()),
+            ("fichier non suivi", |p| std::fs::write(p.join("b.txt"), "neuf\n").unwrap()),
+            ("fichier ignoré inconnu", |p| std::fs::write(p.join(".env"), "CLE=1\n").unwrap()),
+            ("fichier au nom d'un dossier connu", |p| std::fs::write(p.join("node_modules"), "notes\n").unwrap()),
+            ("modification cachée à git", |p| {
+                git(p, &["update-index", "--assume-unchanged", "a.txt"]).unwrap();
+                std::fs::write(p.join("a.txt"), "deux\n").unwrap();
+            }),
+            ("opération git en cours", |p| {
+                let dir = git(p, &["rev-parse", "--absolute-git-dir"]).unwrap();
+                std::fs::write(Path::new(dir.trim()).join("MERGE_HEAD"), git(p, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+            }),
+            ("commit hors d'une branche", |p| {
+                git(p, &["checkout", "-q", "--detach"]).unwrap();
+                git(p, &["commit", "-q", "--allow-empty", "-m", "perdu"]).unwrap();
+            }),
+        ];
+        for (what, spoil) in cases {
+            let (tmp, repo, copy) = isolated();
+            spoil(&copy.path);
+            assert!(!remove_if_spare(&repo, &copy.path).unwrap_or(false), "{what}");
+            assert!(copy.path.join(".gitignore").exists(), "{what}");
+            std::fs::remove_dir_all(&tmp).ok();
+        }
+    }
+
+    #[test]
+    fn a_copy_git_cannot_read_is_kept() {
+        let (tmp, repo, copy) = isolated();
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(remove_if_spare(&repo, &copy.path).is_err());
+        assert!(copy.path.join("a.txt").exists());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
     #[test]
     fn worktree_lifecycle_and_changes() {
-        let tmp = std::env::temp_dir().join(format!("willy-wt-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::testing::temp_dir();
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]).unwrap();

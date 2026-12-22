@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, ASSISTANT_PROJECT, type Draft, type Project, type Session } from "../api";
+import { api, ASSISTANT_PROJECT, type Draft, type KeptCopy, type Project, type Session } from "../api";
 import type { Lead } from "../bots";
 import { homePath } from "../appHelpers";
 import { emptyView, startTurn, type SessionView } from "../blocks";
 import type { ConfirmOptions } from "../components/Confirm";
+import { keptCopies } from "../components/KeptCopies";
 import type { SessionViews } from "../sessionViews";
 
 interface Options {
@@ -96,25 +97,30 @@ export function useSessions({ views, threads, ask, showError, onSwitch }: Option
   }
 
   async function removeProject(p: Project) {
+    const isolated = (sessionsRef.current[p.id] ?? []).some((s) => s.worktree);
     const ok = await ask({
       title: `Retirer « ${p.name} » de Willy ?`,
-      message: "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés.",
+      message:
+        "Ses sessions seront supprimées. Les fichiers du dossier ne sont pas touchés." +
+        (isolated ? " Les copies de travail des sessions isolées sont effacées, sauf celles où il reste du travail. Leurs branches sont conservées." : ""),
       confirmLabel: "Retirer",
       danger: true,
     });
     if (!ok) return;
+    let kept: KeptCopy[];
     try {
-      await api.removeProject(p.id);
-      setProjects(await api.listProjects());
+      kept = await api.removeProject(p.id);
     } catch (e) {
       showError(`Impossible de retirer « ${p.name} »`, e);
       return;
     }
+    setProjects((ps) => ps.filter((x) => x.id !== p.id));
     const gone = sessionsRef.current[p.id] ?? [];
     gone.forEach(forget);
     setUnread((u) => new Set([...u].filter((id) => !gone.some((s) => s.id === id))));
     setSessions(({ [p.id]: _, ...rest }) => rest);
     if (activeRef.current?.project_id === p.id) setActive(null);
+    if (kept.length) await ask({ title: kept.length > 1 ? "Copies de travail gardées" : "Copie de travail gardée", message: keptCopies(kept), alert: true });
   }
 
   /** Ce que la fenêtre gardait d'une session supprimée. */

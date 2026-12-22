@@ -13,9 +13,9 @@ mod tests;
 use crate::types::*;
 use live::Live;
 use serde::Serialize;
-pub use willy_remote::protocol::Position;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+pub use willy_remote::protocol::Position;
 
 /// Événements gardés pour une reprise, en nombre et en octets (à peu près) : de quoi couvrir
 /// plusieurs minutes d'écriture. Au-delà, le client relit la session.

@@ -81,7 +81,8 @@ impl Live {
     pub fn replay(&self, session: &str) -> Vec<EventEnvelope> {
         let mut out: Vec<EventEnvelope> = self.round.iter().chain(&self.calls).chain(&self.compacting).cloned().collect();
         for w in &self.writing {
-            let mut push = |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), bot: w.bot.clone(), event });
+            let mut push =
+                |event| out.push(EventEnvelope { session_id: session.into(), parent: w.parent.clone(), bot: w.bot.clone(), event });
             if !w.reasoning.is_empty() {
                 push(AgentEvent::ReasoningDelta { text: w.reasoning.clone() });
             }
@@ -106,7 +107,8 @@ impl Live {
     }
 
     pub fn ending(&self) -> (Option<Outcome>, Option<String>) {
-        let error = self.error.as_ref().and_then(|e| if let AgentEvent::Error { message } = &e.event { Some(message.clone()) } else { None });
+        let error =
+            self.error.as_ref().and_then(|e| if let AgentEvent::Error { message } = &e.event { Some(message.clone()) } else { None });
         (self.outcome, error)
     }
 

@@ -90,7 +90,7 @@ async fn real_bots_work_together() {
     const BUG: &str = "def moyenne(valeurs):\n    return sum(valeurs) / (len(valeurs) - 1)\n";
     const CHECK: &str = "from calc import moyenne\n\nassert moyenne([2, 4]) == 3\nprint('ok')\n";
 
-    let dir = std::env::temp_dir().join(format!("willy-test-{}", uuid::Uuid::new_v4()));
+    let dir = crate::testing::temp_dir();
     let project = dir.join("projet");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("calc.py"), BUG).unwrap();
@@ -176,8 +176,7 @@ async fn real_bots_work_together() {
     assert!(!said.is_empty());
     let wrote_as = |bot: &'static str| {
         move |e: &(String, AgentEvent)| {
-            matches!(&e.1, AgentEvent::ToolCall { name, .. } if matches!(name.as_str(), "write_file" | "edit_file" | "bash"))
-                && e.0 == bot
+            matches!(&e.1, AgentEvent::ToolCall { name, .. } if matches!(name.as_str(), "write_file" | "edit_file" | "bash")) && e.0 == bot
         }
     };
     assert!(!events.lock().unwrap().iter().any(wrote_as(ZABRICO)), "Zabrico a écrit sans le clavier");
@@ -192,9 +191,7 @@ async fn real_bots_work_together() {
     let [fruits, other] = [0, 1].map(|i: usize| said[i].1.to_lowercase());
 
     // Redémarrage : le fil garde ses auteurs, et Léza sait ce que Zabrico a dit.
-    let authors = |state: &AppState| {
-        state.store.all_messages(&session).unwrap().into_iter().map(|m| m.message.bot).collect::<Vec<_>>()
-    };
+    let authors = |state: &AppState| state.store.all_messages(&session).unwrap().into_iter().map(|m| m.message.bot).collect::<Vec<_>>();
     let before = authors(&state);
     drop(watching);
     drop(state);

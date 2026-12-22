@@ -112,10 +112,10 @@ impl Store {
 
     /// Le bot ouvre une conversation pour cette session : elle ne sait encore rien de ce qui précède.
     pub fn set_conversation(&self, id: &str, bot: &str, conversation: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute(
-            "UPDATE session_bots SET conversation=?3, seen=NULL WHERE session_id=?1 AND bot=?2",
-            params![id, bot, conversation],
-        )?;
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE session_bots SET conversation=?3, seen=NULL WHERE session_id=?1 AND bot=?2", params![id, bot, conversation])?;
         Ok(())
     }
 
@@ -138,7 +138,10 @@ impl Store {
     /// Le bot connaît la session jusqu'à ce message. Sans effet s'il n'a plus de conversation : il a
     /// changé d'agent pendant son tour.
     pub fn set_seen(&self, id: &str, bot: &str, message: i64) -> Result<()> {
-        self.conn.lock().unwrap().execute("UPDATE session_bots SET seen=?3 WHERE session_id=?1 AND bot=?2 AND conversation IS NOT NULL", params![id, bot, message])?;
+        self.conn.lock().unwrap().execute(
+            "UPDATE session_bots SET seen=?3 WHERE session_id=?1 AND bot=?2 AND conversation IS NOT NULL",
+            params![id, bot, message],
+        )?;
         Ok(())
     }
 
@@ -162,7 +165,10 @@ impl Store {
     fn assistant_speaks_as_willy(&self) -> Result<()> {
         let c = self.conn.lock().unwrap();
         let own = "(SELECT id FROM sessions WHERE project_id=?1)";
-        c.execute(&format!("UPDATE session_bots SET bot=?2 WHERE bot=?3 AND session_id IN {own}"), params![ASSISTANT_PROJECT, bots::WILLY, bots::ZABRICO])?;
+        c.execute(
+            &format!("UPDATE session_bots SET bot=?2 WHERE bot=?3 AND session_id IN {own}"),
+            params![ASSISTANT_PROJECT, bots::WILLY, bots::ZABRICO],
+        )?;
         c.execute("UPDATE sessions SET lead=?2 WHERE project_id=?1 AND lead=?3", params![ASSISTANT_PROJECT, bots::WILLY, bots::ZABRICO])?;
         Ok(())
     }
@@ -340,7 +346,8 @@ mod tests {
 
         // Un bot qui change d'agent perd le modèle choisi pour l'ancien.
         let mut settings = store.settings().unwrap();
-        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine = bots::Engine::Cli { agent: "codex".into(), model: String::new() };
+        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine =
+            bots::Engine::Cli { agent: "codex".into(), model: String::new() };
         store.save_settings(&settings).unwrap();
         assert_eq!(store.session(&next).unwrap().models.keys().collect::<Vec<_>>(), ["zabrico"]);
         std::fs::remove_dir_all(&dir).ok();
@@ -364,7 +371,8 @@ mod tests {
         store.save_settings(&settings).unwrap();
         assert_eq!(store.memory(&id, "leza").unwrap(), known);
 
-        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine = bots::Engine::Cli { agent: "autre".into(), model: String::new() };
+        settings.bots.iter_mut().find(|b| b.id == "leza").unwrap().engine =
+            bots::Engine::Cli { agent: "autre".into(), model: String::new() };
         store.save_settings(&settings).unwrap();
         // La fin d'un tour commencé avant le changement n'y touche pas non plus.
         store.set_seen(&id, "leza", 9).unwrap();
@@ -422,9 +430,12 @@ mod tests {
         store
             .with_conn(|c| {
                 c.execute_batch("DROP TABLE session_bots; ALTER TABLE sessions DROP COLUMN lead;")?;
-                for (id, agent, started) in
-                    [(claude, Some("claude"), Some("1")), (back, None, Some("1")), (gemini, Some("gemini"), None), (codex, Some("codex"), Some("1"))]
-                {
+                for (id, agent, started) in [
+                    (claude, Some("claude"), Some("1")),
+                    (back, None, Some("1")),
+                    (gemini, Some("gemini"), None),
+                    (codex, Some("codex"), Some("1")),
+                ] {
                     c.execute("UPDATE sessions SET agent=?2, agent_started=?3 WHERE id=?1", params![id, agent, started])?;
                 }
                 Ok(())

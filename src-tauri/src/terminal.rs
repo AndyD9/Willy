@@ -1,9 +1,9 @@
 //! Terminal intégré : un vrai pseudo-terminal (PTY) par onglet, affiché avec xterm.js.
 
-use anyhow::{anyhow, Result};
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use anyhow::{Result, anyhow};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -13,7 +13,9 @@ pub struct Terminal {
     /// La frappe, écrite par un fil à part : un programme qui ne lit plus son entrée bloquerait sinon
     /// celui de la fenêtre (gros collage), et avec lui tous les terminaux.
     input: mpsc::Sender<Vec<u8>>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Oublié dès que le programme est terminé : son numéro peut alors servir à un autre processus, que
+    /// fermer le terminal tuerait à sa place.
+    killer: Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>,
 }
 
 /// Programme lancé dans le terminal à la place du shell (un agent CLI).
@@ -128,6 +130,19 @@ fn command(program: Option<&Program>) -> CommandBuilder {
     c
 }
 
+/// Transmet la sortie jusqu'à sa fin. Une lecture interrompue par un signal n'est pas la fin : elle se
+/// reprend.
+fn forward(mut reader: impl Read, on_output: impl Fn(&[u8])) {
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Ok(0) | Err(_) => break,
+            Ok(n) => on_output(&buf[..n]),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Terminals {
     map: Mutex<HashMap<String, Terminal>>,
@@ -160,30 +175,29 @@ impl Terminals {
         cmd.cwd(spawn.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // Les tests ne dépendent pas de la configuration de qui les lance : son `.zshrc` peut écrire ce qu'il
+        // veut, quand il veut, ou poser une question (mise à jour d'oh-my-zsh).
+        #[cfg(test)]
+        cmd.env("ZDOTDIR", crate::testing::zsh_dir());
         let mut child = pty.slave.spawn_command(cmd)?;
         drop(pty.slave);
-        let mut reader = pty.master.try_clone_reader()?;
+        let reader = pty.master.try_clone_reader()?;
         let mut writer = pty.master.take_writer()?;
-        let killer = child.clone_killer();
+        let killer = Arc::new(Mutex::new(Some(child.clone_killer())));
         let master = Arc::new(Mutex::new(Some(pty.master)));
         // Attend la fin du programme. Sous Windows, la sortie d'un ConPTY ne se ferme qu'avec lui :
         // sans le relâcher, la lecture attendrait sans fin et `on_exit` ne viendrait jamais.
-        let held = master.clone();
+        let (held, alive) = (master.clone(), killer.clone());
         std::thread::spawn(move || {
             let _ = child.wait();
+            alive.lock().unwrap().take();
             if cfg!(windows) {
                 let pty = held.lock().unwrap().take();
                 drop(pty);
             }
         });
         std::thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => on_output(&buf[..n]),
-                }
-            }
+            forward(reader, on_output);
             on_exit();
         });
         let (input, typed) = mpsc::channel::<Vec<u8>>();
@@ -209,18 +223,15 @@ impl Terminals {
         let map = self.map.lock().unwrap();
         let t = map.get(id).ok_or_else(|| anyhow!("terminal fermé"))?;
         let master = t.master.lock().unwrap();
-        master.as_ref().ok_or_else(|| anyhow!("terminal fermé"))?.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        master.as_ref().ok_or_else(|| anyhow!("terminal fermé"))?.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         Ok(())
     }
 
     pub fn close(&self, id: &str) {
-        if let Some(mut t) = self.map.lock().unwrap().remove(id) {
-            let _ = t.killer.kill();
+        if let Some(t) = self.map.lock().unwrap().remove(id)
+            && let Some(killer) = t.killer.lock().unwrap().as_mut()
+        {
+            let _ = killer.kill();
         }
     }
 }
@@ -228,11 +239,8 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::temp_dir;
     use std::time::Duration;
-
-    fn temp_dir() -> std::path::PathBuf {
-        crate::testing::temp_dir()
-    }
 
     #[cfg(not(windows))]
     #[test]
@@ -242,6 +250,42 @@ mod tests {
         assert_eq!(shell_from(None), default);
         assert_eq!(shell_from(Some("".into())), default);
         assert!(std::path::Path::new(default).exists());
+    }
+
+    /// Un signal reçu pendant la lecture ne coupe pas la sortie, et la fin en est bien une.
+    #[test]
+    fn an_interrupted_read_is_not_the_end() {
+        struct Steps(Vec<std::io::Result<&'static [u8]>>);
+        impl Read for Steps {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let bytes = self.0.remove(0)?;
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+        }
+        let steps = Steps(vec![Ok(b"avant"), Err(ErrorKind::Interrupted.into()), Ok(b"\x07"), Ok(b""), Ok(b"jamais lu")]);
+        let out = Mutex::new(Vec::new());
+        forward(steps, |b| out.lock().unwrap().extend_from_slice(b));
+        assert_eq!(out.into_inner().unwrap(), b"avant\x07");
+    }
+
+    /// Un programme terminé n'est plus visé par la fermeture de son terminal.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_finished_program_is_no_longer_a_target() {
+        let dir = temp_dir();
+        let program = Program { program: "true".into(), ..Default::default() };
+        let terms = Terminals::default();
+        let id = new_id();
+        terms.open(&id, Spawn { cwd: &dir, cols: 80, rows: 24, program: Some(&program) }, |_| {}, || {}).unwrap();
+        let killer = terms.map.lock().unwrap()[&id].killer.clone();
+        let started = std::time::Instant::now();
+        while killer.lock().unwrap().is_some() {
+            assert!(started.elapsed() < Duration::from_secs(20), "le programme aurait dû se terminer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        terms.close(&id);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Attend la fin du terminal et renvoie tout ce qu'il a écrit.
@@ -293,7 +337,12 @@ mod tests {
         std::fs::write(dir.join("marqueur.txt"), "").unwrap();
         let program = Program {
             program: "sh".into(),
-            args: vec!["-c".into(), "ls; echo \"cle=${WILLY_TEST_KEY:-absente} gardee=$WILLY_TEST_KEPT arg=$1\"".into(), "sh".into(), "deux mots".into()],
+            args: vec![
+                "-c".into(),
+                "ls; echo \"cle=${WILLY_TEST_KEY:-absente} gardee=$WILLY_TEST_KEPT arg=$1\"".into(),
+                "sh".into(),
+                "deux mots".into(),
+            ],
             unset: vec!["WILLY_TEST_KEY".into()],
         };
         let terms = Terminals::default();

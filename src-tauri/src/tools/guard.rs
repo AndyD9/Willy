@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn a_file_that_runs_by_itself_is_not_an_ordinary_edit() {
-        let root = std::env::temp_dir().join(format!("willy-garde-{}", uuid::Uuid::new_v4()));
+        let root = crate::testing::temp_dir();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
         let why = |p: &str| guarded(&root, &root.join(p));
@@ -67,7 +67,16 @@ mod tests {
         for ordinary in ["src/a.rs", "neuf/dossier/b.rs", ".github/workflows/ci.yml", ".gitignore", "mcp.json"] {
             assert_eq!(why(ordinary), None, "{ordinary}");
         }
-        for runs in [".git/config", ".GIT/hooks/pre-commit", "sous/.git/config", ".mcp.json", ".MCP.json", ".claude/settings.json", ".willy/skills/x/SKILL.md", ".husky/pre-commit"] {
+        for runs in [
+            ".git/config",
+            ".GIT/hooks/pre-commit",
+            "sous/.git/config",
+            ".mcp.json",
+            ".MCP.json",
+            ".claude/settings.json",
+            ".willy/skills/x/SKILL.md",
+            ".husky/pre-commit",
+        ] {
             assert_eq!(why(runs), Some("peut lancer des commandes"), "{runs}");
         }
         assert_eq!(why("../ailleurs"), Some("hors du projet"));
@@ -79,7 +88,7 @@ mod tests {
     #[test]
     fn links_are_followed() {
         use std::os::unix::fs::symlink;
-        let base = std::env::temp_dir().join(format!("willy-garde-{}", uuid::Uuid::new_v4()));
+        let base = crate::testing::temp_dir();
         let root = base.join(".claude/worktrees/projet");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(base.join("dehors")).unwrap();

@@ -32,6 +32,46 @@ pub struct ConfiguredServer {
     pub missing: Vec<SecretUse>,
     /// Nombre de secrets écrits en clair dans le fichier (jeton d'en-tête, secret de client).
     pub clear_secrets: usize,
+    /// Ce que son lancement fait, tel que le fichier l'écrit (voir `runs`).
+    pub runs: String,
+}
+
+/// Ce que l'utilisateur a répondu pour les connecteurs que le projet apporte (son `.mcp.json`) : la
+/// question est posée une fois par projet. Un dépôt cloné peut y mettre n'importe quelle commande.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trust {
+    #[default]
+    Unanswered,
+    Allowed,
+    Refused,
+}
+
+/// Un dossier de projet, et si ses propres connecteurs peuvent y être lancés.
+#[derive(Clone, Debug)]
+pub struct Home {
+    pub root: PathBuf,
+    pub trust: Trust,
+}
+
+impl Home {
+    /// Les serveurs qui peuvent être lancés ici, et les erreurs de lecture : ceux de l'utilisateur, et
+    /// ceux du projet s'il les a autorisés. Sans son accord, un serveur du projet ne masque pas non plus
+    /// celui de l'utilisateur qui porte le même nom.
+    pub fn runnable(&self) -> (Vec<ConfiguredServer>, Vec<String>) {
+        match self.trust {
+            Trust::Allowed => configured(&self.root),
+            _ => read_configs(&[("global", global_config_path())]),
+        }
+    }
+
+    /// Les serveurs du projet que personne n'a encore autorisés ni refusés.
+    pub fn unanswered(&self) -> Vec<String> {
+        if self.trust != Trust::Unanswered {
+            return Vec::new();
+        }
+        brought_by(&self.root).into_iter().map(|s| s.name).collect()
+    }
 }
 
 /// Un secret désigné par la configuration d'un serveur, et ce à quoi il sert.
@@ -98,6 +138,14 @@ pub(super) fn parse_config(v: &Value) -> Result<ServerConfig> {
     }
 }
 
+/// `scope` d'un serveur que le projet apporte.
+pub const PROJECT: &str = "projet";
+
+/// Fichier de configuration d'un projet.
+pub fn project_config_path(root: &Path) -> PathBuf {
+    root.join(".mcp.json")
+}
+
 /// Fichier de configuration global.
 pub fn global_config_path() -> PathBuf {
     crate::tools::willy_dir().join("mcp.json")
@@ -106,10 +154,44 @@ pub fn global_config_path() -> PathBuf {
 /// Les serveurs configurés pour un dossier de projet. Les erreurs de lecture sont renvoyées
 /// à part : un fichier mal écrit ne doit pas empêcher les autres serveurs de marcher.
 pub fn configured(root: &Path) -> (Vec<ConfiguredServer>, Vec<String>) {
+    read_configs(&[("global", global_config_path()), (PROJECT, project_config_path(root))])
+}
+
+/// Les serveurs que le projet apporte.
+pub fn brought_by(root: &Path) -> Vec<ConfiguredServer> {
+    read_configs(&[(PROJECT, project_config_path(root))]).0
+}
+
+/// Ce que lancer ce serveur fait, à montrer avant d'accepter : sa commande ou son adresse, puis ses
+/// variables et ses en-têtes, tels qu'ils sont écrits. Un secret en clair est caché ; `${VAR}` reste
+/// lisible, car c'est une valeur du poste qui partirait vers ce serveur.
+fn runs(server: &Value, config: &ServerConfig) -> String {
+    let hidden: Vec<String> = clear_secrets(server).into_iter().map(|(_, value)| value).collect();
+    let show = |v: &str| if hidden.iter().any(|h| h == v) { "…".to_string() } else { v.to_string() };
+    let pairs = |section: &str, sep: &str| -> Vec<String> {
+        server[section].as_object().into_iter().flatten().filter_map(|(k, v)| Some(format!("{k}{sep}{}", show(v.as_str()?)))).collect()
+    };
+    let mut parts = Vec::new();
+    // Le genre retenu au lancement, pas les clés présentes : une adresse ne doit pas cacher une commande.
+    match config {
+        ServerConfig::Http { .. } => {
+            parts.extend(server["url"].as_str().map(String::from));
+            parts.extend(pairs("headers", ": "));
+        }
+        ServerConfig::Stdio { .. } => {
+            parts.extend(pairs("env", "="));
+            parts.extend(server["command"].as_str().map(String::from));
+            parts.extend(server["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)));
+        }
+    }
+    parts.join(" ")
+}
+
+fn read_configs(files: &[(&'static str, PathBuf)]) -> (Vec<ConfiguredServer>, Vec<String>) {
     let mut servers: Vec<ConfiguredServer> = Vec::new();
     let mut errors = Vec::new();
-    for (scope, path) in [("global", global_config_path()), ("projet", root.join(".mcp.json"))] {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+    for (scope, path) in files {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
         let v: Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
@@ -128,7 +210,16 @@ pub fn configured(root: &Path) -> (Vec<ConfiguredServer>, Vec<String>) {
                     let store = crate::secrets::store();
                     let missing = secret_uses(cfg).into_iter().filter(|u| store.get(&secret_key(&u.id)).is_none()).collect();
                     let clear_secrets = clear_secrets(cfg).len();
-                    servers.push(ConfiguredServer { name: name.clone(), scope, config, source: path.clone(), missing, clear_secrets });
+                    let runs = runs(cfg, &config);
+                    servers.push(ConfiguredServer {
+                        name: name.clone(),
+                        scope,
+                        config,
+                        source: path.clone(),
+                        missing,
+                        clear_secrets,
+                        runs,
+                    });
                 }
                 Err(e) => errors.push(format!("{name} ({}) : {e:#}", path.display())),
             }
@@ -153,7 +244,8 @@ fn write_config(path: &Path, v: &Value) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(v)?)).with_context(|| format!("impossible d'écrire {}", path.display()))
+    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(v)?))
+        .with_context(|| format!("impossible d'écrire {}", path.display()))
 }
 
 /// Ajoute un serveur à un fichier de configuration (créé au besoin).

@@ -33,7 +33,11 @@ pub fn kill_tree(pid: u32, force: bool) {
         if force {
             cmd.arg("/F");
         }
-        let _ = cmd.creation_flags(crate::tools::CREATE_NO_WINDOW).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = cmd
+            .creation_flags(crate::tools::CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 }
 

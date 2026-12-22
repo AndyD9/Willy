@@ -25,7 +25,10 @@ fn tools_take_willy_names_and_relative_paths() {
         let (name, args) = describe_tool(&roots, &call);
         format!("{name} {args}")
     };
-    assert_eq!(tool(json!({"kind": "read", "title": "Lire", "locations": [{"path": "/projet/src/a.rs"}]})), r#"read_file {"path":"src/a.rs"}"#);
+    assert_eq!(
+        tool(json!({"kind": "read", "title": "Lire", "locations": [{"path": "/projet/src/a.rs"}]})),
+        r#"read_file {"path":"src/a.rs"}"#
+    );
     assert_eq!(
         tool(json!({"kind": "edit", "content": [{"type": "diff", "path": "/projet/a.rs", "oldText": "un", "newText": "deux"}]})),
         r#"edit_file {"path":"a.rs","old_string":"un","new_string":"deux"}"#
@@ -34,7 +37,10 @@ fn tools_take_willy_names_and_relative_paths() {
         tool(json!({"kind": "edit", "content": [{"type": "diff", "path": "/projet/b.rs", "oldText": null, "newText": "neuf"}]})),
         r#"write_file {"path":"b.rs","content":"neuf"}"#
     );
-    assert_eq!(tool(json!({"kind": "execute", "title": "cargo test", "rawInput": {"command": "cargo test -q"}})), r#"bash {"command":"cargo test -q"}"#);
+    assert_eq!(
+        tool(json!({"kind": "execute", "title": "cargo test", "rawInput": {"command": "cargo test -q"}})),
+        r#"bash {"command":"cargo test -q"}"#
+    );
     assert_eq!(tool(json!({"kind": "execute", "title": "cargo test"})), r#"bash {"command":"cargo test"}"#);
     assert_eq!(tool(json!({"kind": "search", "title": "TODO", "rawInput": {"pattern": "TODO"}})), r#"grep {"pattern":"TODO"}"#);
     assert_eq!(tool(json!({"kind": "other", "title": "Save memory", "rawInput": {"fact": "x"}})), r#"save {"fact":"x"}"#);
@@ -56,7 +62,8 @@ fn an_edit_of_several_files_says_so() {
 #[test]
 fn a_tool_is_announced_once_and_always_gets_a_result() {
     let mut t = Translator::new(Path::new("/projet"));
-    let call = json!({"toolCallId": "t1", "kind": "read", "title": "Lire a.rs", "status": "pending", "locations": [{"path": "/projet/a.rs"}]});
+    let call =
+        json!({"toolCallId": "t1", "kind": "read", "title": "Lire a.rs", "status": "pending", "locations": [{"path": "/projet/a.rs"}]});
     // La demande d'autorisation arrive avant l'annonce.
     let (steps, tool, _, _) = t.asked(&call);
     assert_eq!(tool, "read_file");
@@ -68,7 +75,8 @@ fn a_tool_is_announced_once_and_always_gets_a_result() {
     assert_eq!(shown(&t.update(&done)), ["store tool fn main() {}", "result false fn main() {}"]);
     assert!(t.update(&done).is_empty(), "un seul résultat");
     // Un outil connu par sa seule mise à jour, puis jamais terminé.
-    let late = json!({"sessionUpdate": "tool_call_update", "toolCallId": "t2", "kind": "execute", "title": "sleep 100", "status": "in_progress"});
+    let late =
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "t2", "kind": "execute", "title": "sleep 100", "status": "in_progress"});
     assert_eq!(shown(&t.update(&late)), ["store assistant [bash]", r#"call bash {"command":"sleep 100"}"#]);
     assert_eq!(shown(&t.finish()), ["store tool interrompu", "result true interrompu"]);
 }
@@ -192,7 +200,13 @@ say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"cancelled"}}'
         assert!(seen.iter().any(|e| e.starts_with("Plan")), "{seen:?}");
         assert_eq!(
             f.stored(),
-            ["user Quel est le mot ?", "assistant Je lis.", "assistant [read_file]", "tool pamplemousse", "assistant Le mot est pamplemousse."]
+            [
+                "user Quel est le mot ?",
+                "assistant Je lis.",
+                "assistant [read_file]",
+                "tool pamplemousse",
+                "assistant Le mot est pamplemousse."
+            ]
         );
         assert_eq!(f.state.store.plan(&f.session).unwrap()[0].content, "Lire");
         assert_eq!(f.methods(), ["initialize", "session/new", "session/prompt"]);

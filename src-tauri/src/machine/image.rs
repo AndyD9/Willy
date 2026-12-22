@@ -14,9 +14,9 @@ use std::path::Path;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-pub const URL: &str =
-    "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.tar.xz";
-pub const SHA512: &str = "fc4e50c7b4735db6dcc2944f8afb915b4109aa91ca44cd8b885ad6af77d68bcd2e7d36ead59c05c95a5093a54ddf248c2b7a8a41b923a553fa1a5225daca0552";
+pub const URL: &str = "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.tar.xz";
+pub const SHA512: &str =
+    "fc4e50c7b4735db6dcc2944f8afb915b4109aa91ca44cd8b885ad6af77d68bcd2e7d36ead59c05c95a5093a54ddf248c2b7a8a41b923a553fa1a5225daca0552";
 /// Taille annoncée de l'archive, pour la barre d'avancement si le serveur ne la donne pas.
 pub const SIZE: u64 = 301_159_152;
 /// Le disque de l'image fait 3 Gio : la machine ne peut pas être plus petite.
@@ -27,12 +27,7 @@ const CHUNK: usize = 1 << 20;
 
 /// Télécharge l'archive dans `dest`, en vérifiant sa somme au fil de l'eau. Rien n'est laissé à
 /// `dest` si le téléchargement est interrompu ou si la somme ne correspond pas.
-pub async fn download(
-    http: &reqwest::Client,
-    dest: &Path,
-    cancel: &CancellationToken,
-    progress: impl Fn(u64, u64),
-) -> Result<()> {
+pub async fn download(http: &reqwest::Client, dest: &Path, cancel: &CancellationToken, progress: impl Fn(u64, u64)) -> Result<()> {
     let part = dest.with_extension("part");
     let result = fetch(http, &part, cancel, &progress).await;
     match result {
@@ -152,7 +147,6 @@ mod tests {
     use std::os::unix::fs::MetadataExt;
 
     fn temp() -> std::path::PathBuf {
-
         crate::testing::temp_dir()
     }
 

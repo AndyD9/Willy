@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_not_an_empty_one_and_is_kept_aside() {
-        let dir = std::env::temp_dir().join(format!("willy-json-{}", uuid::Uuid::new_v4()));
+        let dir = crate::testing::temp_dir();
         let path = dir.join("sous-dossier").join("liste.json");
         assert_eq!(read::<Vec<u32>>(&path), Read::Missing);
         write(&path, &[1, 2]).unwrap();
