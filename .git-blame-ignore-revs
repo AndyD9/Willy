@@ -1,0 +1,2 @@
+# Commits de mise en forme seule. `git config blame.ignoreRevsFile .git-blame-ignore-revs` les saute ; GitHub le fait seul.
+6cd1889d7f8507a47e1d20d5cff535a8c9f27779

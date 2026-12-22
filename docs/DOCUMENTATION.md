@@ -872,6 +872,7 @@ ignore les marges d'un `<select>` nu.
 
 ```bash
 cd src-tauri
+cargo fmt --all                           # mise en forme, vérifiée par la CI (rustfmt.toml)
 cargo test --workspace                    # sans modèle ni compte (faux serveurs, faux CLI, faux agent ACP)
 cargo test -- --ignored --nocapture --skip real_claude --skip real_bots --skip real_gemini   # Ollama + llama3.2 par défaut
 WILLY_TEST_PROVIDER=openai WILLY_TEST_URL=http://127.0.0.1:8091/v1 WILLY_TEST_MODEL=mon-alias \

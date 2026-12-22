@@ -30,7 +30,7 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          rust-components: clippy
+          rust-components: clippy, rustfmt
 
       # tsc puis vite : vérifie les types et produit dist/, que Tauri embarque à la compilation.
       - name: Interface
@@ -43,6 +43,10 @@ jobs:
       # vitest : la logique de l'interface (blocs affichés à partir des événements, résumés).
       - name: Tests de l'interface
         run: pnpm test
+
+      - name: rustfmt
+        working-directory: src-tauri
+        run: cargo fmt --all --check
 
       - name: clippy
         working-directory: src-tauri
